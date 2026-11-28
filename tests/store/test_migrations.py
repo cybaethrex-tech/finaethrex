@@ -33,7 +33,7 @@ def tables(conn) -> set[str]:
 
 def test_packaged_migrations_apply_to_an_empty_database():
     conn = connect()
-    assert migrate(conn, T0) == (1, 2)
+    assert migrate(conn, T0) == (1, 2, 3)
     assert tables(conn) == TABLES
     rows = conn.execute(
         "SELECT version, name, sha256, applied_at FROM schema_migrations ORDER BY version"
@@ -42,13 +42,14 @@ def test_packaged_migrations_apply_to_an_empty_database():
     assert [r[:3] for r in rows] == [
         (1, "initial", packaged[0].sha256),
         (2, "screen_runs", packaged[1].sha256),
+        (3, "closed_runs", packaged[2].sha256),
     ]
     assert {r[3] for r in rows} == {"2026-11-23T09:00:00.000000+00:00"}
 
 
 def test_migrate_is_idempotent(conn):
     assert migrate(conn, T0) == ()
-    assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone() == (2,)
+    assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone() == (3,)
 
 
 def test_connect_sets_the_pragmas(conn):

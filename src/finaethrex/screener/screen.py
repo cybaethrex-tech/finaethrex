@@ -236,6 +236,7 @@ def screen(universe: Iterable[Instrument], as_of: date, config: ScreenerConfig) 
     return ScreenResult(
         as_of=as_of,
         config_hash=config.config_hash(),
+        config=config.canonical(),
         universe_size=len(instruments),
         top_n=config.top_n,
         scored=scored,

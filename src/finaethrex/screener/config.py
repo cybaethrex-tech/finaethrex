@@ -158,10 +158,13 @@ class ScreenerConfig:
                 errors.append("holidays contains duplicates")
         return errors
 
+    def canonical(self) -> dict[str, Any]:
+        """The exact config as type-tagged JSON: what is hashed, and what is logged."""
+        return _canonical(self)
+
     def config_hash(self) -> str:
         """SHA-256 of the exact config, so a result can be tied to the settings used."""
-        payload = json.dumps(_canonical(self), sort_keys=True, separators=(",", ":"))
-        return hashlib.sha256(payload.encode()).hexdigest()
+        return canonical_hash(self.canonical())
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> ScreenerConfig:
@@ -198,6 +201,12 @@ class ScreenerConfig:
 def _sort_key(value: Any) -> tuple[str, str]:
     # Sort valid dates; anything else still sorts (validate() reports it).
     return (type(value).__name__, str(value))
+
+
+def canonical_hash(canonical_config: Any) -> str:
+    """SHA-256 of a canonical config, e.g. one read back from the log."""
+    payload = json.dumps(canonical_config, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def _canonical(value: Any) -> Any:
