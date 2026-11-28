@@ -48,6 +48,7 @@ from finaethrex.store.models import (
     OrderStatus,
     Proposal,
     ProposalSource,
+    ProposerRun,
     RiskVerdictRecord,
     Run,
     RunStatus,
@@ -219,6 +220,22 @@ def _proposal(r: sqlite3.Row) -> Proposal:
         reason=r["reason"],
         order=order,
         order_hash=r["order_hash"],
+        created_at=decode_ts(r["created_at"]),
+        reference_price=decode_optional_decimal(r["reference_price"]),
+        reference_date=None if r["reference_date"] is None else decode_date(r["reference_date"]),
+        atr=decode_optional_decimal(r["atr"]),
+        proposer_config_hash=r["proposer_config_hash"],
+    )
+
+
+def _proposer_run(r: sqlite3.Row) -> ProposerRun:
+    return ProposerRun(
+        id=r["id"],
+        run_id=r["run_id"],
+        as_of=decode_date(r["as_of"]),
+        config_hash=r["config_hash"],
+        config=decode_json(r["config_json"]),
+        result=decode_json(r["result_json"]),
         created_at=decode_ts(r["created_at"]),
     )
 
@@ -687,9 +704,21 @@ class Store:
     # proposals and the risk gate
 
     def add_proposal(
-        self, analysis_id: int, order: Order, created_at: datetime, reason: str | None = None
+        self,
+        analysis_id: int,
+        order: Order,
+        created_at: datetime,
+        reason: str | None = None,
+        *,
+        reference_price: Decimal | None = None,
+        reference_date: date | None = None,
+        atr: Decimal | None = None,
+        proposer_config_hash: str | None = None,
     ) -> Proposal:
-        """Log a sized order caused by an analysis. Its symbol must match the analysis."""
+        """Log a sized order caused by an analysis. Its symbol must match the analysis.
+
+        The proposer passes the inputs behind its prices; the database checks that they
+        fit the proposal (migration 0005)."""
         analysis = self._get("analyses", _int(analysis_id, "analysis_id"))
         values = self._proposal_values(order, created_at)
         if values["symbol"] != analysis["symbol"]:
@@ -702,9 +731,69 @@ class Store:
             analysis_id=analysis_id,
             source=ProposalSource.ANALYSIS.value,
             reason=_text(reason, "reason", optional=True),
+            reference_price=self._encode(
+                encode_optional_decimal, reference_price, "reference_price"
+            ),
+            reference_date=None
+            if reference_date is None
+            else self._encode(encode_date, reference_date, "reference_date"),
+            atr=self._encode(encode_optional_decimal, atr, "atr"),
+            proposer_config_hash=_text(proposer_config_hash, "proposer_config_hash", optional=True),
         )
         row_id = self._insert("proposals", values)
         return _proposal(self._get("proposals", row_id))
+
+    def get_proposals(self, run_id: int) -> tuple[Proposal, ...]:
+        """Every proposal of a run, in write order."""
+        rows = _rows(
+            self.conn,
+            "SELECT * FROM proposals WHERE run_id = ? ORDER BY id",
+            (_int(run_id, "run_id"),),
+        )
+        return tuple(_proposal(r) for r in rows)
+
+    def entry_symbols_proposed(self, start: datetime, end: datetime) -> frozenset[str]:
+        """Symbols with an entry proposal created at or after ``start`` and before
+        ``end``, in any run, whatever its verdict."""
+        rows = _rows(
+            self.conn,
+            "SELECT DISTINCT symbol FROM proposals"
+            " WHERE intent = 'entry' AND created_at >= ? AND created_at < ?",
+            (self._encode(encode_ts, start, "start"), self._encode(encode_ts, end, "end")),
+        )
+        return frozenset(r["symbol"] for r in rows)
+
+    def add_proposer_run(
+        self,
+        run_id: int,
+        *,
+        as_of: date,
+        config_hash: str,
+        config: Any,
+        result: Any,
+        created_at: datetime,
+    ) -> ProposerRun:
+        """Log the proposer's record of a run. One per run."""
+        row_id = self._insert(
+            "proposer_runs",
+            {
+                "run_id": _int(run_id, "run_id"),
+                "as_of": self._encode(encode_date, as_of, "as_of"),
+                "config_hash": _text(config_hash, "config_hash"),
+                "config_json": self._encode(encode_json, config, "config"),
+                "result_json": self._encode(encode_json, result, "result"),
+                "created_at": self._encode(encode_ts, created_at, "created_at"),
+            },
+        )
+        return _proposer_run(self._get("proposer_runs", row_id))
+
+    def get_proposer_run(self, run_id: int) -> ProposerRun:
+        row = _row(
+            self.conn, "SELECT * FROM proposer_runs WHERE run_id = ?", (_int(run_id, "run_id"),)
+        )
+        if row is None:
+            raise StoreError(f"no proposer run for run {run_id}")
+        return _proposer_run(row)
 
     def add_exit_proposal(
         self,

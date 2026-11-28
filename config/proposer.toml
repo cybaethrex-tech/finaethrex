@@ -1,0 +1,17 @@
+# Proposer config (src/finaethrex/proposer).
+# Every key is required; the loader rejects missing or unknown keys, and a
+# reward_multiple below the risk limits' min_reward_risk.
+
+min_confidence = 0.6            # an agreed buy below this is not proposed
+max_entry_slippage_pct = 0.5    # limit = last close * (1 + this / 100), rounded up
+atr_period = 14                 # ATR = simple average of the last 14 true ranges
+atr_multiple = 2                # stop = limit - 2 * ATR, rounded down
+reward_multiple = 2             # target = limit + 2 * (limit - stop), rounded down
+price_precision = 2             # decimal places for limit, stop and target
+
+# The last close must be no more than this many trading days before as_of, counted on
+# the screener's calendar (weekdays minus its listed holidays).
+max_reference_age_trading_days = 2
+
+# The market's day, for "already proposed today".
+market_timezone = "Europe/London"

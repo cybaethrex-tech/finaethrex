@@ -148,7 +148,11 @@ class AnalystRun:
 @dataclass(frozen=True)
 class Proposal:
     """A sized order. ``analysis_id`` is set exactly when ``source`` is ANALYSIS; RULE
-    and MANUAL proposals are exits with a ``reason``, and may have no run."""
+    and MANUAL proposals are exits with a ``reason``, and may have no run.
+
+    The proposer's details (migration 0005) say where its prices came from: the
+    reference price and date, the ATR, and the proposer config's hash. An entry has all
+    four; an exit only the hash; anything not built by the proposer has none."""
 
     id: int
     run_id: int | None
@@ -157,6 +161,23 @@ class Proposal:
     reason: str | None
     order: Order
     order_hash: str
+    created_at: datetime
+    reference_price: Decimal | None = None
+    reference_date: date | None = None
+    atr: Decimal | None = None
+    proposer_config_hash: str | None = None
+
+
+@dataclass(frozen=True)
+class ProposerRun:
+    """The proposer's record of a run: as_of, the config used and what it decided."""
+
+    id: int
+    run_id: int
+    as_of: date
+    config_hash: str
+    config: Any
+    result: Any
     created_at: datetime
 
 
