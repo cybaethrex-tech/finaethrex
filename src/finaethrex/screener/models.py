@@ -1,0 +1,201 @@
+"""Screener inputs and outputs.
+
+Inputs
+------
+The data layer supplies a universe: a sequence of :class:`Instrument`. Each has a
+symbol, a currency, its daily bars and the history of its fundamentals.
+
+* **Bars** are daily, already adjusted for splits and dividends, with prices in the
+  main currency unit (pounds, never pence). Prices are ``Decimal``; volume is an
+  ``int`` (shares). Bars should be in date order, one per trading day; the screener
+  checks this and excludes an instrument whose bars are not (reason ``bad_data``).
+* **Fundamentals** are point-in-time snapshots, each stamped with ``published_on``:
+  the date the figures became public, *not* the period they describe. A company's
+  results for the year to 31 December that are published on 12 March are not known
+  until 12 March, so their ``published_on`` is 12 March. The screener uses the latest
+  snapshot published on or before its ``as_of`` date and ignores later ones; stamping
+  a snapshot with its period end instead would leak results nobody had yet.
+
+Bars and fundamentals dated after ``as_of`` may be present: the screener ignores them.
+
+Outputs
+-------
+:class:`ScreenResult`: every eligible instrument with its rank, combined score,
+component scores and the raw values behind them, and every excluded instrument with
+the reason. ``ScreenResult.to_dict()`` is the JSON-safe form written to the store.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from enum import StrEnum
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Bar:
+    """One daily bar. Prices adjusted, in the main currency unit, as Decimal."""
+
+    date: date
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: int
+
+
+@dataclass(frozen=True)
+class Fundamentals:
+    """A point-in-time snapshot of fundamentals.
+
+    ``published_on`` is the date the figures were made public (e.g. the results
+    announcement), never the end of the period they cover.
+
+    ``roe`` is return on equity as a fraction (0.15 is 15%). ``debt_to_equity`` is a
+    ratio (0.5 means debt is half of equity); a negative value means negative equity.
+    ``market_cap`` is in the instrument's currency. Any figure may be None if unknown.
+    """
+
+    published_on: date
+    roe: Decimal | None
+    debt_to_equity: Decimal | None
+    market_cap: Decimal | None
+
+
+@dataclass(frozen=True)
+class Instrument:
+    symbol: str
+    currency: str
+    bars: tuple[Bar, ...]
+    fundamentals: tuple[Fundamentals, ...] = ()
+
+
+class ExclusionCode(StrEnum):
+    """Why an instrument was not scored. Checked in this order; the first one wins."""
+
+    BAD_DATA = "bad_data"  # structurally invalid bars or fundamentals
+    CURRENCY = "currency"  # not the base currency
+    HISTORY = "insufficient_history"  # too few bars on or before as_of
+    STALE = "stale"  # last bar too many trading days before as_of
+    GAP = "gap"  # too many consecutive missing trading days in the last year
+    PRICE = "price_below_min"  # last close below the minimum price
+    LIQUIDITY = "illiquid"  # median traded value below the minimum
+
+
+class QualityMissing(StrEnum):
+    """Why an instrument has no quality score (it gets the neutral 0.5 instead)."""
+
+    NO_FUNDAMENTALS = "no_fundamentals"  # none published on or before as_of
+    ROE_MISSING = "roe_missing"
+    DEBT_TO_EQUITY_MISSING = "debt_to_equity_missing"
+    NEGATIVE_EQUITY = "negative_equity"  # debt_to_equity < 0: not comparable
+
+
+COMPONENTS = ("momentum", "trend", "quality", "volatility")
+
+
+@dataclass(frozen=True)
+class Exclusion:
+    symbol: str
+    currency: str
+    code: ExclusionCode
+    detail: str
+    value: Any = None  # the value that failed (JSON-safe), if there is one
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "symbol": self.symbol,
+            "currency": self.currency,
+            "code": self.code.value,
+            "detail": self.detail,
+            "value": self.value,
+        }
+
+
+@dataclass(frozen=True)
+class RawValues:
+    """The measurements behind the scores. Money is Decimal; returns are floats."""
+
+    last_close: Decimal
+    median_traded_value: Decimal
+    momentum_return: float  # close[-1-skip] / close[-lookback] - 1
+    sma_short: Decimal
+    sma_long: Decimal
+    close_vs_sma_long: float  # close / sma_long - 1
+    sma_short_vs_sma_long: float  # sma_short / sma_long - 1
+    trend_conditions_met: int  # 0, 1 or 2
+    realised_volatility: float  # annualised, from daily log returns
+    roe: Decimal | None
+    debt_to_equity: Decimal | None
+    market_cap: Decimal | None
+    fundamentals_published_on: date | None
+    roe_percentile: float | None
+    debt_to_equity_percentile: float | None
+
+    def to_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for name in self.__dataclass_fields__:
+            value = getattr(self, name)
+            out[name] = value.isoformat() if isinstance(value, date) else value
+        return out
+
+
+@dataclass(frozen=True)
+class ScoredInstrument:
+    symbol: str
+    currency: str
+    rank: int  # 1 is best
+    selected: bool  # in the top N
+    combined: float
+    components: dict[str, float]  # percentile in [0, 1] for each of COMPONENTS
+    raw: RawValues
+    quality_missing: QualityMissing | None = None
+
+    @property
+    def flags(self) -> tuple[str, ...]:
+        return ("quality_missing",) if self.quality_missing is not None else ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "symbol": self.symbol,
+            "currency": self.currency,
+            "rank": self.rank,
+            "selected": self.selected,
+            "combined": self.combined,
+            "components": dict(self.components),
+            "raw": self.raw.to_dict(),
+            "flags": list(self.flags),
+            "quality_missing_reason": (
+                None if self.quality_missing is None else self.quality_missing.value
+            ),
+        }
+
+
+@dataclass(frozen=True)
+class ScreenResult:
+    as_of: date
+    config_hash: str
+    universe_size: int
+    top_n: int
+    scored: tuple[ScoredInstrument, ...]  # every eligible instrument, best first
+    excluded: tuple[Exclusion, ...]  # sorted by symbol
+    weights: dict[str, float] = field(default_factory=dict)
+
+    @property
+    def selected(self) -> tuple[ScoredInstrument, ...]:
+        return tuple(s for s in self.scored if s.selected)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "as_of": self.as_of.isoformat(),
+            "config_hash": self.config_hash,
+            "universe_size": self.universe_size,
+            "eligible_count": len(self.scored),
+            "excluded_count": len(self.excluded),
+            "top_n": self.top_n,
+            "weights": dict(self.weights),
+            "scored": [s.to_dict() for s in self.scored],
+            "excluded": [e.to_dict() for e in self.excluded],
+        }

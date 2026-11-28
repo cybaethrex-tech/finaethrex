@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
@@ -68,6 +68,18 @@ class Candidate:
     symbol: str
     currency: str
     scores: Any
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class ScreenRun:
+    """The screener's full result for a run: exclusions, scores, as_of and config hash."""
+
+    id: int
+    run_id: int
+    as_of: date
+    config_hash: str
+    result: Any
     created_at: datetime
 
 

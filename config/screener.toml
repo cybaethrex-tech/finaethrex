@@ -1,0 +1,47 @@
+# Screener config (src/finaethrex/screener).
+# Every key is required; the loader rejects missing or unknown keys.
+# Windows over prices count bars; staleness and gaps count trading days
+# (weekdays minus the holidays listed below).
+
+base_currency = "GBP"        # GBX (pence) is rejected
+top_n = 40                   # candidates written to the store
+score_precision = 6          # decimal places for floats in the output
+max_bad_data_pct = 5         # above this share of bad instruments the whole screen fails
+
+[eligibility]
+min_history_bars = 252          # bars on or before as_of
+max_stale_trading_days = 5      # last bar no older than this
+max_gap_trading_days = 5        # longest run of missing trading days allowed...
+gap_lookback_trading_days = 252 # ...within this many trading days before as_of
+# Last close, in pounds. Kept low on purpose: UK shares are commonly priced below one
+# pound without being penny stocks. This only screens out sub-10p prices; liquidity is
+# guarded by min_median_traded_value, not by price.
+min_price = 0.10
+liquidity_window = 60           # bars for the median traded value
+min_median_traded_value = 500000  # median of close * volume, in pounds per day
+
+[scoring]
+momentum_lookback = 252   # 12 months back...
+momentum_skip = 21        # ...to one month ago (the latest month is left out)
+sma_short = 50
+sma_long = 200
+vol_window = 60           # daily returns in the realised volatility
+
+[weights]                 # normalised by their sum; need not add up to 1
+momentum = 0.35
+trend = 0.25
+quality = 0.20
+volatility = 0.20
+
+[calendar]
+# London Stock Exchange closures (England and Wales bank holidays). Keep this list
+# covering the full history window: a bar dated on a listed holiday is rejected as bad
+# data, and a missing holiday only shows up as a one-day gap.
+holidays = [
+    2025-01-01, 2025-04-18, 2025-04-21, 2025-05-05, 2025-05-26, 2025-08-25,
+    2025-12-25, 2025-12-26,
+    2026-01-01, 2026-04-03, 2026-04-06, 2026-05-04, 2026-05-25, 2026-08-31,
+    2026-12-25, 2026-12-28,
+    2027-01-01, 2027-03-26, 2027-03-29, 2027-05-03, 2027-05-31, 2027-08-30,
+    2027-12-27, 2027-12-28,
+]

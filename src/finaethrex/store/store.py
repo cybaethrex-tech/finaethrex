@@ -12,18 +12,20 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 from finaethrex.risk import Code, Decision, Order, Position, Reason, Verdict, order_hash
 from finaethrex.store.codec import (
     CodecError,
+    decode_date,
     decode_decimal,
     decode_json,
     decode_optional_decimal,
     decode_optional_ts,
     decode_ts,
+    encode_date,
     encode_decimal,
     encode_json,
     encode_optional_decimal,
@@ -48,6 +50,7 @@ from finaethrex.store.models import (
     RiskVerdictRecord,
     Run,
     RunStatus,
+    ScreenRun,
     Trace,
 )
 
@@ -121,6 +124,17 @@ def _candidate(r: sqlite3.Row) -> Candidate:
         r["symbol"],
         r["currency"],
         decode_json(r["scores_json"]),
+        decode_ts(r["created_at"]),
+    )
+
+
+def _screen_run(r: sqlite3.Row) -> ScreenRun:
+    return ScreenRun(
+        r["id"],
+        r["run_id"],
+        decode_date(r["as_of"]),
+        r["config_hash"],
+        decode_json(r["result_json"]),
         decode_ts(r["created_at"]),
     )
 
@@ -339,6 +353,23 @@ class Store:
         except CodecError as exc:
             raise StoreError(str(exc)) from exc
 
+    @contextmanager
+    def transaction(self):
+        """Group several writes into one transaction: all are kept or none are.
+
+        Commits when the block finishes and rolls back if it raises. Transactions do
+        not nest: opening one while another is open raises :class:`StoreError`.
+        """
+        if self.conn.in_transaction:
+            raise StoreError("a transaction is already open on this connection")
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield self
+        except BaseException:
+            self.conn.execute("ROLLBACK")
+            raise
+        self.conn.execute("COMMIT")
+
     # runs
 
     def start_run(self, started_at: datetime) -> Run:
@@ -386,6 +417,47 @@ class Store:
             },
         )
         return _candidate(self._get("candidates", row_id))
+
+    def add_screen_run(
+        self,
+        run_id: int,
+        *,
+        as_of: date,
+        config_hash: str,
+        result: Mapping[str, Any],
+        created_at: datetime,
+    ) -> ScreenRun:
+        """Record the screener's full result for a run (at most one per run)."""
+        if not isinstance(result, Mapping):
+            raise StoreError("result must be a mapping")
+        row_id = self._insert(
+            "screen_runs",
+            {
+                "run_id": _int(run_id, "run_id"),
+                "as_of": self._encode(encode_date, as_of, "as_of"),
+                "config_hash": _text(config_hash, "config_hash"),
+                "result_json": self._encode(encode_json, result, "result"),
+                "created_at": self._encode(encode_ts, created_at, "created_at"),
+            },
+        )
+        return _screen_run(self._get("screen_runs", row_id))
+
+    def get_screen_run(self, run_id: int) -> ScreenRun:
+        row = _row(
+            self.conn, "SELECT * FROM screen_runs WHERE run_id = ?", (_int(run_id, "run_id"),)
+        )
+        if row is None:
+            raise StoreError(f"no screen run for run {run_id}")
+        return _screen_run(row)
+
+    def get_candidates(self, run_id: int) -> tuple[Candidate, ...]:
+        """The run's candidates, in the order they were written."""
+        rows = _rows(
+            self.conn,
+            "SELECT * FROM candidates WHERE run_id = ? ORDER BY id",
+            (_int(run_id, "run_id"),),
+        )
+        return tuple(_candidate(r) for r in rows)
 
     def add_analysis(
         self,

@@ -1,0 +1,279 @@
+"""The screen end to end: scores, ordering, determinism, look-ahead and missing data."""
+
+import random
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from finaethrex.screener import (
+    COMPONENTS,
+    Fundamentals,
+    Instrument,
+    QualityMissing,
+    screen,
+)
+from finaethrex.store.codec import decode_json, encode_json
+from tests.screener.helpers import AS_OF, by_symbol, config, future_bars, series, universe
+
+
+@pytest.fixture(scope="module")
+def result():
+    return screen(universe(), AS_OF, config())
+
+
+def scored(result):
+    return {s.symbol: s for s in result.scored}
+
+
+# ordering and selection ----------------------------------------------------------------
+
+
+def test_ranked_best_first_with_top_n_selected(result):
+    combined = [s.combined for s in result.scored]
+    assert combined == sorted(combined, reverse=True)
+    assert [s.rank for s in result.scored] == list(range(1, len(result.scored) + 1))
+    assert [s.symbol for s in result.selected] == ["MOMO", "EDGEHIST", "CALM", "NEGEQ", "NOFUN"]
+    assert all(s.selected == (s.rank <= 5) for s in result.scored)
+
+
+def test_counts(result):
+    assert result.universe_size == 22
+    assert len(result.scored) == 14
+    assert len(result.excluded) == 8
+    assert [e.symbol for e in result.excluded] == sorted(e.symbol for e in result.excluded)
+
+
+def test_top_n_larger_than_the_eligible_universe_selects_everyone():
+    result = screen(universe(), AS_OF, config(top_n=40))
+    assert len(result.selected) == len(result.scored) == 14
+
+
+def test_strong_uptrend_ranks_first_and_downtrend_last(result):
+    assert result.scored[0].symbol == "MOMO"
+    assert result.scored[-1].symbol == "DOWN"
+    s = scored(result)
+    assert s["MOMO"].components["momentum"] == 1.0
+    assert s["DOWN"].components["momentum"] == 0.0
+    assert s["DOWN"].raw.trend_conditions_met == 0
+    assert s["DOWN"].raw.momentum_return < 0
+
+
+def test_volatility_lower_is_better(result):
+    s = scored(result)
+    assert s["CALM"].components["volatility"] == 1.0
+    assert s["CHOP"].components["volatility"] == 0.0
+    assert s["CHOP"].raw.realised_volatility > 10 * s["CALM"].raw.realised_volatility
+
+
+# scoring -------------------------------------------------------------------------------
+
+
+def test_combined_is_the_weighted_average_of_the_components(result):
+    weights = config().weights.normalised()
+    assert result.weights == weights
+    for s in result.scored:
+        expected = sum(weights[c] * s.components[c] for c in COMPONENTS)
+        assert s.combined == round(expected, 6)
+
+
+def test_every_score_is_a_percentile_rounded_to_the_precision(result):
+    for s in result.scored:
+        for c in COMPONENTS:
+            value = s.components[c]
+            assert 0.0 <= value <= 1.0
+            assert value == round(value, 6)
+        assert s.combined == round(s.combined, 6)
+        assert s.raw.momentum_return == round(s.raw.momentum_return, 6)
+
+
+def test_trend_conditions_rank_before_distance():
+    """Two conditions met always beats one, whatever the distances."""
+    up = [Decimal(10)] * 200 + [Decimal(20)] * 60  # well above both averages
+    barely = [Decimal(10)] * 259 + [Decimal("10.01")]  # just above sma200, sma50 ~= sma200
+    # close just below sma200 (about -7%) but sma50 far above it (about +43%)
+    rolling_over = [Decimal(10)] * 150 + [Decimal(40)] * 100 + [Decimal(24)] * 10
+    universe_ = [
+        Instrument("UP", "GBP", series(up), ()),
+        Instrument("BARELY", "GBP", series(barely), ()),
+        Instrument("ROLL", "GBP", series(rolling_over), ()),
+    ]
+    s = scored(screen(universe_, AS_OF, config()))
+
+    def mean_distance(symbol):
+        raw = s[symbol].raw
+        return (raw.close_vs_sma_long + raw.sma_short_vs_sma_long) / 2
+
+    assert s["UP"].raw.trend_conditions_met == 2
+    assert s["BARELY"].raw.trend_conditions_met == 2
+    assert s["ROLL"].raw.trend_conditions_met == 1  # sma50 above sma200, close below
+    assert mean_distance("ROLL") > mean_distance("BARELY") + 0.1
+    assert s["UP"].components["trend"] == 1.0
+    assert s["BARELY"].components["trend"] == 0.5
+    assert s["ROLL"].components["trend"] == 0.0
+
+
+def test_raw_values_carry_money_as_decimal(result):
+    momo = scored(result)["MOMO"].raw
+    assert isinstance(momo.last_close, Decimal)
+    assert momo.last_close == by_symbol("MOMO").bars[-1].close
+    assert isinstance(momo.median_traded_value, Decimal)
+    assert isinstance(momo.sma_long, Decimal)
+    assert momo.market_cap == Decimal("2500000000")
+    assert momo.roe == Decimal("0.22")
+    assert momo.fundamentals_published_on == date(2026, 3, 12)
+
+
+# missing quality data ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("symbol", "reason"),
+    [
+        ("NOFUN", QualityMissing.NO_FUNDAMENTALS),
+        ("FUTFUN", QualityMissing.NO_FUNDAMENTALS),  # only published after as_of
+        ("NOROE", QualityMissing.ROE_MISSING),
+        ("NEGEQ", QualityMissing.NEGATIVE_EQUITY),
+    ],
+)
+def test_missing_quality_is_neutral_and_flagged(result, symbol, reason):
+    s = scored(result)[symbol]
+    assert s.quality_missing is reason
+    assert s.flags == ("quality_missing",)
+    assert s.components["quality"] == 0.5
+    assert s.raw.roe_percentile is None and s.raw.debt_to_equity_percentile is None
+    assert s.to_dict()["quality_missing_reason"] == reason.value
+
+
+def test_missing_debt_to_equity():
+    momo = by_symbol("MOMO")
+    no_de = replace(
+        momo, symbol="NODE", fundamentals=(replace(momo.fundamentals[0], debt_to_equity=None),)
+    )
+    s = scored(screen([*universe(), no_de], AS_OF, config()))["NODE"]
+    assert s.quality_missing is QualityMissing.DEBT_TO_EQUITY_MISSING
+    assert s.components["quality"] == 0.5
+
+
+def test_missing_quality_is_never_counted_as_zero(result):
+    """With fundamentals that are all zero, quality would rank; missing does not."""
+    nofun = scored(result)["NOFUN"]
+    assert nofun.raw.roe is None
+    assert nofun.components["quality"] == 0.5 != scored(result)["DOWN"].components["quality"]
+
+
+def test_missing_quality_does_not_reweight_the_other_components(result):
+    """Neutral 0.5, not re-normalised weights: momentum alone cannot carry it."""
+    nofun = scored(result)["NOFUN"]
+    w = config().weights.normalised()
+    others = sum(w[c] * nofun.components[c] for c in COMPONENTS if c != "quality")
+    assert nofun.combined == round(others + w["quality"] * 0.5, 6)
+
+
+def test_instruments_with_quality_are_ranked_only_among_themselves(result):
+    with_quality = [s for s in result.scored if s.quality_missing is None]
+    values = sorted(s.components["quality"] for s in with_quality)
+    assert values[0] == 0.0 and values[-1] > 0.9  # spans the full range on its own
+    assert scored(result)["DOWN"].components["quality"] == 0.0  # worst ROE and D/E
+
+
+def test_latest_fundamentals_published_by_as_of_are_used(result):
+    restate = scored(result)["RESTATE"].raw
+    assert restate.roe == Decimal("0.09")  # not the 0.35 published in March 2027
+    assert restate.fundamentals_published_on == date(2026, 3, 12)
+
+
+def test_fundamentals_become_known_on_their_published_date():
+    futfun = by_symbol("FUTFUN")
+    published = futfun.fundamentals[0].published_on  # 2026-12-15
+    extended = replace(futfun, bars=futfun.bars + future_bars(AS_OF, 20, "12.00"))
+    before = screen([extended], published.replace(day=14), config())
+    on_the_day = screen([extended], published, config())
+    assert before.scored[0].quality_missing is QualityMissing.NO_FUNDAMENTALS
+    assert on_the_day.scored[0].raw.roe == Decimal("0.40")
+
+
+# determinism, ties and look-ahead ------------------------------------------------------
+
+
+def test_same_input_same_output(result):
+    again = screen(universe(), AS_OF, config())
+    assert again == result
+    assert encode_json(again.to_dict(), "r") == encode_json(result.to_dict(), "r")
+
+
+def test_input_order_does_not_matter(result):
+    rng = random.Random(7)
+    for _ in range(5):
+        shuffled = list(universe())
+        rng.shuffle(shuffled)
+        assert screen(shuffled, AS_OF, config()) == result
+
+
+def test_ties_are_broken_by_symbol(result):
+    s = scored(result)
+    assert s["TIEA"].combined == s["TIEB"].combined
+    assert s["TIEA"].components == s["TIEB"].components
+    assert s["TIEB"].rank == s["TIEA"].rank + 1
+
+
+def test_tie_break_does_not_follow_input_order():
+    tiea = by_symbol("TIEA")
+    twins = [replace(tiea, symbol="ZED"), replace(tiea, symbol="ALF"), replace(tiea, symbol="MID")]
+    for order in (twins, twins[::-1]):
+        result = screen(order, AS_OF, config(top_n=2))
+        assert [s.symbol for s in result.scored] == ["ALF", "MID", "ZED"]
+        assert [s.symbol for s in result.selected] == ["ALF", "MID"]
+        assert len({s.combined for s in result.scored}) == 1
+
+
+def test_appending_future_bars_changes_nothing(result):
+    """No look-ahead: wild bars and new fundamentals after as_of are ignored."""
+    future = []
+    for inst in universe():
+        after = max([AS_OF, *(b.date for b in inst.bars)])
+        extra = future_bars(after, 30) if inst.bars else ()
+        restated = Fundamentals(date(2026, 12, 1), Decimal("9.99"), Decimal(0), Decimal(1))
+        future.append(
+            replace(inst, bars=inst.bars + extra, fundamentals=(*inst.fundamentals, restated))
+        )
+    assert all(len(f.bars) > len(i.bars) for f, i in zip(future, universe(), strict=True))
+    assert screen(future, AS_OF, config()) == result
+
+
+def test_as_of_cuts_history():
+    """Screening at an earlier date equals screening data that stops there."""
+    as_of = date(2026, 9, 30)
+    cut = [replace(i, bars=tuple(b for b in i.bars if b.date <= as_of)) for i in universe()]
+    assert screen(universe(), as_of, config()) == screen(cut, as_of, config())
+    assert screen(universe(), as_of, config()).as_of == as_of
+
+
+def test_as_of_on_a_weekend_uses_fridays_bars(result):
+    saturday = screen(universe(), date(2026, 11, 28), config())
+    assert [s.to_dict() for s in saturday.scored] == [s.to_dict() for s in result.scored]
+
+
+# output --------------------------------------------------------------------------------
+
+
+def test_to_dict_is_json_safe_and_complete(result):
+    data = decode_json(encode_json(result.to_dict(), "result"))
+    assert data["as_of"] == "2026-11-27"
+    assert data["config_hash"] == config().config_hash()
+    assert data["eligible_count"] == 14 and data["excluded_count"] == 8
+    assert {e["symbol"]: e["code"] for e in data["excluded"]}["THIN"] == "illiquid"
+    momo = data["scored"][0]
+    assert momo["symbol"] == "MOMO" and momo["selected"] is True
+    assert set(momo["components"]) == set(COMPONENTS)
+    assert momo["raw"]["last_close"] == by_symbol("MOMO").bars[-1].close  # Decimal round-trip
+    assert momo["raw"]["fundamentals_published_on"] == "2026-03-12"
+
+
+def test_negative_zero_is_normalised():
+    flat = [Decimal(10)] * 260
+    result = screen([Instrument("FLAT", "GBP", series(flat), ())], AS_OF, config())
+    raw = result.scored[0].raw
+    assert raw.momentum_return == 0.0
+    assert str(raw.close_vs_sma_long) == "0.0"

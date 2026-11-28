@@ -1,6 +1,7 @@
 """The log is append-only: UPDATE, DELETE, INSERT OR REPLACE and UPSERT all abort."""
 
 import sqlite3
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -19,6 +20,7 @@ APPEND_ONLY = [
     "order_events",
     "fills",
     "account_snapshots",
+    "screen_runs",
 ]
 
 # A realistic tampering attempt on each of the tables the log must never lose.
@@ -30,12 +32,20 @@ TAMPERING = [
     ("fills", "UPDATE fills SET price = '1.00'"),
     ("order_events", "UPDATE order_events SET status = 'cancelled'"),
     ("proposals", "UPDATE proposals SET qty = 5000"),
+    ("screen_runs", "UPDATE screen_runs SET result_json = '{}'"),
 ]
 
 
 @pytest.fixture
 def full(store: Store, conn: sqlite3.Connection) -> sqlite3.Connection:
-    build_full(store)
+    chain = build_full(store)
+    store.add_screen_run(
+        chain.run.id,
+        as_of=date(2026, 11, 20),
+        config_hash="0" * 64,
+        result={"excluded": [], "scored": []},
+        created_at=at(0),
+    )
     store.add_snapshot(
         taken_at=at(500),
         currency="GBP",

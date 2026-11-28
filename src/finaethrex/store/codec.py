@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -67,6 +67,17 @@ def decode_ts(text: str) -> datetime:
 
 def decode_optional_ts(text: str | None) -> datetime | None:
     return None if text is None else decode_ts(text)
+
+
+def encode_date(value: Any, name: str) -> str:
+    """A calendar date as YYYY-MM-DD. A datetime is refused: it is not a date."""
+    if isinstance(value, datetime) or not isinstance(value, date):
+        raise CodecError(f"{name} must be a date, got {type(value).__name__}")
+    return value.isoformat()
+
+
+def decode_date(text: str) -> date:
+    return date.fromisoformat(text)
 
 
 def _to_jsonable(value: Any, name: str) -> Any:
