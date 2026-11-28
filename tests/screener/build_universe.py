@@ -16,7 +16,7 @@ Each instrument is built to exercise one filter or score:
              EDGEGAP a gap of exactly 5 trading days
   excluded   USDCO currency USD           PENCE currency GBX
              YOUNG 200 bars               STALE last bar 6 trading days old
-             GAPPY a gap of 6 trading days PENNY last close below 1.00
+             GAPPY a gap of 6 trading days PENNY last close below 0.10
              THIN low traded value        BADDATA a bar with high below low
 """
 
@@ -103,7 +103,7 @@ SPECS: dict[str, dict[str, Any]] = {
     "YOUNG": {"bars": 200, "drift": "0.003"},
     "STALE": {"stale": 6, "drift": "0.003"},
     "GAPPY": {"gap": 6, "drift": "0.003"},
-    "PENNY": {"base": "0.60", "drift": "0.0005", "volume": 5000000},
+    "PENNY": {"base": "0.06", "drift": "0.0005", "volume": 50000000},
     "THIN": {"volume": 5000, "drift": "0.003"},
     "BADDATA": {"fault": "high_below_low", "drift": "0.003"},
 }

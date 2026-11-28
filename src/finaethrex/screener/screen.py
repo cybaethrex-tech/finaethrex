@@ -2,12 +2,16 @@
 
 Steps:
 
-1. Universe checks. Duplicate symbols, or more than ``max_bad_data_pct`` of the
+1. Calendar coverage. ``as_of`` and the start of the lookback window must both fall
+   in years with at least one listed holiday. An empty year means the holiday list is
+   stale, not that the market never closed, so the screen raises
+   :class:`ScreenerInputError` rather than miscount trading days.
+2. Universe checks. Duplicate symbols, or more than ``max_bad_data_pct`` of the
    universe with structurally bad data, mean the feed itself is broken: raise
    :class:`ScreenerInputError` and produce no result.
-2. Per instrument: drop everything after ``as_of``, check what is left (``bad_data``),
+3. Per instrument: drop everything after ``as_of``, check what is left (``bad_data``),
    then run the eligibility filters in order. The first failure is the reason.
-3. Raw values for each eligible instrument, then each component as a percentile
+4. Raw values for each eligible instrument, then each component as a percentile
    across the eligible universe:
 
    * momentum: higher ``momentum_return`` is better.
@@ -20,7 +24,7 @@ Steps:
      counted as zero.
    * volatility: lower realised volatility is better.
 
-4. Combined score: the weighted average of the components. Ranked by the combined
+5. Combined score: the weighted average of the components. Ranked by the combined
    score rounded to ``score_precision`` (descending), ties broken by symbol; the
    first ``top_n`` are selected.
 """
@@ -87,6 +91,26 @@ def _plain(value: Decimal) -> Decimal:
     return value.quantize(Decimal(1)) if value.as_tuple().exponent > 0 else value
 
 
+def lookback_start(calendar: TradingCalendar, as_of: date, config: ScreenerConfig) -> date:
+    """The first trading day of the longest window the screen looks back over.
+
+    ``min_history_bars`` is at least every bar window (validated in the config), so
+    the longer of it and the gap lookback covers everything the screen reads.
+    """
+    e = config.eligibility
+    return calendar.window_start(as_of, max(e.min_history_bars, e.gap_lookback_trading_days))
+
+
+def _check_holiday_coverage(calendar: TradingCalendar, as_of: date, config: ScreenerConfig) -> None:
+    start = lookback_start(calendar, as_of, config)
+    for what, day in (("as_of", as_of), ("the start of the lookback window", start)):
+        if day.year not in calendar.years_covered:
+            raise ScreenerInputError(
+                f"no holidays are listed for {day.year}, the year of {what} ({day}): "
+                "the holiday list in the config is stale; add that year's closures"
+            )
+
+
 def _check_universe(universe: Any) -> list[Instrument]:
     if isinstance(universe, (str, bytes)) or not isinstance(universe, Iterable):
         raise ScreenerInputError("universe must be a sequence of Instrument")
@@ -141,8 +165,9 @@ def screen(universe: Iterable[Instrument], as_of: date, config: ScreenerConfig) 
         raise ScreenerInputError("as_of must be a date")
     if not isinstance(config, ScreenerConfig):
         raise ScreenerInputError("config must be a ScreenerConfig")
-    instruments = _check_universe(universe)
     calendar = TradingCalendar(config.holidays)
+    _check_holiday_coverage(calendar, as_of, config)
+    instruments = _check_universe(universe)
 
     excluded: list[Exclusion] = []
     eligible: list[_Eligible] = []

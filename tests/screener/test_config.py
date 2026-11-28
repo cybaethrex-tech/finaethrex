@@ -21,7 +21,7 @@ def test_repo_config_loads():
     c = load_config(REPO_CONFIG)
     assert c.base_currency == "GBP"
     assert c.top_n == 40
-    assert c.eligibility.min_price == Decimal("1.00")
+    assert c.eligibility.min_price == Decimal("0.10")
     assert c.eligibility.min_median_traded_value == Decimal(500000)
     assert c.holidays == tuple(sorted(c.holidays))
     assert all(type(d) is date for d in c.holidays)
@@ -129,7 +129,7 @@ def test_config_hash_is_stable_and_sensitive():
     assert len(c.config_hash()) == 64
     changed = [
         config(top_n=6),
-        config(eligibility__min_price=Decimal("1.0")),  # same value, different digits
+        config(eligibility__min_price=Decimal("0.1")),  # same value, different digits
         config(weights__trend=Decimal("0.26")),
         config(holidays=c.holidays[:-1]),
     ]

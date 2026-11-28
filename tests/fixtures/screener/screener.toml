@@ -11,7 +11,7 @@ min_history_bars = 252
 max_stale_trading_days = 5
 max_gap_trading_days = 5
 gap_lookback_trading_days = 252
-min_price = 1.00
+min_price = 0.10
 liquidity_window = 60
 min_median_traded_value = 500000
 

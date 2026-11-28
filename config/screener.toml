@@ -13,7 +13,10 @@ min_history_bars = 252          # bars on or before as_of
 max_stale_trading_days = 5      # last bar no older than this
 max_gap_trading_days = 5        # longest run of missing trading days allowed...
 gap_lookback_trading_days = 252 # ...within this many trading days before as_of
-min_price = 1.00                # last close, in pounds
+# Last close, in pounds. Kept low on purpose: UK shares are commonly priced below one
+# pound without being penny stocks. This only screens out sub-10p prices; liquidity is
+# guarded by min_median_traded_value, not by price.
+min_price = 0.10
 liquidity_window = 60           # bars for the median traded value
 min_median_traded_value = 500000  # median of close * volume, in pounds per day
 

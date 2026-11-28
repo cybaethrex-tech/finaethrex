@@ -15,6 +15,7 @@ ONE_DAY = timedelta(days=1)
 class TradingCalendar:
     def __init__(self, holidays: Iterable[date] = ()) -> None:
         self.holidays = frozenset(holidays)
+        self.years_covered = frozenset(d.year for d in self.holidays)
 
     def is_trading_day(self, day: date) -> bool:
         return day.weekday() < 5 and day not in self.holidays

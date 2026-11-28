@@ -27,7 +27,7 @@ def result():
         ("YOUNG", ExclusionCode.HISTORY, 200, "200 bars on or before as_of, need 252"),
         ("STALE", ExclusionCode.STALE, 6, "last bar 2026-11-19 is 6 trading days"),
         ("GAPPY", ExclusionCode.GAP, 6, "6 missing trading days between 2026-07-09"),
-        ("PENNY", ExclusionCode.PRICE, Decimal("0.69"), "last close 0.69 is below the minimum"),
+        ("PENNY", ExclusionCode.PRICE, Decimal("0.07"), "last close 0.07 is below the minimum"),
         ("THIN", ExclusionCode.LIQUIDITY, Decimal("139736.77"), "median 60-bar traded value"),
         ("BADDATA", ExclusionCode.BAD_DATA, None, "high 22.64 is below low 23.00"),
     ],
@@ -66,7 +66,8 @@ def test_first_failing_filter_is_the_reason():
 
 def test_no_bars_on_or_before_as_of_is_insufficient_history():
     early = replace(by_symbol("MOMO"), symbol="EARLY")
-    result = screen([*universe(), early], date(2024, 1, 2), config())
+    holidays = (date(2023, 12, 25), date(2024, 1, 1), *config().holidays)
+    result = screen([*universe(), early], date(2024, 1, 2), config(holidays=holidays))
     e = excluded(result)["EARLY"]
     assert (e.code, e.value) == (ExclusionCode.HISTORY, 0)
 
@@ -97,15 +98,15 @@ def test_gaps_before_the_lookback_window_are_ignored():
 
 
 def test_price_and_liquidity_boundaries_are_inclusive():
-    closes = [Decimal("1.00")] * 260
-    # close 1.00 * volume 500000 = exactly the minimum traded value.
-    inst = Instrument("EDGE", "GBP", series(closes, volume=500_000), ())
+    closes = [Decimal("0.10")] * 260
+    # close 0.10 * volume 5000000 = exactly the minimum traded value.
+    inst = Instrument("EDGE", "GBP", series(closes, volume=5_000_000), ())
     assert [s.symbol for s in screen([inst], AS_OF, config()).scored] == ["EDGE"]
 
-    cheaper = replace(inst, bars=series([Decimal("0.99")] * 260, volume=600_000))
+    cheaper = replace(inst, bars=series([Decimal("0.09")] * 260, volume=6_000_000))
     assert excluded(screen([cheaper], AS_OF, config()))["EDGE"].code is ExclusionCode.PRICE
 
-    thinner = replace(inst, bars=series(closes, volume=499_999))
+    thinner = replace(inst, bars=series(closes, volume=4_999_999))
     assert excluded(screen([thinner], AS_OF, config()))["EDGE"].code is ExclusionCode.LIQUIDITY
 
 
