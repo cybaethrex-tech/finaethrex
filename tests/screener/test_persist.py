@@ -1,10 +1,12 @@
 """Writing a screen result to the store."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
 
 from finaethrex.screener import candidate_scores, record_screen, screen
+from finaethrex.screener.config import canonical_hash
 from finaethrex.store import Store, StoreError, connect, migrate
 from tests.screener.helpers import AS_OF, config, universe
 
@@ -82,3 +84,28 @@ def test_empty_selection_still_records_the_screen(store):
         "currency",
         "insufficient_history",
     }
+
+
+# the config is logged, not only its hash -----------------------------------------------
+
+
+def test_the_config_is_logged_with_the_result(store, result):
+    run = store.start_run(NOW)
+    screen_run, _ = record_screen(store, run.id, result, NOW)
+    logged = screen_run.result["config"]
+    assert logged == config().canonical()
+    assert canonical_hash(logged) == screen_run.config_hash == config().config_hash()
+    eligibility = logged["fields"]["eligibility"]["fields"]
+    assert eligibility["min_price"] == {"decimal": str(config().eligibility.min_price)}
+    holidays = logged["fields"]["holidays"]["seq"]
+    assert len(holidays) == len(config().holidays)
+
+
+def test_a_result_whose_config_does_not_match_its_hash_is_refused(store, result):
+    run = store.start_run(NOW)
+    tampered = replace(result, config=config(top_n=1).canonical())
+    with pytest.raises(ValueError, match="config does not match its hash"):
+        record_screen(store, run.id, tampered, NOW)
+    with pytest.raises(StoreError, match="no screen run"):
+        store.get_screen_run(run.id)
+    assert store.get_candidates(run.id) == ()

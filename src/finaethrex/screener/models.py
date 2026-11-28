@@ -182,6 +182,9 @@ class ScreenResult:
     scored: tuple[ScoredInstrument, ...]  # every eligible instrument, best first
     excluded: tuple[Exclusion, ...]  # sorted by symbol
     weights: dict[str, float] = field(default_factory=dict)
+    # The canonical config (ScreenerConfig.canonical()), so the decision can be rebuilt
+    # from the log: hashing it gives config_hash.
+    config: dict[str, Any] = field(default_factory=dict)
 
     @property
     def selected(self) -> tuple[ScoredInstrument, ...]:
@@ -198,4 +201,5 @@ class ScreenResult:
             "weights": dict(self.weights),
             "scored": [s.to_dict() for s in self.scored],
             "excluded": [e.to_dict() for e in self.excluded],
+            "config": self.config,
         }
