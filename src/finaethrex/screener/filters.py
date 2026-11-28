@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from finaethrex.screener.calendar import TradingCalendar
@@ -60,16 +60,18 @@ def stale(x: FilterInput) -> Failure | None:
 def gaps(x: FilterInput) -> Failure | None:
     """The longest run of missing trading days between bars in the lookback window.
 
-    A gap counts if the bar that ends it is inside the window. The gap after the last
-    bar is staleness, checked by ``stale``.
+    Only missing days inside the window count: a gap that starts before the window and
+    ends inside it counts from the window start. The gap after the last bar is
+    staleness, checked by ``stale``.
     """
     e = x.config.eligibility
     start = x.calendar.window_start(x.as_of, e.gap_lookback_trading_days)
+    day_before_start = start - timedelta(days=1)
     worst, where = 0, None
     for earlier, later in zip(x.bars, x.bars[1:], strict=False):
         if later.date < start:
             continue
-        missing = x.calendar.missing_between(earlier.date, later.date)
+        missing = x.calendar.missing_between(max(earlier.date, day_before_start), later.date)
         if missing > worst:
             worst, where = missing, (earlier.date, later.date)
     if worst <= e.max_gap_trading_days:

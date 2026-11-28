@@ -7,7 +7,15 @@ from decimal import Decimal
 import pytest
 
 from finaethrex.screener import ExclusionCode, Instrument, screen
-from tests.screener.helpers import AS_OF, by_symbol, config, series, universe
+from tests.screener.helpers import (
+    AS_OF,
+    by_symbol,
+    calendar,
+    config,
+    series,
+    trading_days_ending,
+    universe,
+)
 
 
 def excluded(result):
@@ -117,3 +125,25 @@ def test_median_not_mean_traded_value():
     inst = Instrument("SPIKE", "GBP", tuple(bars), ())
     e = excluded(screen([inst], AS_OF, config()))["SPIKE"]
     assert (e.code, e.value) == (ExclusionCode.LIQUIDITY, Decimal(10_000))
+
+
+def _gap_across_window_start(before: int, inside: int) -> Instrument:
+    """Flat bars with a gap: ``before`` missing days before the window, ``inside`` in it."""
+    days = trading_days_ending(AS_OF, 400)
+    start = calendar().window_start(AS_OF, config().eligibility.gap_lookback_trading_days)
+    i = days.index(start)
+    bars = list(series([Decimal(10)] * 400))
+    del bars[i - before : i + inside]
+    return Instrument("EDGE", "GBP", tuple(bars), ())
+
+
+def test_a_gap_crossing_the_window_start_counts_only_its_days_inside():
+    """A 30-day halt that ended 2 trading days into the window is a 2-day gap."""
+    result = screen([_gap_across_window_start(before=28, inside=2)], AS_OF, config())
+    assert [s.symbol for s in result.scored] == ["EDGE"]
+
+
+def test_a_gap_crossing_the_window_start_still_excludes_on_its_days_inside():
+    result = screen([_gap_across_window_start(before=10, inside=8)], AS_OF, config())
+    e = excluded(result)["EDGE"]
+    assert (e.code, e.value) == (ExclusionCode.GAP, 8)
