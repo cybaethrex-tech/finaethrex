@@ -1,0 +1,1 @@
+"""Finaethrex trading research platform."""
