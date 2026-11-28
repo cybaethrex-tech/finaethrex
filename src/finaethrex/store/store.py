@@ -1,0 +1,612 @@
+"""Write and read the decision log.
+
+Every ``add_*`` method validates its inputs, inserts one row and returns the record as
+read back from the database. The database enforces the rest (append-only triggers,
+foreign keys, the order guards); its refusals surface as :class:`StoreError`.
+
+Timestamps are always passed in by the caller: the store never reads the clock.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterable, Mapping
+from contextlib import contextmanager
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from finaethrex.risk import Code, Decision, Order, Position, Reason, Verdict, order_hash
+from finaethrex.store.codec import (
+    CodecError,
+    decode_decimal,
+    decode_json,
+    decode_optional_decimal,
+    decode_optional_ts,
+    decode_ts,
+    encode_decimal,
+    encode_json,
+    encode_optional_decimal,
+    encode_ts,
+)
+from finaethrex.store.db import MigrationError, check_pragmas
+from finaethrex.store.models import (
+    AccountSnapshot,
+    Analysis,
+    Approval,
+    ApprovalDecision,
+    Candidate,
+    Fill,
+    OrderEvent,
+    OrderMode,
+    OrderRecord,
+    OrderStatus,
+    Proposal,
+    RiskVerdictRecord,
+    Run,
+    RunStatus,
+    Trace,
+)
+
+
+class StoreError(Exception):
+    """The store refused a write, or a requested record does not exist."""
+
+
+def _text(value: Any, name: str, *, optional: bool = False) -> str | None:
+    if value is None and optional:
+        return None
+    if not isinstance(value, str) or not value:
+        raise StoreError(f"{name} must be a non-empty string")
+    return value
+
+
+def _int(value: Any, name: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise StoreError(f"{name} must be an int")
+    return value
+
+
+def _enum(enum: type, value: Any, name: str) -> Any:
+    try:
+        return enum(value)
+    except ValueError:
+        allowed = ", ".join(m.value for m in enum)
+        raise StoreError(f"{name} must be one of: {allowed}") from None
+
+
+@contextmanager
+def _snapshot(conn: sqlite3.Connection):
+    """Read several tables from one consistent snapshot."""
+    if conn.in_transaction:
+        yield
+        return
+    conn.execute("BEGIN")
+    try:
+        yield
+    finally:
+        conn.execute("COMMIT")
+
+
+def _rows(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
+    cur = conn.cursor()
+    cur.row_factory = sqlite3.Row
+    return cur.execute(sql, params).fetchall()
+
+
+def _row(conn: sqlite3.Connection, sql: str, params: tuple = ()) -> sqlite3.Row | None:
+    rows = _rows(conn, sql, params)
+    return rows[0] if rows else None
+
+
+# Row -> record -------------------------------------------------------------------------
+
+
+def _run(r: sqlite3.Row) -> Run:
+    return Run(
+        r["id"],
+        decode_ts(r["started_at"]),
+        decode_optional_ts(r["finished_at"]),
+        RunStatus(r["status"]),
+    )
+
+
+def _candidate(r: sqlite3.Row) -> Candidate:
+    return Candidate(
+        r["id"],
+        r["run_id"],
+        r["symbol"],
+        r["currency"],
+        decode_json(r["scores_json"]),
+        decode_ts(r["created_at"]),
+    )
+
+
+def _analysis(r: sqlite3.Row) -> Analysis:
+    return Analysis(
+        id=r["id"],
+        run_id=r["run_id"],
+        candidate_id=r["candidate_id"],
+        symbol=r["symbol"],
+        model=r["model"],
+        prompt=r["prompt"],
+        response=r["response"],
+        verdict=r["verdict"],
+        confidence=decode_optional_decimal(r["confidence"]),
+        thesis=r["thesis"],
+        invalidation=r["invalidation"],
+        created_at=decode_ts(r["created_at"]),
+    )
+
+
+def _proposal(r: sqlite3.Row) -> Proposal:
+    order = Order(
+        symbol=r["symbol"],
+        side=r["side"],
+        intent=r["intent"],
+        qty=r["qty"],
+        instrument=r["instrument"],
+        currency=r["currency"],
+        entry_price=decode_optional_decimal(r["entry_price"]),
+        stop=decode_optional_decimal(r["stop"]),
+        target=decode_optional_decimal(r["target"]),
+    )
+    return Proposal(
+        r["id"], r["run_id"], r["analysis_id"], order, r["order_hash"], decode_ts(r["created_at"])
+    )
+
+
+def _verdict(r: sqlite3.Row) -> RiskVerdictRecord:
+    reasons = tuple(Reason(Code(x["code"]), x["detail"]) for x in decode_json(r["reasons_json"]))
+    return RiskVerdictRecord(
+        id=r["id"],
+        proposal_id=r["proposal_id"],
+        decision=Decision(r["decision"]),
+        reasons=reasons,
+        derived_intent=r["derived_intent"],
+        order_hash=r["order_hash"],
+        limits_hash=r["limits_hash"],
+        account_hash=r["account_hash"],
+        created_at=decode_ts(r["created_at"]),
+    )
+
+
+def _approval(r: sqlite3.Row) -> Approval:
+    return Approval(
+        r["id"],
+        r["proposal_id"],
+        r["risk_verdict_id"],
+        ApprovalDecision(r["decision"]),
+        r["note"],
+        decode_ts(r["created_at"]),
+    )
+
+
+def _order(r: sqlite3.Row) -> OrderRecord:
+    return OrderRecord(
+        id=r["id"],
+        proposal_id=r["proposal_id"],
+        approval_id=r["approval_id"],
+        send_verdict_id=r["send_verdict_id"],
+        client_order_id=r["client_order_id"],
+        broker=r["broker"],
+        mode=OrderMode(r["mode"]),
+        payload=decode_json(r["payload_json"]),
+        sent_at=decode_ts(r["sent_at"]),
+    )
+
+
+def _event(r: sqlite3.Row) -> OrderEvent:
+    return OrderEvent(
+        r["id"],
+        r["order_id"],
+        OrderStatus(r["status"]),
+        decode_json(r["detail_json"]),
+        decode_ts(r["occurred_at"]),
+    )
+
+
+def _fill(r: sqlite3.Row) -> Fill:
+    return Fill(
+        id=r["id"],
+        order_id=r["order_id"],
+        broker_fill_id=r["broker_fill_id"],
+        qty=r["qty"],
+        price=decode_decimal(r["price"]),
+        fee=decode_decimal(r["fee"]),
+        currency=r["currency"],
+        filled_at=decode_ts(r["filled_at"]),
+    )
+
+
+def _snapshot_record(r: sqlite3.Row) -> AccountSnapshot:
+    positions = tuple(
+        Position(p["symbol"], p["qty"], p["last_price"], p["currency"])
+        for p in decode_json(r["positions_json"])
+    )
+    return AccountSnapshot(
+        r["id"],
+        r["run_id"],
+        decode_ts(r["taken_at"]),
+        r["currency"],
+        decode_decimal(r["cash"]),
+        decode_decimal(r["equity"]),
+        positions,
+    )
+
+
+# trace ---------------------------------------------------------------------------------
+
+
+def trace(conn: sqlite3.Connection, proposal_id: int) -> Trace:
+    """The full chain for a proposal: candidate, analysis, proposal, risk verdicts (oldest
+    first), approval, order, order events and fills."""
+    _int(proposal_id, "proposal_id")
+    with _snapshot(conn):
+        p = _row(conn, "SELECT * FROM proposals WHERE id = ?", (proposal_id,))
+        if p is None:
+            raise StoreError(f"no proposal with id {proposal_id}")
+        a = _row(conn, "SELECT * FROM analyses WHERE id = ?", (p["analysis_id"],))
+        c = _row(conn, "SELECT * FROM candidates WHERE id = ?", (a["candidate_id"],))
+        verdicts = _rows(
+            conn,
+            "SELECT * FROM risk_verdicts WHERE proposal_id = ? ORDER BY created_at, id",
+            (proposal_id,),
+        )
+        approval = _row(conn, "SELECT * FROM approvals WHERE proposal_id = ?", (proposal_id,))
+        order = _row(conn, "SELECT * FROM orders WHERE proposal_id = ?", (proposal_id,))
+        events: list[sqlite3.Row] = []
+        fills: list[sqlite3.Row] = []
+        if order is not None:
+            events = _rows(
+                conn,
+                "SELECT * FROM order_events WHERE order_id = ? ORDER BY occurred_at, id",
+                (order["id"],),
+            )
+            fills = _rows(
+                conn,
+                "SELECT * FROM fills WHERE order_id = ? ORDER BY filled_at, id",
+                (order["id"],),
+            )
+    return Trace(
+        candidate=_candidate(c),
+        analysis=_analysis(a),
+        proposal=_proposal(p),
+        risk_verdicts=tuple(_verdict(v) for v in verdicts),
+        approval=None if approval is None else _approval(approval),
+        order=None if order is None else _order(order),
+        order_events=tuple(_event(e) for e in events),
+        fills=tuple(_fill(f) for f in fills),
+    )
+
+
+# Store ---------------------------------------------------------------------------------
+
+
+class Store:
+    """The decision log over one migrated connection.
+
+    ``allow_live`` must be passed explicitly (from the live-trading config flag, which
+    defaults to false) before an order with mode ``live`` can be recorded.
+    """
+
+    def __init__(self, conn: sqlite3.Connection, *, allow_live: bool = False) -> None:
+        try:
+            check_pragmas(conn)
+        except MigrationError as exc:
+            raise StoreError(str(exc)) from exc
+        if conn.isolation_level is not None:
+            raise StoreError("the connection must use explicit transactions; use store.connect()")
+        self.conn = conn
+        self.allow_live = allow_live is True
+
+    def _insert(self, table: str, values: Mapping[str, Any]) -> int:
+        columns = ", ".join(values)
+        marks = ", ".join("?" for _ in values)
+        try:
+            cur = self.conn.execute(
+                f"INSERT INTO {table} ({columns}) VALUES ({marks})", tuple(values.values())
+            )
+        except sqlite3.IntegrityError as exc:
+            raise StoreError(f"{table}: {exc}") from exc
+        return cur.lastrowid
+
+    def _get(self, table: str, row_id: int) -> sqlite3.Row:
+        row = _row(self.conn, f"SELECT * FROM {table} WHERE id = ?", (row_id,))
+        if row is None:
+            raise StoreError(f"no row in {table} with id {row_id}")
+        return row
+
+    @staticmethod
+    def _encode(fn, *args):
+        try:
+            return fn(*args)
+        except CodecError as exc:
+            raise StoreError(str(exc)) from exc
+
+    # runs
+
+    def start_run(self, started_at: datetime) -> Run:
+        row_id = self._insert(
+            "runs",
+            {"started_at": self._encode(encode_ts, started_at, "started_at"), "status": "running"},
+        )
+        return _run(self._get("runs", row_id))
+
+    def finish_run(self, run_id: int, status: RunStatus | str, finished_at: datetime) -> Run:
+        status = _enum(RunStatus, status, "status")
+        if status is RunStatus.RUNNING:
+            raise StoreError("finish_run needs a final status: succeeded or failed")
+        try:
+            cur = self.conn.execute(
+                "UPDATE runs SET status = ?, finished_at = ? WHERE id = ?",
+                (
+                    status.value,
+                    self._encode(encode_ts, finished_at, "finished_at"),
+                    _int(run_id, "run_id"),
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise StoreError(f"runs: {exc}") from exc
+        if cur.rowcount != 1:
+            raise StoreError(f"no run with id {run_id}")
+        return _run(self._get("runs", run_id))
+
+    def get_run(self, run_id: int) -> Run:
+        return _run(self._get("runs", _int(run_id, "run_id")))
+
+    # screener and analyst
+
+    def add_candidate(
+        self, run_id: int, symbol: str, currency: str, scores: Any, created_at: datetime
+    ) -> Candidate:
+        row_id = self._insert(
+            "candidates",
+            {
+                "run_id": _int(run_id, "run_id"),
+                "symbol": _text(symbol, "symbol"),
+                "currency": _text(currency, "currency"),
+                "scores_json": self._encode(encode_json, scores, "scores"),
+                "created_at": self._encode(encode_ts, created_at, "created_at"),
+            },
+        )
+        return _candidate(self._get("candidates", row_id))
+
+    def add_analysis(
+        self,
+        candidate_id: int,
+        *,
+        model: str,
+        prompt: str,
+        response: str,
+        verdict: str | None,
+        confidence: Decimal | None,
+        thesis: str | None,
+        invalidation: str | None,
+        created_at: datetime,
+    ) -> Analysis:
+        """Log one AI verdict. Parsed fields may be None if the response did not parse."""
+        candidate = self._get("candidates", _int(candidate_id, "candidate_id"))
+        if not isinstance(prompt, str) or not isinstance(response, str):
+            raise StoreError("prompt and response must be strings")
+        row_id = self._insert(
+            "analyses",
+            {
+                "run_id": candidate["run_id"],
+                "candidate_id": candidate_id,
+                "symbol": candidate["symbol"],
+                "model": _text(model, "model"),
+                "prompt": prompt,
+                "response": response,
+                "verdict": _text(verdict, "verdict", optional=True),
+                "confidence": self._encode(encode_optional_decimal, confidence, "confidence"),
+                "thesis": _text(thesis, "thesis", optional=True),
+                "invalidation": _text(invalidation, "invalidation", optional=True),
+                "created_at": self._encode(encode_ts, created_at, "created_at"),
+            },
+        )
+        return _analysis(self._get("analyses", row_id))
+
+    # proposals and the risk gate
+
+    def add_proposal(self, analysis_id: int, order: Order, created_at: datetime) -> Proposal:
+        """Log a sized order. Its symbol must match the analysis that caused it."""
+        if not isinstance(order, Order):
+            raise StoreError("order must be a finaethrex.risk.Order")
+        analysis = self._get("analyses", _int(analysis_id, "analysis_id"))
+        values = {
+            "run_id": analysis["run_id"],
+            "analysis_id": analysis_id,
+            "symbol": _text(order.symbol, "order.symbol"),
+            "side": _text(order.side, "order.side"),
+            "intent": _text(order.intent, "order.intent"),
+            "qty": _int(order.qty, "order.qty"),
+            "instrument": _text(order.instrument, "order.instrument"),
+            "currency": _text(order.currency, "order.currency"),
+            "entry_price": self._encode(encode_optional_decimal, order.entry_price, "entry_price"),
+            "stop": self._encode(encode_optional_decimal, order.stop, "stop"),
+            "target": self._encode(encode_optional_decimal, order.target, "target"),
+            "order_hash": order_hash(order),
+            "created_at": self._encode(encode_ts, created_at, "created_at"),
+        }
+        if values["symbol"] != analysis["symbol"]:
+            raise StoreError(
+                f"order symbol {values['symbol']!r} does not match the analysis "
+                f"symbol {analysis['symbol']!r}"
+            )
+        row_id = self._insert("proposals", values)
+        return _proposal(self._get("proposals", row_id))
+
+    def add_risk_verdict(self, proposal_id: int, verdict: Verdict) -> RiskVerdictRecord:
+        """Log the gate's verdict. Its order hash must match the proposal's."""
+        if not isinstance(verdict, Verdict):
+            raise StoreError("verdict must be a finaethrex.risk.Verdict")
+        reasons = [{"code": Code(r.code).value, "detail": str(r.detail)} for r in verdict.reasons]
+        row_id = self._insert(
+            "risk_verdicts",
+            {
+                "proposal_id": _int(proposal_id, "proposal_id"),
+                "decision": Decision(verdict.decision).value,
+                "reasons_json": self._encode(encode_json, reasons, "reasons"),
+                "derived_intent": verdict.derived_intent,
+                "order_hash": verdict.order_hash,
+                "limits_hash": verdict.limits_hash,
+                "account_hash": verdict.account_hash,
+                "created_at": self._encode(encode_ts, verdict.created_at, "verdict.created_at"),
+            },
+        )
+        return _verdict(self._get("risk_verdicts", row_id))
+
+    # the user's decision
+
+    def add_approval(
+        self,
+        risk_verdict_id: int,
+        decision: ApprovalDecision | str,
+        created_at: datetime,
+        note: str | None = None,
+    ) -> Approval:
+        """Log the user's approve or reject of the verdict they were shown. Final."""
+        verdict = self._get("risk_verdicts", _int(risk_verdict_id, "risk_verdict_id"))
+        row_id = self._insert(
+            "approvals",
+            {
+                "proposal_id": verdict["proposal_id"],
+                "risk_verdict_id": risk_verdict_id,
+                "decision": _enum(ApprovalDecision, decision, "decision").value,
+                "note": _text(note, "note", optional=True),
+                "created_at": self._encode(encode_ts, created_at, "created_at"),
+            },
+        )
+        return _approval(self._get("approvals", row_id))
+
+    # the broker
+
+    def add_order(
+        self,
+        approval_id: int,
+        send_verdict_id: int,
+        *,
+        client_order_id: str,
+        broker: str,
+        mode: OrderMode | str,
+        payload: Any,
+        sent_at: datetime,
+    ) -> OrderRecord:
+        """Log an order before sending it to the broker.
+
+        ``send_verdict_id`` is the verdict from re-running the gate just before sending.
+        At most one order is ever recorded per approval, so a retry after a crash fails
+        here instead of sending twice.
+        """
+        mode = _enum(OrderMode, mode, "mode")
+        if mode is OrderMode.LIVE and not self.allow_live:
+            raise StoreError("live orders are disabled: paper trading only")
+        approval = self._get("approvals", _int(approval_id, "approval_id"))
+        row_id = self._insert(
+            "orders",
+            {
+                "proposal_id": approval["proposal_id"],
+                "approval_id": approval_id,
+                "send_verdict_id": _int(send_verdict_id, "send_verdict_id"),
+                "client_order_id": _text(client_order_id, "client_order_id"),
+                "broker": _text(broker, "broker"),
+                "mode": mode.value,
+                "payload_json": self._encode(encode_json, payload, "payload"),
+                "sent_at": self._encode(encode_ts, sent_at, "sent_at"),
+            },
+        )
+        return _order(self._get("orders", row_id))
+
+    def add_order_event(
+        self,
+        order_id: int,
+        status: OrderStatus | str,
+        occurred_at: datetime,
+        detail: Any = None,
+    ) -> OrderEvent:
+        row_id = self._insert(
+            "order_events",
+            {
+                "order_id": _int(order_id, "order_id"),
+                "status": _enum(OrderStatus, status, "status").value,
+                "detail_json": self._encode(
+                    encode_json, {} if detail is None else detail, "detail"
+                ),
+                "occurred_at": self._encode(encode_ts, occurred_at, "occurred_at"),
+            },
+        )
+        return _event(self._get("order_events", row_id))
+
+    def add_fill(
+        self,
+        order_id: int,
+        *,
+        broker_fill_id: str,
+        qty: int,
+        price: Decimal,
+        fee: Decimal,
+        currency: str,
+        filled_at: datetime,
+    ) -> Fill:
+        row_id = self._insert(
+            "fills",
+            {
+                "order_id": _int(order_id, "order_id"),
+                "broker_fill_id": _text(broker_fill_id, "broker_fill_id"),
+                "qty": _int(qty, "qty"),
+                "price": self._encode(encode_decimal, price, "price"),
+                "fee": self._encode(encode_decimal, fee, "fee"),
+                "currency": _text(currency, "currency"),
+                "filled_at": self._encode(encode_ts, filled_at, "filled_at"),
+            },
+        )
+        return _fill(self._get("fills", row_id))
+
+    # the account
+
+    def add_snapshot(
+        self,
+        *,
+        taken_at: datetime,
+        currency: str,
+        cash: Decimal,
+        equity: Decimal,
+        positions: Iterable[Position],
+        run_id: int | None = None,
+    ) -> AccountSnapshot:
+        items = []
+        for i, p in enumerate(positions):
+            if not isinstance(p, Position):
+                raise StoreError(f"positions[{i}] must be a finaethrex.risk.Position")
+            if not isinstance(p.last_price, Decimal):
+                raise StoreError(f"positions[{i}].last_price must be a Decimal")
+            items.append(
+                {
+                    "symbol": _text(p.symbol, f"positions[{i}].symbol"),
+                    "qty": _int(p.qty, f"positions[{i}].qty"),
+                    "last_price": p.last_price,
+                    "currency": _text(p.currency, f"positions[{i}].currency"),
+                }
+            )
+        row_id = self._insert(
+            "account_snapshots",
+            {
+                "run_id": None if run_id is None else _int(run_id, "run_id"),
+                "taken_at": self._encode(encode_ts, taken_at, "taken_at"),
+                "currency": _text(currency, "currency"),
+                "cash": self._encode(encode_decimal, cash, "cash"),
+                "equity": self._encode(encode_decimal, equity, "equity"),
+                "positions_json": self._encode(encode_json, items, "positions"),
+            },
+        )
+        return _snapshot_record(self._get("account_snapshots", row_id))
+
+    def latest_snapshot(self) -> AccountSnapshot | None:
+        row = _row(self.conn, "SELECT * FROM account_snapshots ORDER BY taken_at DESC, id DESC")
+        return None if row is None else _snapshot_record(row)
+
+    # reading the chain
+
+    def trace(self, proposal_id: int) -> Trace:
+        return trace(self.conn, proposal_id)

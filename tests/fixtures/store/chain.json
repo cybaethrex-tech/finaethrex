@@ -1,0 +1,39 @@
+{
+  "candidate": {
+    "symbol": "XYZ",
+    "currency": "GBP",
+    "scores": {"momentum": 0.82, "quality": 0.61, "rank": 3}
+  },
+  "analysis": {
+    "model": "claude-opus-5-5",
+    "prompt": "Assess XYZ for a swing entry. Fundamentals: ... Price history: ...",
+    "response": "{\"verdict\": \"buy\", \"confidence\": \"0.72\", \"thesis\": \"Breakout above 98 on rising volume after earnings beat.\", \"invalidation\": \"Daily close below 80.\"}",
+    "verdict": "buy",
+    "confidence": "0.72",
+    "thesis": "Breakout above 98 on rising volume after earnings beat.",
+    "invalidation": "Daily close below 80."
+  },
+  "order": {
+    "symbol": "XYZ",
+    "side": "buy",
+    "intent": "entry",
+    "qty": 50,
+    "instrument": "equity",
+    "currency": "GBP",
+    "entry_price": "100.00",
+    "stop": "80.00",
+    "target": "140.00"
+  },
+  "client_order_id": "fx-run1-prop1",
+  "broker": "paper",
+  "payload": {"symbol": "XYZ", "side": "buy", "qty": 50, "type": "limit", "limit_price": "100.00"},
+  "events": [
+    {"status": "acknowledged", "detail": {"broker_order_id": "PB-1001"}},
+    {"status": "partially_filled", "detail": {"filled_qty": 20}},
+    {"status": "filled", "detail": {"filled_qty": 50}}
+  ],
+  "fills": [
+    {"broker_fill_id": "PB-1001-1", "qty": 20, "price": "100.05", "fee": "1.00", "currency": "GBP"},
+    {"broker_fill_id": "PB-1001-2", "qty": 30, "price": "99.90", "fee": "1.50", "currency": "GBP"}
+  ]
+}

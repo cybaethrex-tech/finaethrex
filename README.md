@@ -11,6 +11,7 @@ src/finaethrex/
   analyst/    LLM-assisted analysis (never sizes positions or sets stops/limits)
   risk/       position sizing, stops, limits and the risk gate
   broker/     IBKR connection (paper by default)
+  store/      append-only SQLite decision log, numbered migrations, trace()
   api/        FastAPI app
 tests/        offline tests; saved fixtures in tests/fixtures/
 ```
