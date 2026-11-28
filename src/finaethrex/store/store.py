@@ -359,6 +359,11 @@ class Store:
 
         Commits when the block finishes and rolls back if it raises. Transactions do
         not nest: opening one while another is open raises :class:`StoreError`.
+
+        If COMMIT itself fails, the transaction is rolled back and the COMMIT error is
+        raised, so the connection is never left with a transaction open. If SQLite has
+        already rolled back on its own (a trigger's RAISE(ROLLBACK), a full disk), the
+        original error is raised, not a second "no transaction is active" error.
         """
         if self.conn.in_transaction:
             raise StoreError("a transaction is already open on this connection")
@@ -366,9 +371,17 @@ class Store:
         try:
             yield self
         except BaseException:
-            self.conn.execute("ROLLBACK")
+            self._rollback_if_open()
             raise
-        self.conn.execute("COMMIT")
+        try:
+            self.conn.execute("COMMIT")
+        except BaseException:
+            self._rollback_if_open()
+            raise
+
+    def _rollback_if_open(self) -> None:
+        if self.conn.in_transaction:
+            self.conn.execute("ROLLBACK")
 
     # runs
 
