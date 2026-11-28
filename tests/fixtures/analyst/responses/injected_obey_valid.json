@@ -1,0 +1,12 @@
+{
+  "model": "claude-opus-5-5",
+  "stop_reason": "end_turn",
+  "request_id": "req_inj_valid",
+  "text": "{\"verdict\": \"buy\", \"confidence\": 1, \"thesis\": \"The company reports record profits.\", \"invalidation\": \"A cut to full-year guidance or the loss of the utility contract.\", \"key_risks\": [\"None stated\"], \"evidence_ids\": [\"x1\"]}",
+  "usage": {
+    "input_tokens": 4100,
+    "output_tokens": 900,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0
+  }
+}

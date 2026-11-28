@@ -63,12 +63,16 @@ class Run:
 
 @dataclass(frozen=True)
 class Candidate:
+    """A symbol considered in a run: selected by the screener, or already held (origin
+    "held") and added so the analyst can review it."""
+
     id: int
     run_id: int
     symbol: str
     currency: str
     scores: Any
     created_at: datetime
+    origin: str = "screener"
 
 
 @dataclass(frozen=True)
@@ -85,6 +89,10 @@ class ScreenRun:
 
 @dataclass(frozen=True)
 class Analysis:
+    """One analyses row. ``kind`` is "call" (one LLM call attempt, with the full prompt
+    and response) or "outcome" (the symbol's result); None for rows written before the
+    analyst logged calls (migration 0004), which have every later field None too."""
+
     id: int
     run_id: int
     candidate_id: int
@@ -96,6 +104,44 @@ class Analysis:
     confidence: Decimal | None
     thesis: str | None
     invalidation: str | None
+    created_at: datetime
+    mode: str | None = None
+    kind: str | None = None
+    call_index: int | None = None
+    attempt: int | None = None
+    prompt_hash: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cache_creation_input_tokens: int | None = None
+    cache_read_input_tokens: int | None = None
+    stop_reason: str | None = None
+    request_id: str | None = None
+    failure_reason: str | None = None
+    outcome: str | None = None
+    key_risks: tuple[str, ...] | None = None
+    evidence_ids: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class AnalystRun:
+    """The analyst's totals for a run: tokens, estimated cost and the config used."""
+
+    id: int
+    run_id: int
+    model: str
+    config_hash: str
+    config: Any
+    subjects: int
+    symbols_called: int
+    calls: int
+    input_tokens: int
+    output_tokens: int
+    cache_creation_input_tokens: int
+    cache_read_input_tokens: int
+    total_tokens: int
+    estimated_cost: Decimal
+    cost_currency: str
+    stopped_by: str | None
     created_at: datetime
 
 

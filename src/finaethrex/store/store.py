@@ -35,6 +35,7 @@ from finaethrex.store.db import MigrationError, check_pragmas
 from finaethrex.store.models import (
     AccountSnapshot,
     Analysis,
+    AnalystRun,
     Approval,
     ApprovalDecision,
     Candidate,
@@ -125,6 +126,7 @@ def _candidate(r: sqlite3.Row) -> Candidate:
         r["currency"],
         decode_json(r["scores_json"]),
         decode_ts(r["created_at"]),
+        r["origin"],
     )
 
 
@@ -152,6 +154,47 @@ def _analysis(r: sqlite3.Row) -> Analysis:
         confidence=decode_optional_decimal(r["confidence"]),
         thesis=r["thesis"],
         invalidation=r["invalidation"],
+        created_at=decode_ts(r["created_at"]),
+        mode=r["mode"],
+        kind=r["kind"],
+        call_index=r["call_index"],
+        attempt=r["attempt"],
+        prompt_hash=r["prompt_hash"],
+        input_tokens=r["input_tokens"],
+        output_tokens=r["output_tokens"],
+        cache_creation_input_tokens=r["cache_creation_input_tokens"],
+        cache_read_input_tokens=r["cache_read_input_tokens"],
+        stop_reason=r["stop_reason"],
+        request_id=r["request_id"],
+        failure_reason=r["failure_reason"],
+        outcome=r["outcome"],
+        key_risks=_optional_strings(r["key_risks_json"]),
+        evidence_ids=_optional_strings(r["evidence_ids_json"]),
+    )
+
+
+def _optional_strings(text: str | None) -> tuple[str, ...] | None:
+    return None if text is None else tuple(decode_json(text))
+
+
+def _analyst_run(r: sqlite3.Row) -> AnalystRun:
+    return AnalystRun(
+        id=r["id"],
+        run_id=r["run_id"],
+        model=r["model"],
+        config_hash=r["config_hash"],
+        config=decode_json(r["config_json"]),
+        subjects=r["subjects"],
+        symbols_called=r["symbols_called"],
+        calls=r["calls"],
+        input_tokens=r["input_tokens"],
+        output_tokens=r["output_tokens"],
+        cache_creation_input_tokens=r["cache_creation_input_tokens"],
+        cache_read_input_tokens=r["cache_read_input_tokens"],
+        total_tokens=r["total_tokens"],
+        estimated_cost=decode_decimal(r["estimated_cost"]),
+        cost_currency=r["cost_currency"],
+        stopped_by=r["stopped_by"],
         created_at=decode_ts(r["created_at"]),
     )
 
@@ -417,8 +460,17 @@ class Store:
     # screener and analyst
 
     def add_candidate(
-        self, run_id: int, symbol: str, currency: str, scores: Any, created_at: datetime
+        self,
+        run_id: int,
+        symbol: str,
+        currency: str,
+        scores: Any,
+        created_at: datetime,
+        *,
+        origin: str = "screener",
     ) -> Candidate:
+        """``origin`` is "screener" for a screened symbol, or "held" for a position
+        already held that the screener did not select (it can only be reviewed)."""
         row_id = self._insert(
             "candidates",
             {
@@ -427,9 +479,21 @@ class Store:
                 "currency": _text(currency, "currency"),
                 "scores_json": self._encode(encode_json, scores, "scores"),
                 "created_at": self._encode(encode_ts, created_at, "created_at"),
+                "origin": _text(origin, "origin"),
             },
         )
         return _candidate(self._get("candidates", row_id))
+
+    def get_candidate(self, candidate_id: int) -> Candidate:
+        return _candidate(self._get("candidates", _int(candidate_id, "candidate_id")))
+
+    def find_candidate(self, run_id: int, symbol: str) -> Candidate | None:
+        row = _row(
+            self.conn,
+            "SELECT * FROM candidates WHERE run_id = ? AND symbol = ?",
+            (_int(run_id, "run_id"), _text(symbol, "symbol")),
+        )
+        return None if row is None else _candidate(row)
 
     def add_screen_run(
         self,
@@ -484,11 +548,37 @@ class Store:
         thesis: str | None,
         invalidation: str | None,
         created_at: datetime,
+        mode: str | None = None,
+        kind: str | None = None,
+        call_index: int | None = None,
+        attempt: int | None = None,
+        prompt_hash: str | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        cache_creation_input_tokens: int | None = None,
+        cache_read_input_tokens: int | None = None,
+        stop_reason: str | None = None,
+        request_id: str | None = None,
+        failure_reason: str | None = None,
+        outcome: str | None = None,
+        key_risks: Iterable[str] | None = None,
+        evidence_ids: Iterable[str] | None = None,
     ) -> Analysis:
-        """Log one AI verdict. Parsed fields may be None if the response did not parse."""
+        """Log one AI verdict, one LLM call attempt (``kind="call"``) or a symbol's
+        outcome (``kind="outcome"``). Parsed fields may be None if the response did not
+        parse; the full prompt and response are logged either way. The database checks
+        that the columns fit the kind of row (migration 0004)."""
         candidate = self._get("candidates", _int(candidate_id, "candidate_id"))
         if not isinstance(prompt, str) or not isinstance(response, str):
             raise StoreError("prompt and response must be strings")
+        ints = {
+            "call_index": call_index,
+            "attempt": attempt,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cache_creation_input_tokens": cache_creation_input_tokens,
+            "cache_read_input_tokens": cache_read_input_tokens,
+        }
         row_id = self._insert(
             "analyses",
             {
@@ -503,9 +593,96 @@ class Store:
                 "thesis": _text(thesis, "thesis", optional=True),
                 "invalidation": _text(invalidation, "invalidation", optional=True),
                 "created_at": self._encode(encode_ts, created_at, "created_at"),
+                "mode": _text(mode, "mode", optional=True),
+                "kind": _text(kind, "kind", optional=True),
+                "prompt_hash": _text(prompt_hash, "prompt_hash", optional=True),
+                "stop_reason": _text(stop_reason, "stop_reason", optional=True),
+                "request_id": _text(request_id, "request_id", optional=True),
+                "failure_reason": _text(failure_reason, "failure_reason", optional=True),
+                "outcome": _text(outcome, "outcome", optional=True),
+                "key_risks_json": self._strings_json(key_risks, "key_risks"),
+                "evidence_ids_json": self._strings_json(evidence_ids, "evidence_ids"),
+                **{k: None if v is None else _int(v, k) for k, v in ints.items()},
             },
         )
         return _analysis(self._get("analyses", row_id))
+
+    def _strings_json(self, values: Iterable[str] | None, name: str) -> str | None:
+        if values is None:
+            return None
+        if isinstance(values, str):
+            raise StoreError(f"{name} must be a sequence of strings, not a string")
+        items = list(values)
+        if not all(isinstance(v, str) for v in items):
+            raise StoreError(f"{name} must contain only strings")
+        return self._encode(encode_json, items, name)
+
+    def get_analyses(self, run_id: int) -> tuple[Analysis, ...]:
+        """Every analyses row of a run, in write order."""
+        rows = _rows(
+            self.conn,
+            "SELECT * FROM analyses WHERE run_id = ? ORDER BY id",
+            (_int(run_id, "run_id"),),
+        )
+        return tuple(_analysis(r) for r in rows)
+
+    def get_analysis(self, analysis_id: int) -> Analysis:
+        return _analysis(self._get("analyses", _int(analysis_id, "analysis_id")))
+
+    def add_analyst_run(
+        self,
+        run_id: int,
+        *,
+        model: str,
+        config_hash: str,
+        config: Any,
+        subjects: int,
+        symbols_called: int,
+        calls: int,
+        input_tokens: int,
+        output_tokens: int,
+        cache_creation_input_tokens: int,
+        cache_read_input_tokens: int,
+        estimated_cost: Decimal,
+        cost_currency: str,
+        stopped_by: str | None,
+        created_at: datetime,
+    ) -> AnalystRun:
+        """Log the analyst's totals for a run. One per run."""
+        tokens = {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cache_creation_input_tokens": cache_creation_input_tokens,
+            "cache_read_input_tokens": cache_read_input_tokens,
+        }
+        tokens = {k: _int(v, k) for k, v in tokens.items()}
+        row_id = self._insert(
+            "analyst_runs",
+            {
+                "run_id": _int(run_id, "run_id"),
+                "model": _text(model, "model"),
+                "config_hash": _text(config_hash, "config_hash"),
+                "config_json": self._encode(encode_json, config, "config"),
+                "subjects": _int(subjects, "subjects"),
+                "symbols_called": _int(symbols_called, "symbols_called"),
+                "calls": _int(calls, "calls"),
+                **tokens,
+                "total_tokens": sum(tokens.values()),
+                "estimated_cost": self._encode(encode_decimal, estimated_cost, "estimated_cost"),
+                "cost_currency": _text(cost_currency, "cost_currency"),
+                "stopped_by": _text(stopped_by, "stopped_by", optional=True),
+                "created_at": self._encode(encode_ts, created_at, "created_at"),
+            },
+        )
+        return _analyst_run(self._get("analyst_runs", row_id))
+
+    def get_analyst_run(self, run_id: int) -> AnalystRun:
+        row = _row(
+            self.conn, "SELECT * FROM analyst_runs WHERE run_id = ?", (_int(run_id, "run_id"),)
+        )
+        if row is None:
+            raise StoreError(f"no analyst run for run {run_id}")
+        return _analyst_run(row)
 
     # proposals and the risk gate
 

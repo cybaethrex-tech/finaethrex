@@ -1,0 +1,42 @@
+{
+  "symbol": "HELD",
+  "currency": "GBP",
+  "as_of": "2026-11-27",
+  "scores": {},
+  "raw_values": {},
+  "price": {
+    "last_date": "2026-11-27",
+    "last_close": "4.10",
+    "high_52w": "6.20",
+    "low_52w": "3.95",
+    "change_1m": -0.11,
+    "change_12m": -0.24
+  },
+  "fundamentals": [
+    {
+      "published_on": "2026-09-18",
+      "period_end": "2026-06-30",
+      "values": {
+        "roe": "0.04",
+        "debt_to_equity": "1.90",
+        "revenue_growth": "-0.06"
+      }
+    }
+  ],
+  "evidence": [
+    {
+      "id": "n1",
+      "kind": "news",
+      "source": "Example Wire",
+      "published_at": "2026-11-25T12:00:00+00:00",
+      "text": "HELD plc lost its largest customer, which made up about a fifth of revenue, to a competitor."
+    },
+    {
+      "id": "e1",
+      "kind": "earnings",
+      "source": "HELD plc",
+      "published_at": "2026-09-18T06:00:00+00:00",
+      "text": "Interim results: revenue down 6%; the company is reviewing its dividend and is in talks with lenders about covenant headroom."
+    }
+  ]
+}

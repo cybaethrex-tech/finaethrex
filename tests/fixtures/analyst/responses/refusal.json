@@ -1,0 +1,12 @@
+{
+  "model": "claude-opus-5-5",
+  "stop_reason": "refusal",
+  "request_id": "req_refusal",
+  "text": "",
+  "usage": {
+    "input_tokens": 4100,
+    "output_tokens": 12,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0
+  }
+}
