@@ -19,6 +19,7 @@ from finaethrex.store.db import (
 from finaethrex.store.models import (
     AccountSnapshot,
     Analysis,
+    AnalystRun,
     Approval,
     ApprovalDecision,
     Candidate,
@@ -42,6 +43,7 @@ from finaethrex.store.store import Store, StoreError, trace
 __all__ = [
     "AccountSnapshot",
     "Analysis",
+    "AnalystRun",
     "Approval",
     "ApprovalDecision",
     "Candidate",

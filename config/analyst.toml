@@ -1,0 +1,28 @@
+# Analyst config (src/finaethrex/analyst).
+# Every key is required; the loader rejects missing or unknown keys.
+# The API key is never set here: it comes from the environment (ANTHROPIC_API_KEY).
+
+[model]
+name = "claude-opus-5-5"
+max_tokens = 16000        # per call, thinking included; an answer cut off here fails closed
+# Depth of reasoning, and with it cost: low, medium, high, xhigh or max. This replaces
+# temperature, which current Claude models reject (the loader refuses a temperature key).
+effort = "high"
+timeout_seconds = 120     # per attempt
+
+[budget]
+max_symbols_per_run = 60          # symbols sent to the model (40 screened + held positions)
+max_tokens_per_run = 3000000      # input, output and cache tokens across every call
+
+[retry]
+transport_retries = 1     # extra attempts after a timeout or connection error only
+
+[pricing]
+# For the run's cost estimate only. Claude Opus 5.5 list prices per million tokens,
+# taken from https://platform.claude.com/docs/en/about-claude/pricing on 2026-11-28.
+# Check them there when the model or the prices change.
+currency = "USD"
+input_per_mtok = 4.00
+output_per_mtok = 20.00
+cache_write_per_mtok = 5.00   # 5-minute cache write
+cache_read_per_mtok = 0.20    # cache hit

@@ -1,0 +1,393 @@
+"""The analyst run: two independent calls per symbol, agreement, budget, logging.
+
+For each subject (a screened candidate in mode "new", or a held position in mode
+"review"):
+
+1. The pack is validated. An invalid pack gets no call and an ``invalid_pack`` outcome.
+2. The run caps are checked. A symbol starts only if its worst case fits in the token
+   cap, so the cap is never crossed (see :func:`worst_case_tokens`). Once a cap stops
+   the run, every remaining subject gets a ``budget_exhausted`` outcome.
+3. The same request is sent twice, independently. Each call is retried only after a
+   transport error (a timeout, a dropped connection, rate limiting, an overloaded
+   server), at most ``retry.transport_retries`` times. An answer is never retried.
+4. A verdict counts only if both answers are valid and agree. Its confidence is the
+   lower of the two, and the rest of it comes whole from the lower-confidence answer.
+
+Fail closed: a refusal, a truncated or unparseable answer, an answer that fails
+validation or cites an id not in the pack, a timeout or an API error gives no
+verdict. In mode "new" that means no buy. In mode "review" the position is flagged for
+a human (``needs_attention``) and is never automatically held or sold.
+
+Every call attempt and every outcome is logged through ``Store.add_analysis`` with the
+full prompt and response; the run's totals and estimated cost go to ``analyst_runs``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+
+from finaethrex.analyst.config import AnalystConfig
+from finaethrex.analyst.llm import LLMClient, LLMError, LLMResponse, Request, TransportError
+from finaethrex.analyst.models import (
+    FailureReason,
+    Mode,
+    Outcome,
+    RunSummary,
+    Subject,
+    SymbolResult,
+    Usage,
+    Verdict,
+)
+from finaethrex.analyst.prompt import build_request
+from finaethrex.analyst.schema import Rejected, parse_answer
+from finaethrex.analyst.validate import PackError, check_pack
+from finaethrex.store import Candidate, RunStatus, Store
+
+log = logging.getLogger(__name__)
+
+CALLS_PER_SYMBOL = 2
+# Tokens the API may add to a request beyond the text we send (message framing and its
+# own instructions for the output format). Part of the worst case, per call.
+REQUEST_OVERHEAD_TOKENS = 2_000
+MILLION = Decimal(1_000_000)
+COST_PLACES = Decimal("0.000001")
+
+
+class AnalystError(ValueError):
+    """The analyst was asked to do something it must not: nothing was called."""
+
+
+def worst_case_tokens(request: Request, config: AnalystConfig) -> int:
+    """The most one symbol can use: every call reads the whole request (a token is at
+    least one byte) plus the API's overhead, and writes at most ``max_tokens``."""
+    per_call = len(request.text.encode()) + REQUEST_OVERHEAD_TOKENS + config.model.max_tokens
+    return CALLS_PER_SYMBOL * per_call
+
+
+def estimated_cost(usage: Usage, config: AnalystConfig) -> Decimal:
+    p = config.pricing
+    cost = (
+        usage.input_tokens * p.input_per_mtok
+        + usage.output_tokens * p.output_per_mtok
+        + usage.cache_creation_input_tokens * p.cache_write_per_mtok
+        + usage.cache_read_input_tokens * p.cache_read_per_mtok
+    ) / MILLION
+    return cost.quantize(COST_PLACES)
+
+
+def held_candidate(
+    store: Store, run_id: int, symbol: str, currency: str, created_at: datetime
+) -> Candidate:
+    """The candidate row to review a held position under: the screener's row if it
+    selected the symbol in this run, otherwise a new row with origin "held"."""
+    existing = store.find_candidate(run_id, symbol)
+    if existing is not None:
+        return existing
+    return store.add_candidate(run_id, symbol, currency, {}, created_at, origin="held")
+
+
+@dataclass(frozen=True)
+class _Call:
+    index: int
+    attempts: int
+    verdict: Verdict | None
+    reason: FailureReason | None
+    detail: str | None
+
+
+class _Run:
+    def __init__(
+        self,
+        store: Store,
+        run_id: int,
+        client: LLMClient,
+        config: AnalystConfig,
+        clock: Callable[[], datetime],
+    ) -> None:
+        self.store = store
+        self.run_id = run_id
+        self.client = client
+        self.config = config
+        self.clock = clock
+        self.usage = Usage()
+        self.calls = 0
+        self.symbols_called = 0
+        self.stopped_by: FailureReason | None = None
+
+    # one call, with bounded retries on transport errors only
+
+    def call(self, subject: Subject, request: Request, index: int) -> _Call:
+        attempts = 1 + self.config.retry.transport_retries
+        for attempt in range(1, attempts + 1):
+            self.calls += 1
+            try:
+                response = self.client.complete(request)
+            except TransportError as exc:
+                reason = FailureReason.TIMEOUT if exc.timeout else FailureReason.TRANSPORT_ERROR
+                self._log_call(subject, request, index, attempt, None, None, reason, str(exc))
+                if attempt < attempts:
+                    log.warning("%s call %d: %s; retrying", subject.pack.symbol, index, exc)
+                    continue
+                return _Call(index, attempt, None, reason, str(exc))
+            except LLMError as exc:
+                reason = FailureReason.API_ERROR
+                self._log_call(subject, request, index, attempt, None, None, reason, str(exc))
+                return _Call(index, attempt, None, reason, str(exc))
+            # An answer: judged once, never retried, whatever it says.
+            self.usage = self.usage + response.usage
+            verdict, reason, detail = _judge(response, subject)
+            self._log_call(subject, request, index, attempt, response, verdict, reason, detail)
+            return _Call(index, attempt, verdict, reason, detail)
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _log_call(
+        self,
+        subject: Subject,
+        request: Request,
+        index: int,
+        attempt: int,
+        response: LLMResponse | None,
+        verdict: Verdict | None,
+        reason: FailureReason | None,
+        detail: str | None,
+    ) -> None:
+        if response is None:
+            raw = json.dumps({"error": detail}, ensure_ascii=False)
+        else:
+            raw = response.raw
+        tokens = {} if response is None else vars(response.usage)
+        self.store.add_analysis(
+            subject.candidate_id,
+            model=self.config.model.name if response is None else response.model,
+            prompt=request.text,
+            response=raw,
+            verdict=None if verdict is None else verdict.verdict,
+            confidence=None if verdict is None else verdict.confidence,
+            thesis=None if verdict is None else verdict.thesis,
+            invalidation=None if verdict is None else verdict.invalidation,
+            created_at=self.clock(),
+            mode=subject.mode.value,
+            kind="call",
+            call_index=index,
+            attempt=attempt,
+            prompt_hash=request.sha256,
+            **tokens,
+            stop_reason=None if response is None else response.stop_reason,
+            request_id=None if response is None else response.request_id,
+            failure_reason=None if reason is None else reason.value,
+            key_risks=None if verdict is None else verdict.key_risks,
+            evidence_ids=None if verdict is None else verdict.evidence_ids,
+        )
+
+    # one outcome per subject
+
+    def outcome(
+        self,
+        subject: Subject,
+        outcome: Outcome,
+        *,
+        request: Request | None = None,
+        verdict: Verdict | None = None,
+        reason: FailureReason | None = None,
+        detail: dict | None = None,
+    ) -> SymbolResult:
+        summary = {"outcome": outcome.value, "reason": None if reason is None else reason.value}
+        summary.update(detail or {})
+        row = self.store.add_analysis(
+            subject.candidate_id,
+            model=self.config.model.name,
+            prompt="" if request is None else request.text,
+            response=json.dumps(summary, sort_keys=True, ensure_ascii=False, default=str),
+            verdict=None if verdict is None else verdict.verdict,
+            confidence=None if verdict is None else verdict.confidence,
+            thesis=None if verdict is None else verdict.thesis,
+            invalidation=None if verdict is None else verdict.invalidation,
+            created_at=self.clock(),
+            mode=subject.mode.value,
+            kind="outcome",
+            prompt_hash=None if request is None else request.sha256,
+            failure_reason=None if reason is None else reason.value,
+            outcome=outcome.value,
+            key_risks=None if verdict is None else verdict.key_risks,
+            evidence_ids=None if verdict is None else verdict.evidence_ids,
+        )
+        if outcome is not Outcome.AGREED:
+            log.warning("%s (%s): no verdict: %s", row.symbol, subject.mode.value, reason.value)
+        return SymbolResult(
+            symbol=row.symbol,
+            candidate_id=subject.candidate_id,
+            mode=subject.mode,
+            outcome=outcome,
+            verdict=verdict,
+            reason=reason,
+            analysis_id=row.id,
+        )
+
+    # one subject
+
+    def analyse(self, subject: Subject) -> SymbolResult:
+        if self.stopped_by is not None:
+            return self.outcome(subject, Outcome.BUDGET_EXHAUSTED, reason=self.stopped_by)
+        try:
+            pack = check_pack(subject.pack)
+        except PackError as exc:
+            return self.outcome(
+                subject,
+                Outcome.INVALID_PACK,
+                reason=FailureReason.INVALID_PACK,
+                detail={"detail": str(exc)},
+            )
+        request = build_request(pack, subject.mode, self.config)
+
+        budget = self.config.budget
+        if self.symbols_called >= budget.max_symbols_per_run:
+            self._stop(FailureReason.MAX_SYMBOLS_PER_RUN)
+        elif self.usage.total + worst_case_tokens(request, self.config) > budget.max_tokens_per_run:
+            self._stop(FailureReason.MAX_TOKENS_PER_RUN)
+        if self.stopped_by is not None:
+            return self.outcome(
+                subject,
+                Outcome.BUDGET_EXHAUSTED,
+                request=request,
+                reason=self.stopped_by,
+                detail={"tokens_used": self.usage.total, "symbols_called": self.symbols_called},
+            )
+
+        self.symbols_called += 1
+        calls = [self.call(subject, request, i) for i in range(1, CALLS_PER_SYMBOL + 1)]
+        detail = {
+            "calls": [
+                {
+                    "call_index": c.index,
+                    "attempts": c.attempts,
+                    "verdict": None if c.verdict is None else c.verdict.verdict,
+                    "confidence": None if c.verdict is None else str(c.verdict.confidence),
+                    "failure_reason": None if c.reason is None else c.reason.value,
+                    "detail": c.detail,
+                }
+                for c in calls
+            ]
+        }
+        if any(c.verdict is None for c in calls):
+            return self.outcome(
+                subject,
+                Outcome.FAILED,
+                request=request,
+                reason=FailureReason.CALL_FAILED,
+                detail=detail,
+            )
+        first, second = calls[0].verdict, calls[1].verdict
+        if first.verdict != second.verdict:
+            return self.outcome(
+                subject,
+                Outcome.DISAGREED,
+                request=request,
+                reason=FailureReason.DISAGREEMENT,
+                detail=detail,
+            )
+        # Agreed: the lower confidence, and the whole of the answer that gave it.
+        chosen = second if second.confidence < first.confidence else first
+        return self.outcome(subject, Outcome.AGREED, request=request, verdict=chosen, detail=detail)
+
+    def _stop(self, reason: FailureReason) -> None:
+        self.stopped_by = reason
+        log.warning(
+            "analyst run %d stopped by %s after %d symbols and %d tokens",
+            self.run_id,
+            reason.value,
+            self.symbols_called,
+            self.usage.total,
+        )
+
+
+def _judge(
+    response: LLMResponse, subject: Subject
+) -> tuple[Verdict | None, FailureReason | None, str | None]:
+    if response.stop_reason == "refusal":
+        return None, FailureReason.REFUSAL, "the model declined to answer"
+    if response.stop_reason == "max_tokens":
+        return None, FailureReason.TRUNCATED, "the answer hit max_tokens and is incomplete"
+    if not response.text.strip():
+        return None, FailureReason.EMPTY_RESPONSE, "the response has no text"
+    ids = {item.id for item in subject.pack.evidence}
+    try:
+        return parse_answer(response.text, subject.mode, ids), None, None
+    except Rejected as exc:
+        return None, exc.reason, exc.detail
+
+
+def _check_subjects(store: Store, run_id: int, subjects: tuple[Subject, ...]) -> None:
+    run = store.get_run(run_id)
+    if run.status is not RunStatus.RUNNING:
+        raise AnalystError(f"run {run_id} has finished ({run.status.value})")
+    seen: set[int] = set()
+    for i, subject in enumerate(subjects):
+        if not isinstance(subject, Subject):
+            raise AnalystError(f"subjects[{i}] is a {type(subject).__name__}, not a Subject")
+        if not isinstance(subject.mode, Mode):
+            raise AnalystError(f"subjects[{i}].mode must be a Mode, got {subject.mode!r}")
+        if subject.candidate_id in seen:
+            raise AnalystError(f"candidate {subject.candidate_id} appears more than once")
+        seen.add(subject.candidate_id)
+        candidate = store.get_candidate(subject.candidate_id)
+        if candidate.run_id != run_id:
+            raise AnalystError(f"candidate {candidate.id} belongs to run {candidate.run_id}")
+        symbol = getattr(subject.pack, "symbol", None)
+        if symbol != candidate.symbol:
+            raise AnalystError(
+                f"candidate {candidate.id} is {candidate.symbol!r} but its pack is {symbol!r}"
+            )
+        if subject.mode is Mode.NEW and candidate.origin != "screener":
+            raise AnalystError(f"{candidate.symbol} is held, not screened: it can only be reviewed")
+
+
+def run_analyst(
+    store: Store,
+    run_id: int,
+    subjects: Iterable[Subject],
+    client: LLMClient,
+    config: AnalystConfig,
+    *,
+    clock: Callable[[], datetime],
+) -> RunSummary:
+    """Analyse every subject in order, log everything, and return what was completed.
+
+    Raises :class:`AnalystError` before any call if the subjects do not fit the run.
+    """
+    subjects = tuple(subjects)
+    _check_subjects(store, run_id, subjects)
+    run = _Run(store, run_id, client, config, clock)
+    results = tuple(run.analyse(subject) for subject in subjects)
+    cost = estimated_cost(run.usage, config)
+    store.add_analyst_run(
+        run_id,
+        model=config.model.name,
+        config_hash=config.config_hash(),
+        config=config.canonical(),
+        subjects=len(subjects),
+        symbols_called=run.symbols_called,
+        calls=run.calls,
+        input_tokens=run.usage.input_tokens,
+        output_tokens=run.usage.output_tokens,
+        cache_creation_input_tokens=run.usage.cache_creation_input_tokens,
+        cache_read_input_tokens=run.usage.cache_read_input_tokens,
+        estimated_cost=cost,
+        cost_currency=config.pricing.currency,
+        stopped_by=None if run.stopped_by is None else run.stopped_by.value,
+        created_at=clock(),
+    )
+    return RunSummary(
+        run_id=run_id,
+        results=results,
+        symbols_called=run.symbols_called,
+        calls=run.calls,
+        usage=run.usage,
+        estimated_cost=cost,
+        cost_currency=config.pricing.currency,
+        stopped_by=run.stopped_by,
+    )

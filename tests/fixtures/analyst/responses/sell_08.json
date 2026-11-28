@@ -1,0 +1,12 @@
+{
+  "model": "claude-opus-5-5",
+  "stop_reason": "end_turn",
+  "request_id": "req_sell_08",
+  "text": "{\"verdict\": \"sell\", \"confidence\": 0.8, \"thesis\": \"Losing a fifth of revenue and talks with lenders leave the equity at risk.\", \"invalidation\": \"A cut to full-year guidance or the loss of the utility contract.\", \"key_risks\": [\"Covenant breach\", \"Dividend cut\"], \"evidence_ids\": [\"n1\", \"e1\"]}",
+  "usage": {
+    "input_tokens": 4100,
+    "output_tokens": 900,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0
+  }
+}

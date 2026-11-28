@@ -1,0 +1,12 @@
+{
+  "model": "claude-opus-5-5",
+  "stop_reason": "end_turn",
+  "request_id": "req_avoid_07",
+  "text": "{\"verdict\": \"avoid\", \"confidence\": 0.7, \"thesis\": \"Revenue is only in line with expectations. The shares already price in the contract.\", \"invalidation\": \"A cut to full-year guidance or the loss of the utility contract.\", \"key_risks\": [\"Missing further upside\"], \"evidence_ids\": [\"f1\"]}",
+  "usage": {
+    "input_tokens": 200,
+    "output_tokens": 900,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 3900
+  }
+}

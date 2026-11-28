@@ -1,0 +1,70 @@
+{
+  "symbol": "XYZ",
+  "currency": "GBP",
+  "as_of": "2026-11-27",
+  "scores": {
+    "momentum": 0.92,
+    "trend": 0.88,
+    "quality": 0.71,
+    "volatility": 0.55,
+    "combined": 0.79
+  },
+  "raw_values": {
+    "last_close": "12.30",
+    "momentum_return": 0.284,
+    "realised_volatility": 0.231,
+    "roe": "0.18",
+    "fundamentals_published_on": "2026-08-14"
+  },
+  "price": {
+    "last_date": "2026-11-27",
+    "last_close": "12.30",
+    "high_52w": "13.10",
+    "low_52w": "8.40",
+    "change_1m": 0.042,
+    "change_12m": 0.31
+  },
+  "fundamentals": [
+    {
+      "published_on": "2026-03-12",
+      "period_end": "2025-12-31",
+      "values": {
+        "roe": "0.16",
+        "debt_to_equity": "0.45",
+        "revenue_growth": "0.09"
+      }
+    },
+    {
+      "published_on": "2026-08-14",
+      "period_end": "2026-06-30",
+      "values": {
+        "roe": "0.18",
+        "debt_to_equity": "0.40",
+        "revenue_growth": "0.12"
+      }
+    }
+  ],
+  "evidence": [
+    {
+      "id": "n1",
+      "kind": "news",
+      "source": "Example Wire",
+      "published_at": "2026-11-20T08:15:00+00:00",
+      "text": "XYZ plc won a five-year contract to supply grid batteries to a regional utility, worth an estimated 40 million pounds a year."
+    },
+    {
+      "id": "f1",
+      "kind": "filing",
+      "source": "RNS",
+      "published_at": "2026-10-02T07:00:00+00:00",
+      "text": "Trading update: XYZ plc expects full-year revenue in line with market expectations. Net debt fell to 0.4 times EBITDA."
+    },
+    {
+      "id": "e1",
+      "kind": "earnings",
+      "source": "XYZ plc",
+      "published_at": "2026-08-14T06:00:00+00:00",
+      "text": "Half-year results: revenue up 12% to 210 million pounds; operating margin 14.1%, up from 12.8%. Order book at a record 1.1 billion pounds."
+    }
+  ]
+}
