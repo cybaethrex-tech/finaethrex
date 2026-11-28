@@ -50,3 +50,7 @@ def order_hash(order: Any) -> str:
 
 def limits_hash(limits: Any) -> str:
     return _digest(limits)
+
+
+def account_hash(account: Any) -> str:
+    return _digest(account)

@@ -2,7 +2,7 @@
 
 from finaethrex.risk.config import RiskConfigError, RiskLimits, load_limits
 from finaethrex.risk.gate import evaluate
-from finaethrex.risk.hashing import limits_hash, order_hash
+from finaethrex.risk.hashing import account_hash, limits_hash, order_hash
 from finaethrex.risk.models import (
     AccountState,
     Code,
@@ -24,6 +24,7 @@ __all__ = [
     "RiskConfigError",
     "RiskLimits",
     "Verdict",
+    "account_hash",
     "evaluate",
     "limits_hash",
     "load_limits",

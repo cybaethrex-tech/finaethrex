@@ -2,8 +2,8 @@ from decimal import Decimal
 
 import pytest
 
-from finaethrex.risk import Decision, evaluate, size_position
-from tests.risk.helpers import entry
+from finaethrex.risk import Decision, size_position
+from tests.risk.helpers import entry, run_gate
 
 D = Decimal
 
@@ -81,7 +81,7 @@ def test_sized_order_passes_gate_and_one_more_share_does_not(flat, limits, stop,
     shares = size(limits, stop=stop, equity=cash, cash=cash)
     assert shares > 0
     target = str(D(100) + 2 * (D(100) - D(stop)))
-    [ok] = evaluate([entry(qty=shares, stop=stop, target=target)], account, limits)
-    [over] = evaluate([entry(qty=shares + 1, stop=stop, target=target)], account, limits)
+    [ok] = run_gate([entry(qty=shares, stop=stop, target=target)], account, limits)
+    [over] = run_gate([entry(qty=shares + 1, stop=stop, target=target)], account, limits)
     assert ok.decision is Decision.PASS, ok.reasons
     assert over.decision is Decision.BLOCK

@@ -1,11 +1,13 @@
 import json
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from finaethrex.risk import AccountState, Order, Position
+from finaethrex.risk import AccountState, Order, Position, RiskLimits, evaluate
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "risk"
 PRICE_FIELDS = ("entry_price", "stop", "target")
+NOW = datetime(2026, 11, 27, 14, 30, tzinfo=UTC)  # fixed clock: tests never read system time
 
 
 def _order(data: dict) -> Order:
@@ -21,7 +23,8 @@ def load_account(name: str) -> AccountState:
     return AccountState(
         cash=Decimal(data["cash"]),
         positions=tuple(
-            Position(p["symbol"], p["qty"], Decimal(p["last_price"])) for p in data["positions"]
+            Position(p["symbol"], p["qty"], Decimal(p["last_price"]), p["currency"])
+            for p in data["positions"]
         ),
         start_of_day_equity=Decimal(data["start_of_day_equity"]),
         pnl_today=Decimal(data["pnl_today"]),
@@ -39,6 +42,7 @@ def entry(
     side: str = "buy",
     instrument: str = "equity",
     intent: str = "entry",
+    currency: str = "GBP",
 ) -> Order:
     """Default: risk 20/share x 50 = 1000 (the 1% limit), cost 5000, reward:risk 2."""
 
@@ -51,11 +55,18 @@ def entry(
         intent=intent,
         qty=qty,
         instrument=instrument,
+        currency=currency,
         entry_price=dec(entry_price),
         stop=dec(stop),
         target=dec(target),
     )
 
 
-def exit_order(symbol: str, qty: int) -> Order:
-    return Order(symbol=symbol, side="sell", intent="exit", qty=qty, instrument="equity")
+def exit_order(symbol: str, qty: int, currency: str = "GBP") -> Order:
+    return Order(
+        symbol=symbol, side="sell", intent="exit", qty=qty, instrument="equity", currency=currency
+    )
+
+
+def run_gate(orders, account: AccountState, limits: RiskLimits, now: datetime = NOW):
+    return evaluate(orders, account, limits, now=now)

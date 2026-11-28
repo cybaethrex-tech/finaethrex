@@ -1,3 +1,4 @@
+import re
 from dataclasses import FrozenInstanceError, replace
 from decimal import Decimal
 from pathlib import Path
@@ -40,6 +41,8 @@ def test_defaults_load_as_decimal(limits):
         allow_short=False,
         allow_margin=False,
         allow_options=False,
+        verdict_max_age_seconds=60,
+        base_currency="GBP",
     )
     assert isinstance(limits.max_loss_per_trade_pct, Decimal)
 
@@ -75,18 +78,14 @@ def test_unknown_key_is_rejected(tmp_path):
 
 
 BAD_VALUES = [
-    ("max_loss_per_trade_pct", "-1.0", "must not be negative"),
-    ("max_position_pct", "-10", "must not be negative"),
-    ("max_open_positions", "-1", "must not be negative"),
-    ("max_new_trades_per_week", "-5", "must not be negative"),
-    ("min_reward_risk", "-1.5", "must not be negative"),
-    ("max_position_pct", "100.5", "must not exceed 100"),
-    ("min_cash_buffer_pct", "101", "must not exceed 100"),
-    ("max_daily_loss_pct", "250", "must not exceed 100"),
+    ("max_loss_per_trade_pct", "-1.0", "-1.0 is below hard floor 0"),
+    ("max_position_pct", "-10", "-10 is below hard floor 0"),
+    ("max_daily_loss_pct", "-1", "-1 is below hard floor 0"),
     ("max_loss_per_trade_pct", "nan", "must be finite"),
     ("max_position_pct", "inf", "must be finite"),
     ("max_open_positions", "10.0", "must be an integer"),
     ("max_open_positions", "true", "must be an integer"),
+    ("verdict_max_age_seconds", "60.0", "must be an integer"),
     ("max_position_pct", '"10"', "must be a Decimal"),
     ("max_position_pct", "true", "must be a Decimal"),
     ("allow_short", '"false"', "must be true or false"),
@@ -96,23 +95,64 @@ BAD_VALUES = [
 
 @pytest.mark.parametrize(("key", "value", "message"), BAD_VALUES)
 def test_bad_value_is_rejected(tmp_path, key, value, message):
-    with pytest.raises(RiskConfigError, match=f"{key} {message}"):
+    with pytest.raises(RiskConfigError, match=re.escape(f"{key} {message}")):
         load_limits(write(tmp_path, with_value(key, value)))
 
 
-def test_boundary_values_are_accepted(tmp_path):
-    text = with_value("max_position_pct", "100")
-    text = text.replace("max_open_positions = 10", "max_open_positions = 0")
-    loaded = load_limits(write(tmp_path, text))
-    assert loaded.max_position_pct == Decimal(100)
-    assert loaded.max_open_positions == 0
+# (key, value at the hard bound, value just past it, expected message)
+HARD_BOUND_CASES = [
+    ("max_loss_per_trade_pct", "2", "2.01", "exceeds hard ceiling 2"),
+    ("max_position_pct", "25", "25.5", "exceeds hard ceiling 25"),
+    ("max_daily_loss_pct", "5", "5.1", "exceeds hard ceiling 5"),
+    ("min_cash_buffer_pct", "5", "4.99", "is below hard floor 5"),
+    ("min_cash_buffer_pct", "100", "101", "exceeds hard ceiling 100"),
+    ("min_reward_risk", "1", "0.99", "is below hard floor 1"),
+    ("max_open_positions", "1", "0", "is below hard floor 1"),
+    ("max_open_positions", "50", "51", "exceeds hard ceiling 50"),
+    ("max_new_trades_per_week", "1", "0", "is below hard floor 1"),
+    ("max_new_trades_per_week", "50", "51", "exceeds hard ceiling 50"),
+    ("verdict_max_age_seconds", "1", "0", "is below hard floor 1"),
+    ("verdict_max_age_seconds", "300", "301", "exceeds hard ceiling 300"),
+]
+
+
+@pytest.mark.parametrize(("key", "at_bound", "past", "message"), HARD_BOUND_CASES)
+def test_value_at_hard_bound_loads(tmp_path, key, at_bound, past, message):
+    loaded = load_limits(write(tmp_path, with_value(key, at_bound)))
+    assert getattr(loaded, key) == Decimal(at_bound)
+
+
+@pytest.mark.parametrize(("key", "at_bound", "past", "message"), HARD_BOUND_CASES)
+def test_value_past_hard_bound_is_rejected(tmp_path, key, at_bound, past, message):
+    with pytest.raises(RiskConfigError, match=re.escape(f"{key} {past} {message}")):
+        load_limits(write(tmp_path, with_value(key, past)))
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ('"GBX"', "base_currency cannot be GBX: GBX prices are in pence"),
+        ('"gbp"', "base_currency must be a 3-letter uppercase code"),
+        ('"POUND"', "base_currency must be a 3-letter uppercase code"),
+        ("826", "base_currency must be a 3-letter uppercase code"),
+    ],
+)
+def test_bad_base_currency_is_rejected(tmp_path, value, message):
+    with pytest.raises(RiskConfigError, match=re.escape(message)):
+        load_limits(write(tmp_path, with_value("base_currency", value)))
+
+
+def test_missing_new_keys_are_rejected(tmp_path):
+    for key in ("verdict_max_age_seconds", "base_currency"):
+        with pytest.raises(RiskConfigError, match=f"missing keys: {key}"):
+            load_limits(write(tmp_path, without(key)))
 
 
 def test_direct_construction_is_validated(limits):
     with pytest.raises(RiskConfigError, match="must be a Decimal, got float"):
         replace(limits, max_position_pct=10.0)
-    with pytest.raises(RiskConfigError, match="must not exceed 100"):
-        replace(limits, max_position_pct=Decimal(150))
+    with pytest.raises(RiskConfigError, match="max_position_pct 26 exceeds hard ceiling 25"):
+        replace(limits, max_position_pct=Decimal(26))
 
 
 def test_every_error_is_reported_at_once(limits):

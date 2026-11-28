@@ -9,7 +9,12 @@ Rules:
 * Orders are checked in sequence as if each passed order had filled. Exits reduce
   positions in the running account but their proceeds are not credited, and the
   position slot they free is not reused, because neither is real until the exit fills.
-* Exits that only reduce an existing position skip every limit check.
+* Exits that only reduce an existing position skip every limit check, and pass in any
+  currency as long as it matches the position's currency. Entries must be in the base
+  currency, and are all blocked while the account holds anything in another currency.
+* GBX (pence) is rejected everywhere: prices must be converted to pounds first.
+* Shorting, margin and options are blocked even when enabled: none has a risk model yet.
+* Every verdict is bound to the order, limits, account and the caller-supplied time.
 * The gate never edits an order and never changes a limit.
 """
 
@@ -20,11 +25,12 @@ import logging
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from finaethrex.risk.config import RiskLimits
-from finaethrex.risk.hashing import canonical, limits_hash, order_hash
+from finaethrex.risk.config import CURRENCY_RE, PENCE_CURRENCY, PENCE_MESSAGE, RiskLimits
+from finaethrex.risk.hashing import account_hash, canonical, limits_hash, order_hash
 from finaethrex.risk.models import (
     AccountState,
     Code,
@@ -42,7 +48,7 @@ INTENTS = frozenset({"entry", "exit"})
 INSTRUMENTS = frozenset({"equity", "option"})
 SYMBOL_RE = re.compile(r"[A-Z][A-Z0-9.\-]{0,14}")
 ORDER_FIELDS = frozenset(f.name for f in fields(Order))
-REQUIRED_ORDER_FIELDS = frozenset({"symbol", "side", "intent", "qty", "instrument"})
+REQUIRED_ORDER_FIELDS = frozenset({"symbol", "side", "intent", "qty", "instrument", "currency"})
 HUNDRED = Decimal(100)
 
 
@@ -61,6 +67,7 @@ class _Parsed:
     intent: str
     qty: int
     instrument: str
+    currency: str
     entry_price: Decimal | None
     stop: Decimal | None
     target: Decimal | None
@@ -70,10 +77,12 @@ class _Parsed:
 class _Running:
     """The account as it would be if every passed order in the batch had filled."""
 
-    equity: Decimal  # fixed at batch start; used as the base for every % limit
+    equity: Decimal  # base-currency holdings, fixed at batch start; base for every % limit
     cash: Decimal  # debited by passed entries, never credited by exits
     positions: dict[str, int]  # signed quantity
     prices: dict[str, Decimal]
+    currencies: dict[str, str]  # position symbol -> currency
+    foreign: list[str]  # non-base positions/placed orders; while present, entries block
     slots: set[str]  # symbols occupying an open-position slot
     entries_this_week: int
     daily_budget: Decimal
@@ -129,6 +138,9 @@ def _parse_order(raw: Any) -> _Parsed:
     for name, allowed in (("side", SIDES), ("intent", INTENTS), ("instrument", INSTRUMENTS)):
         if not isinstance(data[name], str) or data[name] not in allowed:
             raise _Malformed(f"unrecognised {name} {data[name]!r}")
+    currency = data["currency"]
+    if not isinstance(currency, str) or not CURRENCY_RE.fullmatch(currency):
+        raise _Malformed(f"invalid currency {currency!r}")
     qty = data["qty"]
     if not isinstance(qty, int) or isinstance(qty, bool):
         raise _Malformed(f"qty must be an integer, got {type(qty).__name__}")
@@ -140,6 +152,7 @@ def _parse_order(raw: Any) -> _Parsed:
         intent=data["intent"],
         qty=qty,
         instrument=data["instrument"],
+        currency=currency,
         entry_price=_price("entry_price", data["entry_price"]),
         stop=_price("stop", data["stop"]),
         target=_price("target", data["target"]),
@@ -166,8 +179,11 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
     if sod_equity <= 0:
         raise _InvalidAccount(f"start_of_day_equity must be positive: {sod_equity}")
 
+    base = limits.base_currency
     positions: dict[str, int] = {}
     prices: dict[str, Decimal] = {}
+    currencies: dict[str, str] = {}
+    foreign: list[str] = []
     for pos in account.positions:
         if not isinstance(pos, Position):
             raise _InvalidAccount(f"not a Position: {type(pos).__name__}")
@@ -183,12 +199,13 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
             raise _InvalidAccount(str(exc)) from exc
         if price is None:
             raise _InvalidAccount(f"position {pos.symbol} has no last_price")
+        if not isinstance(pos.currency, str) or not CURRENCY_RE.fullmatch(pos.currency):
+            raise _InvalidAccount(f"position {pos.symbol} has invalid currency {pos.currency!r}")
         positions[pos.symbol] = pos.qty
         prices[pos.symbol] = price
-
-    equity = cash + sum((prices[s] * q for s, q in positions.items()), Decimal(0))
-    if equity <= 0:
-        raise _InvalidAccount(f"equity must be positive: {equity}")
+        currencies[pos.symbol] = pos.currency
+        if pos.currency != base:
+            foreign.append(f"position {pos.symbol} in {pos.currency}")
 
     def parse_placed(orders: Iterable[Any], label: str) -> list[_Parsed]:
         try:
@@ -198,13 +215,26 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
 
     today = parse_placed(account.placed_today, "placed_today")
     week = parse_placed(account.placed_this_week, "placed_this_week")
-    today_entries = [o for o in today if o.intent == "entry"]
+    for order in today + week:
+        if order.currency != base:
+            foreign.append(f"placed order {order.symbol} in {order.currency}")
+    today_entries = [o for o in today if o.intent == "entry" and o.currency == base]
+
+    # Equity counts only base-currency holdings. With foreign holdings present it is
+    # incomplete, but then every entry is blocked and exits do not use it.
+    equity = cash + sum(
+        (prices[s] * q for s, q in positions.items() if currencies[s] == base), Decimal(0)
+    )
+    if equity <= 0 and not foreign:
+        raise _InvalidAccount(f"equity must be positive: {equity}")
 
     return _Running(
         equity=equity,
         cash=cash,
         positions=positions,
         prices=prices,
+        currencies=currencies,
+        foreign=sorted(set(foreign)),
         slots=set(positions),
         entries_this_week=sum(1 for o in week if o.intent == "entry"),
         daily_budget=sod_equity * limits.max_daily_loss_pct / HUNDRED,
@@ -240,8 +270,11 @@ def _check_entry(order: _Parsed, run: _Running, limits: RiskLimits) -> tuple[lis
     qty = order.qty
     short = order.side == "sell"
 
-    if short and not limits.allow_short:
-        reasons.append(Reason(Code.SHORT_DISABLED, "short selling is disabled"))
+    if short:
+        if limits.allow_short:
+            reasons.append(Reason(Code.SHORT_UNSUPPORTED, "short selling risk is not modelled"))
+        else:
+            reasons.append(Reason(Code.SHORT_DISABLED, "short selling is disabled"))
     if order.instrument == "option":
         if limits.allow_options:
             reasons.append(Reason(Code.OPTIONS_UNSUPPORTED, "option risk is not modelled"))
@@ -296,8 +329,16 @@ def _check_entry(order: _Parsed, run: _Running, limits: RiskLimits) -> tuple[lis
         )
 
     cost = qty * entry
-    if cost > run.cash and not limits.allow_margin:
-        reasons.append(Reason(Code.MARGIN_DISABLED, f"cost {cost} exceeds cash {run.cash}"))
+    if cost > run.cash:
+        if limits.allow_margin:
+            reasons.append(
+                Reason(
+                    Code.MARGIN_UNSUPPORTED,
+                    f"cost {cost} exceeds cash {run.cash}; margin risk is not modelled",
+                )
+            )
+        else:
+            reasons.append(Reason(Code.MARGIN_DISABLED, f"cost {cost} exceeds cash {run.cash}"))
     buffer = run.equity * limits.min_cash_buffer_pct / HUNDRED
     if run.cash - cost < buffer:
         reasons.append(
@@ -351,9 +392,27 @@ def _check(raw: Any, run: _Running, limits: RiskLimits) -> tuple[list[Reason], s
                 f"declared intent {order.intent!r} but a {order.side} of {order.qty} "
                 f"with {run.positions.get(order.symbol, 0)} held is an {derived}"
             )
+        if order.currency == PENCE_CURRENCY:
+            return [Reason(Code.CURRENCY_UNSUPPORTED, PENCE_MESSAGE)], derived, lambda: None
         if derived == "exit":
+            held_currency = run.currencies[order.symbol]
+            if order.currency != held_currency:
+                raise _Malformed(
+                    f"exit currency {order.currency} does not match the {held_currency} "
+                    f"position in {order.symbol}"
+                )
             reasons, apply = _check_exit(order, run)
         else:
+            base = limits.base_currency
+            if order.currency != base:
+                detail = f"entry currency {order.currency} is not the base currency {base}"
+                return [Reason(Code.CURRENCY_UNSUPPORTED, detail)], derived, lambda: None
+            if run.foreign:
+                detail = (
+                    f"entries are blocked while the account holds non-{base} items "
+                    f"({'; '.join(run.foreign)}) until FX conversion is supported"
+                )
+                return [Reason(Code.CURRENCY_UNSUPPORTED, detail)], derived, lambda: None
             reasons, apply = _check_entry(order, run, limits)
     except _Malformed as exc:
         return [Reason(Code.MALFORMED, str(exc))], None, lambda: None
@@ -382,6 +441,8 @@ def _log(verdict: Verdict, raw: Any) -> None:
                 "reasons": [{"code": r.code.value, "detail": r.detail} for r in verdict.reasons],
                 "order_hash": verdict.order_hash,
                 "limits_hash": verdict.limits_hash,
+                "account_hash": verdict.account_hash,
+                "created_at": verdict.created_at.isoformat(),
                 "order": order_repr,
             },
             default=str,
@@ -389,10 +450,19 @@ def _log(verdict: Verdict, raw: Any) -> None:
     )
 
 
-def evaluate(orders: Iterable[Any], account: AccountState, limits: RiskLimits) -> list[Verdict]:
-    """Return one verdict per order, in order. Never mutates its inputs."""
+def evaluate(
+    orders: Iterable[Any], account: AccountState, limits: RiskLimits, *, now: datetime
+) -> list[Verdict]:
+    """Return one verdict per order, in order. Never mutates its inputs.
+
+    ``now`` is the caller's clock (a timezone-aware datetime) and becomes each verdict's
+    ``created_at``. The gate never reads the system clock.
+    """
+    if not isinstance(now, datetime) or now.utcoffset() is None:
+        raise TypeError("now must be a timezone-aware datetime")
     orders = list(orders)
     l_hash = _safe_hash(limits_hash, limits)
+    a_hash = _safe_hash(account_hash, account)
 
     setup_errors: list[Reason] = []
     run: _Running | None = None
@@ -438,6 +508,8 @@ def evaluate(orders: Iterable[Any], account: AccountState, limits: RiskLimits) -
             reasons=tuple(reasons),
             order_hash=o_hash,
             limits_hash=l_hash,
+            account_hash=a_hash,
+            created_at=now,
             derived_intent=derived,
         )
         _log(verdict, raw)

@@ -5,52 +5,62 @@
     {
       "symbol": "AAA",
       "qty": 100,
-      "last_price": "100"
+      "last_price": "100",
+      "currency": "GBP"
     },
     {
       "symbol": "BBB",
       "qty": 100,
-      "last_price": "100"
+      "last_price": "100",
+      "currency": "GBP"
     },
     {
       "symbol": "CCC",
       "qty": 100,
-      "last_price": "100"
+      "last_price": "100",
+      "currency": "GBP"
     },
     {
       "symbol": "DDD",
       "qty": 100,
-      "last_price": "100"
+      "last_price": "100",
+      "currency": "GBP"
     },
     {
       "symbol": "EEE",
       "qty": 100,
-      "last_price": "100"
+      "last_price": "100",
+      "currency": "GBP"
     },
     {
       "symbol": "FFF",
       "qty": 100,
-      "last_price": "100"
+      "last_price": "100",
+      "currency": "GBP"
     },
     {
       "symbol": "GGG",
       "qty": 100,
-      "last_price": "100"
+      "last_price": "100",
+      "currency": "GBP"
     },
     {
       "symbol": "HHH",
       "qty": 100,
-      "last_price": "100"
+      "last_price": "100",
+      "currency": "GBP"
     },
     {
       "symbol": "III",
       "qty": 100,
-      "last_price": "100"
+      "last_price": "100",
+      "currency": "GBP"
     },
     {
       "symbol": "JJJ",
       "qty": 100,
-      "last_price": "100"
+      "last_price": "100",
+      "currency": "GBP"
     }
   ],
   "start_of_day_equity": "150000",
@@ -62,6 +72,7 @@
       "intent": "entry",
       "qty": 10,
       "instrument": "equity",
+      "currency": "GBP",
       "entry_price": "100",
       "stop": "90",
       "target": "120"
@@ -72,6 +83,7 @@
       "intent": "entry",
       "qty": 10,
       "instrument": "equity",
+      "currency": "GBP",
       "entry_price": "100",
       "stop": "90",
       "target": "120"
@@ -84,6 +96,7 @@
       "intent": "entry",
       "qty": 10,
       "instrument": "equity",
+      "currency": "GBP",
       "entry_price": "100",
       "stop": "90",
       "target": "120"
@@ -94,6 +107,7 @@
       "intent": "entry",
       "qty": 10,
       "instrument": "equity",
+      "currency": "GBP",
       "entry_price": "100",
       "stop": "90",
       "target": "120"
@@ -104,6 +118,7 @@
       "intent": "entry",
       "qty": 10,
       "instrument": "equity",
+      "currency": "GBP",
       "entry_price": "100",
       "stop": "90",
       "target": "120"
@@ -114,6 +129,7 @@
       "intent": "entry",
       "qty": 10,
       "instrument": "equity",
+      "currency": "GBP",
       "entry_price": "100",
       "stop": "90",
       "target": "120"
@@ -124,6 +140,7 @@
       "intent": "entry",
       "qty": 10,
       "instrument": "equity",
+      "currency": "GBP",
       "entry_price": "100",
       "stop": "90",
       "target": "120"

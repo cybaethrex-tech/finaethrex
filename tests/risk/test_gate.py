@@ -1,7 +1,7 @@
 """Risk gate tests. Accounts and limits come from tests/fixtures/risk/; no network."""
 
 import logging
-from dataclasses import replace
+from dataclasses import fields, replace
 from decimal import Decimal
 
 import pytest
@@ -11,18 +11,17 @@ from finaethrex.risk import (
     Code,
     Decision,
     Position,
-    evaluate,
     limits_hash,
     order_hash,
 )
 from finaethrex.risk import gate as gate_module
-from tests.risk.helpers import entry, exit_order
+from tests.risk.helpers import NOW, entry, exit_order, run_gate
 
 D = Decimal
 
 
 def one(order, account, limits):
-    [verdict] = evaluate([order], account, limits)
+    [verdict] = run_gate([order], account, limits)
     return verdict
 
 
@@ -51,7 +50,7 @@ def test_default_entry_passes(flat, limits):
 
 
 def test_empty_order_list_returns_no_verdicts(flat, limits):
-    assert evaluate([], flat, limits) == []
+    assert run_gate([], flat, limits) == []
 
 
 # --- stop ---------------------------------------------------------------------------
@@ -142,7 +141,7 @@ def test_new_position_over_count_blocks(invested, limits):
 
 
 def test_adding_to_held_symbol_does_not_use_a_slot(invested, limits):
-    limits = replace(limits, max_open_positions=2, max_position_pct=D(100))
+    limits = replace(limits, max_open_positions=2, max_position_pct=D(25))
     order = entry("MSFT", qty=10, entry_price="400", stop="390", target="420")
     assert_pass(one(order, invested, limits))
 
@@ -151,13 +150,13 @@ def test_adding_to_held_symbol_does_not_use_a_slot(invested, limits):
 
 
 def test_cash_buffer_exactly_kept_passes(invested, limits):
-    limits = replace(limits, max_position_pct=D(50))
+    limits = replace(limits, max_position_pct=D(25))
     order = entry(qty=100, stop="95", target="110")  # cost 10,000; cash 30,000 -> 20,000
     assert_pass(one(order, invested, limits))
 
 
 def test_cash_buffer_breached_blocks(invested, limits):
-    limits = replace(limits, max_position_pct=D(50))
+    limits = replace(limits, max_position_pct=D(25))
     order = entry(qty=101, stop="95", target="110")  # cash after 19,900
     assert_block(one(order, invested, limits), Code.CASH_BUFFER)
 
@@ -174,12 +173,17 @@ def test_entry_costing_more_than_cash_blocks_as_margin(invested, limits):
     assert_block(one(order, account, limits), Code.MARGIN_DISABLED)
 
 
-def test_margin_allowed_still_enforces_cash_buffer(invested, limits):
+def test_margin_blocked_as_unsupported_even_when_enabled(invested, limits):
     account = replace(invested, cash=D(5000))
     limits = replace(limits, allow_margin=True)
     verdict = one(entry(qty=100, stop="95", target="110"), account, limits)
     assert Code.MARGIN_DISABLED not in verdict.codes
-    assert_block(verdict, Code.CASH_BUFFER)
+    assert_block(verdict, Code.MARGIN_UNSUPPORTED)
+
+
+def test_enabling_margin_and_short_does_not_block_a_cash_long(flat, limits):
+    limits = replace(limits, allow_margin=True, allow_short=True)
+    assert_pass(one(entry(), flat, limits))
 
 
 # --- weekly trade cap ---------------------------------------------------------------
@@ -238,13 +242,13 @@ def test_entry_already_placed_today_blocks(flat, limits):
 
 
 def test_duplicate_within_batch_blocks_the_second(flat, limits):
-    first, second = evaluate([entry(), entry()], flat, limits)
+    first, second = run_gate([entry(), entry()], flat, limits)
     assert_pass(first)
     assert_block(second, Code.DUPLICATE)
 
 
 def test_blocked_order_does_not_make_a_later_one_a_duplicate(flat, limits):
-    first, second = evaluate([entry(qty=51), entry(qty=50)], flat, limits)
+    first, second = run_gate([entry(qty=51), entry(qty=50)], flat, limits)
     assert_block(first, Code.LOSS_PER_TRADE)
     assert_pass(second)
 
@@ -260,8 +264,15 @@ def test_short_blocked_while_disabled(flat, limits):
     assert_block(one(short_entry(), flat, limits), Code.SHORT_DISABLED)
 
 
-def test_short_passes_when_enabled(flat, limits):
-    assert_pass(one(short_entry(), flat, replace(limits, allow_short=True)))
+def test_short_blocked_as_unsupported_even_when_enabled(flat, limits):
+    verdict = one(short_entry(), flat, replace(limits, allow_short=True))
+    assert Code.SHORT_DISABLED not in verdict.codes
+    assert_block(verdict, Code.SHORT_UNSUPPORTED)
+
+
+def test_sell_beyond_holding_is_unsupported_short_when_enabled(invested, limits):
+    order = entry("AAPL", qty=251, side="sell", entry_price="200", stop="202", target="190")
+    assert_block(one(order, invested, replace(limits, allow_short=True)), Code.SHORT_UNSUPPORTED)
 
 
 def test_equity_instrument_passes(flat, limits):
@@ -320,6 +331,10 @@ MALFORMED_CHANGES = {
     "no instrument": {"instrument": None},
     "unknown intent": {"intent": "open"},
     "no intent": {"intent": None},
+    "lowercase currency": {"currency": "gbp"},
+    "two-letter currency": {"currency": "GB"},
+    "numeric currency": {"currency": 826},
+    "no currency": {"currency": None},
 }
 
 
@@ -331,16 +346,7 @@ def test_malformed_order_blocks(flat, limits, change):
 
 
 def as_mapping(order):
-    return {
-        "symbol": order.symbol,
-        "side": order.side,
-        "intent": order.intent,
-        "qty": order.qty,
-        "instrument": order.instrument,
-        "entry_price": order.entry_price,
-        "stop": order.stop,
-        "target": order.target,
-    }
+    return {f.name: getattr(order, f.name) for f in fields(order)}
 
 
 def test_well_formed_mapping_with_string_prices_passes(flat, limits):
@@ -424,7 +430,7 @@ def test_entry_on_exhausted_account_hits_every_limit(exhausted, limits):
 
 
 def test_exits_pass_on_exhausted_account(exhausted, limits):
-    verdicts = evaluate(
+    verdicts = run_gate(
         [exit_order("AAA", 100), exit_order("BBB", 1), exit_order("CCC", 99)], exhausted, limits
     )
     for verdict in verdicts:
@@ -439,14 +445,14 @@ def test_batch_daily_loss_caught_together(flat, limits):
     orders = [entry("AAA"), entry("BBB"), entry("CCC")]  # 1,000 at risk each
     for order in orders:
         assert_pass(one(order, account, limits))
-    first, second, third = evaluate(orders, account, limits)
+    first, second, third = run_gate(orders, account, limits)
     assert_pass(first)
     assert_pass(second)
     assert_block(third, Code.DAILY_LOSS)
 
 
 def test_batch_weekly_cap_caught_together(flat, limits):
-    verdicts = evaluate([small(s) for s in "ABCDEF"], flat, limits)
+    verdicts = run_gate([small(s) for s in "ABCDEF"], flat, limits)
     assert [v.decision for v in verdicts] == [Decision.PASS] * 5 + [Decision.BLOCK]
     assert_block(verdicts[5], Code.WEEKLY_TRADES)
 
@@ -455,7 +461,7 @@ def test_batch_cash_buffer_caught_together(invested, limits):
     orders = [entry(s, qty=40, stop="95", target="110") for s in ("AAA", "BBB", "CCC")]
     for order in orders:
         assert_pass(one(order, invested, limits))
-    first, second, third = evaluate(orders, invested, limits)
+    first, second, third = run_gate(orders, invested, limits)
     assert_pass(first)
     assert_pass(second)
     assert_block(third, Code.CASH_BUFFER)  # 30,000 - 12,000 < 20,000
@@ -463,7 +469,7 @@ def test_batch_cash_buffer_caught_together(invested, limits):
 
 def test_batch_open_position_count_caught_together(invested, limits):
     limits = replace(limits, max_open_positions=3)
-    first, second = evaluate([small("AAA"), small("BBB")], invested, limits)
+    first, second = run_gate([small("AAA"), small("BBB")], invested, limits)
     assert_pass(first)
     assert_block(second, Code.OPEN_POSITIONS)
 
@@ -476,14 +482,14 @@ def cash_at_buffer():
     """Cash 20,000 (exactly the buffer); AAPL 400 @ 200. Equity 100,000."""
     return AccountState(
         cash=D(20000),
-        positions=(Position("AAPL", 400, D(200)),),
+        positions=(Position("AAPL", 400, D(200), "GBP"),),
         start_of_day_equity=D(100000),
         pnl_today=D(0),
     )
 
 
 def test_entry_cannot_use_proceeds_of_exit_in_same_batch(cash_at_buffer, limits):
-    exit_verdict, entry_verdict = evaluate(
+    exit_verdict, entry_verdict = run_gate(
         [exit_order("AAPL", 400), entry("XYZ")], cash_at_buffer, limits
     )
     assert_pass(exit_verdict)
@@ -496,23 +502,23 @@ def test_same_entry_passes_once_exit_proceeds_have_arrived(cash_at_buffer, limit
 
 
 def test_exit_without_cash_still_cannot_fund_entry_on_margin(cash_at_buffer, limits):
-    account = replace(cash_at_buffer, cash=D(0), positions=(Position("AAPL", 500, D(200)),))
-    _, entry_verdict = evaluate([exit_order("AAPL", 500), entry("XYZ")], account, limits)
+    account = replace(cash_at_buffer, cash=D(0), positions=(Position("AAPL", 500, D(200), "GBP"),))
+    _, entry_verdict = run_gate([exit_order("AAPL", 500), entry("XYZ")], account, limits)
     assert_block(entry_verdict, Code.MARGIN_DISABLED)
 
 
 def test_exit_reduces_position_for_later_orders(cash_at_buffer, limits):
-    a, b = evaluate([exit_order("AAPL", 200), exit_order("AAPL", 200)], cash_at_buffer, limits)
+    a, b = run_gate([exit_order("AAPL", 200), exit_order("AAPL", 200)], cash_at_buffer, limits)
     assert_pass(a)
     assert_pass(b)
-    a, b = evaluate([exit_order("AAPL", 400), exit_order("AAPL", 1)], cash_at_buffer, limits)
+    a, b = run_gate([exit_order("AAPL", 400), exit_order("AAPL", 1)], cash_at_buffer, limits)
     assert_pass(a)
     assert_block(b, Code.MALFORMED)  # nothing left to exit
 
 
 def test_exit_does_not_free_a_position_slot_in_same_batch(cash_at_buffer, limits):
-    limits = replace(limits, max_open_positions=1, min_cash_buffer_pct=D(0))
-    _, entry_verdict = evaluate([exit_order("AAPL", 400), small("XYZ")], cash_at_buffer, limits)
+    limits = replace(limits, max_open_positions=1, min_cash_buffer_pct=D(5))
+    _, entry_verdict = run_gate([exit_order("AAPL", 400), small("XYZ")], cash_at_buffer, limits)
     assert entry_verdict.codes == (Code.OPEN_POSITIONS,)
 
 
@@ -524,8 +530,8 @@ def test_verdict_permits_the_exact_order(flat, limits):
     verdict = one(order, flat, limits)
     assert verdict.order_hash == order_hash(order)
     assert verdict.limits_hash == limits_hash(limits)
-    assert verdict.permits(order, limits)
-    assert verdict.permits(replace(order), limits)  # equal copy is the same order
+    assert verdict.permits(order, limits, flat, NOW)
+    assert verdict.permits(replace(order), limits, flat, NOW)  # equal copy is the same order
 
 
 ORDER_CHANGES = {
@@ -539,6 +545,7 @@ ORDER_CHANGES = {
     "stop": {"stop": D("81")},
     "target": {"target": D("141")},
     "target removed": {"target": None},
+    "currency": {"currency": "USD"},
 }
 
 
@@ -546,22 +553,22 @@ ORDER_CHANGES = {
 def test_any_change_to_order_invalidates_verdict(flat, limits, change):
     order = entry()
     verdict = one(order, flat, limits)
-    assert verdict.permits(order, limits)
-    assert not verdict.permits(replace(order, **change), limits)
-    assert not verdict.matches(replace(order, **change), limits)
+    assert verdict.permits(order, limits, flat, NOW)
+    assert not verdict.permits(replace(order, **change), limits, flat, NOW)
+    assert not verdict.matches(replace(order, **change), limits, flat)
 
 
 def test_change_to_limits_invalidates_verdict(flat, limits):
     order = entry()
     verdict = one(order, flat, limits)
-    assert not verdict.permits(order, replace(limits, min_reward_risk=D("1.4")))
+    assert not verdict.permits(order, replace(limits, min_reward_risk=D("1.4")), flat, NOW)
 
 
 def test_blocked_verdict_never_permits(flat, limits):
     order = entry(stop=None)
     verdict = one(order, flat, limits)
-    assert verdict.matches(order, limits)
-    assert not verdict.permits(order, limits)
+    assert verdict.matches(order, limits, flat)
+    assert not verdict.permits(order, limits, flat, NOW)
 
 
 def test_order_and_equivalent_mapping_hash_the_same():
@@ -581,7 +588,7 @@ def test_exception_while_checking_blocks_that_order_only(flat, limits, monkeypat
         return real(order, run, lim)
 
     monkeypatch.setattr(gate_module, "_check_entry", boom)
-    before, failed, after = evaluate([entry("AAA"), entry("BOOM"), entry("CCC")], flat, limits)
+    before, failed, after = run_gate([entry("AAA"), entry("BOOM"), entry("CCC")], flat, limits)
     assert_pass(before)
     assert failed.decision is Decision.BLOCK
     assert failed.codes == (Code.INTERNAL_ERROR,)
@@ -604,7 +611,7 @@ def test_exception_while_applying_blocks_rest_of_batch(flat, limits, monkeypatch
         return reasons, broken
 
     monkeypatch.setattr(gate_module, "_check_entry", half_apply)
-    verdicts = evaluate([entry("AAA"), entry("BOOM"), entry("CCC")], flat, limits)
+    verdicts = run_gate([entry("AAA"), entry("BOOM"), entry("CCC")], flat, limits)
     assert_pass(verdicts[0])
     for verdict in verdicts[1:]:
         assert verdict.decision is Decision.BLOCK
@@ -616,7 +623,7 @@ def test_exception_building_account_blocks_everything(flat, limits, monkeypatch)
         raise KeyError("simulated")
 
     monkeypatch.setattr(gate_module, "_init_running", boom)
-    for verdict in evaluate([entry(), exit_order("AAPL", 1)], flat, limits):
+    for verdict in run_gate([entry(), exit_order("AAPL", 1)], flat, limits):
         assert verdict.codes == (Code.INTERNAL_ERROR,)
 
 
@@ -636,10 +643,10 @@ INVALID_ACCOUNTS = {
     "zero start equity": {"start_of_day_equity": D(0)},
     "nan pnl": {"pnl_today": D("NaN")},
     "duplicate position": {
-        "positions": (Position("AAPL", 1, D(1)), Position("AAPL", 2, D(1))),
+        "positions": (Position("AAPL", 1, D(1), "GBP"), Position("AAPL", 2, D(1), "GBP")),
     },
-    "zero qty position": {"positions": (Position("AAPL", 0, D(1)),)},
-    "zero price position": {"positions": (Position("AAPL", 1, D(0)),)},
+    "zero qty position": {"positions": (Position("AAPL", 0, D(1), "GBP"),)},
+    "zero price position": {"positions": (Position("AAPL", 1, D(0), "GBP"),)},
     "malformed placed order": {"placed_this_week": (replace(entry(), side="hold"),)},
     "placed entry without stop": {
         "placed_today": (entry(stop=None),),
@@ -651,7 +658,7 @@ INVALID_ACCOUNTS = {
 @pytest.mark.parametrize("change", INVALID_ACCOUNTS.values(), ids=INVALID_ACCOUNTS.keys())
 def test_invalid_account_blocks_every_order(flat, limits, change):
     account = replace(flat, **change)
-    for verdict in evaluate([entry(), small("AAA")], account, limits):
+    for verdict in run_gate([entry(), small("AAA")], account, limits):
         assert verdict.codes == (Code.INVALID_ACCOUNT,)
 
 
@@ -674,14 +681,14 @@ def test_missing_limits_block_every_order(flat):
 def test_gate_does_not_modify_orders_account_or_limits(invested, limits):
     orders = [entry(qty=500), exit_order("AAPL", 10), small("XYZ")]
     before = ([order_hash(o) for o in orders], order_hash(invested), limits_hash(limits))
-    evaluate(orders, invested, limits)
+    run_gate(orders, invested, limits)
     after = ([order_hash(o) for o in orders], order_hash(invested), limits_hash(limits))
     assert before == after
 
 
 def test_every_verdict_is_logged(flat, limits, caplog):
     caplog.set_level(logging.INFO, logger="finaethrex.risk.gate")
-    verdicts = evaluate([entry(), entry(stop=None)], flat, limits)
+    verdicts = run_gate([entry(), entry(stop=None)], flat, limits)
     messages = [r.getMessage() for r in caplog.records]
     assert len(messages) == 2
     for verdict, message in zip(verdicts, messages, strict=True):
@@ -692,7 +699,7 @@ def test_every_verdict_is_logged(flat, limits, caplog):
 
 def test_passes_with_mixed_valid_batch(invested, limits):
     limits = replace(limits, max_open_positions=4)
-    verdicts = evaluate([exit_order("AAPL", 50), small("XYZ"), small("QQQ")], invested, limits)
+    verdicts = run_gate([exit_order("AAPL", 50), small("XYZ"), small("QQQ")], invested, limits)
     assert [v.decision for v in verdicts] == [Decision.PASS] * 3
     assert [v.derived_intent for v in verdicts] == ["exit", "entry", "entry"]
 
