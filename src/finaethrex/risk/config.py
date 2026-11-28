@@ -1,0 +1,106 @@
+"""Risk limits: a frozen, validated config loaded from TOML.
+
+Loading fails on a missing key, an unknown key, or a bad value. Nothing falls back to
+a default.
+"""
+
+from __future__ import annotations
+
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass, fields
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+PCT_FIELDS = (
+    "max_loss_per_trade_pct",
+    "max_position_pct",
+    "min_cash_buffer_pct",
+    "max_daily_loss_pct",
+)
+RATIO_FIELDS = ("min_reward_risk",)
+COUNT_FIELDS = ("max_open_positions", "max_new_trades_per_week")
+FLAG_FIELDS = ("allow_short", "allow_margin", "allow_options")
+
+
+class RiskConfigError(ValueError):
+    """The limits config is missing, incomplete or invalid."""
+
+
+@dataclass(frozen=True)
+class RiskLimits:
+    max_loss_per_trade_pct: Decimal
+    max_position_pct: Decimal
+    max_open_positions: int
+    min_cash_buffer_pct: Decimal
+    max_new_trades_per_week: int
+    max_daily_loss_pct: Decimal
+    min_reward_risk: Decimal
+    allow_short: bool
+    allow_margin: bool
+    allow_options: bool
+
+    def __post_init__(self) -> None:
+        errors = self.validate()
+        if errors:
+            raise RiskConfigError("; ".join(errors))
+
+    def validate(self) -> list[str]:
+        """Return every problem with these limits; empty if valid."""
+        errors: list[str] = []
+        for name in PCT_FIELDS + RATIO_FIELDS:
+            value = getattr(self, name)
+            if not isinstance(value, Decimal):
+                errors.append(f"{name} must be a Decimal, got {type(value).__name__}")
+            elif not value.is_finite():
+                errors.append(f"{name} must be finite, got {value}")
+            elif value < 0:
+                errors.append(f"{name} must not be negative, got {value}")
+            elif name in PCT_FIELDS and value > 100:
+                errors.append(f"{name} must not exceed 100, got {value}")
+        for name in COUNT_FIELDS:
+            value = getattr(self, name)
+            if not isinstance(value, int) or isinstance(value, bool):
+                errors.append(f"{name} must be an integer, got {type(value).__name__}")
+            elif value < 0:
+                errors.append(f"{name} must not be negative, got {value}")
+        for name in FLAG_FIELDS:
+            value = getattr(self, name)
+            if not isinstance(value, bool):
+                errors.append(f"{name} must be true or false, got {value!r}")
+        return errors
+
+    @classmethod
+    def from_mapping(cls, data: Mapping[str, Any]) -> RiskLimits:
+        if not isinstance(data, Mapping):
+            raise RiskConfigError("limits config must be a table of key = value pairs")
+        expected = {f.name for f in fields(cls)}
+        missing = sorted(expected - set(data))
+        unknown = sorted(set(data) - expected)
+        errors = []
+        if missing:
+            errors.append(f"missing keys: {', '.join(missing)}")
+        if unknown:
+            errors.append(f"unknown keys: {', '.join(unknown)}")
+        if errors:
+            raise RiskConfigError("; ".join(errors))
+        values = dict(data)
+        for name in PCT_FIELDS + RATIO_FIELDS:
+            value = values[name]
+            # TOML integers (e.g. ``max_position_pct = 10``) become Decimal; bools do not.
+            if isinstance(value, int) and not isinstance(value, bool):
+                values[name] = Decimal(value)
+        return cls(**values)
+
+
+def load_limits(path: str | Path) -> RiskLimits:
+    """Load and validate limits from a TOML file. Floats are read as Decimal."""
+    try:
+        with open(path, "rb") as fh:
+            data = tomllib.load(fh, parse_float=Decimal)
+    except FileNotFoundError as exc:
+        raise RiskConfigError(f"limits file not found: {path}") from exc
+    except tomllib.TOMLDecodeError as exc:
+        raise RiskConfigError(f"limits file is not valid TOML: {exc}") from exc
+    return RiskLimits.from_mapping(data)
