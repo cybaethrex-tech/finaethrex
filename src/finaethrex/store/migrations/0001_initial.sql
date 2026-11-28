@@ -306,6 +306,43 @@ BEGIN
     SELECT RAISE(ABORT, 'fills: total filled qty for this order and leg would exceed the proposal qty');
 END;
 
+-- Side and leg must fit the proposal:
+--   buy entry: the entry leg buys; the stop, target and exit legs sell.
+--   exit:      only the exit leg, on the proposal's side.
+-- A sell entry (a short) gets no fills at all: shorting has no risk model and the gate
+-- blocks it. Judged only for an existing order and valid side and leg values, so the
+-- foreign key and CHECK constraints report those problems themselves.
+CREATE TRIGGER fills_side_leg_fit_proposal BEFORE INSERT ON fills
+WHEN NEW.side IN ('buy', 'sell')
+    AND NEW.leg IN ('entry', 'stop', 'target', 'exit')
+    AND EXISTS (SELECT 1 FROM orders WHERE id = NEW.order_id)
+    AND NOT EXISTS (
+        SELECT 1 FROM orders o JOIN proposals p ON p.id = o.proposal_id
+        WHERE o.id = NEW.order_id AND (
+            (p.intent = 'entry' AND p.side = 'buy' AND (
+                (NEW.leg = 'entry' AND NEW.side = 'buy')
+                OR (NEW.leg IN ('stop', 'target', 'exit') AND NEW.side = 'sell')))
+            OR (p.intent = 'exit' AND NEW.leg = 'exit' AND NEW.side = p.side)
+        )
+    )
+BEGIN
+    SELECT RAISE(ABORT, 'fills: side and leg do not fit the proposal');
+END;
+
+-- For an entry, the stop, target and exit legs together can never close more than the
+-- entry leg has filled: a stop and a target both filling would leave the account short.
+CREATE TRIGGER fills_close_within_entry BEFORE INSERT ON fills
+WHEN NEW.leg IN ('stop', 'target', 'exit')
+    AND (SELECT p.intent FROM orders o JOIN proposals p ON p.id = o.proposal_id
+         WHERE o.id = NEW.order_id) = 'entry'
+    AND NEW.qty + (SELECT coalesce(sum(qty), 0) FROM fills
+                   WHERE order_id = NEW.order_id AND leg IN ('stop', 'target', 'exit'))
+        > (SELECT coalesce(sum(qty), 0) FROM fills
+           WHERE order_id = NEW.order_id AND leg = 'entry')
+BEGIN
+    SELECT RAISE(ABORT, 'fills: closing legs would exceed the filled entry quantity');
+END;
+
 CREATE TRIGGER fills_after_send BEFORE INSERT ON fills
 WHEN NEW.filled_at < (SELECT sent_at FROM orders WHERE id = NEW.order_id)
 BEGIN

@@ -7,10 +7,8 @@ import pytest
 
 from finaethrex.risk import Decision, evaluate
 from finaethrex.store import ProposalSource, StoreError, trace
-from tests.risk.helpers import exit_order, load_account
-from tests.store.helpers import LIMITS, T0, at, build_proposal, fixture_order
-
-INVESTED = load_account("account_invested.json")  # holds AAPL 250 and MSFT 50, in GBP
+from tests.risk.helpers import exit_order
+from tests.store.helpers import INVESTED, LIMITS, T0, at, build_proposal, fixture_order
 
 
 def proposal_row(**changes):

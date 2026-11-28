@@ -20,7 +20,7 @@ from finaethrex.store import (
     Store,
 )
 from tests.risk.helpers import FIXTURES as RISK_FIXTURES
-from tests.risk.helpers import load_account
+from tests.risk.helpers import exit_order, load_account
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures" / "store"
 CHAIN = json.loads((FIXTURES / "chain.json").read_text())
@@ -133,3 +133,29 @@ def build_full(store: Store) -> Chain:
             )
         store.add_order_event(chain.order.id, event["status"], when, event["detail"])
     return chain
+
+
+INVESTED = load_account("account_invested.json")  # holds AAPL 250 and MSFT 50, in GBP
+
+
+def send_manual_exit(store: Store, symbol: str = "AAPL", qty: int = 100) -> OrderRecord:
+    """A manual exit of a held position, passed by the gate, approved and sent at +0..3s."""
+    order = exit_order(symbol, qty)
+
+    def passing(now: datetime) -> Verdict:
+        (verdict,) = evaluate([order], INVESTED, LIMITS, now=now)
+        assert verdict.decision is Decision.PASS, verdict.reasons
+        return verdict
+
+    proposal = store.add_exit_proposal(order, at(0), source="manual", reason="take profit")
+    shown = store.add_risk_verdict(proposal.id, passing(at(1)))
+    approval = store.add_approval(shown.id, "approve", at(2))
+    return store.add_order(
+        approval.id,
+        shown.id,
+        client_order_id=f"manual-{proposal.id}",
+        broker="paper",
+        mode="paper",
+        payload={"symbol": symbol, "side": "sell", "qty": qty},
+        sent_at=at(3),
+    )
