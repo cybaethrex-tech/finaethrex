@@ -34,6 +34,7 @@ from finaethrex.store.models import (
     RiskVerdictRecord,
     Run,
     RunStatus,
+    ScreenRun,
     Trace,
 )
 from finaethrex.store.store import Store, StoreError, trace
@@ -60,6 +61,7 @@ __all__ = [
     "RiskVerdictRecord",
     "Run",
     "RunStatus",
+    "ScreenRun",
     "Store",
     "StoreError",
     "Trace",
