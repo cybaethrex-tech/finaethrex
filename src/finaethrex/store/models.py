@@ -22,6 +22,24 @@ class ApprovalDecision(StrEnum):
     REJECT = "reject"
 
 
+class ProposalSource(StrEnum):
+    ANALYSIS = "analysis"  # from an AI analysis in a run; entry or exit
+    RULE = "rule"  # from a rule, e.g. a stop or invalidation; exit only
+    MANUAL = "manual"  # from the user; exit only
+
+
+class FillSide(StrEnum):
+    BUY = "buy"
+    SELL = "sell"
+
+
+class FillLeg(StrEnum):
+    ENTRY = "entry"
+    STOP = "stop"
+    TARGET = "target"
+    EXIT = "exit"
+
+
 class OrderMode(StrEnum):
     PAPER = "paper"
     LIVE = "live"
@@ -71,9 +89,14 @@ class Analysis:
 
 @dataclass(frozen=True)
 class Proposal:
+    """A sized order. ``analysis_id`` is set exactly when ``source`` is ANALYSIS; RULE
+    and MANUAL proposals are exits with a ``reason``, and may have no run."""
+
     id: int
-    run_id: int
-    analysis_id: int
+    run_id: int | None
+    analysis_id: int | None
+    source: ProposalSource
+    reason: str | None
     order: Order
     order_hash: str
     created_at: datetime
@@ -133,6 +156,8 @@ class Fill:
     price: Decimal
     fee: Decimal
     currency: str
+    side: FillSide
+    leg: FillLeg
     filled_at: datetime
 
 
@@ -151,12 +176,13 @@ class AccountSnapshot:
 class Trace:
     """The full decision chain behind one proposal.
 
-    Links after the proposal are empty when the chain stopped early: a BLOCKed proposal
-    has no approval, a rejected one has no order, an unfilled order has no fills.
+    ``candidate`` and ``analysis`` are None for a RULE or MANUAL exit. Links after the
+    proposal are empty when the chain stopped early: a BLOCKed proposal has no approval,
+    a rejected one has no order, an unfilled order has no fills.
     """
 
-    candidate: Candidate
-    analysis: Analysis
+    candidate: Candidate | None
+    analysis: Analysis | None
     proposal: Proposal
     risk_verdicts: tuple[RiskVerdictRecord, ...]
     approval: Approval | None

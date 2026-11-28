@@ -33,7 +33,7 @@
     {"status": "filled", "detail": {"filled_qty": 50}}
   ],
   "fills": [
-    {"broker_fill_id": "PB-1001-1", "qty": 20, "price": "100.05", "fee": "1.00", "currency": "GBP"},
-    {"broker_fill_id": "PB-1001-2", "qty": 30, "price": "99.90", "fee": "1.50", "currency": "GBP"}
+    {"broker_fill_id": "PB-1001-1", "qty": 20, "price": "100.05", "fee": "1.00", "currency": "GBP", "side": "buy", "leg": "entry"},
+    {"broker_fill_id": "PB-1001-2", "qty": 30, "price": "99.90", "fee": "1.50", "currency": "GBP", "side": "buy", "leg": "entry"}
   ]
 }

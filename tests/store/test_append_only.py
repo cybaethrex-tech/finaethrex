@@ -46,6 +46,13 @@ def full(store: Store, conn: sqlite3.Connection) -> sqlite3.Connection:
     return conn
 
 
+def isolate_append_only(conn: sqlite3.Connection, table: str) -> None:
+    """Re-inserting an existing fill also trips the overfill guard, which would abort
+    first. Drop it so these tests prove the append-only trigger itself fires."""
+    if table == "fills":
+        conn.execute("DROP TRIGGER fills_no_overfill")
+
+
 def dump(conn: sqlite3.Connection, table: str) -> list[tuple]:
     return conn.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
 
@@ -74,6 +81,7 @@ def test_delete_is_blocked(full, table):
 @pytest.mark.parametrize("table", APPEND_ONLY)
 def test_insert_or_replace_is_blocked(full, table):
     """REPLACE deletes the old row; recursive_triggers makes that fire the DELETE trigger."""
+    isolate_append_only(full, table)
     before = dump(full, table)
     with pytest.raises(sqlite3.IntegrityError, match=f"{table}: append-only, DELETE"):
         full.execute(f"INSERT OR REPLACE INTO {table} SELECT * FROM {table} WHERE id = 1")
@@ -82,6 +90,7 @@ def test_insert_or_replace_is_blocked(full, table):
 
 @pytest.mark.parametrize("table", APPEND_ONLY)
 def test_upsert_is_blocked(full, table):
+    isolate_append_only(full, table)
     before = dump(full, table)
     with pytest.raises(sqlite3.IntegrityError, match=f"{table}: append-only, UPDATE"):
         full.execute(
@@ -117,7 +126,9 @@ def test_replace_bypasses_delete_triggers_without_recursive_triggers(full):
     """Why connect() turns recursive_triggers on, and why Store refuses connections
     without it."""
     full.execute("PRAGMA recursive_triggers = OFF")
-    full.execute("INSERT OR REPLACE INTO fills SELECT * FROM fills WHERE id = 1")  # not blocked
+    full.execute(  # not blocked
+        "INSERT OR REPLACE INTO order_events SELECT * FROM order_events WHERE id = 1"
+    )
     with pytest.raises(StoreError, match="recursive_triggers"):
         Store(full)
 

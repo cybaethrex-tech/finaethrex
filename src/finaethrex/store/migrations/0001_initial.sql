@@ -92,13 +92,20 @@ CREATE TABLE analyses (
     UNIQUE (id, run_id, symbol)
 );
 
--- proposals: a sized order and the analysis that caused it ---------------------------
+-- proposals: a sized order and what caused it ----------------------------------------
+--
+-- source = 'analysis': caused by an AI analysis in a weekly run; may be an entry or exit.
+-- source = 'rule' or 'manual': an exit only (entries must always come from an analysis),
+-- with a required reason. run_id is optional, since a manual exit can happen outside a
+-- weekly run.
 
 CREATE TABLE proposals (
     id          INTEGER PRIMARY KEY,
-    run_id      INTEGER NOT NULL,
-    analysis_id INTEGER NOT NULL,
-    symbol      TEXT NOT NULL,
+    run_id      INTEGER REFERENCES runs (id),
+    analysis_id INTEGER,
+    source      TEXT NOT NULL CHECK (source IN ('analysis', 'rule', 'manual')),
+    reason      TEXT CHECK (reason IS NULL OR typeof(reason) = 'text'),
+    symbol      TEXT NOT NULL CHECK (typeof(symbol) = 'text' AND length(symbol) > 0),
     side        TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
     intent      TEXT NOT NULL CHECK (intent IN ('entry', 'exit')),
     qty         INTEGER NOT NULL CHECK (typeof(qty) = 'integer' AND qty > 0),
@@ -120,6 +127,12 @@ CREATE TABLE proposals (
                     AND order_hash NOT GLOB '*[^0-9a-f]*'),
     created_at  TEXT NOT NULL CHECK (typeof(created_at) = 'text' AND created_at GLOB
                 '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]+00:00'),
+    -- An analysis_id exactly when the source is an analysis. The composite foreign key
+    -- below is only checked when every column is non-null, hence run_id NOT NULL too.
+    CHECK ((source = 'analysis') = (analysis_id IS NOT NULL)),
+    CHECK (source <> 'analysis' OR run_id IS NOT NULL),
+    CHECK (source = 'analysis' OR (
+        intent = 'exit' AND reason IS NOT NULL AND length(trim(reason)) > 0)),
     FOREIGN KEY (analysis_id, run_id, symbol) REFERENCES analyses (id, run_id, symbol)
 );
 
@@ -277,10 +290,21 @@ CREATE TABLE fills (
                        AND fee GLOB '[0-9]*' AND fee GLOB '*[0-9]'
                        AND fee NOT GLOB '*[^0-9.]*' AND fee NOT GLOB '*.*.*'),
     currency       TEXT NOT NULL CHECK (typeof(currency) = 'text' AND currency GLOB '[A-Z][A-Z][A-Z]'),
+    side           TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+    leg            TEXT NOT NULL CHECK (leg IN ('entry', 'stop', 'target', 'exit')),
     filled_at      TEXT NOT NULL CHECK (typeof(filled_at) = 'text' AND filled_at GLOB
                    '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]+00:00'),
     UNIQUE (order_id, broker_fill_id)
 );
+
+CREATE TRIGGER fills_no_overfill BEFORE INSERT ON fills
+WHEN NEW.qty + (SELECT coalesce(sum(qty), 0) FROM fills
+                WHERE order_id = NEW.order_id AND leg = NEW.leg)
+     > (SELECT p.qty FROM orders o JOIN proposals p ON p.id = o.proposal_id
+        WHERE o.id = NEW.order_id)
+BEGIN
+    SELECT RAISE(ABORT, 'fills: total filled qty for this order and leg would exceed the proposal qty');
+END;
 
 CREATE TRIGGER fills_after_send BEFORE INSERT ON fills
 WHEN NEW.filled_at < (SELECT sent_at FROM orders WHERE id = NEW.order_id)
@@ -314,6 +338,7 @@ CREATE INDEX analyses_candidate ON analyses (candidate_id);
 CREATE INDEX proposals_analysis ON proposals (analysis_id);
 CREATE INDEX risk_verdicts_proposal ON risk_verdicts (proposal_id);
 CREATE INDEX order_events_order ON order_events (order_id);
+CREATE INDEX fills_order_leg ON fills (order_id, leg);
 CREATE INDEX account_snapshots_taken_at ON account_snapshots (taken_at);
 
 -- append-only: no UPDATE or DELETE ---------------------------------------------------

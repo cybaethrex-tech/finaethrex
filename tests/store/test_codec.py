@@ -99,8 +99,9 @@ def test_database_refuses_malformed_money(store, conn, price):
     order = send(store, build_approved(store))
     with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
         conn.execute(
-            "INSERT INTO fills (order_id, broker_fill_id, qty, price, fee, currency, filled_at)"
-            " VALUES (?, 'f', 1, ?, '0', 'GBP', '2026-11-23T10:00:00.000000+00:00')",
+            "INSERT INTO fills (order_id, broker_fill_id, qty, price, fee, currency, side, leg,"
+            " filled_at) VALUES (?, 'f', 1, ?, '0', 'GBP', 'buy', 'entry',"
+            " '2026-11-23T10:00:00.000000+00:00')",
             (order.id, price),
         )
 

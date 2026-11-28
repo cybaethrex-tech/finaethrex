@@ -37,11 +37,14 @@ from finaethrex.store.models import (
     ApprovalDecision,
     Candidate,
     Fill,
+    FillLeg,
+    FillSide,
     OrderEvent,
     OrderMode,
     OrderRecord,
     OrderStatus,
     Proposal,
+    ProposalSource,
     RiskVerdictRecord,
     Run,
     RunStatus,
@@ -152,7 +155,14 @@ def _proposal(r: sqlite3.Row) -> Proposal:
         target=decode_optional_decimal(r["target"]),
     )
     return Proposal(
-        r["id"], r["run_id"], r["analysis_id"], order, r["order_hash"], decode_ts(r["created_at"])
+        id=r["id"],
+        run_id=r["run_id"],
+        analysis_id=r["analysis_id"],
+        source=ProposalSource(r["source"]),
+        reason=r["reason"],
+        order=order,
+        order_hash=r["order_hash"],
+        created_at=decode_ts(r["created_at"]),
     )
 
 
@@ -215,6 +225,8 @@ def _fill(r: sqlite3.Row) -> Fill:
         price=decode_decimal(r["price"]),
         fee=decode_decimal(r["fee"]),
         currency=r["currency"],
+        side=FillSide(r["side"]),
+        leg=FillLeg(r["leg"]),
         filled_at=decode_ts(r["filled_at"]),
     )
 
@@ -240,14 +252,17 @@ def _snapshot_record(r: sqlite3.Row) -> AccountSnapshot:
 
 def trace(conn: sqlite3.Connection, proposal_id: int) -> Trace:
     """The full chain for a proposal: candidate, analysis, proposal, risk verdicts (oldest
-    first), approval, order, order events and fills."""
+    first), approval, order, order events and fills. Candidate and analysis are None for
+    a rule or manual exit, which has no analysis."""
     _int(proposal_id, "proposal_id")
     with _snapshot(conn):
         p = _row(conn, "SELECT * FROM proposals WHERE id = ?", (proposal_id,))
         if p is None:
             raise StoreError(f"no proposal with id {proposal_id}")
-        a = _row(conn, "SELECT * FROM analyses WHERE id = ?", (p["analysis_id"],))
-        c = _row(conn, "SELECT * FROM candidates WHERE id = ?", (a["candidate_id"],))
+        a = c = None
+        if p["analysis_id"] is not None:
+            a = _row(conn, "SELECT * FROM analyses WHERE id = ?", (p["analysis_id"],))
+            c = _row(conn, "SELECT * FROM candidates WHERE id = ?", (a["candidate_id"],))
         verdicts = _rows(
             conn,
             "SELECT * FROM risk_verdicts WHERE proposal_id = ? ORDER BY created_at, id",
@@ -269,8 +284,8 @@ def trace(conn: sqlite3.Connection, proposal_id: int) -> Trace:
                 (order["id"],),
             )
     return Trace(
-        candidate=_candidate(c),
-        analysis=_analysis(a),
+        candidate=None if c is None else _candidate(c),
+        analysis=None if a is None else _analysis(a),
         proposal=_proposal(p),
         risk_verdicts=tuple(_verdict(v) for v in verdicts),
         approval=None if approval is None else _approval(approval),
@@ -409,14 +424,64 @@ class Store:
 
     # proposals and the risk gate
 
-    def add_proposal(self, analysis_id: int, order: Order, created_at: datetime) -> Proposal:
-        """Log a sized order. Its symbol must match the analysis that caused it."""
+    def add_proposal(
+        self, analysis_id: int, order: Order, created_at: datetime, reason: str | None = None
+    ) -> Proposal:
+        """Log a sized order caused by an analysis. Its symbol must match the analysis."""
+        analysis = self._get("analyses", _int(analysis_id, "analysis_id"))
+        values = self._proposal_values(order, created_at)
+        if values["symbol"] != analysis["symbol"]:
+            raise StoreError(
+                f"order symbol {values['symbol']!r} does not match the analysis "
+                f"symbol {analysis['symbol']!r}"
+            )
+        values.update(
+            run_id=analysis["run_id"],
+            analysis_id=analysis_id,
+            source=ProposalSource.ANALYSIS.value,
+            reason=_text(reason, "reason", optional=True),
+        )
+        row_id = self._insert("proposals", values)
+        return _proposal(self._get("proposals", row_id))
+
+    def add_exit_proposal(
+        self,
+        order: Order,
+        created_at: datetime,
+        *,
+        source: ProposalSource | str,
+        reason: str,
+        run_id: int | None = None,
+    ) -> Proposal:
+        """Log an exit that did not come from an analysis: from a rule or from the user.
+
+        Only exits are allowed here; entries must always come from an analysis. ``reason``
+        is required. ``run_id`` is optional, since a manual exit can happen outside a run.
+        The risk gate still derives the real intent and blocks a disguised entry.
+        """
+        source = _enum(ProposalSource, source, "source")
+        if source is ProposalSource.ANALYSIS:
+            raise StoreError("a proposal from an analysis must go through add_proposal")
+        if not isinstance(reason, str) or not reason.strip():
+            raise StoreError(f"a {source.value} proposal needs a reason")
+        values = self._proposal_values(order, created_at)
+        if values["intent"] != "exit":
+            raise StoreError(
+                f"a {source.value} proposal must be an exit; entries must come from an analysis"
+            )
+        values.update(
+            run_id=None if run_id is None else _int(run_id, "run_id"),
+            analysis_id=None,
+            source=source.value,
+            reason=reason,
+        )
+        row_id = self._insert("proposals", values)
+        return _proposal(self._get("proposals", row_id))
+
+    def _proposal_values(self, order: Order, created_at: datetime) -> dict[str, Any]:
         if not isinstance(order, Order):
             raise StoreError("order must be a finaethrex.risk.Order")
-        analysis = self._get("analyses", _int(analysis_id, "analysis_id"))
-        values = {
-            "run_id": analysis["run_id"],
-            "analysis_id": analysis_id,
+        return {
             "symbol": _text(order.symbol, "order.symbol"),
             "side": _text(order.side, "order.side"),
             "intent": _text(order.intent, "order.intent"),
@@ -429,13 +494,6 @@ class Store:
             "order_hash": order_hash(order),
             "created_at": self._encode(encode_ts, created_at, "created_at"),
         }
-        if values["symbol"] != analysis["symbol"]:
-            raise StoreError(
-                f"order symbol {values['symbol']!r} does not match the analysis "
-                f"symbol {analysis['symbol']!r}"
-            )
-        row_id = self._insert("proposals", values)
-        return _proposal(self._get("proposals", row_id))
 
     def add_risk_verdict(self, proposal_id: int, verdict: Verdict) -> RiskVerdictRecord:
         """Log the gate's verdict. Its order hash must match the proposal's."""
@@ -547,8 +605,12 @@ class Store:
         price: Decimal,
         fee: Decimal,
         currency: str,
+        side: FillSide | str,
+        leg: FillLeg | str,
         filled_at: datetime,
     ) -> Fill:
+        """Log a fill. The database refuses one that would take the total filled for this
+        order and leg past the proposal's qty."""
         row_id = self._insert(
             "fills",
             {
@@ -558,6 +620,8 @@ class Store:
                 "price": self._encode(encode_decimal, price, "price"),
                 "fee": self._encode(encode_decimal, fee, "fee"),
                 "currency": _text(currency, "currency"),
+                "side": _enum(FillSide, side, "side").value,
+                "leg": _enum(FillLeg, leg, "leg").value,
                 "filled_at": self._encode(encode_ts, filled_at, "filled_at"),
             },
         )

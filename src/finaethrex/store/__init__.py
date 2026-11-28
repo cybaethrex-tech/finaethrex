@@ -8,7 +8,14 @@ Typical use::
 """
 
 from finaethrex.store.codec import CodecError
-from finaethrex.store.db import Migration, MigrationError, connect, load_migrations, migrate
+from finaethrex.store.db import (
+    ConnectionSetupError,
+    Migration,
+    MigrationError,
+    connect,
+    load_migrations,
+    migrate,
+)
 from finaethrex.store.models import (
     AccountSnapshot,
     Analysis,
@@ -16,11 +23,14 @@ from finaethrex.store.models import (
     ApprovalDecision,
     Candidate,
     Fill,
+    FillLeg,
+    FillSide,
     OrderEvent,
     OrderMode,
     OrderRecord,
     OrderStatus,
     Proposal,
+    ProposalSource,
     RiskVerdictRecord,
     Run,
     RunStatus,
@@ -35,7 +45,10 @@ __all__ = [
     "ApprovalDecision",
     "Candidate",
     "CodecError",
+    "ConnectionSetupError",
     "Fill",
+    "FillLeg",
+    "FillSide",
     "Migration",
     "MigrationError",
     "OrderEvent",
@@ -43,6 +56,7 @@ __all__ = [
     "OrderRecord",
     "OrderStatus",
     "Proposal",
+    "ProposalSource",
     "RiskVerdictRecord",
     "Run",
     "RunStatus",

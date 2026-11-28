@@ -47,18 +47,49 @@ class Migration:
         return hashlib.sha256(self.sql.encode()).hexdigest()
 
 
+BUSY_TIMEOUT_MS = 5000
+
+
+class ConnectionSetupError(RuntimeError):
+    """A pragma the store depends on did not take effect."""
+
+
+def is_memory(path: str | Path) -> bool:
+    """True for an in-memory (``:memory:``) or private temporary (``""``) database."""
+    return isinstance(path, str) and path in (":memory:", "")
+
+
 def connect(path: str | Path = ":memory:") -> sqlite3.Connection:
     """Open a connection with the pragmas the store depends on.
 
     Transactions are explicit (``isolation_level=None``). Foreign keys are enforced, and
     recursive triggers are on so that ``INSERT OR REPLACE`` fires the append-only
-    DELETE triggers. Does not migrate: call :func:`migrate`.
+    DELETE triggers. Every connection waits up to 5 s for a lock; file databases also
+    use WAL so readers do not block the writer. Each setting is read back and checked.
+    Does not migrate: call :func:`migrate`.
     """
     conn = sqlite3.connect(path, isolation_level=None)
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA recursive_triggers = ON")
-    check_pragmas(conn)
+    try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA recursive_triggers = ON")
+        conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        require_pragma(conn, "busy_timeout", BUSY_TIMEOUT_MS)
+        if not is_memory(path):
+            conn.execute("PRAGMA journal_mode = WAL")
+            require_pragma(conn, "journal_mode", "wal")
+        check_pragmas(conn)
+    except Exception:
+        conn.close()
+        raise
     return conn
+
+
+def require_pragma(conn: sqlite3.Connection, name: str, expected: object) -> None:
+    actual = conn.execute(f"PRAGMA {name}").fetchone()[0]
+    if isinstance(actual, str):
+        actual = actual.lower()
+    if actual != expected:
+        raise ConnectionSetupError(f"PRAGMA {name} is {actual!r}, expected {expected!r}")
 
 
 def check_pragmas(conn: sqlite3.Connection) -> None:

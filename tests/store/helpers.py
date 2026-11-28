@@ -127,6 +127,8 @@ def build_full(store: Store) -> Chain:
                 price=Decimal(f["price"]),
                 fee=Decimal(f["fee"]),
                 currency=f["currency"],
+                side=f["side"],
+                leg=f["leg"],
                 filled_at=when,
             )
         store.add_order_event(chain.order.id, event["status"], when, event["detail"])

@@ -265,6 +265,8 @@ def test_events_and_fills_cannot_predate_the_send(store):
             price=Decimal("1"),
             fee=Decimal("0"),
             currency="GBP",
+            side="buy",
+            leg="entry",
             filled_at=at(410),
         )
 
@@ -290,6 +292,8 @@ def test_duplicate_broker_fill_is_refused(store):
         "price": Decimal("100.05"),
         "fee": Decimal("0.50"),
         "currency": "GBP",
+        "side": "buy",
+        "leg": "entry",
         "filled_at": at(415),
     }
     store.add_fill(order.id, **fill)
