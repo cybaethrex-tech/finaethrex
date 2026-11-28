@@ -1,0 +1,21 @@
+{
+  "cash": "30000",
+  "positions": [
+    {
+      "symbol": "AAPL",
+      "qty": 250,
+      "last_price": "200",
+      "currency": "GBP"
+    },
+    {
+      "symbol": "MSFT",
+      "qty": 50,
+      "last_price": "400",
+      "currency": "GBP"
+    }
+  ],
+  "start_of_day_equity": "100000",
+  "pnl_today": "0",
+  "placed_today": [],
+  "placed_this_week": []
+}

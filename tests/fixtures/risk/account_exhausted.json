@@ -1,0 +1,149 @@
+{
+  "_comment": "Every limit already breached: no cash, 10 positions, weekly cap used, daily loss far past 3%.",
+  "cash": "0",
+  "positions": [
+    {
+      "symbol": "AAA",
+      "qty": 100,
+      "last_price": "100",
+      "currency": "GBP"
+    },
+    {
+      "symbol": "BBB",
+      "qty": 100,
+      "last_price": "100",
+      "currency": "GBP"
+    },
+    {
+      "symbol": "CCC",
+      "qty": 100,
+      "last_price": "100",
+      "currency": "GBP"
+    },
+    {
+      "symbol": "DDD",
+      "qty": 100,
+      "last_price": "100",
+      "currency": "GBP"
+    },
+    {
+      "symbol": "EEE",
+      "qty": 100,
+      "last_price": "100",
+      "currency": "GBP"
+    },
+    {
+      "symbol": "FFF",
+      "qty": 100,
+      "last_price": "100",
+      "currency": "GBP"
+    },
+    {
+      "symbol": "GGG",
+      "qty": 100,
+      "last_price": "100",
+      "currency": "GBP"
+    },
+    {
+      "symbol": "HHH",
+      "qty": 100,
+      "last_price": "100",
+      "currency": "GBP"
+    },
+    {
+      "symbol": "III",
+      "qty": 100,
+      "last_price": "100",
+      "currency": "GBP"
+    },
+    {
+      "symbol": "JJJ",
+      "qty": 100,
+      "last_price": "100",
+      "currency": "GBP"
+    }
+  ],
+  "start_of_day_equity": "150000",
+  "pnl_today": "-50000",
+  "placed_today": [
+    {
+      "symbol": "KKK",
+      "side": "buy",
+      "intent": "entry",
+      "qty": 10,
+      "instrument": "equity",
+      "currency": "GBP",
+      "entry_price": "100",
+      "stop": "90",
+      "target": "120"
+    },
+    {
+      "symbol": "LLL",
+      "side": "buy",
+      "intent": "entry",
+      "qty": 10,
+      "instrument": "equity",
+      "currency": "GBP",
+      "entry_price": "100",
+      "stop": "90",
+      "target": "120"
+    }
+  ],
+  "placed_this_week": [
+    {
+      "symbol": "KKK",
+      "side": "buy",
+      "intent": "entry",
+      "qty": 10,
+      "instrument": "equity",
+      "currency": "GBP",
+      "entry_price": "100",
+      "stop": "90",
+      "target": "120"
+    },
+    {
+      "symbol": "LLL",
+      "side": "buy",
+      "intent": "entry",
+      "qty": 10,
+      "instrument": "equity",
+      "currency": "GBP",
+      "entry_price": "100",
+      "stop": "90",
+      "target": "120"
+    },
+    {
+      "symbol": "MMM",
+      "side": "buy",
+      "intent": "entry",
+      "qty": 10,
+      "instrument": "equity",
+      "currency": "GBP",
+      "entry_price": "100",
+      "stop": "90",
+      "target": "120"
+    },
+    {
+      "symbol": "NNN",
+      "side": "buy",
+      "intent": "entry",
+      "qty": 10,
+      "instrument": "equity",
+      "currency": "GBP",
+      "entry_price": "100",
+      "stop": "90",
+      "target": "120"
+    },
+    {
+      "symbol": "OOO",
+      "side": "buy",
+      "intent": "entry",
+      "qty": 10,
+      "instrument": "equity",
+      "currency": "GBP",
+      "entry_price": "100",
+      "stop": "90",
+      "target": "120"
+    }
+  ]
+}

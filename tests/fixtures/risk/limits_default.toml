@@ -1,0 +1,24 @@
+# Risk limits for the risk gate (src/finaethrex/risk).
+# Every key is required; the loader rejects missing or unknown keys.
+# Hard bounds in src/finaethrex/risk/config.py (HARD_BOUNDS) cap what these may be set to.
+# Percentages are of account equity unless noted.
+
+max_loss_per_trade_pct = 1.0   # loss at the stop, per trade
+max_position_pct = 10          # value of one position
+max_open_positions = 10
+min_cash_buffer_pct = 20       # cash left after an entry
+max_new_trades_per_week = 5
+max_daily_loss_pct = 3         # of start-of-day equity
+min_reward_risk = 1.5
+
+# Setting these to true does not enable them yet: the gate blocks short, margin
+# and option entries as unsupported until each has a risk model.
+allow_short = false
+allow_margin = false
+allow_options = false
+
+# A PASS verdict may only be used to send its order for this many seconds (1-300).
+verdict_max_age_seconds = 60
+
+# Orders, positions, cash and P&L must all be in this currency. GBX (pence) is rejected.
+base_currency = "GBP"
