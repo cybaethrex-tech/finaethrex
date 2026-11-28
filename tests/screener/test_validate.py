@@ -14,7 +14,8 @@ from finaethrex.screener import (
     ScreenerInputError,
     screen,
 )
-from tests.screener.helpers import AS_OF, by_symbol, config, universe
+from finaethrex.screener.screen import lookback_start
+from tests.screener.helpers import AS_OF, by_symbol, calendar, config, universe
 
 MOMO = by_symbol("MOMO")
 
@@ -35,6 +36,9 @@ def bad_reason(instrument: Instrument) -> str:
 
 
 B = MOMO.bars
+IN = -20  # a bar inside the lookback window, so it is checked
+DATES = [b.date for b in B]
+MON_29_DEC = DATES.index(date(2025, 12, 29))  # after Fri 24 Dec and the 25-26 Dec holidays
 
 
 @pytest.mark.parametrize(
@@ -42,18 +46,18 @@ B = MOMO.bars
     [
         (replace(MOMO, symbol="BAD", bars=(B[1], B[0], *B[2:])), "is out of order"),
         (replace(MOMO, symbol="BAD", bars=(B[0], B[0], *B[1:])), "is duplicated"),
-        (with_bar(5, close=Decimal(0)), "close must be positive"),
-        (with_bar(5, low=Decimal("-1")), "low must be positive"),
-        (with_bar(5, open=10.5), "open must be a Decimal, got float"),
-        (with_bar(5, close=Decimal("NaN")), "close must be positive"),
-        (with_bar(5, high=Decimal("0.01")), "is below low"),
-        (with_bar(5, close=B[5].high + 1, open=B[5].open), "outside low-high"),
-        (with_bar(5, volume=-1), "volume must be a non-negative int"),
-        (with_bar(5, volume=1.0), "volume must be a non-negative int"),
+        (with_bar(IN, close=Decimal(0)), "close must be positive"),
+        (with_bar(IN, low=Decimal("-1")), "low must be positive"),
+        (with_bar(IN, open=10.5), "open must be a Decimal, got float"),
+        (with_bar(IN, close=Decimal("NaN")), "close must be positive"),
+        (with_bar(IN, high=Decimal("0.01")), "is below low"),
+        (with_bar(IN, close=B[IN].high + 1, open=B[IN].open), "outside low-high"),
+        (with_bar(IN, volume=-1), "volume must be a non-negative int"),
+        (with_bar(IN, volume=1.0), "volume must be a non-negative int"),
         (with_bar(5, date=date(2026, 3, 9)), "out of order"),  # the next bar is earlier
         (with_bar(-3, date=date(2026, 11, 22)), "out of order"),
-        (with_bar(0, date=date(2025, 9, 20)), "non-trading day"),  # a Saturday
-        (with_bar(0, date=date(2025, 8, 25)), "non-trading day"),  # a listed holiday
+        (with_bar(MON_29_DEC, date=date(2025, 12, 27)), "non-trading day"),  # a Saturday
+        (with_bar(MON_29_DEC, date=date(2025, 12, 26)), "non-trading day"),  # a listed holiday
         (with_bar(0, date=datetime(2025, 9, 24)), "date must be a date"),
         (replace(MOMO, symbol="BAD", bars=[*B[:3], "bar", *B[3:]]), "is a str, not a Bar"),
         (replace(MOMO, symbol="BAD", currency=None), "currency must be a string"),
@@ -110,13 +114,13 @@ def test_one_bad_instrument_in_the_fixture_does_not_stop_the_run():
 
 
 def test_too_much_bad_data_stops_the_screen():
-    second_bad = with_bar(5, high=Decimal("0.01"))  # 2 of 23 bad: 8.7% > 5%
+    second_bad = with_bar(IN, high=Decimal("0.01"))  # 2 of 23 bad: 8.7% > 5%
     with pytest.raises(ScreenerInputError, match="2 of 23 instruments have bad data"):
         screen([*universe(), second_bad], AS_OF, config())
 
 
 def test_bad_data_threshold_is_from_config():
-    second_bad = with_bar(5, high=Decimal("0.01"))
+    second_bad = with_bar(IN, high=Decimal("0.01"))
     result = screen([*universe(), second_bad], AS_OF, config(max_bad_data_pct=Decimal(10)))
     assert sum(e.code is ExclusionCode.BAD_DATA for e in result.excluded) == 2
     with pytest.raises(ScreenerInputError, match="bad data"):
@@ -155,3 +159,36 @@ def test_as_of_and_config_types():
         screen(universe(), datetime(2026, 11, 27), config())
     with pytest.raises(ScreenerInputError, match="config must be a ScreenerConfig"):
         screen(universe(), AS_OF, {})
+
+
+# only the bars the screen reads are checked ------------------------------------------
+
+
+def screened(instrument: Instrument):
+    (s,) = [s for s in screen([instrument], AS_OF, config()).scored]
+    return s
+
+
+def test_bad_bars_before_the_lookback_window_are_ignored():
+    """A weekend- or holiday-dated bar, or a bad price, years before the window."""
+    window_start = lookback_start(calendar(), AS_OF, config())
+    assert B[5].date < B[6].date < window_start
+    for bad in (
+        with_bar(0, date=date(2025, 9, 20)),  # a Saturday
+        with_bar(0, date=date(2025, 8, 25)),  # a listed holiday
+        with_bar(5, close=Decimal(0)),
+        with_bar(5, high=Decimal("0.01")),
+    ):
+        assert screened(bad).symbol == "BAD"
+
+
+def test_ignored_bars_do_not_change_the_result():
+    clean = replace(MOMO, symbol="BAD")
+    assert screened(with_bar(5, close=Decimal(0))) == screened(clean)
+
+
+def test_the_bar_before_the_window_is_still_checked():
+    """It ends the first gap in the window, so it is read and must be valid."""
+    window_start = lookback_start(calendar(), AS_OF, config())
+    before = max(i for i, d in enumerate(DATES) if d < window_start)
+    assert "close must be positive" in bad_reason(with_bar(before, close=Decimal(0)))

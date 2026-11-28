@@ -5,6 +5,7 @@ market never closed, so ``as_of`` and the start of the lookback window must both
 in years that have at least one listed holiday. The test config lists 2025 and 2026.
 """
 
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
@@ -106,4 +107,22 @@ def test_production_config_covers_a_screen_today():
     prod = load_config(REPO_CONFIG)
     cal = TradingCalendar(prod.holidays)
     start = lookback_start(cal, AS_OF, prod)
-    assert {AS_OF.year, start.year} <= cal.years_covered
+    assert set(range(start.year, AS_OF.year + 1)) <= cal.years_covered
+
+
+# years in between -----------------------------------------------------------------------
+
+
+def test_a_year_inside_the_window_with_no_holidays_raises():
+    """Both ends covered is not enough when the window spans three calendar years."""
+    base = config(eligibility__gap_lookback_trading_days=600)
+    cfg = replace(
+        base, holidays=(*(d for d in base.holidays if d.year != 2025), date(2024, 12, 25))
+    )
+    cal = TradingCalendar(cfg.holidays)
+    assert {AS_OF.year, lookback_start(cal, AS_OF, cfg).year} == {2026, 2024}
+    with pytest.raises(
+        ScreenerInputError,
+        match=r"no holidays are listed for 2025, a year inside the lookback window",
+    ):
+        screen(universe(), AS_OF, cfg)

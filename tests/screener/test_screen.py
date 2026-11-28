@@ -277,3 +277,49 @@ def test_negative_zero_is_normalised():
     raw = result.scored[0].raw
     assert raw.momentum_return == 0.0
     assert str(raw.close_vs_sma_long) == "0.0"
+
+
+# quality with too few instruments to rank ---------------------------------------------
+
+
+def test_a_single_instrument_with_fundamentals_gets_the_neutral_quality():
+    """Ranked against nobody, it would score 1.0 just for having data."""
+    only_momo = [i if i.symbol == "MOMO" else replace(i, fundamentals=()) for i in universe()]
+    result = screen(only_momo, AS_OF, config())
+    momo = scored(result)["MOMO"]
+    assert momo.quality_missing is None  # it has data; there is nothing to rank it against
+    assert momo.components["quality"] == 0.5
+    assert momo.raw.roe_percentile is None and momo.raw.debt_to_equity_percentile is None
+    assert {s.components["quality"] for s in result.scored} == {0.5}
+
+
+def test_two_instruments_with_fundamentals_are_still_ranked():
+    keep = {"MOMO", "DOWN"}
+    two = [i if i.symbol in keep else replace(i, fundamentals=()) for i in universe()]
+    s = scored(screen(two, AS_OF, config()))
+    assert sorted(s[x].components["quality"] for x in keep) == [0.0, 1.0]
+
+
+# values beyond the default decimal precision -------------------------------------------
+
+
+def test_a_huge_market_cap_does_not_crash_the_screen():
+    momo = by_symbol("MOMO")
+    huge = replace(
+        momo,
+        symbol="HUGE",
+        fundamentals=(replace(momo.fundamentals[0], market_cap=Decimal("1E+30")),),
+    )
+    raw = scored(screen([*universe(), huge], AS_OF, config()))["HUGE"].raw
+    assert raw.market_cap == Decimal("1E+30")
+    assert raw.market_cap.as_tuple().exponent == 0  # plain notation, storable exactly
+    assert decode_json(encode_json(raw.to_dict(), "raw"))["market_cap"] == Decimal("1E+30")
+
+
+def test_a_huge_traded_value_does_not_crash_the_screen():
+    """close * volume can pass the precision even when the close itself does not."""
+    closes = [Decimal("1E+25")] * 300
+    inst = Instrument("BIG", "GBP", series(closes, volume=10**7), ())
+    raw = scored(screen([inst], AS_OF, config()))["BIG"].raw
+    assert raw.median_traded_value == Decimal("1E+32")
+    assert raw.median_traded_value.as_tuple().exponent == 0

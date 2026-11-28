@@ -2,15 +2,16 @@
 
 Steps:
 
-1. Calendar coverage. ``as_of`` and the start of the lookback window must both fall
-   in years with at least one listed holiday. An empty year means the holiday list is
+1. Calendar coverage. Every year from the start of the lookback window to ``as_of``
+   must have at least one listed holiday. An empty year means the holiday list is
    stale, not that the market never closed, so the screen raises
    :class:`ScreenerInputError` rather than miscount trading days.
 2. Universe checks. Duplicate symbols, or more than ``max_bad_data_pct`` of the
    universe with structurally bad data, mean the feed itself is broken: raise
    :class:`ScreenerInputError` and produce no result.
-3. Per instrument: drop everything after ``as_of``, check what is left (``bad_data``),
-   then run the eligibility filters in order. The first failure is the reason.
+3. Per instrument: drop everything after ``as_of`` and every bar older than the screen
+   reads, check what is left (``bad_data``), then run the eligibility filters in
+   order. The first failure is the reason.
 4. Raw values for each eligible instrument, then each component as a percentile
    across the eligible universe:
 
@@ -21,7 +22,9 @@ Steps:
      percentile (lower is better), ranked again across instruments that have both.
      An instrument without usable fundamentals gets the neutral 0.5 and a
      ``quality_missing`` flag with the reason: missing data is neither rewarded nor
-     counted as zero.
+     counted as zero. With fewer than two instruments to rank against each other,
+     quality says nothing, so everyone gets 0.5 (one alone would otherwise score 1.0
+     just for having data).
    * volatility: lower realised volatility is better.
 
 5. Combined score: the weighted average of the components. Ranked by the combined
@@ -34,7 +37,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Any
 
 from finaethrex.screener import metrics
@@ -57,6 +60,7 @@ from finaethrex.screener.ranking import percentiles
 from finaethrex.screener.validate import BadData, ScreenerInputError, check_symbol, known_data
 
 NEUTRAL = 0.5
+MIN_QUALITY_RANKED = 2  # fewer instruments with fundamentals than this: quality is neutral
 
 
 @dataclass(frozen=True)
@@ -87,8 +91,16 @@ def _round(value: float, places: int) -> float:
 
 
 def _plain(value: Decimal) -> Decimal:
-    """A Decimal the store can hold exactly in plain notation (no positive exponent)."""
-    return value.quantize(Decimal(1)) if value.as_tuple().exponent > 0 else value
+    """A Decimal the store can hold exactly in plain notation (no positive exponent).
+
+    Quantizing needs a digit of precision for every integer digit, so the context is
+    widened for huge values (``1E+30`` has 31) instead of raising InvalidOperation.
+    """
+    if value.as_tuple().exponent <= 0:
+        return value
+    with localcontext() as ctx:
+        ctx.prec = max(ctx.prec, value.adjusted() + 1)
+        return value.quantize(Decimal(1))
 
 
 def lookback_start(calendar: TradingCalendar, as_of: date, config: ScreenerConfig) -> date:
@@ -101,13 +113,19 @@ def lookback_start(calendar: TradingCalendar, as_of: date, config: ScreenerConfi
     return calendar.window_start(as_of, max(e.min_history_bars, e.gap_lookback_trading_days))
 
 
-def _check_holiday_coverage(calendar: TradingCalendar, as_of: date, config: ScreenerConfig) -> None:
-    start = lookback_start(calendar, as_of, config)
+def _check_holiday_coverage(calendar: TradingCalendar, as_of: date, start: date) -> None:
+    """Every year from ``start`` to ``as_of`` must list at least one holiday."""
+    stale = "the holiday list in the config is stale; add that year's closures"
     for what, day in (("as_of", as_of), ("the start of the lookback window", start)):
         if day.year not in calendar.years_covered:
             raise ScreenerInputError(
-                f"no holidays are listed for {day.year}, the year of {what} ({day}): "
-                "the holiday list in the config is stale; add that year's closures"
+                f"no holidays are listed for {day.year}, the year of {what} ({day}): {stale}"
+            )
+    for year in range(start.year + 1, as_of.year):
+        if year not in calendar.years_covered:
+            raise ScreenerInputError(
+                f"no holidays are listed for {year}, a year inside the lookback window "
+                f"({start} to {as_of}): {stale}"
             )
 
 
@@ -166,7 +184,8 @@ def screen(universe: Iterable[Instrument], as_of: date, config: ScreenerConfig) 
     if not isinstance(config, ScreenerConfig):
         raise ScreenerInputError("config must be a ScreenerConfig")
     calendar = TradingCalendar(config.holidays)
-    _check_holiday_coverage(calendar, as_of, config)
+    start = lookback_start(calendar, as_of, config)
+    _check_holiday_coverage(calendar, as_of, start)
     instruments = _check_universe(universe)
 
     excluded: list[Exclusion] = []
@@ -176,7 +195,13 @@ def screen(universe: Iterable[Instrument], as_of: date, config: ScreenerConfig) 
         symbol = instrument.symbol
         currency = instrument.currency if isinstance(instrument.currency, str) else ""
         try:
-            data = known_data(instrument, as_of, calendar)
+            data = known_data(
+                instrument,
+                as_of,
+                calendar,
+                window_start=start,
+                min_bars=config.eligibility.min_history_bars,
+            )
         except BadData as exc:
             bad += 1
             excluded.append(Exclusion(symbol, currency, ExclusionCode.BAD_DATA, str(exc)))
@@ -237,6 +262,8 @@ def _score(measured: dict[str, _Measured], config: ScreenerConfig) -> tuple[Scor
     with_quality = {
         s: m.eligible.fundamentals for s, m in measured.items() if m.quality_missing is None
     }
+    if len(with_quality) < MIN_QUALITY_RANKED:
+        with_quality = {}  # nothing to rank against: everyone gets the neutral score
     roe_pct = percentiles({s: f.roe for s, f in with_quality.items()}, higher_is_better=True)
     de_pct = percentiles(
         {s: f.debt_to_equity for s, f in with_quality.items()}, higher_is_better=False
