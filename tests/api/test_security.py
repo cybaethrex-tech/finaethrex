@@ -5,7 +5,7 @@ from datetime import timedelta
 import pytest
 
 from finaethrex.api.security import CSP, SESSION_COOKIE
-from tests.api.helpers import BASE, TOKEN, csrf, login, make_client, proposal_id
+from tests.api.helpers import BASE, NONCE_RE, TOKEN, csrf, login, make_client, proposal_id
 
 POST_ROUTES = {
     "/login",
@@ -106,6 +106,24 @@ def test_the_login_form_needs_its_nonce(anon):
     response = anon.post("/login", data={"login_nonce": "guess", "token": TOKEN})
     assert response.status_code == 403
     assert SESSION_COOKIE not in anon.cookies
+
+
+def test_background_requests_do_not_make_the_open_login_form_stale(anon):
+    # A browser loads /favicon.ico after the page; it once redirected to /login and
+    # replaced the nonce, so the form on screen was refused.
+    page = anon.get("/login")
+    nonce = NONCE_RE.search(page.text).group(1)
+    assert anon.get("/favicon.ico").status_code == 204
+    again = anon.get("/login")  # e.g. a second tab
+    assert NONCE_RE.search(again.text).group(1) == nonce
+    response = anon.post("/login", data={"login_nonce": nonce, "token": TOKEN})
+    assert response.status_code == 303 and response.headers["location"] == "/"
+
+
+def test_a_malformed_nonce_cookie_is_replaced(anon):
+    anon.cookies.set("fx_login", "short", path="/login")
+    nonce = NONCE_RE.search(anon.get("/login").text).group(1)
+    assert nonce != "short" and len(nonce) == 32
 
 
 def test_a_wrong_token_does_not_log_in(anon):

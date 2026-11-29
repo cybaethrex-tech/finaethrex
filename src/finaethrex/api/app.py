@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import secrets
 import threading
 from dataclasses import dataclass
@@ -51,6 +52,7 @@ from finaethrex.trading_mode import TradingMode
 logger = logging.getLogger(__name__)
 
 HERE = Path(__file__).resolve().parent
+NONCE_RE = re.compile(r"[A-Za-z0-9_-]{32}")  # secrets.token_urlsafe(24)
 CURRENCY_SIGNS = {"GBP": "£", "USD": "$", "EUR": "€"}
 
 MESSAGES: dict[str, tuple[str, str]] = {
@@ -218,7 +220,7 @@ def create_app(
         session = deps.sessions.get(request.cookies.get(SESSION_COOKIE))
         request.state.session = session
         path = request.url.path
-        public = path == "/login" or path.startswith("/static/")
+        public = path in ("/login", "/favicon.ico") or path.startswith("/static/")
         if request.method not in ("GET", "HEAD"):
             if not deps.sessions.enabled:
                 return page_error(
@@ -277,13 +279,25 @@ def create_app(
 
     @app.get("/login")
     async def login_page(request: Request):
-        nonce = secrets.token_urlsafe(24) if deps.sessions.enabled else ""
+        # Reuse the nonce already in the cookie: a second load of this page (another tab,
+        # or the browser's own background requests redirected here) must not make the
+        # form already on screen stale.
+        nonce = ""
+        if deps.sessions.enabled:
+            nonce = request.cookies.get(LOGIN_COOKIE) or ""
+            if not NONCE_RE.fullmatch(nonce):
+                nonce = secrets.token_urlsafe(24)
         response = render(request, "login.html", title="Log in", login_nonce=nonce)
         if nonce:
             response.set_cookie(
                 LOGIN_COOKIE, nonce, max_age=600, httponly=True, samesite="strict", path="/login"
             )
         return response
+
+    @app.get("/favicon.ico")
+    async def favicon():
+        # Browsers ask for it on every page; answer here rather than redirect to /login.
+        return _secure(Response(status_code=204))
 
     @app.post("/login")
     async def login(request: Request):
