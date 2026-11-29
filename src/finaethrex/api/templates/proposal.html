@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% from "_card.html" import card as render_card %}
+{% block crumbs %}<p class="crumbs"><a href="/proposals{% if card.proposal.run_id is not none %}?run={{ card.proposal.run_id }}{% endif %}">Proposals</a> / #{{ card.proposal.id }}</p>{% endblock %}
+{% block heading %}{{ card.proposal.order.symbol }} <span class="muted">· {{ card.proposal.order.side }} {{ card.proposal.order.intent }}</span>{% endblock %}
+{% block subtitle %}<p class="subtitle">{{ account_line }}</p>{% endblock %}
+{% block content %}
+{{ render_card(card, csrf, read_only, linked=False) }}
+{% endblock %}

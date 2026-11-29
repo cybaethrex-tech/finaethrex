@@ -1017,6 +1017,17 @@ class Store:
         )
         return _snapshot_record(self._get("account_snapshots", row_id))
 
+    def orders_sent_between(self, start: datetime, end: datetime) -> tuple[Order, ...]:
+        """The orders sent at or after ``start`` and before ``end``, oldest first, as the
+        risk gate's ``placed_today`` and ``placed_this_week`` take them."""
+        rows = _rows(
+            self.conn,
+            "SELECT p.* FROM orders o JOIN proposals p ON p.id = o.proposal_id"
+            " WHERE o.sent_at >= ? AND o.sent_at < ? ORDER BY o.sent_at, o.id",
+            (self._encode(encode_ts, start, "start"), self._encode(encode_ts, end, "end")),
+        )
+        return tuple(_proposal(r).order for r in rows)
+
     def latest_snapshot(self) -> AccountSnapshot | None:
         row = _row(self.conn, "SELECT * FROM account_snapshots ORDER BY taken_at DESC, id DESC")
         return None if row is None else _snapshot_record(row)

@@ -1,0 +1,10 @@
+# Trading mode: the single source for paper or live (src/finaethrex/trading_mode.py).
+# Read by the dashboard (banner, and Store(allow_live=...)) and later by the broker.
+#
+# Live trading needs BOTH:
+#   live_trading = true here, AND
+#   LIVE_TRADING_ENABLED=true in the environment.
+# If only one of them says live, the mode is PAPER and the dashboard says the settings
+# disagree. Nothing in the dashboard can change this file or the environment.
+
+live_trading = false

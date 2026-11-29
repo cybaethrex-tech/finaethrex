@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block subtitle %}
+{% if summary is not none %}{% set r = summary.run %}
+<p class="subtitle">Run #{{ r.id }} <span class="pill run-{{ r.status.value }}">{{ r.status.value }}</span> · started {{ r.started_at | ts }} · finished {{ r.finished_at | ts }}</p>
+{% endif %}
+{% endblock %}
+{% block actions %}{% if summary is not none %}<a class="btn btn-primary" href="/proposals">{{ icon("proposals") }}<span>Review proposals</span></a>{% endif %}{% endblock %}
+{% block content %}
+{% if summary is none %}
+<section class="panel empty">{{ icon("history", "icon icon-xl") }}<p class="lead">No run has been recorded yet.</p></section>
+{% else %}
+
+<dl class="tiles">
+  <div class="tile"><dt>Screened</dt><dd>{{ summary.screened | opt }}</dd><span class="tile-note">symbols in the universe</span></div>
+  <div class="tile"><dt>Sent to analyst</dt><dd>{{ summary.selected | opt }}</dd><span class="tile-note">top of the screen</span></div>
+  <div class="tile"><dt>Analysed</dt><dd>{{ summary.analysed }}</dd><span class="tile-note">incl. held positions</span></div>
+  <div class="tile"><dt>Proposed</dt><dd>{{ summary.proposed }}</dd><span class="tile-note">sized orders</span></div>
+</dl>
+
+<dl class="tiles tiles-status">
+  <div class="tile status good"><dt>Passed</dt><dd>{{ summary.passed }}</dd><a class="tile-note" href="/proposals">{{ icon("check") }}latest verdict PASS</a></div>
+  <div class="tile status critical"><dt>Blocked</dt><dd>{{ summary.blocked }}</dd><a class="tile-note" href="/proposals">{{ icon("block") }}latest verdict BLOCK</a></div>
+  <div class="tile status neutral"><dt>Undecided</dt><dd>{{ summary.undecided }}</dd><a class="tile-note" href="/proposals">{{ icon("clock") }}waiting for you</a></div>
+  <div class="tile status warning"><dt>Needs attention</dt><dd>{{ summary.needs_attention | opt }}</dd><a class="tile-note" href="/attention">{{ icon("attention") }}held positions to review</a></div>
+</dl>
+
+<div class="grid-2">
+  <section class="panel">
+    <header class="panel-head"><h2>Pipeline</h2><span class="muted small">Screened symbols, stage by stage</span></header>
+    {% set steps = [("Screened", summary.screened), ("Sent to analyst", summary.selected), ("Analysed", summary.screened_analysed), ("Entries proposed", summary.entries_proposed), ("Entries passed", summary.entries_passed)] %}
+    {% set top = [summary.screened or 0, summary.selected or 0, summary.screened_analysed, 1] | max %}
+    <ol class="funnel">
+      {% for label, value in steps if value is not none %}
+      {% set pct = (value * 100 / top) | round(1) %}
+      <li>
+        <span class="funnel-label">{{ label }}</span>
+        <svg class="funnel-bar" viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label="{{ label }}: {{ value }}">
+          <title>{{ label }}: {{ value }}</title>
+          <rect class="track" x="0" y="0" width="100" height="10" rx="2"/>
+          {% if value %}<rect class="fill" x="0" y="0" width="{{ pct }}" height="10" rx="2"/>{% endif %}
+        </svg>
+        <span class="funnel-value">{{ value }}</span>
+      </li>
+      {% endfor %}
+    </ol>
+    <p class="funnel-aside">{{ icon("shield") }}<span>Also reviewed: <strong>{{ summary.held_reviewed }}</strong> held position{{ "" if summary.held_reviewed == 1 else "s" }}, <strong>{{ summary.exits_proposed }}</strong> exit{{ "" if summary.exits_proposed == 1 else "s" }} proposed.</span></p>
+  </section>
+
+  <section class="panel">
+    <header class="panel-head"><h2>Analyst cost</h2>{{ icon("coin") }}</header>
+    {% if summary.analyst is none %}
+    <p class="muted">No analyst run was recorded.</p>
+    {% else %}
+    {% set a = summary.analyst %}
+    <p class="hero">{{ a.estimated_cost | money(a.cost_currency) }}</p>
+    <p class="muted">estimated · {{ "{:,}".format(a.total_tokens) }} tokens · {{ a.calls }} calls · {{ a.symbols_called }} of {{ a.subjects }} symbols</p>
+    <dl class="kv">
+      <div><dt>Model</dt><dd><code>{{ a.model }}</code></dd></div>
+      <div><dt>Input</dt><dd>{{ "{:,}".format(a.input_tokens) }}</dd></div>
+      <div><dt>Output</dt><dd>{{ "{:,}".format(a.output_tokens) }}</dd></div>
+      <div><dt>Cache write</dt><dd>{{ "{:,}".format(a.cache_creation_input_tokens) }}</dd></div>
+      <div><dt>Cache read</dt><dd>{{ "{:,}".format(a.cache_read_input_tokens) }}</dd></div>
+      {% if a.stopped_by %}<div><dt>Stopped by</dt><dd>{{ a.stopped_by }}</dd></div>{% endif %}
+    </dl>
+    {% endif %}
+  </section>
+</div>
+{% endif %}
+<p class="account-line">{{ icon("shield") }}<span>{{ account_line }}</span></p>
+{% endblock %}

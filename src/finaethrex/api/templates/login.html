@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon, logo %}
+{% block heading %}Log in{% endblock %}
+{% block content %}
+<section class="login-card">
+  <div class="login-brand">{{ logo() }}<div><strong>Finaethrex</strong><span class="muted">Weekly review dashboard</span></div></div>
+  {% if read_only %}
+  <p>No token is configured. The dashboard is read-only.</p>
+  <a class="btn btn-primary" href="/">Open the overview</a>
+  {% else %}
+  <form method="post" action="/login" class="stack">
+    <input type="hidden" name="login_nonce" value="{{ login_nonce }}">
+    <label for="token">Dashboard token</label>
+    <input id="token" name="token" type="password" autocomplete="current-password" required>
+    <p class="hint">The value of {{ token_env }} on the machine running the dashboard.</p>
+    <button type="submit" class="btn btn-primary">{{ icon("lock") }}<span>Log in</span></button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

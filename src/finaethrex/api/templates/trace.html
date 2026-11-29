@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block crumbs %}<p class="crumbs"><a href="/proposals/{{ t.proposal.id }}">Proposal #{{ t.proposal.id }}</a> / trace</p>{% endblock %}
+{% block heading %}Trace <span class="muted">· {{ t.proposal.order.symbol }}</span>{% endblock %}
+{% block subtitle %}<p class="subtitle">The full decision chain behind proposal #{{ t.proposal.id }}, oldest link first.</p>{% endblock %}
+{% block content %}
+{% set p = t.proposal %}
+{% set o = p.order %}
+<ol class="trace">
+  <li>
+    <h2>Candidate</h2>
+    {% if t.candidate is none %}
+    <p>None: a {{ p.source.value }} exit has no candidate.</p>
+    {% else %}
+    <p>{{ t.candidate.symbol }} ({{ t.candidate.currency }}), origin {{ t.candidate.origin }}, run #{{ t.candidate.run_id }}, {{ t.candidate.created_at | ts }}</p>
+    <pre>{{ t.candidate.scores | tojson(indent=2) }}</pre>
+    {% endif %}
+  </li>
+  <li>
+    <h2>Analysis</h2>
+    {% if t.analysis is none %}
+    <p>None. Reason given: {{ p.reason | opt }}</p>
+    {% else %}
+    {% set a = t.analysis %}
+    <p>{{ a.model }} · mode {{ a.mode | opt }} · outcome {{ a.outcome | opt }} · verdict {{ a.verdict | opt }} · confidence {{ a.confidence | opt }} · {{ a.created_at | ts }}</p>
+    <p><span class="label">Thesis</span> {{ a.thesis | opt }}</p>
+    <p><span class="label">Invalidation</span> {{ a.invalidation | opt }}</p>
+    {% if a.key_risks %}<p><span class="label">Key risks</span> {{ a.key_risks | join("; ") }}</p>{% endif %}
+    {% if a.evidence_ids %}<p><span class="label">Evidence cited</span> {{ a.evidence_ids | join(", ") }}</p>{% endif %}
+    {% for c in calls if c.kind == "call" %}
+    <details>
+      <summary>Call {{ c.call_index }}, attempt {{ c.attempt }}: {{ c.verdict or c.failure_reason }} · {{ c.input_tokens | opt }} in / {{ c.output_tokens | opt }} out · {{ c.stop_reason | opt }}</summary>
+      <pre>{{ c.response }}</pre>
+    </details>
+    {% endfor %}
+    <details><summary>Prompt sent ({{ a.prompt | length }} characters)</summary><pre>{{ a.prompt }}</pre></details>
+    {% endif %}
+  </li>
+  <li>
+    <h2>Proposal</h2>
+    <p>{{ o.side }} {{ o.qty }} {{ o.symbol }} ({{ o.intent }}, {{ o.instrument }}, {{ o.currency }}) · limit {{ o.entry_price | opt }} · stop {{ o.stop | opt }} · target {{ o.target | opt }}</p>
+    <p class="muted small">Source {{ p.source.value }} · reference {{ p.reference_price | opt }} on {{ p.reference_date | opt }} · ATR {{ p.atr | opt }} · order hash <code>{{ p.order_hash }}</code></p>
+  </li>
+  <li>
+    <h2>Risk verdicts</h2>
+    {% if not t.risk_verdicts %}<p>None.</p>{% endif %}
+    <ol>
+    {% for v in t.risk_verdicts %}
+      <li><span class="verdict {{ v.decision.value }}">{{ v.decision.value }}</span> at {{ v.created_at | ts }}{% for r in v.reasons %}<br><code>{{ r.code.value }}</code> {{ r.detail }}{% endfor %}
+      <br><span class="muted small">limits <code>{{ v.limits_hash[:12] }}</code> · account <code>{{ v.account_hash[:12] }}</code></span></li>
+    {% endfor %}
+    </ol>
+  </li>
+  <li>
+    <h2>Decision</h2>
+    {% if t.approval is none %}<p>None yet.</p>{% else %}
+    <p>{{ t.approval.decision.value }} at {{ t.approval.created_at | ts }} against verdict #{{ t.approval.risk_verdict_id }}{% if t.approval.note %}: {{ t.approval.note }}{% endif %}</p>
+    {% endif %}
+  </li>
+  <li>
+    <h2>Order</h2>
+    {% if t.order is none %}<p>Not sent.</p>{% else %}
+    <p>{{ t.order.client_order_id }} via {{ t.order.broker }} ({{ t.order.mode.value }}) at {{ t.order.sent_at | ts }}</p>
+    <pre>{{ t.order.payload | tojson(indent=2) }}</pre>
+    {% for e in t.order_events %}<p>{{ e.status.value }} at {{ e.occurred_at | ts }}</p>{% endfor %}
+    {% endif %}
+  </li>
+  <li>
+    <h2>Fills</h2>
+    {% if not t.fills %}<p>None.</p>{% endif %}
+    {% for f in t.fills %}<p>{{ f.leg.value }} {{ f.side.value }} {{ f.qty }} at {{ f.price | money(f.currency) }}, fee {{ f.fee | money(f.currency) }} · {{ f.filled_at | ts }}</p>{% endfor %}
+  </li>
+</ol>
+{% endblock %}

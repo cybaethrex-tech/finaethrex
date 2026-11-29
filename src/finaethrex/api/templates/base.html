@@ -1,0 +1,63 @@
+{% from "_icons.html" import icon, logo %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }} · Finaethrex</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body class="{{ 'is-live' if mode.live else 'is-paper' }}">
+{% set nav_on = session or read_only %}
+<div class="shell{{ '' if nav_on else ' shell-bare' }}">
+  {% if nav_on %}
+  <aside class="sidebar">
+    <a class="brand" href="/">{{ logo() }}<span><strong>Finaethrex</strong><small>Weekly review</small></span></a>
+    <nav class="nav" aria-label="Main">
+      <a href="/"{{ ' aria-current=page' if path == '/' else '' }}>{{ icon("overview") }}<span>Overview</span></a>
+      <a href="/proposals"{{ ' aria-current=page' if path.startswith('/proposals') else '' }}>{{ icon("proposals") }}<span>Proposals</span></a>
+      <a href="/attention"{{ ' aria-current=page' if path == '/attention' else '' }}>{{ icon("attention") }}<span>Needs attention</span></a>
+      <a href="/why-not"{{ ' aria-current=page' if path == '/why-not' else '' }}>{{ icon("search") }}<span>Why not</span></a>
+      <a href="/history"{{ ' aria-current=page' if path == '/history' else '' }}>{{ icon("history") }}<span>History</span></a>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="mode-chip {{ 'live' if mode.live else 'paper' }}">{{ icon("shield") }}<span>{{ mode.label }} mode</span></div>
+      {% if session %}
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <button type="submit" class="nav-button">{{ icon("logout") }}<span>Log out</span></button>
+      </form>
+      {% elif read_only %}
+      <p class="sidebar-note">{{ icon("eye") }}<span>Read-only</span></p>
+      {% endif %}
+    </div>
+  </aside>
+  {% endif %}
+  <div class="main-col">
+    <div class="banner {{ 'live' if mode.live else 'paper' }}{{ ' disagree' if mode.disagree else '' }}" role="status" id="mode-banner">
+      {{ icon("alert" if mode.disagree or mode.live else "shield") }}
+      <strong class="mode">{{ mode.label }}</strong>
+      <span>{{ mode.explanation }}</span>
+    </div>
+    {% if read_only %}
+    <p class="notice">{{ icon("lock") }}<span>Read-only: {{ token_env }} is not set, so no decision can be recorded.</span></p>
+    {% endif %}
+    <header class="topbar">
+      <div>
+        {% block crumbs %}{% endblock %}
+        <h1>{% block heading %}{{ title }}{% endblock %}</h1>
+        {% block subtitle %}{% endblock %}
+      </div>
+      <div class="topbar-actions">{% block actions %}{% endblock %}</div>
+    </header>
+    <main class="content">
+      {% if message %}
+      <div class="msg {{ message.level }}" role="alert">{{ icon("check" if message.level == "ok" else "alert") }}<p>{{ message.text }}</p></div>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</div>
+</body>
+</html>

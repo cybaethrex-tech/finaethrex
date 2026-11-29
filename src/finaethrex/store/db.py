@@ -59,7 +59,7 @@ def is_memory(path: str | Path) -> bool:
     return isinstance(path, str) and path in (":memory:", "")
 
 
-def connect(path: str | Path = ":memory:") -> sqlite3.Connection:
+def connect(path: str | Path = ":memory:", *, check_same_thread: bool = True) -> sqlite3.Connection:
     """Open a connection with the pragmas the store depends on.
 
     Transactions are explicit (``isolation_level=None``). Foreign keys are enforced, and
@@ -67,8 +67,12 @@ def connect(path: str | Path = ":memory:") -> sqlite3.Connection:
     DELETE triggers. Every connection waits up to 5 s for a lock; file databases also
     use WAL so readers do not block the writer. Each setting is read back and checked.
     Does not migrate: call :func:`migrate`.
+
+    ``check_same_thread=False`` lets a connection made on one thread be used on another,
+    as a web server does. The caller must then make sure only one thread uses it at a
+    time (the dashboard holds a lock around every use).
     """
-    conn = sqlite3.connect(path, isolation_level=None)
+    conn = sqlite3.connect(path, isolation_level=None, check_same_thread=check_same_thread)
     try:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA recursive_triggers = ON")

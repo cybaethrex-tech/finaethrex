@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_card.html" import card %}
+{% from "_icons.html" import icon %}
+{% block heading %}Proposals{% if run is not none %} <span class="muted">· run #{{ run.id }}</span>{% endif %}{% endblock %}
+{% block subtitle %}<p class="subtitle">{{ account_line }}</p>{% endblock %}
+{% block content %}
+{% if run is none %}
+<section class="panel empty">{{ icon("proposals", "icon icon-xl") }}<p class="lead">No run has been recorded yet.</p></section>
+{% elif not cards %}
+<section class="panel empty">{{ icon("proposals", "icon icon-xl") }}<p class="lead">Run #{{ run.id }} made no proposals.</p></section>
+{% else %}
+<div class="cards">{% for v in cards %}{{ card(v, csrf, read_only) }}{% endfor %}</div>
+{% endif %}
+{% if exits %}
+<h2 class="section-title">Manual and rule exits</h2>
+<div class="cards">{% for v in exits %}{{ card(v, csrf, read_only) }}{% endfor %}</div>
+{% endif %}
+{% endblock %}

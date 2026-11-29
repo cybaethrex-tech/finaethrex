@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block subtitle %}<p class="subtitle">Every run, newest first. Open a run to see its proposals; each card links to its full trace.</p>{% endblock %}
+{% block content %}
+{% if not summaries %}
+<section class="panel empty">{{ icon("history", "icon icon-xl") }}<p class="lead">No run has been recorded yet.</p></section>
+{% else %}
+<div class="panel table-wrap">
+<table>
+  <thead><tr><th>Run</th><th>Started</th><th>Status</th><th class="num">Screened</th><th class="num">Analysed</th><th class="num">Proposed</th><th class="num">Passed</th><th class="num">Blocked</th><th class="num">Analyst cost</th></tr></thead>
+  <tbody>
+  {% for s in summaries %}
+  <tr>
+    <td><a href="/proposals?run={{ s.run.id }}"><strong>#{{ s.run.id }}</strong></a></td>
+    <td>{{ s.run.started_at | ts }}</td>
+    <td><span class="pill run-{{ s.run.status.value }}">{{ s.run.status.value }}</span></td>
+    <td class="num">{{ s.screened | opt }}</td>
+    <td class="num">{{ s.analysed }}</td>
+    <td class="num">{{ s.proposed }}</td>
+    <td class="num">{{ s.passed }}</td>
+    <td class="num">{{ s.blocked }}</td>
+    <td class="num">{% if s.analyst is none %}—{% else %}{{ s.analyst.estimated_cost | money(s.analyst.cost_currency) }}{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}
