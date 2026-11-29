@@ -1,0 +1,16 @@
+[
+  {
+    "id": "ZOMB-e2",
+    "kind": "earnings",
+    "published_at": "2026-10-01T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Zombra Textiles reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  },
+  {
+    "id": "ZOMB-n1",
+    "kind": "news",
+    "published_at": "2026-10-02T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Zombra Textiles completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
+  }
+]

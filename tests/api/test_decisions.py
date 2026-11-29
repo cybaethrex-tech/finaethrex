@@ -293,3 +293,15 @@ def test_a_passing_exit_keeps_the_plain_approve_button(client, store):
     assert "<span>Approve</span></button>" in card
     assert "Check again and approve" not in card
     assert "records your decision only on a PASS" in card
+
+
+def test_a_manual_exit_is_approvable_while_a_failed_run_and_an_open_run_exist(client, store):
+    """An AI sell stuck in a failed run must never stop the user exiting by hand."""
+    failed = store.start_run(NOW - timedelta(minutes=10))
+    store.fail_run(failed.id, step="proposer", error="boom", at=NOW - timedelta(minutes=9))
+    store.start_run(NOW - timedelta(minutes=8))  # and another still open
+    form = post(client, "/attention/exit", {"symbol": "HLDB", "reason": "Out."}, follow=False)
+    pid = int(form.headers["location"].split("/")[2].split("?")[0])
+    response = post(client, f"/proposals/{pid}/approve")
+    assert "Approved." in response.text
+    assert store.trace(pid).approval.decision is ApprovalDecision.APPROVE

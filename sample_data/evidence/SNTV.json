@@ -1,0 +1,23 @@
+[
+  {
+    "id": "SNTV-n3",
+    "kind": "news",
+    "published_at": "2026-11-01T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Santevo Biotech said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  },
+  {
+    "id": "SNTV-f2",
+    "kind": "filing",
+    "published_at": "2026-11-05T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Santevo Biotech reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  },
+  {
+    "id": "SNTV-n1",
+    "kind": "news",
+    "published_at": "2026-11-17T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Santevo Biotech completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
+  }
+]

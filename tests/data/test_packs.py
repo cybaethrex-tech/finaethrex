@@ -1,0 +1,175 @@
+"""The pack builder: scores from the store, everything else from the provider."""
+
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+
+from finaethrex.analyst import Mode, check_pack
+from finaethrex.data import (
+    DataError,
+    FileDataProvider,
+    build_pack,
+    build_subjects,
+    mark_to_market,
+    price_summary,
+)
+from finaethrex.risk import Position
+from finaethrex.screener import Bar
+from finaethrex.store import Store, connect, migrate
+from tests.data.helpers import HEADER, write_dir
+
+AS_OF = date(2026, 11, 27)
+T0 = datetime(2026, 11, 28, 9, 0, tzinfo=UTC)
+
+
+def clock():
+    clock.t += timedelta(seconds=1)
+    return clock.t
+
+
+@pytest.fixture
+def store():
+    clock.t = T0
+    conn = connect()
+    migrate(conn, T0)
+    yield Store(conn)
+    conn.close()
+
+
+def bar(day: date, close: str, high: str | None = None, low: str | None = None) -> Bar:
+    c = Decimal(close)
+    return Bar(day, c, Decimal(high or close), Decimal(low or close), c, 1000)
+
+
+def weekdays(end: date, n: int) -> list[date]:
+    days, day = [], end
+    while len(days) < n:
+        if day.weekday() < 5:
+            days.append(day)
+        day -= timedelta(days=1)
+    return days[::-1]
+
+
+# price summary -------------------------------------------------------------------------
+
+
+def test_price_summary_by_hand():
+    days = weekdays(AS_OF, 300)
+    bars = [bar(d, "10.00") for d in days]
+    bars[-22] = bar(days[-22], "8.00")  # 21 bars before the last
+    bars[-253] = bar(days[-253], "5.00")  # 252 bars before the last
+    bars[-5] = bar(days[-5], "10.00", high="12.50")
+    bars[0] = bar(days[0], "10.00", low="1.00")  # more than a year back: outside 52w
+    s = price_summary(bars, AS_OF)
+    assert (s.last_date, s.last_close) == (AS_OF, Decimal("10.00"))
+    assert s.high_52w == Decimal("12.50")
+    assert s.low_52w == Decimal("5.00")
+    assert s.change_1m == 0.25  # 10 / 8 - 1
+    assert s.change_12m == 1.0  # 10 / 5 - 1
+
+
+def test_price_summary_with_short_history_has_no_changes():
+    bars = [bar(d, "10.00") for d in weekdays(AS_OF, 15)]
+    s = price_summary(bars, AS_OF)
+    assert (s.change_1m, s.change_12m) == (None, None)
+
+
+def test_price_summary_ignores_bars_after_as_of():
+    bars = [bar(AS_OF, "10.00"), bar(AS_OF + timedelta(days=3), "99.00", high="99.00")]
+    s = price_summary(bars, AS_OF)
+    assert (s.last_close, s.high_52w) == (Decimal("10.00"), Decimal("10.00"))
+
+
+def test_price_summary_needs_a_bar():
+    with pytest.raises(DataError, match="no bars on or before"):
+        price_summary([bar(AS_OF + timedelta(days=1), "10.00")], AS_OF)
+
+
+# packs from the store ------------------------------------------------------------------
+
+
+SCORES = {
+    "as_of": "2026-11-27",
+    "config_hash": "ab" * 32,
+    "symbol": "AAA",
+    "currency": "GBP",
+    "rank": 1,
+    "selected": True,
+    "combined": 0.8125,
+    "components": {"momentum": 0.9, "trend": 0.75, "quality": 0.5, "volatility": 1.0},
+    "raw": {"last_close": Decimal("10.00"), "momentum_return": 0.21, "roe": None},
+    "flags": [],
+    "quality_missing_reason": None,
+}
+
+
+def screened(store: Store, symbols=("AAA",)):
+    run = store.start_run(clock())
+    for symbol in symbols:
+        store.add_candidate(run.id, symbol, "GBP", SCORES | {"symbol": symbol}, clock())
+    return run
+
+
+@pytest.fixture
+def provider(tmp_path):
+    return FileDataProvider(write_dir(tmp_path / "data"))
+
+
+def test_pack_takes_scores_from_the_stored_candidate(store, provider):
+    run = screened(store)
+    (candidate,) = store.get_candidates(run.id)
+    pack = build_pack(candidate, provider, AS_OF)
+    assert pack.scores == {
+        "momentum": 0.9,
+        "trend": 0.75,
+        "quality": 0.5,
+        "volatility": 1.0,
+        "combined": 0.8125,
+    }
+    assert pack.raw_values == {
+        "last_close": Decimal("10.00"),
+        "momentum_return": 0.21,
+        "roe": None,
+    }
+    assert (pack.symbol, pack.currency, pack.as_of) == ("AAA", "GBP", AS_OF)
+    assert pack.price.last_close == Decimal("10.00")
+    assert [f.published_on for f in pack.fundamentals] == [date(2026, 3, 12)]  # later dropped
+    assert [e.id for e in pack.evidence] == ["AAA-n1"]  # later dropped
+    assert check_pack(pack) is pack  # the analyst accepts it
+
+
+def test_subjects_new_for_screened_and_review_for_held(store, provider):
+    run = screened(store, ("AAA",))
+    held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
+    subjects = build_subjects(store, run.id, provider, AS_OF, held, clock=clock)
+    assert [(s.pack.symbol, s.mode) for s in subjects] == [("AAA", Mode.NEW), ("BBB", Mode.REVIEW)]
+    bbb = store.get_candidate(subjects[1].candidate_id)
+    assert (bbb.origin, bbb.scores) == ("held", {})
+    assert subjects[1].pack.scores == {} and subjects[1].pack.raw_values == {}
+
+
+def test_held_symbol_the_screener_selected_is_reviewed_once_under_its_row(store, provider):
+    run = screened(store, ("AAA", "BBB"))
+    held = [Position("AAA", 100, Decimal("9.00"), "GBP")]
+    subjects = build_subjects(store, run.id, provider, AS_OF, held, clock=clock)
+    assert [(s.pack.symbol, s.mode) for s in subjects] == [("BBB", Mode.NEW), ("AAA", Mode.REVIEW)]
+    aaa = store.get_candidate(subjects[1].candidate_id)
+    assert aaa.origin == "screener"  # the screener's row, with its scores
+    assert subjects[1].pack.scores["combined"] == 0.8125
+    assert len(store.get_candidates(run.id)) == 2  # no extra row
+
+
+def test_held_position_missing_from_the_data_fails(store, provider):
+    run = screened(store)
+    held = [Position("ZZZ", 10, Decimal("1.00"), "GBP")]
+    with pytest.raises(DataError, match="ZZZ is not in"):
+        build_subjects(store, run.id, provider, AS_OF, held, clock=clock)
+
+
+def test_mark_to_market_uses_the_last_close_on_or_before_as_of(tmp_path):
+    text = HEADER + "2026-11-26,9.00,9.00,9.00,9.00,1\n2026-11-27,9.50,9.50,9.50,9.50,1\n"
+    text += "2026-11-30,20.00,20.00,20.00,20.00,1\n"
+    p = FileDataProvider(write_dir(tmp_path / "d", bars={"AAA": text, "BBB": text}))
+    (marked,) = mark_to_market([Position("AAA", 10, Decimal("1.00"), "GBP")], p, AS_OF)
+    assert marked == Position("AAA", 10, Decimal("9.50"), "GBP")

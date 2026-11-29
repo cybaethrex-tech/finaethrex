@@ -40,6 +40,16 @@
       <strong class="mode">{{ mode.label }}</strong>
       <span>{{ mode.explanation }}</span>
     </div>
+    {% if flags and flags.stub %}
+    <div class="banner stub" role="alert" id="stub-banner">
+      {{ icon("alert") }}
+      <strong class="mode">STUB ANALYST: not real AI output</strong>
+      <span>Run #{{ flags.run.id }} used the stub analyst: its verdicts were read from a file in the data directory, not produced by a model.</span>
+    </div>
+    {% endif %}
+    {% if flags and flags.failure %}
+    <p class="notice run-failed" id="run-failed">{{ icon("alert") }}<span>Run #{{ flags.run.id }} failed at step <strong>{{ flags.failure.step }}</strong>: {{ flags.failure.error }}. Nothing from it can be approved.</span></p>
+    {% endif %}
     {% if read_only %}
     <p class="notice">{{ icon("lock") }}<span>Read-only: {{ token_env }} is not set, so no decision can be recorded.</span></p>
     {% endif %}

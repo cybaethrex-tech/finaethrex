@@ -1,0 +1,16 @@
+[
+  {
+    "id": "KNTO-n1",
+    "kind": "news",
+    "published_at": "2026-11-03T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Kentoro Software completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
+  },
+  {
+    "id": "KNTO-f2",
+    "kind": "filing",
+    "published_at": "2026-11-18T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Kentoro Software expects full-year results in line with its guidance. (Synthetic sample text.)"
+  }
+]

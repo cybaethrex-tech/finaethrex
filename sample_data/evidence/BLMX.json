@@ -1,0 +1,23 @@
+[
+  {
+    "id": "BLMX-n1",
+    "kind": "news",
+    "published_at": "2026-10-25T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Bellamix Foods won a multi-year supply contract with an unnamed regional customer. (Synthetic sample text.)"
+  },
+  {
+    "id": "BLMX-n3",
+    "kind": "news",
+    "published_at": "2026-11-03T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Bellamix Foods warned that higher input costs would weigh on margins in the second half. (Synthetic sample text.)"
+  },
+  {
+    "id": "BLMX-f2",
+    "kind": "filing",
+    "published_at": "2026-11-23T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Bellamix Foods reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  }
+]

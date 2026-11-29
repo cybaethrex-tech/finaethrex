@@ -1,0 +1,23 @@
+[
+  {
+    "id": "SVRD-f2",
+    "kind": "filing",
+    "published_at": "2026-10-29T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Savrida Insurance expects full-year results in line with its guidance. (Synthetic sample text.)"
+  },
+  {
+    "id": "SVRD-n3",
+    "kind": "news",
+    "published_at": "2026-11-03T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Savrida Insurance won a multi-year supply contract with an unnamed regional customer. (Synthetic sample text.)"
+  },
+  {
+    "id": "SVRD-n1",
+    "kind": "news",
+    "published_at": "2026-11-12T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Savrida Insurance completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
+  }
+]

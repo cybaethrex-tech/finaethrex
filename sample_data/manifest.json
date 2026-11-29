@@ -1,0 +1,124 @@
+{
+  "symbols": {
+    "BLMX": {
+      "currency": "GBP",
+      "name": "Bellamix Foods"
+    },
+    "BRKZ": {
+      "currency": "GBP",
+      "name": "Brakza Housebuilders"
+    },
+    "CRWX": {
+      "currency": "GBP",
+      "name": "Corwex Logistics"
+    },
+    "CYLD": {
+      "currency": "GBP",
+      "name": "Cyldra Water"
+    },
+    "DRVQ": {
+      "currency": "GBP",
+      "name": "Dravequin Chemicals"
+    },
+    "FLMB": {
+      "currency": "GBP",
+      "name": "Flambury Leisure"
+    },
+    "FYRN": {
+      "currency": "GBP",
+      "name": "Fyrnace Industries"
+    },
+    "GLTH": {
+      "currency": "GBP",
+      "name": "Galtheon Mining"
+    },
+    "GRVN": {
+      "currency": "GBP",
+      "name": "Gravenor Shipping"
+    },
+    "HMBQ": {
+      "currency": "GBP",
+      "name": "Hambrique Brewing"
+    },
+    "HRVZ": {
+      "currency": "GBP",
+      "name": "Harvezzo Retail"
+    },
+    "JSPR": {
+      "currency": "GBP",
+      "name": "Jasperine Bank"
+    },
+    "KNTO": {
+      "currency": "GBP",
+      "name": "Kentoro Software"
+    },
+    "MDNA": {
+      "currency": "GBP",
+      "name": "Medanor Utilities"
+    },
+    "NEWQ": {
+      "currency": "GBP",
+      "name": "Newquell Labs"
+    },
+    "NRVQ": {
+      "currency": "GBP",
+      "name": "Norvique Energy"
+    },
+    "ORBX": {
+      "currency": "GBP",
+      "name": "Orbexa Robotics"
+    },
+    "OSKV": {
+      "currency": "GBP",
+      "name": "Oskiva Telecom"
+    },
+    "PLNQ": {
+      "currency": "GBP",
+      "name": "Plenquist Pharma"
+    },
+    "PXTR": {
+      "currency": "GBP",
+      "name": "Paxtera Property"
+    },
+    "QVRN": {
+      "currency": "GBP",
+      "name": "Quarvenna Holdings"
+    },
+    "QXDL": {
+      "currency": "USD",
+      "name": "Quixdale Instruments"
+    },
+    "SNTV": {
+      "currency": "GBP",
+      "name": "Santevo Biotech"
+    },
+    "SVRD": {
+      "currency": "GBP",
+      "name": "Savrida Insurance"
+    },
+    "TLMZ": {
+      "currency": "GBP",
+      "name": "Talmuz Media"
+    },
+    "TRYD": {
+      "currency": "GBP",
+      "name": "Tryddon Engineering"
+    },
+    "ULNX": {
+      "currency": "GBP",
+      "name": "Ulnexa Healthcare"
+    },
+    "VELK": {
+      "currency": "GBP",
+      "name": "Velkora Metals"
+    },
+    "WNDL": {
+      "currency": "GBP",
+      "name": "Windle Aerospace"
+    },
+    "ZOMB": {
+      "currency": "GBP",
+      "name": "Zombra Textiles"
+    }
+  }
+}

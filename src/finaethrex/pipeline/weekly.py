@@ -1,0 +1,297 @@
+"""The weekly run, step by step, through the existing modules and the Store API.
+
+Steps, in order (``STEPS``):
+
+1. **start**: in one transaction, refuse if any run is still open, or if a run for the
+   same as_of has already succeeded (unless ``rerun``); otherwise start the run and
+   record how it was started (as_of, live or stub analyst, data directory, rerun).
+2. **universe**: load every instrument from the data provider, cut at as_of.
+3. **screen**: screen it and record the result and the selected candidates.
+4. **packs**: build an evidence pack for each selected candidate and each held position.
+5. **analyst**: run the analyst over them (two agreeing calls per symbol).
+6. **snapshot**: record the account for this run: cash, and positions marked at their
+   last close on or before as_of. Taken before the proposer so it sizes against current
+   prices, and so nothing that can fail runs after proposals are written except finish.
+7. **proposer**: size, price, gate and log the proposals.
+8. **finish**: mark the run succeeded.
+
+If a step raises, the run is finished as failed with the step and the error recorded
+(``Store.fail_run``), and nothing after it runs. Every step before the proposer writes
+no proposals, and the proposer writes its proposals in one transaction, so a run that
+fails at any step up to and including the proposer has none. Only a failure to finish
+can leave proposals in a failed run, and the database refuses to approve a proposal
+from an analysis unless its run succeeded (migration 0006).
+
+Nothing here reads the system clock: ``clock`` is passed in.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+from finaethrex.analyst import AnalystConfig, LLMClient, RunSummary, Subject, run_analyst
+from finaethrex.analyst import load_config as load_analyst_config
+from finaethrex.analyst.stub import STUB_MODEL, StubClient, stub_config
+from finaethrex.api.account import AccountProvider
+from finaethrex.data import DataProvider, build_subjects, mark_to_market
+from finaethrex.proposer import ProposerConfig, ProposerSummary, propose
+from finaethrex.proposer import load_config as load_proposer_config
+from finaethrex.risk import RiskLimits, load_limits
+from finaethrex.screener import (
+    Instrument,
+    ScreenerConfig,
+    ScreenResult,
+    TradingCalendar,
+    record_screen,
+    screen,
+)
+from finaethrex.screener import load_config as load_screener_config
+from finaethrex.store import AccountSnapshot, Run, RunStatus, Store
+
+STEPS = ("universe", "screen", "packs", "analyst", "snapshot", "proposer", "finish")
+ANALYSTS = ("live", "stub")
+MAX_ERROR_CHARS = 2000
+
+
+class PipelineRefused(Exception):
+    """The pipeline would not start. Nothing was written."""
+
+
+class StepFailed(Exception):
+    """A step raised. The run has been finished as failed with the step and error."""
+
+    def __init__(self, run: Run, step: str, error: str) -> None:
+        super().__init__(f"run {run.id} failed at step {step}: {error}")
+        self.run = run
+        self.step = step
+        self.error = error
+
+
+@dataclass(frozen=True)
+class Configs:
+    screener: ScreenerConfig
+    analyst: AnalystConfig
+    proposer: ProposerConfig
+    limits: RiskLimits
+
+    @classmethod
+    def load(cls, config_dir: str | Path) -> Configs:
+        folder = Path(config_dir)
+        limits = load_limits(folder / "risk_limits.toml")
+        return cls(
+            screener=load_screener_config(folder / "screener.toml"),
+            analyst=load_analyst_config(folder / "analyst.toml"),
+            proposer=load_proposer_config(folder / "proposer.toml", limits),
+            limits=limits,
+        )
+
+    @property
+    def calendar(self) -> TradingCalendar:
+        return TradingCalendar(self.screener.holidays)
+
+
+@dataclass
+class WeeklyResult:
+    run: Run
+    universe: tuple[Instrument, ...] = ()
+    screen: ScreenResult | None = None
+    subjects: tuple[Subject, ...] = ()
+    analyst: RunSummary | None = None
+    snapshot: AccountSnapshot | None = None
+    proposer: ProposerSummary | None = None
+
+
+def default_as_of(today: date, calendar: TradingCalendar) -> date:
+    """The last trading day on or before ``today`` on the screener's calendar."""
+    return calendar.window_start(today, 1)
+
+
+def describe_error(exc: BaseException) -> str:
+    text = f"{type(exc).__name__}: {exc}".strip()
+    return text if len(text) <= MAX_ERROR_CHARS else text[: MAX_ERROR_CHARS - 1] + "…"
+
+
+def check_can_start(store: Store, as_of: date, *, rerun: bool) -> None:
+    """Raise PipelineRefused if a run is still open, or (without ``rerun``) a run for
+    this as_of has already succeeded."""
+    open_runs = store.open_runs()
+    if open_runs:
+        ids = ", ".join(str(r.id) for r in open_runs)
+        raise PipelineRefused(
+            f"run {ids} is still open. If it is not running any more, close it with "
+            f"`python -m finaethrex.pipeline abandon --run {open_runs[0].id} --db ...`"
+        )
+    done = store.succeeded_runs_for(as_of)
+    if done and not rerun:
+        raise PipelineRefused(
+            f"run {done[-1].id} already succeeded for as_of {as_of}; pass --rerun to run again"
+        )
+
+
+class WeeklyRun:
+    """One weekly run. Each step is a method named after it, called in ``STEPS`` order."""
+
+    def __init__(
+        self,
+        store: Store,
+        provider: DataProvider,
+        llm: LLMClient,
+        configs: Configs,
+        account: AccountProvider,
+        *,
+        as_of: date,
+        analyst: str,
+        clock: Callable[[], datetime],
+    ) -> None:
+        self.store = store
+        self.provider = provider
+        self.llm = llm
+        self.configs = configs
+        self.account = account
+        self.as_of = as_of
+        self.analyst_kind = analyst
+        self.analyst_config = stub_config(configs.analyst) if analyst == "stub" else configs.analyst
+        self.clock = clock
+        self.result: WeeklyResult | None = None
+
+    @property
+    def run_id(self) -> int:
+        return self.result.run.id
+
+    def universe(self) -> None:
+        self.result.universe = self.provider.universe(self.as_of)
+
+    def screen(self) -> None:
+        result = screen(self.result.universe, self.as_of, self.configs.screener)
+        record_screen(self.store, self.run_id, result, self.clock())
+        self.result.screen = result
+
+    def packs(self) -> None:
+        state = self.account.account_state(self.clock())
+        self.result.subjects = build_subjects(
+            self.store,
+            self.run_id,
+            self.provider,
+            self.as_of,
+            state.positions,
+            clock=self.clock,
+        )
+
+    def analyst(self) -> None:
+        self.result.analyst = run_analyst(
+            self.store,
+            self.run_id,
+            self.result.subjects,
+            self.llm,
+            self.analyst_config,
+            clock=self.clock,
+        )
+
+    def snapshot(self) -> None:
+        now = self.clock()
+        state = self.account.account_state(now)
+        currency = self.configs.limits.base_currency
+        positions = mark_to_market(state.positions, self.provider, self.as_of)
+        other = sorted(p.symbol for p in positions if p.currency != currency)
+        if other:
+            raise ValueError(
+                f"positions not in {currency} cannot be valued without FX: {', '.join(other)}"
+            )
+        equity = state.cash + sum((p.last_price * p.qty for p in positions), Decimal(0))
+        self.result.snapshot = self.store.add_snapshot(
+            taken_at=now,
+            currency=currency,
+            cash=state.cash,
+            equity=equity,
+            positions=positions,
+            run_id=self.run_id,
+        )
+
+    def proposer(self) -> None:
+        now = self.clock()
+        state = self.account.account_state(now)
+        symbols = [s.pack.symbol for s in self.result.subjects]
+        self.result.proposer = propose(
+            self.store,
+            self.run_id,
+            self.provider.bars(symbols, self.as_of),
+            state,
+            self.configs.limits,
+            self.configs.proposer,
+            self.configs.calendar,
+            self.as_of,
+            now=now,
+        )
+
+    def finish(self) -> None:
+        self.result.run = self.store.finish_run(self.run_id, RunStatus.SUCCEEDED, self.clock())
+
+    def start(self, *, data_dir: str, rerun: bool) -> Run:
+        with self.store.transaction():
+            check_can_start(self.store, self.as_of, rerun=rerun)
+            run = self.store.start_run(self.clock())
+            self.store.add_pipeline_run(
+                run.id,
+                as_of=self.as_of,
+                analyst=self.analyst_kind,
+                data_dir=data_dir,
+                rerun=rerun,
+                created_at=self.clock(),
+            )
+        self.result = WeeklyResult(run=run)
+        return run
+
+    def execute(self) -> WeeklyResult:
+        for step in STEPS:
+            try:
+                getattr(self, step)()
+            except Exception as exc:
+                error = describe_error(exc)
+                run = self.store.fail_run(self.run_id, step=step, error=error, at=self.clock())
+                self.result.run = run
+                raise StepFailed(run, step, error) from exc
+        return self.result
+
+
+def run_weekly(
+    store: Store,
+    provider: DataProvider,
+    llm: LLMClient,
+    configs: Configs,
+    account: AccountProvider,
+    *,
+    as_of: date,
+    analyst: str,
+    data_dir: str,
+    rerun: bool = False,
+    clock: Callable[[], datetime],
+) -> WeeklyResult:
+    """Run one weekly cycle. Raises PipelineRefused (nothing written) or StepFailed (the
+    run is recorded as failed). Returns the result of a run that succeeded."""
+    if analyst not in ANALYSTS:
+        raise PipelineRefused(f"analyst must be one of {', '.join(ANALYSTS)}, got {analyst!r}")
+    is_stub = isinstance(llm, StubClient)
+    if (analyst == "stub") != is_stub:
+        raise PipelineRefused(
+            f"analyst {analyst!r} does not match the client ({type(llm).__name__}): "
+            f"the stub must always be recorded as {STUB_MODEL!r}"
+        )
+    if isinstance(as_of, datetime) or not isinstance(as_of, date):
+        raise PipelineRefused("as_of must be a date")
+    weekly = WeeklyRun(
+        store, provider, llm, configs, account, as_of=as_of, analyst=analyst, clock=clock
+    )
+    weekly.start(data_dir=data_dir, rerun=rerun)
+    return weekly.execute()
+
+
+def abandon(store: Store, run_id: int, *, reason: str, clock: Callable[[], datetime]) -> Run:
+    """Close a run left open (e.g. by a crash) as failed, with step "abandoned".
+
+    Refuses (StoreError) a run that is not open: a run that has succeeded or failed is
+    never changed. The database enforces this too."""
+    return store.fail_run(run_id, step="abandoned", error=reason, at=clock())

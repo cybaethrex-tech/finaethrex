@@ -1,0 +1,16 @@
+[
+  {
+    "id": "QXDL-f2",
+    "kind": "filing",
+    "published_at": "2026-10-14T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Quixdale Instruments announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
+  },
+  {
+    "id": "QXDL-n1",
+    "kind": "news",
+    "published_at": "2026-11-12T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Quixdale Instruments completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
+  }
+]

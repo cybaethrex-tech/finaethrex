@@ -1,0 +1,16 @@
+[
+  {
+    "id": "CYLD-n1",
+    "kind": "news",
+    "published_at": "2026-10-19T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Cyldra Water warned that higher input costs would weigh on margins in the second half. (Synthetic sample text.)"
+  },
+  {
+    "id": "CYLD-e2",
+    "kind": "earnings",
+    "published_at": "2026-10-24T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Cyldra Water expects full-year results in line with its guidance. (Synthetic sample text.)"
+  }
+]

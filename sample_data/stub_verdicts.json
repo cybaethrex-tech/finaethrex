@@ -1,0 +1,814 @@
+{
+  "BLMX": {
+    "new": {
+      "confidence": 0.65,
+      "evidence_ids": [
+        "BLMX-n1",
+        "BLMX-n3"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Bellamix Foods, read from a file. It is not an analysis of the evidence.",
+      "verdict": "avoid"
+    },
+    "review": {
+      "confidence": 0.65,
+      "evidence_ids": [
+        "BLMX-n1",
+        "BLMX-n3"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Bellamix Foods, read from a file. It is not an analysis of the evidence.",
+      "verdict": "sell"
+    }
+  },
+  "BRKZ": {
+    "new": {
+      "confidence": 0.57,
+      "evidence_ids": [
+        "BRKZ-f2",
+        "BRKZ-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Brakza Housebuilders, read from a file. It is not an analysis of the evidence.",
+      "verdict": "avoid"
+    },
+    "review": {
+      "confidence": 0.57,
+      "evidence_ids": [
+        "BRKZ-f2",
+        "BRKZ-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Brakza Housebuilders, read from a file. It is not an analysis of the evidence.",
+      "verdict": "sell"
+    }
+  },
+  "CRWX": {
+    "new": {
+      "confidence": 0.75,
+      "evidence_ids": [
+        "CRWX-n3",
+        "CRWX-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Corwex Logistics, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.75,
+      "evidence_ids": [
+        "CRWX-n3",
+        "CRWX-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Corwex Logistics, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "CYLD": {
+    "new": {
+      "confidence": 0.65,
+      "evidence_ids": [
+        "CYLD-n1",
+        "CYLD-e2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Cyldra Water, read from a file. It is not an analysis of the evidence.",
+      "verdict": "avoid"
+    },
+    "review": {
+      "confidence": 0.65,
+      "evidence_ids": [
+        "CYLD-n1",
+        "CYLD-e2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Cyldra Water, read from a file. It is not an analysis of the evidence.",
+      "verdict": "sell"
+    }
+  },
+  "DRVQ": {
+    "new": {
+      "confidence": 0.76,
+      "evidence_ids": [
+        "DRVQ-n3",
+        "DRVQ-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Dravequin Chemicals, read from a file. It is not an analysis of the evidence.",
+      "verdict": "avoid"
+    },
+    "review": {
+      "confidence": 0.76,
+      "evidence_ids": [
+        "DRVQ-n3",
+        "DRVQ-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Dravequin Chemicals, read from a file. It is not an analysis of the evidence.",
+      "verdict": "sell"
+    }
+  },
+  "FLMB": {
+    "new": {
+      "confidence": 0.63,
+      "evidence_ids": [
+        "FLMB-e2",
+        "FLMB-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Flambury Leisure, read from a file. It is not an analysis of the evidence.",
+      "verdict": "avoid"
+    },
+    "review": {
+      "confidence": 0.63,
+      "evidence_ids": [
+        "FLMB-e2",
+        "FLMB-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Flambury Leisure, read from a file. It is not an analysis of the evidence.",
+      "verdict": "sell"
+    }
+  },
+  "FYRN": {
+    "new": {
+      "confidence": 0.77,
+      "evidence_ids": [
+        "FYRN-e2",
+        "FYRN-n3"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Fyrnace Industries, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.77,
+      "evidence_ids": [
+        "FYRN-e2",
+        "FYRN-n3"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Fyrnace Industries, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "GLTH": {
+    "new": {
+      "confidence": 0.74,
+      "evidence_ids": [
+        "GLTH-n3",
+        "GLTH-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Galtheon Mining, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.74,
+      "evidence_ids": [
+        "GLTH-n3",
+        "GLTH-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Galtheon Mining, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "GRVN": {
+    "new": {
+      "confidence": 0.67,
+      "evidence_ids": [
+        "GRVN-n3",
+        "GRVN-f2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Gravenor Shipping, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.67,
+      "evidence_ids": [
+        "GRVN-n3",
+        "GRVN-f2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Gravenor Shipping, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "HMBQ": {
+    "new": {
+      "confidence": 0.76,
+      "evidence_ids": [
+        "HMBQ-n1",
+        "HMBQ-f2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Hambrique Brewing, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.76,
+      "evidence_ids": [
+        "HMBQ-n1",
+        "HMBQ-f2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Hambrique Brewing, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "HRVZ": {
+    "new": {
+      "confidence": 0.68,
+      "evidence_ids": [
+        "HRVZ-f2",
+        "HRVZ-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Harvezzo Retail, read from a file. It is not an analysis of the evidence.",
+      "verdict": "avoid"
+    },
+    "review": {
+      "confidence": 0.68,
+      "evidence_ids": [
+        "HRVZ-f2",
+        "HRVZ-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Harvezzo Retail, read from a file. It is not an analysis of the evidence.",
+      "verdict": "sell"
+    }
+  },
+  "JSPR": {
+    "new": {
+      "confidence": 0.72,
+      "evidence_ids": [
+        "JSPR-n1",
+        "JSPR-n3"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Jasperine Bank, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.72,
+      "evidence_ids": [
+        "JSPR-n1",
+        "JSPR-n3"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Jasperine Bank, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "KNTO": {
+    "new": {
+      "confidence": 0.7,
+      "evidence_ids": [
+        "KNTO-n1",
+        "KNTO-f2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Kentoro Software, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.7,
+      "evidence_ids": [
+        "KNTO-n1",
+        "KNTO-f2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Kentoro Software, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "MDNA": {
+    "new": {
+      "confidence": 0.8,
+      "evidence_ids": [
+        "MDNA-n1",
+        "MDNA-n3"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Medanor Utilities, read from a file. It is not an analysis of the evidence.",
+      "verdict": "avoid"
+    },
+    "review": {
+      "confidence": 0.8,
+      "evidence_ids": [
+        "MDNA-n1",
+        "MDNA-n3"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Medanor Utilities, read from a file. It is not an analysis of the evidence.",
+      "verdict": "sell"
+    }
+  },
+  "NEWQ": {
+    "new": {
+      "confidence": 0.67,
+      "evidence_ids": [
+        "NEWQ-n1",
+        "NEWQ-f2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Newquell Labs, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.67,
+      "evidence_ids": [
+        "NEWQ-n1",
+        "NEWQ-f2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Newquell Labs, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "NRVQ": {
+    "new": {
+      "confidence": 0.59,
+      "evidence_ids": [
+        "NRVQ-n1",
+        "NRVQ-f2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Norvique Energy, read from a file. It is not an analysis of the evidence.",
+      "verdict": "avoid"
+    },
+    "review": {
+      "confidence": 0.59,
+      "evidence_ids": [
+        "NRVQ-n1",
+        "NRVQ-f2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Norvique Energy, read from a file. It is not an analysis of the evidence.",
+      "verdict": "sell"
+    }
+  },
+  "OSKV": {
+    "new": {
+      "confidence": 0.65,
+      "evidence_ids": [
+        "OSKV-n3",
+        "OSKV-e2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Oskiva Telecom, read from a file. It is not an analysis of the evidence.",
+      "verdict": "avoid"
+    },
+    "review": {
+      "confidence": 0.65,
+      "evidence_ids": [
+        "OSKV-n3",
+        "OSKV-e2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Oskiva Telecom, read from a file. It is not an analysis of the evidence.",
+      "verdict": "sell"
+    }
+  },
+  "PLNQ": {
+    "new": {
+      "confidence": 0.69,
+      "evidence_ids": [
+        "PLNQ-n1",
+        "PLNQ-f2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Plenquist Pharma, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.69,
+      "evidence_ids": [
+        "PLNQ-n1",
+        "PLNQ-f2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Plenquist Pharma, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "PXTR": {
+    "new": {
+      "confidence": 0.77,
+      "evidence_ids": [
+        "PXTR-n3",
+        "PXTR-e2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Paxtera Property, read from a file. It is not an analysis of the evidence.",
+      "verdict": "avoid"
+    },
+    "review": {
+      "confidence": 0.77,
+      "evidence_ids": [
+        "PXTR-n3",
+        "PXTR-e2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Paxtera Property, read from a file. It is not an analysis of the evidence.",
+      "verdict": "sell"
+    }
+  },
+  "QVRN": {
+    "new": {
+      "confidence": 0.62,
+      "evidence_ids": [
+        "QVRN-n3",
+        "QVRN-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Quarvenna Holdings, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.62,
+      "evidence_ids": [
+        "QVRN-n3",
+        "QVRN-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Quarvenna Holdings, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "QXDL": {
+    "new": {
+      "confidence": 0.77,
+      "evidence_ids": [
+        "QXDL-f2",
+        "QXDL-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Quixdale Instruments, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.77,
+      "evidence_ids": [
+        "QXDL-f2",
+        "QXDL-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Quixdale Instruments, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "SNTV": {
+    "new": {
+      "confidence": 0.85,
+      "evidence_ids": [
+        "SNTV-n3",
+        "SNTV-f2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Santevo Biotech, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.85,
+      "evidence_ids": [
+        "SNTV-n3",
+        "SNTV-f2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Santevo Biotech, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "SVRD": {
+    "new": {
+      "confidence": 0.7,
+      "evidence_ids": [
+        "SVRD-f2",
+        "SVRD-n3"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Savrida Insurance, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.7,
+      "evidence_ids": [
+        "SVRD-f2",
+        "SVRD-n3"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Savrida Insurance, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "TLMZ": {
+    "new": {
+      "confidence": 0.67,
+      "evidence_ids": [
+        "TLMZ-f2",
+        "TLMZ-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Talmuz Media, read from a file. It is not an analysis of the evidence.",
+      "verdict": "avoid"
+    },
+    "review": {
+      "confidence": 0.67,
+      "evidence_ids": [
+        "TLMZ-f2",
+        "TLMZ-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Talmuz Media, read from a file. It is not an analysis of the evidence.",
+      "verdict": "sell"
+    }
+  },
+  "TRYD": {
+    "new": {
+      "confidence": 0.76,
+      "evidence_ids": [
+        "TRYD-e2",
+        "TRYD-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Tryddon Engineering, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.76,
+      "evidence_ids": [
+        "TRYD-e2",
+        "TRYD-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Tryddon Engineering, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "ULNX": {
+    "new": {
+      "confidence": 0.65,
+      "evidence_ids": [
+        "ULNX-n1",
+        "ULNX-n3"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Ulnexa Healthcare, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.65,
+      "evidence_ids": [
+        "ULNX-n1",
+        "ULNX-n3"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Ulnexa Healthcare, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "VELK": {
+    "new": {
+      "confidence": 0.57,
+      "evidence_ids": [
+        "VELK-n1",
+        "VELK-e2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Velkora Metals, read from a file. It is not an analysis of the evidence.",
+      "verdict": "avoid"
+    },
+    "review": {
+      "confidence": 0.57,
+      "evidence_ids": [
+        "VELK-n1",
+        "VELK-e2"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Velkora Metals, read from a file. It is not an analysis of the evidence.",
+      "verdict": "sell"
+    }
+  },
+  "WNDL": {
+    "new": {
+      "confidence": 0.66,
+      "evidence_ids": [
+        "WNDL-e2",
+        "WNDL-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Windle Aerospace, read from a file. It is not an analysis of the evidence.",
+      "verdict": "buy"
+    },
+    "review": {
+      "confidence": 0.66,
+      "evidence_ids": [
+        "WNDL-e2",
+        "WNDL-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Windle Aerospace, read from a file. It is not an analysis of the evidence.",
+      "verdict": "hold"
+    }
+  },
+  "ZOMB": {
+    "new": {
+      "confidence": 0.78,
+      "evidence_ids": [
+        "ZOMB-e2",
+        "ZOMB-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Zombra Textiles, read from a file. It is not an analysis of the evidence.",
+      "verdict": "avoid"
+    },
+    "review": {
+      "confidence": 0.78,
+      "evidence_ids": [
+        "ZOMB-e2",
+        "ZOMB-n1"
+      ],
+      "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
+      "key_risks": [
+        "Stub text: not a real risk assessment."
+      ],
+      "thesis": "Stub verdict for Zombra Textiles, read from a file. It is not an analysis of the evidence.",
+      "verdict": "sell"
+    }
+  }
+}

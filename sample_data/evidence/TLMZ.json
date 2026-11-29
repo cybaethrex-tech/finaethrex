@@ -1,0 +1,23 @@
+[
+  {
+    "id": "TLMZ-f2",
+    "kind": "filing",
+    "published_at": "2026-10-03T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Talmuz Media announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
+  },
+  {
+    "id": "TLMZ-n1",
+    "kind": "news",
+    "published_at": "2026-11-16T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Talmuz Media warned that higher input costs would weigh on margins in the second half. (Synthetic sample text.)"
+  },
+  {
+    "id": "TLMZ-n3",
+    "kind": "news",
+    "published_at": "2026-11-19T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Talmuz Media warned that higher input costs would weigh on margins in the second half. (Synthetic sample text.)"
+  }
+]

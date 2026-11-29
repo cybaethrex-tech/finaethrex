@@ -8,6 +8,8 @@ and the current time, behind every entry already approved but not yet sent, and
 stores the fresh verdict. The approval is recorded only if that verdict is a PASS.
 
 * An entry whose latest verdict is a BLOCK can be rejected but never approved.
+* A proposal from an analysis can be approved only once its run has succeeded (the
+  database enforces this too). Rule and manual exits do not depend on any run.
 * An exit is always re-checked, even after a BLOCK: being unable to leave a position
   because of a stale or broken account snapshot would be the riskier failure. It is
   approved only on a fresh PASS, like everything else.
@@ -25,7 +27,7 @@ from finaethrex.api.account import AccountProvider, AccountUnavailable
 from finaethrex.api.clock import Clock
 from finaethrex.api.queries import approved_unsent_entries, pending_exit
 from finaethrex.risk import Decision, Order, RiskLimits, Verdict, evaluate
-from finaethrex.store import ApprovalDecision, ProposalSource, Store, StoreError
+from finaethrex.store import ApprovalDecision, ProposalSource, RunStatus, Store, StoreError
 
 MAX_TEXT = 2000
 
@@ -36,6 +38,7 @@ class Result(StrEnum):
     NOW_BLOCKED = "now_blocked"  # the fresh verdict is a BLOCK: nothing approved
     EXIT_BLOCKED = "exit_blocked"  # an exit's fresh verdict is a BLOCK: it can be re-checked
     BLOCKED = "blocked"  # the latest stored verdict is a BLOCK: cannot be approved
+    RUN_NOT_SUCCEEDED = "run_not_succeeded"  # from an analysis in a failed or open run
     ALREADY_DECIDED = "already_decided"
     NO_VERDICT = "no_verdict"
     NO_ACCOUNT = "no_account"
@@ -121,6 +124,11 @@ def approve(
                 return Outcome(Result.ALREADY_DECIDED, proposal_id)
             if not t.risk_verdicts:
                 return Outcome(Result.NO_VERDICT, proposal_id)
+            p = t.proposal
+            if p.source is ProposalSource.ANALYSIS and (
+                store.get_run(p.run_id).status is not RunStatus.SUCCEEDED
+            ):
+                return Outcome(Result.RUN_NOT_SUCCEEDED, proposal_id)
             order = t.proposal.order
             is_exit = order.intent == "exit"
             if t.risk_verdicts[-1].decision is not Decision.PASS and not is_exit:

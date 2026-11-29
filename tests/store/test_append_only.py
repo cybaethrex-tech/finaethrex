@@ -8,7 +8,7 @@ import pytest
 
 from finaethrex.risk import Position
 from finaethrex.store import Store, StoreError
-from tests.store.helpers import T0, at, build_full
+from tests.store.helpers import T0, at, build_full, build_proposal
 
 APPEND_ONLY = [
     "candidates",
@@ -21,6 +21,8 @@ APPEND_ONLY = [
     "fills",
     "account_snapshots",
     "screen_runs",
+    "pipeline_runs",
+    "run_failures",
 ]
 
 # A realistic tampering attempt on each of the tables the log must never lose.
@@ -33,12 +35,14 @@ TAMPERING = [
     ("order_events", "UPDATE order_events SET status = 'cancelled'"),
     ("proposals", "UPDATE proposals SET qty = 5000"),
     ("screen_runs", "UPDATE screen_runs SET result_json = '{}'"),
+    ("pipeline_runs", "UPDATE pipeline_runs SET analyst = 'live'"),
+    ("run_failures", "UPDATE run_failures SET step = 'none'"),
 ]
 
 
 @pytest.fixture
 def full(store: Store, conn: sqlite3.Connection) -> sqlite3.Connection:
-    chain = build_full(store)
+    chain = build_proposal(store)
     store.add_screen_run(
         chain.run.id,
         as_of=date(2026, 11, 20),
@@ -46,6 +50,18 @@ def full(store: Store, conn: sqlite3.Connection) -> sqlite3.Connection:
         result={"excluded": [], "scored": []},
         created_at=at(0),
     )
+    store.add_pipeline_run(
+        chain.run.id,
+        as_of=date(2026, 11, 20),
+        analyst="stub",
+        data_dir="sample_data",
+        rerun=False,
+        created_at=at(0),
+    )
+    build_full(store, chain=chain)
+    failed = store.start_run(at(600))
+    store.fail_run(failed.id, step="screen", error="boom", at=at(601))
+    store.start_run(at(700))  # run 3 stays open
     store.add_snapshot(
         taken_at=at(500),
         currency="GBP",
@@ -57,10 +73,16 @@ def full(store: Store, conn: sqlite3.Connection) -> sqlite3.Connection:
 
 
 def isolate_append_only(conn: sqlite3.Connection, table: str) -> None:
-    """Re-inserting an existing fill also trips the overfill guard, which would abort
-    first. Drop it so these tests prove the append-only trigger itself fires."""
+    """Re-inserting an existing fill also trips the overfill guard, and re-inserting a
+    row tied to a finished run trips the closed-run guard; either would abort first.
+    Drop them so these tests prove the append-only trigger itself fires."""
     if table == "fills":
         conn.execute("DROP TRIGGER fills_no_overfill")
+    guard = f"{table}_run_open"
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = ?", (guard,)
+    ).fetchone():
+        conn.execute(f"DROP TRIGGER {guard}")
 
 
 def dump(conn: sqlite3.Connection, table: str) -> list[tuple]:
@@ -122,13 +144,13 @@ def test_blocked_statement_rolls_back_inside_a_transaction(full):
     """A tampering statement inside a larger transaction does not leave partial changes."""
     full.execute("BEGIN")
     full.execute(
-        "UPDATE runs SET status = 'succeeded', finished_at = ? WHERE id = 1",
+        "UPDATE runs SET status = 'succeeded', finished_at = ? WHERE id = 3",
         ("2026-11-23T10:00:00.000000+00:00",),
     )
     with pytest.raises(sqlite3.IntegrityError):
         full.execute("DELETE FROM fills")
     full.execute("ROLLBACK")
-    assert full.execute("SELECT status FROM runs").fetchone() == ("running",)
+    assert full.execute("SELECT status FROM runs WHERE id = 3").fetchone() == ("running",)
     assert len(dump(full, "fills")) == 2
 
 

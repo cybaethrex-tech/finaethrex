@@ -18,10 +18,14 @@ from finaethrex.store import (
     Approval,
     ApprovalDecision,
     OrderRecord,
+    PipelineRun,
     Proposal,
+    ProposalSource,
     ProposerRun,
     RiskVerdictRecord,
     Run,
+    RunFailure,
+    RunStatus,
     ScreenRun,
     Store,
     StoreError,
@@ -51,6 +55,34 @@ def get_run(store: Store, run_id: int) -> Run | None:
         return store.get_run(run_id)
     except StoreError:
         return None
+
+
+STUB_MODEL = "stub"
+
+
+@dataclass(frozen=True)
+class RunFlags:
+    """What every page about a run must say up front: whether its analyst was the stub
+    (not real AI output) and, for a failed run, the step that failed and why."""
+
+    run: Run
+    stub: bool
+    failure: RunFailure | None
+    pipeline: PipelineRun | None
+
+
+def run_flags(store: Store, run_id: int | None) -> RunFlags | None:
+    if run_id is None:
+        return None
+    run = get_run(store, run_id)
+    if run is None:
+        return None
+    pipeline = store.get_pipeline_run(run_id)
+    analyst = analyst_run(store, run_id)
+    stub = (pipeline is not None and pipeline.stub) or (
+        analyst is not None and analyst.model == STUB_MODEL
+    )
+    return RunFlags(run, stub, store.get_run_failure(run_id), pipeline)
 
 
 def _optional(fn, run_id: int):
@@ -109,6 +141,7 @@ class RunSummary:
     entries_passed: int = 0
     held_reviewed: int = 0  # held positions the analyst reviewed (shown apart)
     exits_proposed: int = 0
+    flags: RunFlags | None = None
 
 
 def latest_verdict(store: Store, proposal_id: int) -> RiskVerdictRecord | None:
@@ -155,6 +188,7 @@ def run_summary(store: Store, run: Run) -> RunSummary:
         undecided=undecided,
         needs_attention=attention,
         analyst=analyst_run(store, run.id),
+        flags=run_flags(store, run.id),
     )
 
 
@@ -173,6 +207,16 @@ class ProposalView:
     verdicts: tuple[RiskVerdictRecord, ...]
     approval: Approval | None
     order: OrderRecord | None
+    run_status: RunStatus | None = None
+
+    @property
+    def run_allows_approval(self) -> bool:
+        """A proposal from an analysis needs its run to have succeeded. Rule and manual
+        exits do not depend on any run."""
+        return (
+            self.proposal.source is not ProposalSource.ANALYSIS
+            or self.run_status is RunStatus.SUCCEEDED
+        )
 
     @property
     def order_spec(self) -> Order:
@@ -192,12 +236,18 @@ class ProposalView:
 
     @property
     def can_approve(self) -> bool:
-        return self.approval is None and not self.blocked
+        return self.approval is None and not self.blocked and self.run_allows_approval
 
     @property
     def can_recheck(self) -> bool:
         """A blocked exit: approving re-runs the gate and approves on a fresh PASS."""
-        return self.approval is None and self.blocked and self.is_exit and self.latest is not None
+        return (
+            self.approval is None
+            and self.blocked
+            and self.is_exit
+            and self.latest is not None
+            and self.run_allows_approval
+        )
 
     @property
     def can_reject(self) -> bool:
@@ -231,6 +281,7 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
         verdicts=t.risk_verdicts,
         approval=t.approval,
         order=t.order,
+        run_status=None if p.run_id is None else store.get_run(p.run_id).status,
     )
 
 

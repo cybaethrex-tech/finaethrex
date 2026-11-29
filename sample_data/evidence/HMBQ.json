@@ -1,0 +1,23 @@
+[
+  {
+    "id": "HMBQ-n1",
+    "kind": "news",
+    "published_at": "2026-10-12T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Hambrique Brewing completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
+  },
+  {
+    "id": "HMBQ-f2",
+    "kind": "filing",
+    "published_at": "2026-10-28T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Hambrique Brewing expects full-year results in line with its guidance. (Synthetic sample text.)"
+  },
+  {
+    "id": "HMBQ-n3",
+    "kind": "news",
+    "published_at": "2026-11-10T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Hambrique Brewing said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  }
+]

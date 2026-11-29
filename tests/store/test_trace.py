@@ -107,8 +107,9 @@ def test_proposal_without_verdict(store, conn):
 
 
 def test_trace_only_includes_its_own_proposal(store, conn):
-    first = build_full(store)
+    first = build_proposal(store)
     second = build_proposal(store, "QQQ", run=first.run)
+    build_full(store, chain=first)
     t = trace(conn, second.proposal.id)
     assert t.candidate.symbol == "QQQ"
     assert (t.risk_verdicts, t.order, t.fills) == ((), None, ())

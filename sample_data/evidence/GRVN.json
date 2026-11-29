@@ -1,0 +1,23 @@
+[
+  {
+    "id": "GRVN-n3",
+    "kind": "news",
+    "published_at": "2026-10-14T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Gravenor Shipping warned that higher input costs would weigh on margins in the second half. (Synthetic sample text.)"
+  },
+  {
+    "id": "GRVN-f2",
+    "kind": "filing",
+    "published_at": "2026-11-11T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Gravenor Shipping announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
+  },
+  {
+    "id": "GRVN-n1",
+    "kind": "news",
+    "published_at": "2026-11-16T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Gravenor Shipping completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
+  }
+]

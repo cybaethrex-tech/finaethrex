@@ -13,7 +13,7 @@
   <tr>
     <td><a href="/proposals?run={{ s.run.id }}"><strong>#{{ s.run.id }}</strong></a></td>
     <td>{{ s.run.started_at | ts }}</td>
-    <td><span class="pill run-{{ s.run.status.value }}">{{ s.run.status.value }}</span></td>
+    <td><span class="pill run-{{ s.run.status.value }}">{{ s.run.status.value }}</span>{% if s.flags and s.flags.stub %} <span class="pill stub" title="STUB ANALYST: not real AI output">STUB</span>{% endif %}{% if s.flags and s.flags.failure %} <small class="muted">at {{ s.flags.failure.step }}</small>{% endif %}</td>
     <td class="num">{{ s.screened | opt }}</td>
     <td class="num">{{ s.analysed }}</td>
     <td class="num">{{ s.proposed }}</td>
