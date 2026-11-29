@@ -1,6 +1,10 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block heading %}{{ status_code }}{% endblock %}
 {% block content %}
-<h1>{{ status_code }}</h1>
-<p>{{ text }}</p>
-<p><a href="/">Back to the overview</a></p>
+<section class="panel empty">
+  {{ icon("alert", "icon icon-xl") }}
+  <p class="lead">{{ text }}</p>
+  <a class="btn" href="/">Back to the overview</a>
+</section>
 {% endblock %}

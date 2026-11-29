@@ -103,6 +103,12 @@ class RunSummary:
     undecided: int
     needs_attention: int | None
     analyst: AnalystRun | None
+    # For the pipeline figure, which follows screened symbols only, so it only narrows:
+    screened_analysed: int = 0  # screened symbols with an analyst outcome
+    entries_proposed: int = 0
+    entries_passed: int = 0
+    held_reviewed: int = 0  # held positions the analyst reviewed (shown apart)
+    exits_proposed: int = 0
 
 
 def latest_verdict(store: Store, proposal_id: int) -> RiskVerdictRecord | None:
@@ -117,11 +123,12 @@ def run_summary(store: Store, run: Run) -> RunSummary:
         screened = screen.result.get("universe_size")
         selected = sum(1 for s in screen.result.get("scored", []) if s.get("selected"))
     proposals = store.get_proposals(run.id)
-    passed = blocked = undecided = 0
+    passed = blocked = undecided = entries_passed = 0
     for p in proposals:
         t = store.trace(p.id)
         if t.risk_verdicts and t.risk_verdicts[-1].decision is Decision.PASS:
             passed += 1
+            entries_passed += p.order.intent == "entry"
         else:
             blocked += 1
         if t.approval is None:
@@ -130,11 +137,18 @@ def run_summary(store: Store, run: Run) -> RunSummary:
     attention = None
     if pr is not None and isinstance(pr.result, dict):
         attention = len(pr.result.get("needs_attention", []))
+    origin = {c.id: c.origin for c in store.get_candidates(run.id)}
+    done = outcomes(store, run.id)
     return RunSummary(
+        screened_analysed=sum(1 for a in done if origin.get(a.candidate_id) != "held"),
+        held_reviewed=sum(1 for a in done if origin.get(a.candidate_id) == "held"),
+        entries_proposed=sum(1 for p in proposals if p.order.intent == "entry"),
+        entries_passed=entries_passed,
+        exits_proposed=sum(1 for p in proposals if p.order.intent == "exit"),
         run=run,
         screened=screened,
         selected=selected,
-        analysed=len(outcomes(store, run.id)),
+        analysed=len(done),
         proposed=len(proposals),
         passed=passed,
         blocked=blocked,
@@ -173,8 +187,17 @@ class ProposalView:
         return self.latest is None or self.latest.decision is not Decision.PASS
 
     @property
+    def is_exit(self) -> bool:
+        return self.proposal.order.intent == "exit"
+
+    @property
     def can_approve(self) -> bool:
         return self.approval is None and not self.blocked
+
+    @property
+    def can_recheck(self) -> bool:
+        """A blocked exit: approving re-runs the gate and approves on a fresh PASS."""
+        return self.approval is None and self.blocked and self.is_exit and self.latest is not None
 
     @property
     def can_reject(self) -> bool:

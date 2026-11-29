@@ -43,7 +43,7 @@ def test_approve_is_refused_when_the_fresh_verdict_is_a_block(client, store):
         assert f"<code>{r.code.value}</code>" in response.text
     # Once blocked, it can no longer be approved, but it can be rejected.
     again = post(client, f"/proposals/{pid}/approve")
-    assert "It can be rejected but never approved" in again.text
+    assert "A blocked entry can be rejected but never approved" in again.text
     assert len(store.trace(pid).risk_verdicts) == 2
     post(client, f"/proposals/{pid}/reject")
     assert store.trace(pid).approval.decision is ApprovalDecision.REJECT
@@ -53,7 +53,7 @@ def test_approve_is_refused_on_a_blocked_proposal(client, store):
     pid = proposal_id(store, "BOLT")
     before = store.conn.total_changes
     response = post(client, f"/proposals/{pid}/approve")
-    assert "It can be rejected but never approved" in response.text
+    assert "A blocked entry can be rejected but never approved" in response.text
     assert store.trace(pid).approval is None
     assert store.conn.total_changes == before  # no fresh verdict, nothing at all
 
@@ -205,3 +205,80 @@ def test_a_second_manual_exit_waits_for_the_first(client, store):
 def test_the_run_exit_blocks_a_manual_exit_of_the_same_symbol(client, store):
     response = post(client, "/attention/exit", {"symbol": "HLDA", "reason": "Out."}, follow=False)
     assert response.headers["location"].startswith(f"/proposals/{proposal_id(store, 'HLDA')}?")
+
+
+# blocked exits can be checked again ----------------------------------------------------
+
+
+def invalid_snapshot(store, at):
+    """Negative cash: the gate refuses the whole account (INVALID_ACCOUNT)."""
+    return add_snapshot(store, "-1", store.latest_snapshot().positions, at)
+
+
+def valid_snapshot(store, at):
+    snap = store.latest_snapshot()
+    return add_snapshot(store, "87100", snap.positions, at)
+
+
+def test_an_exit_blocked_by_an_invalid_snapshot_is_approvable_once_it_is_valid(
+    client, store, clock
+):
+    invalid_snapshot(store, NOW - timedelta(minutes=2))
+    made = post(client, "/attention/exit", {"symbol": "HLDB", "reason": "Out."}, follow=False)
+    pid = int(made.headers["location"].split("/")[2].split("?")[0])
+    t = store.trace(pid)
+    assert [v.decision for v in t.risk_verdicts] == [Decision.BLOCK]
+    assert [r.code for r in t.risk_verdicts[0].reasons] == [Code.INVALID_ACCOUNT]
+
+    card = client.get(f"/proposals/{pid}").text
+    assert "Check again" in card
+    assert "A blocked exit can be re-checked" in card
+
+    # Still invalid: checked again, still blocked, nothing approved; it stays re-checkable.
+    clock.set(NOW + timedelta(minutes=1))
+    still = post(client, f"/proposals/{pid}/approve")
+    assert "the risk gate still blocks this exit" in still.text
+    assert "Check again" in still.text
+    t = store.trace(pid)
+    assert t.approval is None
+    assert [v.decision for v in t.risk_verdicts] == [Decision.BLOCK, Decision.BLOCK]
+
+    # The snapshot is valid again: the same action now approves on a fresh PASS.
+    valid_snapshot(store, NOW + timedelta(minutes=2))
+    clock.set(NOW + timedelta(minutes=3))
+    done = post(client, f"/proposals/{pid}/approve")
+    assert "Approved. The fresh risk check passed" in done.text
+    t = store.trace(pid)
+    assert [v.decision for v in t.risk_verdicts] == [Decision.BLOCK, Decision.BLOCK, Decision.PASS]
+    assert t.approval.decision is ApprovalDecision.APPROVE
+    assert t.approval.risk_verdict_id == t.risk_verdicts[-1].id
+    assert t.order is None  # approving never sends
+
+
+def test_a_run_exit_blocked_on_approve_can_be_checked_again(client, store, clock):
+    pid = proposal_id(store, "HLDA")  # the analyst's exit, PASS in the run
+    invalid_snapshot(store, NOW - timedelta(minutes=1))
+    post(client, f"/proposals/{pid}/approve")
+    assert store.trace(pid).approval is None
+    valid_snapshot(store, NOW + timedelta(minutes=1))
+    clock.set(NOW + timedelta(minutes=2))
+    post(client, f"/proposals/{pid}/approve")
+    assert store.trace(pid).approval.decision is ApprovalDecision.APPROVE
+
+
+def test_a_blocked_entry_still_cannot_be_approved_when_the_account_is_valid(client, store, clock):
+    pid = proposal_id(store, "ACME")
+    invalid_snapshot(store, NOW - timedelta(minutes=1))
+    post(client, f"/proposals/{pid}/approve")  # fresh BLOCK on the invalid account
+    assert [v.decision for v in store.trace(pid).risk_verdicts] == [Decision.PASS, Decision.BLOCK]
+
+    valid_snapshot(store, NOW + timedelta(minutes=1))
+    clock.set(NOW + timedelta(minutes=2))
+    before = store.conn.total_changes
+    refused = post(client, f"/proposals/{pid}/approve")
+    assert "A blocked entry can be rejected but never approved" in refused.text
+    assert store.conn.total_changes == before  # not even re-checked
+    assert store.trace(pid).approval is None
+    card = client.get(f"/proposals/{pid}").text
+    assert "Check again" not in card
+    assert f'formaction="/proposals/{pid}/approve"' not in card

@@ -1,9 +1,10 @@
 {% extends "base.html" %}
+{% block crumbs %}<p class="crumbs"><a href="/proposals/{{ t.proposal.id }}">Proposal #{{ t.proposal.id }}</a> / trace</p>{% endblock %}
+{% block heading %}Trace <span class="muted">· {{ t.proposal.order.symbol }}</span>{% endblock %}
+{% block subtitle %}<p class="subtitle">The full decision chain behind proposal #{{ t.proposal.id }}, oldest link first.</p>{% endblock %}
 {% block content %}
 {% set p = t.proposal %}
 {% set o = p.order %}
-<h1>Trace · proposal #{{ p.id }} · {{ o.symbol }}</h1>
-<p class="small"><a href="/proposals/{{ p.id }}">Back to the proposal</a></p>
 <ol class="trace">
   <li>
     <h2>Candidate</h2>

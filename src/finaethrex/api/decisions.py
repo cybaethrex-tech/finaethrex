@@ -5,9 +5,15 @@ order: approving records a decision, and sending is the broker module's job.
 
 Approving re-runs the risk gate for that one order against the current account state
 and the current time, behind every entry already approved but not yet sent, and
-stores the fresh verdict. The approval is recorded only if that verdict is a PASS. A
-proposal whose latest verdict is a BLOCK can be rejected but never approved; the
-database enforces the same rule and allows one decision per proposal.
+stores the fresh verdict. The approval is recorded only if that verdict is a PASS.
+
+* An entry whose latest verdict is a BLOCK can be rejected but never approved.
+* An exit is always re-checked, even after a BLOCK: being unable to leave a position
+  because of a stale or broken account snapshot would be the riskier failure. It is
+  approved only on a fresh PASS, like everything else.
+
+The database also requires a PASS behind every approval and allows one decision per
+proposal.
 """
 
 from __future__ import annotations
@@ -28,6 +34,7 @@ class Result(StrEnum):
     APPROVED = "approved"
     REJECTED = "rejected"
     NOW_BLOCKED = "now_blocked"  # the fresh verdict is a BLOCK: nothing approved
+    EXIT_BLOCKED = "exit_blocked"  # an exit's fresh verdict is a BLOCK: it can be re-checked
     BLOCKED = "blocked"  # the latest stored verdict is a BLOCK: cannot be approved
     ALREADY_DECIDED = "already_decided"
     NO_VERDICT = "no_verdict"
@@ -114,16 +121,17 @@ def approve(
                 return Outcome(Result.ALREADY_DECIDED, proposal_id)
             if not t.risk_verdicts:
                 return Outcome(Result.NO_VERDICT, proposal_id)
-            if t.risk_verdicts[-1].decision is not Decision.PASS:
-                return Outcome(Result.BLOCKED, proposal_id)
             order = t.proposal.order
+            is_exit = order.intent == "exit"
+            if t.risk_verdicts[-1].decision is not Decision.PASS and not is_exit:
+                return Outcome(Result.BLOCKED, proposal_id)
             try:
                 fresh = _gate(store, order, account_provider, limits, clock, proposal_id)
             except AccountUnavailable:
                 return Outcome(Result.NO_ACCOUNT, proposal_id)
             record = store.add_risk_verdict(proposal_id, fresh)
             if record.decision is not Decision.PASS:
-                return Outcome(Result.NOW_BLOCKED, proposal_id)
+                return Outcome(Result.EXIT_BLOCKED if is_exit else Result.NOW_BLOCKED, proposal_id)
             # The verdict's own time: never earlier than the verdict, whatever the clock does.
             _add_approval(store, record.id, ApprovalDecision.APPROVE, fresh.created_at, note)
     except _AlreadyDecided:

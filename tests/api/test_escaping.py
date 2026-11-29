@@ -14,7 +14,8 @@ TEMPLATE_TAGS = {
     "header", "nav", "a", "form", "input", "button", "main", "p", "h1", "h2", "h3", "h4",
     "section", "ul", "ol", "li", "details", "summary", "code", "dl", "dt", "dd", "label",
     "textarea", "article", "pre", "br", "table", "thead", "tbody", "tr", "th", "td",
-    "select", "option",
+    "select", "option", "aside", "footer", "blockquote", "small",
+    "svg", "path", "rect", "circle", "ellipse",
 }  # fmt: skip
 
 

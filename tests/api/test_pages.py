@@ -1,5 +1,7 @@
 """Every page renders, shows what it should, and a GET never writes."""
 
+import re
+
 import pytest
 
 from tests.api.helpers import proposal_id
@@ -143,3 +145,17 @@ def test_unknown_and_malformed_ids(client):
     assert client.get("/proposals/abc").status_code == 400
     assert client.get("/proposals?run=999").status_code == 404
     assert client.get("/no-such-page").status_code == 404
+
+
+def test_the_pipeline_follows_screened_symbols_and_only_narrows(client):
+    text = client.get("/").text
+    values = re.findall(r'<span class="funnel-value">(\d+)</span>', text)
+    assert values == ["7", "5", "5", "2", "1"]  # screened, sent, analysed, entries, passed
+    assert values == sorted(values, key=int, reverse=True)
+    assert "Also reviewed: <strong>4</strong> held positions" in text
+
+
+def test_an_exit_card_shows_only_the_numbers_that_apply(client, store):
+    text = client.get(f"/proposals/{proposal_id(store, 'HLDA')}").text
+    assert "A full exit at market: it has no stop, target or loss at the stop." in text
+    assert "Loss at the stop" not in text

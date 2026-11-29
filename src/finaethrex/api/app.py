@@ -69,7 +69,13 @@ MESSAGES: dict[str, tuple[str, str]] = {
     ),
     Result.BLOCKED: (
         "error",
-        "This proposal is blocked by the risk gate. It can be rejected but never approved.",
+        "This entry is blocked by the risk gate. A blocked entry can be rejected but never "
+        "approved.",
+    ),
+    Result.EXIT_BLOCKED: (
+        "error",
+        "Checked again: the risk gate still blocks this exit, so nothing was approved. The "
+        "reasons are below. A blocked exit can be re-checked at any time.",
     ),
     Result.ALREADY_DECIDED: (
         "error",
