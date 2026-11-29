@@ -1,0 +1,77 @@
+"""The proposer's output: what it proposed with each verdict, what it skipped and why,
+and the held positions that need a human."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from enum import StrEnum
+
+from finaethrex.proposer.pricing import EntryPrices
+from finaethrex.risk import Decision, Order, Verdict
+from finaethrex.store import Analysis
+
+
+class ProposerInputError(ValueError):
+    """The inputs cannot be used: nothing was proposed or written."""
+
+
+class SkipReason(StrEnum):
+    # an agreed buy that is not proposed
+    LOW_CONFIDENCE = "low_confidence"
+    ALREADY_HELD = "already_held"
+    ALREADY_PROPOSED_TODAY = "already_proposed_today"
+    NO_SLOTS = "no_slots"
+    NO_BARS = "no_bars"
+    BAD_BARS = "bad_bars"
+    INSUFFICIENT_BARS = "insufficient_bars"
+    STALE_PRICE = "stale_price"
+    ZERO_ATR = "zero_atr"
+    STOP_NOT_POSITIVE = "stop_not_positive"
+    SIZE_ZERO = "size_zero"
+    # an agreed sell that is not proposed
+    NOT_HELD = "not_held"
+
+
+@dataclass(frozen=True)
+class Skip:
+    symbol: str
+    analysis_id: int
+    reason: SkipReason
+    detail: str
+
+
+@dataclass(frozen=True)
+class Proposed:
+    """One order written to the store with the gate's verdict. A BLOCK stops here."""
+
+    symbol: str
+    analysis_id: int
+    proposal_id: int
+    order: Order
+    prices: EntryPrices | None  # None for an exit
+    confidence: Decimal
+    verdict: Verdict
+
+    @property
+    def passed(self) -> bool:
+        return self.verdict.decision is Decision.PASS
+
+
+@dataclass(frozen=True)
+class ProposerSummary:
+    run_id: int
+    as_of: date
+    config_hash: str
+    proposals: tuple[Proposed, ...]  # exits first, then entries in rank order
+    skipped: tuple[Skip, ...]
+    needs_attention: tuple[Analysis, ...]  # held positions without an agreed verdict
+
+    @property
+    def passed(self) -> tuple[Proposed, ...]:
+        return tuple(p for p in self.proposals if p.passed)
+
+    @property
+    def blocked(self) -> tuple[Proposed, ...]:
+        return tuple(p for p in self.proposals if not p.passed)

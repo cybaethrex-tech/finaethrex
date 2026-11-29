@@ -6,7 +6,7 @@ analysed as a new buy, and a proposal backed by anything but an agreed verdict t
 matches its intent.
 """
 
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -79,6 +79,13 @@ def outcome(store, candidate_id, **changes):
     return store.add_analysis(candidate_id, **values)
 
 
+# An entry from an analyst outcome must carry the proposer's details (migration 0005).
+PRICED = {
+    "reference_price": Decimal("99.50"),
+    "reference_date": date(2026, 11, 20),
+    "atr": Decimal("10"),
+    "proposer_config_hash": "ef" * 32,
+}
 FAILED = {"verdict": None, "confidence": None, "thesis": None, "invalidation": None}
 
 
@@ -224,7 +231,7 @@ def test_an_unknown_origin_is_refused(store, run):
 
 def test_an_agreed_buy_can_back_an_entry(store, candidate):
     row = outcome(store, candidate.id)
-    proposal = store.add_proposal(row.id, fixture_order(symbol="XYZ"), at(10))
+    proposal = store.add_proposal(row.id, fixture_order(symbol="XYZ"), at(10), **PRICED)
     assert proposal.analysis_id == row.id
 
 
@@ -244,7 +251,7 @@ def test_an_agreed_buy_can_back_an_entry(store, candidate):
 def test_nothing_else_can_back_an_entry(store, candidate, make):
     row = make(store, candidate)
     with pytest.raises(StoreError, match="needs an agreed analyst verdict"):
-        store.add_proposal(row.id, fixture_order(symbol="XYZ"), at(10))
+        store.add_proposal(row.id, fixture_order(symbol="XYZ"), at(10), **PRICED)
 
 
 def test_an_agreed_sell_backs_an_exit_but_not_an_entry(store, run):
@@ -252,7 +259,7 @@ def test_an_agreed_sell_backs_an_exit_but_not_an_entry(store, run):
     sell = outcome(store, held.id, mode="review", verdict="sell")
     assert store.add_proposal(sell.id, exit_order("XYZ", 10), at(10)).order.intent == "exit"
     with pytest.raises(StoreError, match="needs an agreed analyst verdict"):
-        store.add_proposal(sell.id, fixture_order(symbol="XYZ"), at(11))
+        store.add_proposal(sell.id, fixture_order(symbol="XYZ"), at(11), **PRICED)
 
 
 def test_an_agreed_hold_backs_nothing(store, run):

@@ -1,0 +1,415 @@
+"""The proposer: the analyst's agreed verdicts -> sized orders -> the risk gate -> the log.
+
+Pure Python: no LLM, no network, no system clock (``now`` is passed in). Every number
+on an order is set here by rule, and the quantity only by ``risk.size_position``.
+
+1. Read the run's analyst outcomes from the store (exactly what was logged).
+2. Exits: each agreed "sell" on a held position is a sell of the full held quantity.
+3. Entries: each agreed "buy" with confidence >= min_confidence, not held and not
+   already proposed today (in the market's timezone), ranked by confidence, then the
+   screener's combined score, then symbol. At most as many as the free position slots
+   and the weekly entry cap allow, counted the way the gate counts them. Each is priced
+   from its bars (see ``pricing`` and ``bars``) and sized against the cash left after
+   the entries ranked above it. A candidate that cannot be priced or sizes to zero is
+   skipped with its reason and does not use a slot.
+4. The whole batch, exits first, goes through ``risk.evaluate`` once. Every verdict,
+   PASS or BLOCK, is stored. A blocked order is recorded and stops there: nothing is
+   resized or changed to make it pass.
+5. Proposals, verdicts and the proposer's run record (with its config) are written in
+   one transaction: all of it or none of it.
+
+Bars after ``as_of`` are dropped at one cut, at the start; nothing else reads them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from typing import Any
+
+from finaethrex.proposer.bars import BadBars, average_true_range, check_read, cut
+from finaethrex.proposer.config import ProposerConfig
+from finaethrex.proposer.models import (
+    Proposed,
+    ProposerInputError,
+    ProposerSummary,
+    Skip,
+    SkipReason,
+)
+from finaethrex.proposer.pricing import EntryPrices, limit_price, plain, stop_price, target_price
+from finaethrex.risk import AccountState, Order, RiskLimits, evaluate, size_position
+from finaethrex.screener import Bar, TradingCalendar
+from finaethrex.store import Analysis, RunStatus, Store
+
+
+class _Skipped(Exception):
+    def __init__(self, reason: SkipReason, detail: str) -> None:
+        super().__init__(detail)
+        self.reason = reason
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class _Planned:
+    analysis: Analysis
+    order: Order
+    prices: EntryPrices | None
+
+
+def gate_equity(account: AccountState, limits: RiskLimits) -> Decimal:
+    """Equity as the gate measures it: cash plus base-currency positions at their last
+    price. Sizing against the same figure keeps sizing and the gate in step."""
+    return account.cash + sum(
+        (p.last_price * p.qty for p in account.positions if p.currency == limits.base_currency),
+        Decimal(0),
+    )
+
+
+def capacity(account: AccountState, limits: RiskLimits) -> tuple[int, str]:
+    """How many entries may be built, and which limit binds, counted as the gate does:
+    every held symbol uses a slot (an exit frees none until it fills), and every entry
+    placed this week counts towards the weekly cap."""
+    slots = limits.max_open_positions - len(account.positions)
+    placed = sum(1 for o in account.placed_this_week if getattr(o, "intent", None) == "entry")
+    weekly = limits.max_new_trades_per_week - placed
+    if slots <= weekly:
+        detail = f"{len(account.positions)} of {limits.max_open_positions} position slots used"
+        return max(0, slots), detail
+    detail = f"{placed} of {limits.max_new_trades_per_week} entries placed this week"
+    return max(0, weekly), detail
+
+
+def _require_years(calendar: TradingCalendar, start: date, end: date) -> None:
+    for year in range(start.year, end.year + 1):
+        if year not in calendar.years_covered:
+            raise ProposerInputError(
+                f"no holidays are listed for {year}: the holiday list is stale, so trading "
+                "days cannot be counted; add that year's closures to the screener config"
+            )
+
+
+def price_entry(
+    known: tuple[Bar, ...],
+    config: ProposerConfig,
+    calendar: TradingCalendar,
+    as_of: date,
+) -> EntryPrices:
+    """Price one entry from its bars (already cut at as_of). Raises _Skipped."""
+    need = config.atr_period + 1
+    if len(known) < need:
+        raise _Skipped(
+            SkipReason.INSUFFICIENT_BARS,
+            f"{len(known)} bars on or before as_of, ATR({config.atr_period}) needs {need}",
+        )
+    window = known[-need:]
+    _require_years(calendar, window[0].date, as_of)
+    try:
+        check_read(window, calendar)
+    except BadBars as exc:
+        raise _Skipped(SkipReason.BAD_BARS, str(exc)) from exc
+
+    reference = window[-1]
+    age = calendar.count_after(reference.date, as_of)
+    if age > config.max_reference_age_trading_days:
+        raise _Skipped(
+            SkipReason.STALE_PRICE,
+            f"last close {reference.date} is {age} trading days before as_of {as_of}, "
+            f"limit {config.max_reference_age_trading_days}",
+        )
+
+    atr = plain(average_true_range(window, config.atr_period))
+    if atr == 0:
+        raise _Skipped(SkipReason.ZERO_ATR, "ATR is 0: the stop would equal the limit")
+    precision = config.price_precision
+    limit = limit_price(reference.close, config.max_entry_slippage_pct, precision)
+    stop = stop_price(limit, atr, config.atr_multiple, precision)
+    if stop <= 0:
+        raise _Skipped(
+            SkipReason.STOP_NOT_POSITIVE,
+            f"stop {stop} = limit {limit} - {config.atr_multiple} x ATR {atr} is not positive",
+        )
+    target = target_price(limit, stop, config.reward_multiple, precision)
+    return EntryPrices(
+        reference_price=reference.close,
+        reference_date=reference.date,
+        atr=atr,
+        limit=limit,
+        stop=stop,
+        target=target,
+    )
+
+
+def _cut_all(bars: Mapping[str, Any], as_of: date) -> tuple[dict[str, tuple[Bar, ...]], dict]:
+    """THE cut: the only place bars after as_of are seen (and only their dates)."""
+    known: dict[str, tuple[Bar, ...]] = {}
+    errors: dict[str, str] = {}
+    for symbol in sorted(bars):
+        try:
+            known[symbol] = cut(bars[symbol], as_of)
+        except BadBars as exc:
+            errors[symbol] = str(exc)
+    return known, errors
+
+
+def _proposed_today(
+    store: Store, account: AccountState, config: ProposerConfig, now: datetime
+) -> frozenset[str]:
+    zone = config.zone
+    day = now.astimezone(zone).date()
+    start = datetime.combine(day, time(0), zone).astimezone(UTC)
+    end = datetime.combine(day + timedelta(days=1), time(0), zone).astimezone(UTC)
+    placed = {o.symbol for o in account.placed_today if getattr(o, "intent", None) == "entry"}
+    return store.entry_symbols_proposed(start, end) | placed
+
+
+def _rank_key(analysis: Analysis, combined: Any) -> tuple:
+    has_score = isinstance(combined, (int, float)) and not isinstance(combined, bool)
+    return (
+        -analysis.confidence,
+        0 if has_score else 1,  # a missing score ranks after every present one
+        -combined if has_score else 0,
+        analysis.symbol,
+    )
+
+
+def _check_inputs(
+    store: Store,
+    run_id: int,
+    bars: Any,
+    account: Any,
+    limits: Any,
+    config: Any,
+    calendar: Any,
+    as_of: Any,
+    now: Any,
+) -> None:
+    if not isinstance(now, datetime) or now.utcoffset() is None:
+        raise ProposerInputError("now must be a timezone-aware datetime")
+    if not isinstance(as_of, date) or isinstance(as_of, datetime):
+        raise ProposerInputError("as_of must be a date")
+    if not isinstance(config, ProposerConfig):
+        raise ProposerInputError("config must be a ProposerConfig")
+    if not isinstance(limits, RiskLimits):
+        raise ProposerInputError("limits must be RiskLimits")
+    config.check_against(limits)
+    if not isinstance(calendar, TradingCalendar):
+        raise ProposerInputError("calendar must be a TradingCalendar")
+    if not isinstance(bars, Mapping):
+        raise ProposerInputError("bars must be a mapping of symbol to a sequence of Bar")
+    if not isinstance(account, AccountState):
+        raise ProposerInputError("account must be an AccountState")
+    if not isinstance(account.cash, Decimal) or not account.cash.is_finite() or account.cash < 0:
+        raise ProposerInputError(f"account cash must be a non-negative Decimal: {account.cash!r}")
+    if as_of > now.astimezone(config.zone).date():
+        raise ProposerInputError(f"as_of {as_of} is after today in {config.market_timezone}")
+    _require_years(calendar, as_of, as_of)
+    run = store.get_run(run_id)
+    if run.status is not RunStatus.RUNNING:
+        raise ProposerInputError(f"run {run_id} has finished ({run.status.value})")
+
+
+def propose(
+    store: Store,
+    run_id: int,
+    bars: Mapping[str, Sequence[Bar]],
+    account: AccountState,
+    limits: RiskLimits,
+    config: ProposerConfig,
+    calendar: TradingCalendar,
+    as_of: date,
+    *,
+    now: datetime,
+) -> ProposerSummary:
+    """Build, gate and log the run's proposals. Same inputs, same proposals, same order."""
+    _check_inputs(store, run_id, bars, account, limits, config, calendar, as_of, now)
+    known, bar_errors = _cut_all(bars, as_of)  # the one cut: nothing below sees later bars
+
+    outcomes = [a for a in store.get_analyses(run_id) if a.kind == "outcome"]
+    held = {p.symbol: p for p in account.positions}
+    skipped: list[Skip] = []
+
+    def skip(analysis: Analysis, reason: SkipReason, detail: str) -> None:
+        skipped.append(Skip(analysis.symbol, analysis.id, reason, detail))
+
+    needs_attention = tuple(a for a in outcomes if a.mode == "review" and a.outcome != "agreed")
+
+    # Exits: every agreed sell, by symbol.
+    planned: list[_Planned] = []
+    sells = sorted(
+        (a for a in outcomes if a.outcome == "agreed" and a.verdict == "sell"),
+        key=lambda a: a.symbol,
+    )
+    for a in sells:
+        position = held.get(a.symbol)
+        if position is None:
+            skip(a, SkipReason.NOT_HELD, f"{a.symbol} is not held: nothing to sell")
+            continue
+        order = Order(
+            symbol=a.symbol,
+            side="sell",
+            intent="exit",
+            qty=position.qty,
+            instrument="equity",
+            currency=position.currency,
+        )
+        planned.append(_Planned(a, order, None))
+
+    # Entries: filter, rank, then build in rank order up to the capacity.
+    buys = sorted(
+        (a for a in outcomes if a.outcome == "agreed" and a.verdict == "buy"),
+        key=lambda a: a.symbol,
+    )
+    already = _proposed_today(store, account, config, now) if buys else frozenset()
+    eligible: list[tuple[Analysis, Any]] = []
+    for a in buys:
+        if a.confidence < config.min_confidence:
+            skip(
+                a,
+                SkipReason.LOW_CONFIDENCE,
+                f"confidence {a.confidence} is below {config.min_confidence}",
+            )
+        elif a.symbol in held:
+            skip(a, SkipReason.ALREADY_HELD, f"{a.symbol} is already held")
+        elif a.symbol in already:
+            skip(a, SkipReason.ALREADY_PROPOSED_TODAY, f"{a.symbol} already has an entry today")
+        else:
+            combined = store.get_candidate(a.candidate_id).scores.get("combined")
+            eligible.append((a, combined))
+    eligible.sort(key=lambda item: _rank_key(*item))
+
+    room, binding = capacity(account, limits)
+    equity = gate_equity(account, limits)
+    if eligible and room > 0 and equity <= 0:
+        raise ProposerInputError(f"equity must be positive to size entries: {equity}")
+    cash = account.cash
+    entries = 0
+    for a, _ in eligible:
+        if entries >= room:
+            skip(a, SkipReason.NO_SLOTS, f"no room for another entry: {binding}")
+            continue
+        if a.symbol in bar_errors:
+            skip(a, SkipReason.BAD_BARS, bar_errors[a.symbol])
+            continue
+        if not known.get(a.symbol):
+            skip(a, SkipReason.NO_BARS, f"no bars on or before as_of for {a.symbol}")
+            continue
+        try:
+            prices = price_entry(known[a.symbol], config, calendar, as_of)
+        except _Skipped as exc:
+            skip(a, exc.reason, exc.detail)
+            continue
+        qty = size_position(
+            entry=prices.limit, stop=prices.stop, equity=equity, cash=cash, limits=limits
+        )
+        if qty == 0:
+            skip(
+                a,
+                SkipReason.SIZE_ZERO,
+                f"size_position gave 0 shares at limit {prices.limit}, stop {prices.stop}, "
+                f"equity {equity}, cash left {cash}",
+            )
+            continue
+        candidate = store.get_candidate(a.candidate_id)
+        order = Order(
+            symbol=a.symbol,
+            side="buy",
+            intent="entry",
+            qty=qty,
+            instrument="equity",
+            currency=candidate.currency,
+            entry_price=prices.limit,
+            stop=prices.stop,
+            target=prices.target,
+        )
+        planned.append(_Planned(a, order, prices))
+        cash -= qty * prices.limit
+        entries += 1
+
+    # The gate sees the whole batch at once; then everything is written together.
+    verdicts = evaluate([p.order for p in planned], account, limits, now=now)
+    config_hash = config.config_hash()
+    proposals: list[Proposed] = []
+    with store.transaction():
+        for plan, verdict in zip(planned, verdicts, strict=True):
+            details: dict[str, Any] = {"proposer_config_hash": config_hash}
+            if plan.prices is not None:
+                details.update(
+                    reference_price=plan.prices.reference_price,
+                    reference_date=plan.prices.reference_date,
+                    atr=plan.prices.atr,
+                )
+            record = store.add_proposal(plan.analysis.id, plan.order, now, **details)
+            store.add_risk_verdict(record.id, verdict)
+            proposals.append(
+                Proposed(
+                    symbol=plan.order.symbol,
+                    analysis_id=plan.analysis.id,
+                    proposal_id=record.id,
+                    order=plan.order,
+                    prices=plan.prices,
+                    confidence=plan.analysis.confidence,
+                    verdict=verdict,
+                )
+            )
+        store.add_proposer_run(
+            run_id,
+            as_of=as_of,
+            config_hash=config_hash,
+            config=config.canonical(),
+            result=_result(proposals, skipped, needs_attention, equity, account.cash, room),
+            created_at=now,
+        )
+    return ProposerSummary(
+        run_id=run_id,
+        as_of=as_of,
+        config_hash=config_hash,
+        proposals=tuple(proposals),
+        skipped=tuple(skipped),
+        needs_attention=needs_attention,
+    )
+
+
+def _result(
+    proposals: list[Proposed],
+    skipped: list[Skip],
+    needs_attention: tuple[Analysis, ...],
+    equity: Decimal,
+    cash: Decimal,
+    room: int,
+) -> dict[str, Any]:
+    return {
+        "equity": equity,
+        "cash": cash,
+        "entry_capacity": room,
+        "proposals": [
+            {
+                "proposal_id": p.proposal_id,
+                "symbol": p.symbol,
+                "intent": p.order.intent,
+                "qty": p.order.qty,
+                "decision": p.verdict.decision.value,
+                "codes": [c.value for c in p.verdict.codes],
+            }
+            for p in proposals
+        ],
+        "skipped": [
+            {
+                "symbol": s.symbol,
+                "analysis_id": s.analysis_id,
+                "reason": s.reason.value,
+                "detail": s.detail,
+            }
+            for s in skipped
+        ],
+        "needs_attention": [
+            {
+                "symbol": a.symbol,
+                "analysis_id": a.id,
+                "outcome": a.outcome,
+                "failure_reason": a.failure_reason,
+            }
+            for a in needs_attention
+        ],
+    }
