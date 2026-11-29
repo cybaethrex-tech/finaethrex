@@ -169,6 +169,8 @@ def test_every_response_carries_the_security_headers(client, anon, store):
         assert response.headers["x-content-type-options"] == "nosniff"
         assert response.headers["x-frame-options"] == "DENY"
         assert response.headers["cache-control"] == "no-store"
+        # "no-referrer" would make browsers send "Origin: null" on every form POST.
+        assert response.headers["referrer-policy"] == "same-origin"
     assert "'unsafe-inline'" not in CSP and "script-src 'self'" in CSP
 
 
