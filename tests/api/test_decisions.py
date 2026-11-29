@@ -231,14 +231,16 @@ def test_an_exit_blocked_by_an_invalid_snapshot_is_approvable_once_it_is_valid(
     assert [r.code for r in t.risk_verdicts[0].reasons] == [Code.INVALID_ACCOUNT]
 
     card = client.get(f"/proposals/{pid}").text
-    assert "Check again" in card
+    assert f'formaction="/proposals/{pid}/approve" class="btn btn-recheck"' in card
+    assert "<span>Check again and approve</span></button>" in card
     assert "A blocked exit can be re-checked" in card
+    assert "If the check passes, the exit is approved." in card
 
     # Still invalid: checked again, still blocked, nothing approved; it stays re-checkable.
     clock.set(NOW + timedelta(minutes=1))
     still = post(client, f"/proposals/{pid}/approve")
     assert "the risk gate still blocks this exit" in still.text
-    assert "Check again" in still.text
+    assert "<span>Check again and approve</span></button>" in still.text
     t = store.trace(pid)
     assert t.approval is None
     assert [v.decision for v in t.risk_verdicts] == [Decision.BLOCK, Decision.BLOCK]
@@ -280,5 +282,14 @@ def test_a_blocked_entry_still_cannot_be_approved_when_the_account_is_valid(clie
     assert store.conn.total_changes == before  # not even re-checked
     assert store.trace(pid).approval is None
     card = client.get(f"/proposals/{pid}").text
-    assert "Check again" not in card
+    assert "Check again and approve" not in card
+    assert "If the check passes, the exit is approved." not in card
     assert f'formaction="/proposals/{pid}/approve"' not in card
+
+
+def test_a_passing_exit_keeps_the_plain_approve_button(client, store):
+    pid = proposal_id(store, "HLDA")  # an exit with a PASS verdict
+    card = client.get(f"/proposals/{pid}").text
+    assert "<span>Approve</span></button>" in card
+    assert "Check again and approve" not in card
+    assert "records your decision only on a PASS" in card

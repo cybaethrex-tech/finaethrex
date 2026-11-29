@@ -110,7 +110,7 @@
     <p class="muted">{{ icon("lock") }} Undecided. Read-only: decisions are disabled.</p>
     {% else %}
     {% if v.can_recheck %}
-    <p class="callout warning">{{ icon("refresh") }}<span><strong>This exit is blocked. A blocked exit can be re-checked.</strong> Check again re-runs the risk gate against the current account and approves the exit only if it now passes. You can check again as often as you need.</span></p>
+    <p class="callout warning">{{ icon("refresh") }}<span><strong>This exit is blocked. A blocked exit can be re-checked.</strong> "Check again and approve" re-runs the risk gate against the current account. You can check again as often as you need.</span></p>
     {% elif v.blocked %}
     <p class="callout critical">{{ icon("block") }}<span><strong>This entry is blocked.</strong> A blocked entry can be rejected but never approved.</span></p>
     {% endif %}
@@ -122,7 +122,7 @@
         {% if v.can_approve %}
         <button type="submit" formaction="/proposals/{{ p.id }}/approve" class="btn btn-approve">{{ icon("check") }}<span>Approve</span></button>
         {% elif v.can_recheck %}
-        <button type="submit" formaction="/proposals/{{ p.id }}/approve" class="btn btn-recheck">{{ icon("refresh") }}<span>Check again</span></button>
+        <button type="submit" formaction="/proposals/{{ p.id }}/approve" class="btn btn-recheck">{{ icon("refresh") }}<span>Check again and approve</span></button>
         {% else %}
         <button type="button" class="btn" disabled title="Blocked by the risk gate">{{ icon("block") }}<span>Approve</span></button>
         {% endif %}
@@ -131,7 +131,11 @@
         {% endif %}
         <a class="btn btn-ghost" href="/proposals/{{ p.id }}/trace">{{ icon("trace") }}<span>Full trace</span></a>
       </div>
+      {% if v.can_recheck %}
+      <p class="hint">If the check passes, the exit is approved. If it is still blocked, nothing is approved. It never sends an order.</p>
+      {% else %}
       <p class="hint">Approving re-runs the risk gate now and records your decision only on a PASS. It never sends an order.</p>
+      {% endif %}
     </form>
     {% endif %}
     {% if v.approval is not none or read_only %}<p><a class="btn btn-ghost" href="/proposals/{{ p.id }}/trace">{{ icon("trace") }}<span>Full trace</span></a></p>{% endif %}
