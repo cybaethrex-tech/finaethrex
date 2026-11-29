@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% from "_card.html" import card as render_card %}
+{% block content %}
+<p class="small"><a href="/proposals{% if card.proposal.run_id is not none %}?run={{ card.proposal.run_id }}{% endif %}">All proposals</a></p>
+<p class="muted small">{{ account_line }}</p>
+{{ render_card(card, csrf, read_only, linked=False) }}
+{% endblock %}

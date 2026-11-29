@@ -77,3 +77,27 @@ def test_busy_timeout_waits_for_a_lock_before_failing(tmp_path):
     a.execute("ROLLBACK")
     b.execute("BEGIN IMMEDIATE")  # free again
     b.execute("ROLLBACK")
+
+
+def test_a_connection_can_be_shared_across_threads_when_asked():
+    import threading
+
+    from finaethrex.store import connect as open_db
+
+    shared = open_db(":memory:", check_same_thread=False)
+    default = open_db(":memory:")
+    errors = []
+
+    def use(conn):
+        try:
+            conn.execute("SELECT 1").fetchone()
+        except Exception as exc:  # noqa: BLE001
+            errors.append(type(exc).__name__)
+
+    for conn in (shared, default):
+        t = threading.Thread(target=use, args=(conn,))
+        t.start()
+        t.join()
+    assert errors == ["ProgrammingError"]  # only the default connection refuses
+    shared.close()
+    default.close()

@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>History</h1>
+{% if not summaries %}
+<p>No run has been recorded yet.</p>
+{% else %}
+<table>
+  <thead><tr><th>Run</th><th>Started</th><th>Status</th><th>Screened</th><th>Analysed</th><th>Proposed</th><th>Passed</th><th>Blocked</th><th>Analyst cost</th></tr></thead>
+  <tbody>
+  {% for s in summaries %}
+  <tr>
+    <td><a href="/proposals?run={{ s.run.id }}">#{{ s.run.id }}</a></td>
+    <td>{{ s.run.started_at | ts }}</td>
+    <td><span class="status {{ s.run.status.value }}">{{ s.run.status.value }}</span></td>
+    <td>{{ s.screened | opt }}</td>
+    <td>{{ s.analysed }}</td>
+    <td>{{ s.proposed }}</td>
+    <td>{{ s.passed }}</td>
+    <td>{{ s.blocked }}</td>
+    <td>{% if s.analyst is none %}—{% else %}{{ s.analyst.estimated_cost | money(s.analyst.cost_currency) }}{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="muted small">Open a run to see its proposals; each card links to its full trace.</p>
+{% endif %}
+{% endblock %}

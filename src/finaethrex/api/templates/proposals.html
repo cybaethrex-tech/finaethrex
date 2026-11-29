@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "_card.html" import card %}
+{% block content %}
+<h1>Proposals{% if run is not none %} · run #{{ run.id }}{% endif %}</h1>
+<p class="muted small">{{ account_line }}</p>
+{% if run is none %}
+<p>No run has been recorded yet.</p>
+{% elif not cards %}
+<p>Run #{{ run.id }} made no proposals.</p>
+{% else %}
+{% for v in cards %}{{ card(v, csrf, read_only) }}{% endfor %}
+{% endif %}
+{% if exits %}
+<h2>Manual and rule exits</h2>
+{% for v in exits %}{{ card(v, csrf, read_only) }}{% endfor %}
+{% endif %}
+{% endblock %}

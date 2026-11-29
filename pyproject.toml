@@ -11,9 +11,14 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi",
     "uvicorn",
+    # The dashboard's server-rendered pages (autoescape on).
+    "jinja2>=3.1",
     # 2.0 is the first release that sends API version 2026-10-21 (no sampling parameters).
     "anthropic>=2.0,<3",
 ]
+
+[project.scripts]
+finaethrex-dashboard = "finaethrex.api.main:main"
 
 [project.optional-dependencies]
 dev = [
@@ -24,6 +29,7 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/finaethrex"]
+artifacts = ["src/finaethrex/api/templates/*.html", "src/finaethrex/api/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

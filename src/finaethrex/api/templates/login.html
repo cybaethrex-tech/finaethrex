@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Log in</h1>
+{% if read_only %}
+<p>No token is configured. The dashboard is read-only: <a href="/">open the overview</a>.</p>
+{% else %}
+<form method="post" action="/login" class="stack narrow">
+  <input type="hidden" name="login_nonce" value="{{ login_nonce }}">
+  <label for="token">Dashboard token ({{ token_env }})</label>
+  <input id="token" name="token" type="password" autocomplete="current-password" required>
+  <button type="submit">Log in</button>
+</form>
+{% endif %}
+{% endblock %}

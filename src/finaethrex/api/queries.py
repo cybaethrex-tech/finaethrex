@@ -1,0 +1,412 @@
+"""Read-only views for the dashboard pages.
+
+Nothing here writes: it uses the store's get/find/trace methods and plain SELECTs on
+the store's connection. ``decisions`` is the only dashboard module that writes.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+
+from finaethrex.api.evidence import EvidenceView, cited_evidence
+from finaethrex.risk import Decision, Order
+from finaethrex.store import (
+    Analysis,
+    AnalystRun,
+    Approval,
+    ApprovalDecision,
+    OrderRecord,
+    Proposal,
+    ProposerRun,
+    RiskVerdictRecord,
+    Run,
+    ScreenRun,
+    Store,
+    StoreError,
+    Trace,
+)
+
+HUNDRED = Decimal(100)
+
+
+# runs --------------------------------------------------------------------------------
+
+
+def latest_run(store: Store) -> Run | None:
+    row = store.conn.execute(
+        "SELECT id FROM runs ORDER BY started_at DESC, id DESC LIMIT 1"
+    ).fetchone()
+    return None if row is None else store.get_run(row[0])
+
+
+def all_runs(store: Store) -> list[Run]:
+    rows = store.conn.execute("SELECT id FROM runs ORDER BY started_at DESC, id DESC").fetchall()
+    return [store.get_run(r[0]) for r in rows]
+
+
+def get_run(store: Store, run_id: int) -> Run | None:
+    try:
+        return store.get_run(run_id)
+    except StoreError:
+        return None
+
+
+def _optional(fn, run_id: int):
+    try:
+        return fn(run_id)
+    except StoreError:
+        return None
+
+
+def screen_run(store: Store, run_id: int) -> ScreenRun | None:
+    return _optional(store.get_screen_run, run_id)
+
+
+def analyst_run(store: Store, run_id: int) -> AnalystRun | None:
+    return _optional(store.get_analyst_run, run_id)
+
+
+def proposer_run(store: Store, run_id: int) -> ProposerRun | None:
+    return _optional(store.get_proposer_run, run_id)
+
+
+def outcomes(store: Store, run_id: int) -> list[Analysis]:
+    """The analyst's result per symbol: outcome rows, or legacy rows (kind None)."""
+    return [a for a in store.get_analyses(run_id) if a.kind in ("outcome", None)]
+
+
+def run_equity(store: Store, run_id: int | None) -> Decimal | None:
+    """The equity the proposer sized against for this run, from its own record."""
+    if run_id is None:
+        return None
+    pr = proposer_run(store, run_id)
+    if pr is None or not isinstance(pr.result, dict):
+        return None
+    value = pr.result.get("equity")
+    try:
+        return Decimal(str(value)) if value is not None else None
+    except ArithmeticError:
+        return None
+
+
+@dataclass(frozen=True)
+class RunSummary:
+    run: Run
+    screened: int | None  # the universe the screener looked at
+    selected: int | None  # screened symbols sent on to the analyst
+    analysed: int
+    proposed: int
+    passed: int
+    blocked: int
+    undecided: int
+    needs_attention: int | None
+    analyst: AnalystRun | None
+
+
+def latest_verdict(store: Store, proposal_id: int) -> RiskVerdictRecord | None:
+    verdicts = store.trace(proposal_id).risk_verdicts
+    return verdicts[-1] if verdicts else None
+
+
+def run_summary(store: Store, run: Run) -> RunSummary:
+    screen = screen_run(store, run.id)
+    screened = selected = None
+    if screen is not None and isinstance(screen.result, dict):
+        screened = screen.result.get("universe_size")
+        selected = sum(1 for s in screen.result.get("scored", []) if s.get("selected"))
+    proposals = store.get_proposals(run.id)
+    passed = blocked = undecided = 0
+    for p in proposals:
+        t = store.trace(p.id)
+        if t.risk_verdicts and t.risk_verdicts[-1].decision is Decision.PASS:
+            passed += 1
+        else:
+            blocked += 1
+        if t.approval is None:
+            undecided += 1
+    pr = proposer_run(store, run.id)
+    attention = None
+    if pr is not None and isinstance(pr.result, dict):
+        attention = len(pr.result.get("needs_attention", []))
+    return RunSummary(
+        run=run,
+        screened=screened,
+        selected=selected,
+        analysed=len(outcomes(store, run.id)),
+        proposed=len(proposals),
+        passed=passed,
+        blocked=blocked,
+        undecided=undecided,
+        needs_attention=attention,
+        analyst=analyst_run(store, run.id),
+    )
+
+
+# proposals ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ProposalView:
+    proposal: Proposal
+    analysis: Analysis | None
+    evidence: list[EvidenceView]
+    equity: Decimal | None
+    cost: Decimal | None
+    loss_at_stop: Decimal | None
+    loss_pct: Decimal | None
+    verdicts: tuple[RiskVerdictRecord, ...]
+    approval: Approval | None
+    order: OrderRecord | None
+
+    @property
+    def order_spec(self) -> Order:
+        return self.proposal.order
+
+    @property
+    def latest(self) -> RiskVerdictRecord | None:
+        return self.verdicts[-1] if self.verdicts else None
+
+    @property
+    def blocked(self) -> bool:
+        return self.latest is None or self.latest.decision is not Decision.PASS
+
+    @property
+    def can_approve(self) -> bool:
+        return self.approval is None and not self.blocked
+
+    @property
+    def can_reject(self) -> bool:
+        return self.approval is None and self.latest is not None
+
+
+def proposal_view(store: Store, proposal_id: int) -> ProposalView:
+    """Raises StoreError if there is no such proposal."""
+    t: Trace = store.trace(proposal_id)
+    p = t.proposal
+    o = p.order
+    equity = run_equity(store, p.run_id)
+    cost = loss = pct = None
+    if isinstance(o.entry_price, Decimal):
+        cost = o.entry_price * o.qty
+        if isinstance(o.stop, Decimal):
+            loss = (o.entry_price - o.stop) * o.qty
+            if equity:
+                pct = loss / equity * HUNDRED
+    evidence = []
+    if t.analysis is not None:
+        evidence = cited_evidence(t.analysis.prompt, t.analysis.evidence_ids)
+    return ProposalView(
+        proposal=p,
+        analysis=t.analysis,
+        evidence=evidence,
+        equity=equity,
+        cost=cost,
+        loss_at_stop=loss,
+        loss_pct=pct,
+        verdicts=t.risk_verdicts,
+        approval=t.approval,
+        order=t.order,
+    )
+
+
+def run_proposals(store: Store, run_id: int) -> list[ProposalView]:
+    return [proposal_view(store, p.id) for p in store.get_proposals(run_id)]
+
+
+def exits_outside_runs(store: Store, limit: int = 50) -> list[ProposalView]:
+    """Manual and rule exits with no run, newest first."""
+    rows = store.conn.execute(
+        "SELECT id FROM proposals WHERE run_id IS NULL ORDER BY created_at DESC, id DESC LIMIT ?",
+        (limit,),
+    ).fetchall()
+    return [proposal_view(store, r[0]) for r in rows]
+
+
+def approved_unsent_entries(store: Store, exclude: int | None = None) -> list[Order]:
+    """Entries the user approved that have not been sent yet, oldest approval first.
+
+    They go through the gate ahead of a new approval, so that approvals cannot add up
+    past cash, position slots or the weekly cap before any of them is sent."""
+    rows = store.conn.execute(
+        "SELECT p.id FROM approvals a JOIN proposals p ON p.id = a.proposal_id"
+        " LEFT JOIN orders o ON o.approval_id = a.id"
+        " WHERE a.decision = 'approve' AND o.id IS NULL AND p.intent = 'entry'"
+        " ORDER BY a.created_at, a.id"
+    ).fetchall()
+    return [store.trace(r[0]).proposal.order for r in rows if r[0] != exclude]
+
+
+def pending_exit(store: Store, symbol: str) -> int | None:
+    """An exit for ``symbol`` that is undecided, or approved and not yet sent."""
+    row = store.conn.execute(
+        "SELECT p.id FROM proposals p LEFT JOIN approvals a ON a.proposal_id = p.id"
+        " LEFT JOIN orders o ON o.approval_id = a.id"
+        " WHERE p.symbol = ? AND p.intent = 'exit'"
+        " AND (a.id IS NULL OR (a.decision = 'approve' AND o.id IS NULL))"
+        " ORDER BY p.id DESC LIMIT 1",
+        (symbol,),
+    ).fetchone()
+    return None if row is None else row[0]
+
+
+# needs attention -----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AttentionItem:
+    symbol: str
+    outcome: str | None
+    failure_reason: str | None
+    analysis: Analysis | None
+    held_qty: int | None
+    pending_exit: int | None
+
+
+def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
+    pr = proposer_run(store, run_id)
+    if pr is None or not isinstance(pr.result, dict):
+        return []
+    snap = store.latest_snapshot()
+    held = {} if snap is None else {p.symbol: p.qty for p in snap.positions}
+    items = []
+    for entry in pr.result.get("needs_attention", []):
+        symbol = str(entry.get("symbol"))
+        analysis = None
+        analysis_id = entry.get("analysis_id")
+        if isinstance(analysis_id, int):
+            try:
+                analysis = store.get_analysis(analysis_id)
+            except StoreError:
+                analysis = None
+        items.append(
+            AttentionItem(
+                symbol=symbol,
+                outcome=entry.get("outcome"),
+                failure_reason=entry.get("failure_reason"),
+                analysis=analysis,
+                held_qty=held.get(symbol),
+                pending_exit=pending_exit(store, symbol),
+            )
+        )
+    return items
+
+
+# why not -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Stage:
+    name: str
+    status: str  # "passed", "dropped", "stopped" (by design, e.g. hold) or "waiting"
+    detail: str
+    reasons: tuple[str, ...] = ()
+    proposal_id: int | None = None
+
+
+def _find(items: Any, symbol: str) -> dict | None:
+    if not isinstance(items, list):
+        return None
+    for item in items:
+        if isinstance(item, dict) and item.get("symbol") == symbol:
+            return item
+    return None
+
+
+def why_not(store: Store, run_id: int, symbol: str) -> list[Stage]:
+    """Where ``symbol`` got to in a run, stage by stage, ending at the first drop."""
+    stages: list[Stage] = []
+    screen = screen_run(store, run_id)
+    candidate = store.find_candidate(run_id, symbol)
+    result = screen.result if screen is not None and isinstance(screen.result, dict) else {}
+    excluded = _find(result.get("excluded"), symbol)
+    scored = _find(result.get("scored"), symbol)
+    held = candidate is not None and candidate.origin == "held"
+
+    if excluded is not None and not held:
+        detail = f"Excluded by the screen: {excluded.get('code')}: {excluded.get('detail')}"
+        return [Stage("Screen", "dropped", detail)]
+    if scored is not None and not scored.get("selected") and not held:
+        detail = (
+            f"Eligible and ranked {scored.get('rank')} of {result.get('eligible_count')}, "
+            f"but only the top {result.get('top_n')} go to the analyst."
+        )
+        return [Stage("Screen", "dropped", detail)]
+    if candidate is None:
+        if screen is None:
+            return [Stage("Screen", "dropped", "No screen was recorded for this run.")]
+        return [Stage("Screen", "dropped", "Not in this run's universe.")]
+    if held:
+        stages.append(Stage("Screen", "passed", "Held position: sent to the analyst for review."))
+    elif scored is not None:
+        stages.append(Stage("Screen", "passed", f"Selected, rank {scored.get('rank')}."))
+    else:
+        stages.append(Stage("Screen", "passed", "A candidate in this run."))
+
+    outcome = next((a for a in outcomes(store, run_id) if a.candidate_id == candidate.id), None)
+    if outcome is None:
+        stages.append(Stage("Analyst", "dropped", "No analyst outcome was recorded."))
+        return stages
+    if outcome.kind == "outcome" and outcome.outcome != "agreed":
+        stages.append(
+            Stage(
+                "Analyst",
+                "dropped",
+                f"Outcome {outcome.outcome}: {outcome.failure_reason}. No verdict.",
+            )
+        )
+        return stages
+    verdict_line = f"Verdict {outcome.verdict}, confidence {outcome.confidence}."
+    if outcome.verdict in ("avoid", "hold"):
+        status = "dropped" if outcome.verdict == "avoid" else "stopped"
+        stages.append(Stage("Analyst", status, verdict_line, (outcome.thesis or "",)))
+        return stages
+    stages.append(Stage("Analyst", "passed", verdict_line))
+
+    proposal = next((p for p in store.get_proposals(run_id) if p.analysis_id == outcome.id), None)
+    if proposal is None:
+        pr = proposer_run(store, run_id)
+        skipped = None
+        if pr is not None and isinstance(pr.result, dict):
+            skipped = next(
+                (
+                    s
+                    for s in pr.result.get("skipped", [])
+                    if isinstance(s, dict) and s.get("analysis_id") == outcome.id
+                ),
+                None,
+            )
+        if skipped is not None:
+            detail = f"Skipped: {skipped.get('reason')}: {skipped.get('detail')}"
+        elif pr is None:
+            detail = "No proposer record for this run."
+        else:
+            detail = "Not proposed, and no skip was recorded."
+        stages.append(Stage("Proposer", "dropped", detail))
+        return stages
+    stages.append(Stage("Proposer", "passed", f"Proposal #{proposal.id}.", proposal_id=proposal.id))
+
+    t = store.trace(proposal.id)
+    if not t.risk_verdicts:
+        stages.append(Stage("Risk gate", "dropped", "No verdict recorded."))
+        return stages
+    latest = t.risk_verdicts[-1]
+    if latest.decision is not Decision.PASS:
+        reasons = tuple(f"{r.code.value}: {r.detail}" for r in latest.reasons)
+        stages.append(Stage("Risk gate", "dropped", "Blocked.", reasons, proposal.id))
+        return stages
+    stages.append(Stage("Risk gate", "passed", "Passed.", proposal_id=proposal.id))
+
+    if t.approval is None:
+        stages.append(Stage("Your decision", "waiting", "Not decided yet.", (), proposal.id))
+    elif t.approval.decision is ApprovalDecision.REJECT:
+        note = (t.approval.note,) if t.approval.note else ()
+        stages.append(Stage("Your decision", "dropped", "Rejected.", note, proposal.id))
+    else:
+        stages.append(Stage("Your decision", "passed", "Approved.", (), proposal.id))
+    return stages
+
+
+def analyses_for_candidate(store: Store, run_id: int, candidate_id: int) -> list[Analysis]:
+    return [a for a in store.get_analyses(run_id) if a.candidate_id == candidate_id]

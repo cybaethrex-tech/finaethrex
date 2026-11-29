@@ -1,0 +1,90 @@
+"""Start the dashboard: ``finaethrex-dashboard --db finaethrex.db`` or ``python -m finaethrex.api``.
+
+Binds to 127.0.0.1 by default. Refuses a non-loopback address unless
+FINAETHREX_DASHBOARD_TOKEN is set. The paper/live mode comes from config/trading.toml
+and LIVE_TRADING_ENABLED; the dashboard only displays it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from fastapi import FastAPI
+
+from finaethrex.api.account import SnapshotAccountProvider
+from finaethrex.api.app import create_app
+from finaethrex.api.clock import Clock, SystemClock
+from finaethrex.api.security import (
+    DashboardConfigError,
+    allowed_hosts,
+    check_bind,
+    token_from_env,
+)
+from finaethrex.proposer import load_config as load_proposer_config
+from finaethrex.risk import load_limits
+from finaethrex.store import Store, connect, migrate
+from finaethrex.trading_mode import TradingModeError, load_trading_mode
+
+
+def build(
+    *,
+    db: str,
+    host: str,
+    config_dir: Path,
+    environ: Mapping[str, str],
+    clock: Clock,
+) -> FastAPI:
+    """Check the settings, open the store and build the app. Raises on a bad setting."""
+    token = token_from_env(environ)
+    check_bind(host, token)
+    mode = load_trading_mode(config_dir / "trading.toml", environ)
+    limits = load_limits(config_dir / "risk_limits.toml")
+    proposer = load_proposer_config(config_dir / "proposer.toml", limits)
+    conn = connect(db, check_same_thread=False)
+    migrate(conn, clock.now())
+    store = Store(conn, allow_live=mode.live)
+    return create_app(
+        store,
+        limits=limits,
+        mode=mode,
+        account=SnapshotAccountProvider(store, ZoneInfo(proposer.market_timezone)),
+        clock=clock,
+        token=token,
+        allowed_hosts=allowed_hosts(host),
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Finaethrex review dashboard")
+    parser.add_argument("--db", default="finaethrex.db", help="SQLite database file")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--config-dir", type=Path, default=Path("config"))
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    try:
+        app = build(
+            db=args.db,
+            host=args.host,
+            config_dir=args.config_dir,
+            environ=os.environ,
+            clock=SystemClock(),
+        )
+    except (DashboardConfigError, TradingModeError) as exc:
+        print(f"dashboard not started: {exc}", file=sys.stderr)
+        return 2
+
+    import uvicorn
+
+    uvicorn.run(app, host=args.host, port=args.port, server_header=False, proxy_headers=False)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

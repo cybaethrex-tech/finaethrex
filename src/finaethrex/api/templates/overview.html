@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Overview</h1>
+{% if summary is none %}
+<p>No run has been recorded yet.</p>
+{% else %}
+{% set r = summary.run %}
+<section class="panel">
+  <h2>Run #{{ r.id }} <span class="status {{ r.status.value }}">{{ r.status.value }}</span></h2>
+  <p class="muted">Started {{ r.started_at | ts }} · finished {{ r.finished_at | ts }}</p>
+  <dl class="counts">
+    <div><dt>Screened</dt><dd>{{ summary.screened | opt }}</dd></div>
+    <div><dt>Sent to analyst</dt><dd>{{ summary.selected | opt }}</dd></div>
+    <div><dt>Analysed</dt><dd>{{ summary.analysed }}</dd></div>
+    <div><dt>Proposed</dt><dd>{{ summary.proposed }}</dd></div>
+    <div><dt>Passed</dt><dd>{{ summary.passed }}</dd></div>
+    <div><dt>Blocked</dt><dd>{{ summary.blocked }}</dd></div>
+    <div><dt>Undecided</dt><dd>{{ summary.undecided }}</dd></div>
+    <div><dt>Needs attention</dt><dd>{{ summary.needs_attention | opt }}</dd></div>
+  </dl>
+  <p class="muted small">Passed and blocked count each proposal's latest risk verdict.</p>
+</section>
+<section class="panel">
+  <h2>Analyst cost</h2>
+  {% if summary.analyst is none %}
+  <p>No analyst run was recorded.</p>
+  {% else %}
+  {% set a = summary.analyst %}
+  <p><strong>{{ a.estimated_cost | money(a.cost_currency) }}</strong> estimated, {{ "{:,}".format(a.total_tokens) }} tokens over {{ a.calls }} calls for {{ a.symbols_called }} of {{ a.subjects }} symbols ({{ a.model }}).</p>
+  <p class="muted small">Input {{ "{:,}".format(a.input_tokens) }} · output {{ "{:,}".format(a.output_tokens) }} · cache write {{ "{:,}".format(a.cache_creation_input_tokens) }} · cache read {{ "{:,}".format(a.cache_read_input_tokens) }}{% if a.stopped_by %} · stopped by {{ a.stopped_by }}{% endif %}</p>
+  {% endif %}
+</section>
+<p><a href="/proposals">Review the proposals</a> · <a href="/attention">Needs attention</a></p>
+{% endif %}
+<p class="muted small">{{ account_line }}</p>
+{% endblock %}

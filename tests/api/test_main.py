@@ -1,0 +1,83 @@
+"""Startup: the bind check, the token, and the mode wired into the store."""
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from finaethrex.api import FixedClock
+from finaethrex.api.main import build, main
+from finaethrex.api.security import DashboardConfigError, check_bind
+from tests.api.helpers import NOW, TOKEN
+
+CONFIG = Path(__file__).resolve().parents[2] / "config"
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "localhost", "::1", "[::1]"])
+def test_loopback_needs_no_token(host):
+    check_bind(host, None)
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.20", "example.com"])
+def test_a_non_loopback_address_needs_the_token(host):
+    with pytest.raises(DashboardConfigError):
+        check_bind(host, None)
+    check_bind(host, TOKEN)
+
+
+def test_a_short_token_is_refused():
+    with pytest.raises(DashboardConfigError):
+        check_bind("127.0.0.1", "short")
+
+
+def test_main_refuses_to_start_on_a_public_address_without_a_token(monkeypatch, tmp_path, capsys):
+    monkeypatch.delenv("FINAETHREX_DASHBOARD_TOKEN", raising=False)
+    started = []
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: started.append(a))
+    db = tmp_path / "x.db"
+    code = main(["--host", "0.0.0.0", "--db", str(db), "--config-dir", str(CONFIG)])
+    assert code == 2 and started == []
+    assert not db.exists()
+    err = capsys.readouterr().err
+    assert "FINAETHREX_DASHBOARD_TOKEN" in err
+
+
+def test_main_refuses_a_bad_trading_config(monkeypatch, tmp_path):
+    config = tmp_path / "config"
+    shutil.copytree(CONFIG, config)
+    (config / "trading.toml").write_text("live_trading = maybe\n")
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: pytest.fail("started"))
+    assert main(["--db", str(tmp_path / "x.db"), "--config-dir", str(config)]) == 2
+
+
+def test_main_starts_on_loopback(monkeypatch, tmp_path):
+    started = {}
+    monkeypatch.delenv("FINAETHREX_DASHBOARD_TOKEN", raising=False)
+    monkeypatch.setattr("uvicorn.run", lambda app, **k: started.update(k))
+    assert main(["--db", str(tmp_path / "x.db"), "--config-dir", str(CONFIG)]) == 0
+    assert started["host"] == "127.0.0.1"
+
+
+@pytest.mark.parametrize(
+    "file_live, env, live",
+    [
+        ("false", {}, False),
+        ("false", {"LIVE_TRADING_ENABLED": "true"}, False),
+        ("true", {}, False),
+        ("true", {"LIVE_TRADING_ENABLED": "true"}, True),
+    ],
+)
+def test_the_store_gets_allow_live_from_the_trading_mode(tmp_path, file_live, env, live):
+    config = tmp_path / "config"
+    shutil.copytree(CONFIG, config)
+    (config / "trading.toml").write_text(f"live_trading = {file_live}\n")
+    app = build(
+        db=str(tmp_path / "x.db"),
+        host="127.0.0.1",
+        config_dir=config,
+        environ=env,
+        clock=FixedClock(NOW),
+    )
+    assert app.state.deps.mode.live is live
+    assert app.state.deps.store.allow_live is live
+    app.state.deps.store.conn.close()

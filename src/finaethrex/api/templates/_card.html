@@ -1,0 +1,108 @@
+{% macro card(v, csrf, read_only, linked=True) %}
+{% set p = v.proposal %}
+{% set o = p.order %}
+<article class="card {{ 'blocked' if v.blocked else 'pass' }}" id="proposal-{{ p.id }}">
+  <header class="card-head">
+    <h3>{% if linked %}<a href="/proposals/{{ p.id }}">{% endif %}{{ o.symbol }}{% if linked %}</a>{% endif %}
+      <span class="side {{ o.side }}">{{ o.side | upper }}</span>
+      <span class="tag">{{ o.intent }}</span>
+      <span class="tag">{{ p.source.value }}</span>
+    </h3>
+    <span class="muted small">Proposal #{{ p.id }} · {{ p.created_at | ts }}</span>
+  </header>
+
+  {% if v.analysis is not none %}
+  {% set a = v.analysis %}
+  <section>
+    <h4>Analyst</h4>
+    <p><span class="label">Verdict</span> {{ a.verdict | opt }} · <span class="label">confidence</span> {{ a.confidence | opt }}</p>
+    <p><span class="label">Thesis</span> {{ a.thesis | opt }}</p>
+    <p><span class="label">Invalidation</span> {{ a.invalidation | opt }}</p>
+    {% if a.key_risks %}
+    <p class="label">Key risks</p>
+    <ul>{% for r in a.key_risks %}<li>{{ r }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if v.evidence %}
+    <p class="label">Cited evidence</p>
+    <ul class="evidence">
+      {% for e in v.evidence %}
+      <li>
+        {% if e.text is none %}
+        <code>{{ e.id }}</code> <span class="muted">(not found in the logged prompt)</span>
+        {% else %}
+        <details>
+          <summary><code>{{ e.id }}</code> {{ e.kind }} · {{ e.source }} · {{ e.published_at }}</summary>
+          <p class="evidence-text">{{ e.text }}</p>
+        </details>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  {% elif p.reason %}
+  <section>
+    <h4>Reason</h4>
+    <p>{{ p.reason }}</p>
+  </section>
+  {% endif %}
+
+  <section>
+    <h4>Numbers</h4>
+    <dl class="numbers">
+      <div><dt>Reference price</dt><dd>{{ p.reference_price | money(o.currency) }}{% if p.reference_date %} on {{ p.reference_date }}{% endif %}</dd></div>
+      <div><dt>Limit</dt><dd>{% if o.entry_price is none %}none (market){% else %}{{ o.entry_price | money(o.currency) }}{% endif %}</dd></div>
+      <div><dt>Stop</dt><dd>{{ o.stop | money(o.currency) }}</dd></div>
+      <div><dt>Target</dt><dd>{{ o.target | money(o.currency) }}</dd></div>
+      <div><dt>Quantity</dt><dd>{{ o.qty }}</dd></div>
+      <div><dt>Cost</dt><dd>{{ v.cost | money(o.currency) }}</dd></div>
+      <div><dt>Loss at the stop</dt><dd>{{ v.loss_at_stop | money(o.currency) }}{% if v.loss_pct is not none %} ({{ v.loss_pct | pct }} of {{ v.equity | money(o.currency) }} equity){% endif %}</dd></div>
+    </dl>
+  </section>
+
+  <section>
+    <h4>Risk gate</h4>
+    {% if v.latest is none %}
+    <p class="verdict BLOCK">No verdict</p>
+    {% else %}
+    <p class="verdict {{ v.latest.decision.value }}">{{ v.latest.decision.value }} <span class="muted small">at {{ v.latest.created_at | ts }}</span></p>
+    {% if v.latest.reasons %}
+    <ul class="reasons">{% for r in v.latest.reasons %}<li><code>{{ r.code.value }}</code> {{ r.detail }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if v.verdicts | length > 1 %}
+    <details><summary>All {{ v.verdicts | length }} verdicts</summary>
+      <ol>{% for x in v.verdicts %}<li>{{ x.decision.value }} at {{ x.created_at | ts }}{% for r in x.reasons %} · <code>{{ r.code.value }}</code> {{ r.detail }}{% endfor %}</li>{% endfor %}</ol>
+    </details>
+    {% endif %}
+    {% endif %}
+  </section>
+
+  <section class="decision">
+    <h4>Decision</h4>
+    {% if v.approval is not none %}
+    <p class="decided {{ v.approval.decision.value }}">{{ "Approved" if v.approval.decision.value == "approve" else "Rejected" }} at {{ v.approval.created_at | ts }}{% if v.approval.note %}: {{ v.approval.note }}{% endif %}</p>
+    {% if v.order is not none %}<p class="muted small">Order {{ v.order.client_order_id }} sent {{ v.order.sent_at | ts }} ({{ v.order.mode.value }})</p>{% endif %}
+    {% elif read_only %}
+    <p class="muted">Undecided. Read-only: decisions are disabled.</p>
+    {% else %}
+    <form method="post" class="stack" data-once>
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <label for="note-{{ p.id }}">Note (optional)</label>
+      <textarea id="note-{{ p.id }}" name="note" rows="2" maxlength="2000"></textarea>
+      <div class="buttons">
+        {% if v.can_approve %}
+        <button type="submit" formaction="/proposals/{{ p.id }}/approve" class="approve">Approve</button>
+        {% else %}
+        <button type="button" disabled title="Blocked by the risk gate">Approve</button>
+        {% endif %}
+        {% if v.can_reject %}
+        <button type="submit" formaction="/proposals/{{ p.id }}/reject" class="reject">Reject</button>
+        {% endif %}
+      </div>
+      <p class="muted small">Approving re-runs the risk gate now and records your decision only on a PASS. It does not send an order.</p>
+    </form>
+    {% endif %}
+  </section>
+  <p class="small"><a href="/proposals/{{ p.id }}/trace">Full trace</a></p>
+</article>
+{% endmacro %}

@@ -1,0 +1,481 @@
+"""The dashboard: server-rendered pages to review a run and decide on each proposal.
+
+GET requests only read. Every POST needs a logged-in session and its CSRF token, and
+none of them sends an order: approving records a decision, the broker sends later.
+There is no route that changes the trading mode; the banner only shows it.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import secrets
+import threading
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from finaethrex.api import decisions, queries
+from finaethrex.api.account import AccountProvider
+from finaethrex.api.clock import Clock
+from finaethrex.api.decisions import BadText, Result, clean_text
+from finaethrex.api.security import (
+    LOGIN_COOKIE,
+    LOOPBACK_HOSTS,
+    SECURITY_HEADERS,
+    SESSION_COOKIE,
+    SESSION_TTL,
+    TOKEN_ENV,
+    BadForm,
+    Sessions,
+    parse_form,
+    same,
+    same_origin,
+)
+from finaethrex.risk import RiskLimits
+from finaethrex.risk.gate import SYMBOL_RE
+from finaethrex.store import Store, StoreError
+from finaethrex.trading_mode import TradingMode
+
+logger = logging.getLogger(__name__)
+
+HERE = Path(__file__).resolve().parent
+CURRENCY_SIGNS = {"GBP": "£", "USD": "$", "EUR": "€"}
+
+MESSAGES: dict[str, tuple[str, str]] = {
+    Result.APPROVED: (
+        "ok",
+        "Approved. The fresh risk check passed and your approval is recorded. Nothing has "
+        "been sent: sending is the broker module's job.",
+    ),
+    Result.REJECTED: ("ok", "Rejected. Your decision is recorded."),
+    Result.NOW_BLOCKED: (
+        "error",
+        "Not approved. The risk gate re-checked this order against the current account "
+        "and now blocks it. The reasons are below. Nothing was approved.",
+    ),
+    Result.BLOCKED: (
+        "error",
+        "This proposal is blocked by the risk gate. It can be rejected but never approved.",
+    ),
+    Result.ALREADY_DECIDED: (
+        "error",
+        "This proposal already has a decision. Each proposal can be decided only once.",
+    ),
+    Result.NO_VERDICT: ("error", "This proposal has no risk verdict, so it cannot be decided."),
+    Result.NO_ACCOUNT: (
+        "error",
+        "No account state is available, so the order cannot be re-checked. Nothing was recorded.",
+    ),
+    Result.EXIT_PROPOSED: (
+        "ok",
+        "Manual exit proposed and checked by the risk gate. Approve or reject it below.",
+    ),
+    Result.EXIT_NOT_HELD: ("error", "That symbol is not held in the latest account state."),
+    Result.EXIT_PENDING: (
+        "error",
+        "An exit for this symbol is already waiting: this one. Reject it first to propose another.",
+    ),
+    Result.REASON_REQUIRED: ("error", "A manual exit needs a reason."),
+    Result.BAD_TEXT: (
+        "error",
+        "The note or reason was refused: at most 2000 characters, no control characters.",
+    ),
+    "bad_form": ("error", "The form could not be read. Reload the page and try again."),
+    "login_failed": ("error", "Wrong token, or too many attempts. Wait and try again."),
+    "logged_out": ("ok", "Logged out."),
+}
+
+
+@dataclass(frozen=True)
+class Deps:
+    store: Store
+    limits: RiskLimits
+    mode: TradingMode
+    account: AccountProvider
+    clock: Clock
+    sessions: Sessions
+
+
+def _money(value: Any, currency: str | None = None) -> str:
+    if value is None:
+        return "—"
+    amount = Decimal(value)
+    sign = CURRENCY_SIGNS.get(currency or "", "")
+    text = f"{abs(amount):,.2f}"
+    prefix = "-" if amount < 0 else ""
+    return f"{prefix}{sign}{text}" if sign else f"{prefix}{text} {currency or ''}".strip()
+
+
+def _pct(value: Any) -> str:
+    return "—" if value is None else f"{Decimal(value):.2f}%"
+
+
+def _ts(value: datetime | None) -> str:
+    return "—" if value is None else value.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def _opt(value: Any) -> Any:
+    return "—" if value is None else value
+
+
+def _environment() -> Environment:
+    env = Environment(
+        loader=FileSystemLoader(HERE / "templates"),
+        autoescape=select_autoescape(default=True, default_for_string=True),
+        undefined=StrictUndefined,
+        trim_blocks=True,
+        lstrip_blocks=True,
+    )
+    env.filters.update(money=_money, pct=_pct, ts=_ts, opt=_opt)
+    # tojson for stored JSON, which holds Decimals. Jinja's tojson still escapes < > & '.
+    env.policies["json.dumps_function"] = _dumps
+    return env
+
+
+def _dumps(value: Any, **kwargs: Any) -> str:
+    kwargs.setdefault("default", str)
+    return json.dumps(value, **kwargs)
+
+
+def _secure(response: Response) -> Response:
+    for name, value in SECURITY_HEADERS.items():
+        response.headers[name] = value
+    return response
+
+
+def create_app(
+    store: Store,
+    *,
+    limits: RiskLimits,
+    mode: TradingMode,
+    account: AccountProvider,
+    clock: Clock,
+    token: str | None,
+    allowed_hosts: list[str] | tuple[str, ...] = LOOPBACK_HOSTS,
+) -> FastAPI:
+    """Build the app around an open store. The caller owns the connection."""
+    if store.allow_live != mode.live:
+        raise ValueError("Store(allow_live=...) must come from the trading mode")
+    deps = Deps(store, limits, mode, account, clock, Sessions(token, clock))
+    env = _environment()
+    lock = threading.Lock()  # one request at a time touches the store
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.deps = deps
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+
+    def render(request: Request, name: str, status: int = 200, **context: Any) -> HTMLResponse:
+        session = getattr(request.state, "session", None)
+        code = request.query_params.get("result")
+        message = MESSAGES.get(code) if code else None
+        html = env.get_template(name).render(
+            mode=deps.mode,
+            session=session,
+            csrf=session.csrf if session else "",
+            read_only=not deps.sessions.enabled,
+            token_env=TOKEN_ENV,
+            message=None if message is None else {"level": message[0], "text": message[1]},
+            path=request.url.path,
+            **context,
+        )
+        return _secure(HTMLResponse(html, status_code=status))
+
+    def page_error(request: Request, status: int, text: str) -> HTMLResponse:
+        try:
+            return render(
+                request,
+                "error.html",
+                status=status,
+                title=f"Error {status}",
+                status_code=status,
+                text=text,
+            )
+        except Exception as exc:  # never let the error page itself fail open
+            logger.error("dashboard error page failed: %s", type(exc).__name__)
+            return _secure(HTMLResponse("Error", status_code=status))
+
+    def redirect(url: str, **params: Any) -> RedirectResponse:
+        if params:
+            url = f"{url}?{urlencode(params)}"
+        return _secure(RedirectResponse(url, status_code=303))
+
+    # middleware ---------------------------------------------------------------------
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        session = deps.sessions.get(request.cookies.get(SESSION_COOKIE))
+        request.state.session = session
+        path = request.url.path
+        public = path == "/login" or path.startswith("/static/")
+        if request.method not in ("GET", "HEAD"):
+            if not deps.sessions.enabled:
+                return page_error(
+                    request, 403, f"Read-only: {TOKEN_ENV} is not set, so nothing can change."
+                )
+            if not same_origin(
+                request.headers.get("origin"),
+                request.headers.get("referer"),
+                request.headers.get("host"),
+                request.url.scheme,
+            ):
+                return page_error(request, 403, "Refused: the request did not come from this site.")
+            if session is None and path != "/login":
+                return page_error(request, 403, "Refused: log in first.")
+        elif deps.sessions.enabled and session is None and not public:
+            return redirect("/login")
+        try:
+            return _secure(await call_next(request))
+        except Exception as exc:
+            # Handled here, not by Starlette's last-resort handler, which re-raises so the
+            # server logs the full traceback. Log the type only: an exception message can
+            # carry data from the request or the store.
+            logger.error("dashboard error on %s %s: %s", request.method, path, type(exc).__name__)
+            return page_error(request, 500, "Something went wrong. Nothing was changed.")
+
+    # Added last, so it runs first: a request for a foreign Host (DNS rebinding) is
+    # refused before anything else looks at it.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(allowed_hosts))
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException):
+        if exc.status_code == 404:
+            return page_error(request, 404, "Not found.")
+        if exc.status_code == 405:
+            return page_error(request, 405, "Method not allowed.")
+        return page_error(request, exc.status_code, "The request was refused.")
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError):
+        return page_error(request, 400, "Bad request.")
+
+    async def form_or_refusal(request: Request) -> dict[str, str] | Response:
+        """The POSTed form, with its CSRF token checked against the session."""
+        try:
+            form = parse_form(await request.body(), request.headers.get("content-type"))
+        except BadForm:
+            return page_error(request, 400, "The form could not be read.")
+        session = request.state.session
+        if session is None or not same(form.get("csrf_token"), session.csrf):
+            return page_error(
+                request, 403, "Refused: the form's security token is missing or stale."
+            )
+        return form
+
+    # login ----------------------------------------------------------------------------
+
+    @app.get("/login")
+    async def login_page(request: Request):
+        nonce = secrets.token_urlsafe(24) if deps.sessions.enabled else ""
+        response = render(request, "login.html", title="Log in", login_nonce=nonce)
+        if nonce:
+            response.set_cookie(
+                LOGIN_COOKIE, nonce, max_age=600, httponly=True, samesite="strict", path="/login"
+            )
+        return response
+
+    @app.post("/login")
+    async def login(request: Request):
+        try:
+            form = parse_form(await request.body(), request.headers.get("content-type"))
+        except BadForm:
+            return page_error(request, 400, "The form could not be read.")
+        if not same(form.get("login_nonce"), request.cookies.get(LOGIN_COOKIE)):
+            return page_error(request, 403, "Refused: the login form is stale. Reload it.")
+        with lock:
+            session = deps.sessions.login(form.get("token"))
+        if session is None:
+            return redirect("/login", result="login_failed")
+        response = redirect("/")
+        response.set_cookie(
+            SESSION_COOKIE,
+            session.id,
+            max_age=int(SESSION_TTL.total_seconds()),
+            httponly=True,
+            samesite="strict",
+            path="/",
+        )
+        response.delete_cookie(LOGIN_COOKIE, path="/login")
+        return response
+
+    @app.post("/logout")
+    async def logout(request: Request):
+        form = await form_or_refusal(request)
+        if isinstance(form, Response):
+            return form
+        deps.sessions.logout(request.state.session.id)
+        response = redirect("/login", result="logged_out")
+        response.delete_cookie(SESSION_COOKIE, path="/")
+        return response
+
+    # pages ----------------------------------------------------------------------------
+
+    def chosen_run(run: int | None):
+        return queries.latest_run(deps.store) if run is None else queries.get_run(deps.store, run)
+
+    @app.get("/")
+    async def overview(request: Request):
+        with lock:
+            run = queries.latest_run(deps.store)
+            summary = None if run is None else queries.run_summary(deps.store, run)
+            account_line = deps.account.describe()
+        return render(
+            request, "overview.html", title="Overview", summary=summary, account_line=account_line
+        )
+
+    @app.get("/proposals")
+    async def proposals(request: Request, run: int | None = None):
+        with lock:
+            chosen = chosen_run(run)
+            if run is not None and chosen is None:
+                return page_error(request, 404, "No such run.")
+            cards = [] if chosen is None else queries.run_proposals(deps.store, chosen.id)
+            exits = queries.exits_outside_runs(deps.store)
+            account_line = deps.account.describe()
+        return render(
+            request,
+            "proposals.html",
+            title="Proposals",
+            run=chosen,
+            cards=cards,
+            exits=exits,
+            account_line=account_line,
+        )
+
+    @app.get("/proposals/{pid}")
+    async def proposal(request: Request, pid: int):
+        with lock:
+            try:
+                card = queries.proposal_view(deps.store, pid)
+            except StoreError:
+                return page_error(request, 404, "No such proposal.")
+            account_line = deps.account.describe()
+        return render(
+            request, "proposal.html", title=f"Proposal #{pid}", card=card, account_line=account_line
+        )
+
+    @app.get("/proposals/{pid}/trace")
+    async def trace(request: Request, pid: int):
+        with lock:
+            try:
+                t = deps.store.trace(pid)
+            except StoreError:
+                return page_error(request, 404, "No such proposal.")
+            calls = []
+            if t.candidate is not None:
+                calls = queries.analyses_for_candidate(
+                    deps.store, t.candidate.run_id, t.candidate.id
+                )
+            card = queries.proposal_view(deps.store, pid)
+        return render(request, "trace.html", title=f"Trace #{pid}", t=t, calls=calls, card=card)
+
+    @app.get("/attention")
+    async def attention(request: Request):
+        with lock:
+            run = queries.latest_run(deps.store)
+            items = [] if run is None else queries.needs_attention(deps.store, run.id)
+        return render(request, "attention.html", title="Needs attention", run=run, items=items)
+
+    @app.get("/why-not")
+    async def why_not(request: Request, symbol: str = "", run: int | None = None):
+        symbol = symbol.strip().upper()
+        error = None
+        stages = []
+        with lock:
+            chosen = chosen_run(run)
+            runs = queries.all_runs(deps.store)
+            if symbol and not SYMBOL_RE.fullmatch(symbol):
+                error = "That is not a valid symbol."
+            elif symbol and chosen is not None:
+                stages = queries.why_not(deps.store, chosen.id, symbol)
+        return render(
+            request,
+            "whynot.html",
+            title="Why not",
+            symbol=symbol if error is None else "",
+            run=chosen,
+            runs=runs,
+            stages=stages,
+            error=error,
+        )
+
+    @app.get("/history")
+    async def history(request: Request):
+        with lock:
+            summaries = [queries.run_summary(deps.store, r) for r in queries.all_runs(deps.store)]
+        return render(request, "history.html", title="History", summaries=summaries)
+
+    # decisions ------------------------------------------------------------------------
+
+    async def decide(request: Request, pid: int, approve: bool):
+        form = await form_or_refusal(request)
+        if isinstance(form, Response):
+            return form
+        try:
+            note = clean_text(form.get("note"), required=False)
+        except BadText:
+            return redirect(f"/proposals/{pid}", result=Result.BAD_TEXT.value)
+        with lock:
+            if approve:
+                outcome = decisions.approve(
+                    deps.store,
+                    pid,
+                    note,
+                    account_provider=deps.account,
+                    limits=deps.limits,
+                    clock=deps.clock,
+                )
+            else:
+                outcome = decisions.reject(deps.store, pid, note, clock=deps.clock)
+        if outcome.result is Result.NOT_FOUND:
+            return page_error(request, 404, "No such proposal.")
+        return redirect(f"/proposals/{pid}", result=outcome.result.value)
+
+    @app.post("/proposals/{pid}/approve")
+    async def approve(request: Request, pid: int):
+        return await decide(request, pid, approve=True)
+
+    @app.post("/proposals/{pid}/reject")
+    async def reject(request: Request, pid: int):
+        return await decide(request, pid, approve=False)
+
+    @app.post("/attention/exit")
+    async def manual_exit(request: Request):
+        form = await form_or_refusal(request)
+        if isinstance(form, Response):
+            return form
+        symbol = (form.get("symbol") or "").strip()
+        if not SYMBOL_RE.fullmatch(symbol):
+            return redirect("/attention", result=Result.EXIT_NOT_HELD.value)
+        try:
+            reason = clean_text(form.get("reason"), required=True)
+        except BadText as exc:
+            code = Result.REASON_REQUIRED if str(exc) == "required" else Result.BAD_TEXT
+            return redirect("/attention", result=code.value)
+        with lock:
+            outcome = decisions.propose_manual_exit(
+                deps.store,
+                symbol,
+                reason,
+                account_provider=deps.account,
+                limits=deps.limits,
+                clock=deps.clock,
+            )
+        if outcome.result is Result.EXIT_PROPOSED:
+            return redirect(f"/proposals/{outcome.proposal_id}", result=outcome.result.value)
+        if outcome.result is Result.EXIT_PENDING:
+            return redirect(f"/proposals/{outcome.existing}", result=outcome.result.value)
+        return redirect("/attention", result=outcome.result.value)
+
+    return app
