@@ -513,7 +513,23 @@ def test_exit_reduces_position_for_later_orders(cash_at_buffer, limits):
     assert_pass(b)
     a, b = run_gate([exit_order("AAPL", 400), exit_order("AAPL", 1)], cash_at_buffer, limits)
     assert_pass(a)
-    assert_block(b, Code.MALFORMED)  # nothing left to exit
+    assert_block(b, Code.ALREADY_EXITING)  # nothing left to exit
+
+
+def test_a_second_exit_of_shares_already_being_sold_says_so(cash_at_buffer, limits):
+    """Not MALFORMED ("declared exit ... is an entry"): the order is fine, but an exit
+    ahead of it in the batch (an approved, unsent one) already sells those shares."""
+    a, b = run_gate([exit_order("AAPL", 400), exit_order("AAPL", 400)], cash_at_buffer, limits)
+    assert_pass(a)
+    assert b.codes == (Code.ALREADY_EXITING,)
+    detail = b.reasons[0].detail
+    assert "already sell 400 of the 400 AAPL held" in detail
+    assert "0 left" in detail and "is an entry" not in detail
+
+
+def test_an_exit_larger_than_ever_held_is_still_malformed(cash_at_buffer, limits):
+    assert_block(one(exit_order("AAPL", 401), cash_at_buffer, limits), Code.MALFORMED)
+    assert_block(one(exit_order("NOPE", 1), cash_at_buffer, limits), Code.MALFORMED)
 
 
 def test_exit_does_not_free_a_position_slot_in_same_batch(cash_at_buffer, limits):

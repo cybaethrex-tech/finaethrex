@@ -122,6 +122,9 @@ def test_two_exits_after_the_open_run_succeeds_and_only_one_can_be_sent(client, 
     second = post(client, f"/proposals/{manual}/approve")
     assert "still blocks this exit" in second.text
     assert store.trace(manual).approval is None
+    reasons = store.trace(manual).risk_verdicts[-1].reasons
+    assert [r.code.value for r in reasons] == ["ALREADY_EXITING"]
+    assert "is an entry" not in second.text
 
 
 def test_needs_attention_says_still_running_while_the_run_is_open(client, store):

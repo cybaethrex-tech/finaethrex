@@ -84,6 +84,7 @@ class _Running:
     equity: Decimal  # base-currency holdings, fixed at batch start; base for every % limit
     cash: Decimal  # debited by passed entries, never credited by exits
     positions: dict[str, int]  # signed quantity
+    held_at_start: dict[str, int]  # positions before any order in the batch
     prices: dict[str, Decimal]
     currencies: dict[str, str]  # position symbol -> currency
     foreign: list[str]  # non-base positions/placed orders; while present, entries block
@@ -251,6 +252,7 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
         equity=equity,
         cash=cash,
         positions=positions,
+        held_at_start=dict(positions),
         prices=prices,
         currencies=currencies,
         foreign=sorted(set(foreign)),
@@ -272,6 +274,24 @@ def _derive_intent(order: _Parsed, run: _Running) -> str:
     if order.side == "sell" and order.instrument == "equity" and 0 < order.qty <= held:
         return "exit"
     return "entry"
+
+
+def _already_exiting(order: _Parsed, run: _Running, derived: str) -> Reason | None:
+    """A declared exit that would have been one at the start of the batch, but exits
+    ahead of it (approved, not yet sent) already sell those shares. Said plainly rather
+    than as MALFORMED: the order is fine, the shares are spoken for."""
+    if order.intent != "exit" or derived != "entry":
+        return None
+    start = run.held_at_start.get(order.symbol, 0)
+    left = run.positions.get(order.symbol, 0)
+    if not (order.side == "sell" and order.instrument == "equity" and 0 < order.qty <= start):
+        return None
+    return Reason(
+        Code.ALREADY_EXITING,
+        f"exits ahead of this one (approved, not yet sent) already sell {start - left} of "
+        f"the {start} {order.symbol} held ({left} left): this exit of {order.qty} would "
+        "sell shares that are no longer held",
+    )
 
 
 def _check_exit(order: _Parsed, run: _Running) -> tuple[list[Reason], _Apply]:
@@ -407,6 +427,9 @@ def _check(raw: Any, run: _Running, limits: RiskLimits) -> tuple[list[Reason], s
     try:
         order = _parse_order(raw)
         derived = _derive_intent(order, run)
+        exiting = _already_exiting(order, run, derived)
+        if exiting is not None:
+            return [exiting], None, lambda: None
         if order.intent != derived:
             raise _Malformed(
                 f"declared intent {order.intent!r} but a {order.side} of {order.qty} "
