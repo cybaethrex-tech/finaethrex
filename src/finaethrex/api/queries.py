@@ -386,32 +386,52 @@ class AttentionItem:
     pending_exit: int | None
 
 
-def stale_reason(p: Position, source: AccountSnapshot | None = None) -> str:
-    """Why a stale holding needs attention. ``source`` is the snapshot that flagged it
-    when that is not the run's own (the run failed before its snapshot step): the
-    reason then names it, and does not claim the run being shown left it out."""
-    age = "of unknown age" if p.price_age is None else f"{p.price_age} trading days old"
-    when = "" if p.price_date is None else f" on {p.price_date}"
-    price = f"Its last price, {p.last_price} {p.currency}{when}, is {age}"
+def _flagged_in(source: AccountSnapshot | None) -> str:
+    """'' for the run's own snapshot; otherwise which snapshot the flag comes from."""
     if source is None:
-        return (
-            f"{price}: older than the staleness limit, so the stock may be suspended. It "
-            "was not sent to the analyst, and it is counted as zero in the equity used "
-            "for risk."
-        )
+        return ""
     taken = source.taken_at.strftime("%Y-%m-%d %H:%M UTC")
     whose = "the account snapshot" if source.run_id is None else f"run #{source.run_id}'s snapshot"
+    return f"Flagged in {whose}, taken {taken}: this run took no snapshot of its own. "
+
+
+def stale_reason(p: Position, source: AccountSnapshot | None = None) -> str:
+    """Why a stale or unpriced holding needs attention. ``source`` is the snapshot that
+    flagged it when that is not the run's own (the run failed before its snapshot
+    step): the reason then names it, and does not claim the run shown left it out."""
+    if p.price_date is None:
+        what = (
+            f"The data source has no price for it: it does not list {p.symbol}, or has no "
+            "bars for it on or before the run's as_of. Its price is unknown; "
+            f"{p.last_price} {p.currency} is only the last price recorded for it."
+        )
+    else:
+        age = "of unknown age" if p.price_age is None else f"{p.price_age} trading days old"
+        what = (
+            f"Its last price, {p.last_price} {p.currency} on {p.price_date}, is {age}: "
+            "older than the staleness limit, so the stock may be suspended."
+        )
+    tail = (
+        " It was not sent to the analyst, and it is counted as zero in the equity used for risk."
+        if source is None
+        else " It is counted as zero in the equity used for risk."
+    )
+    return f"{_flagged_in(source)}{what}{tail}"
+
+
+def foreign_reason(p: Position, base: str, source: AccountSnapshot | None = None) -> str:
     return (
-        f"Flagged stale in {whose}, taken {taken}: this run took no snapshot of its own. "
-        f"{price}: older than the staleness limit, so the stock may be suspended. It is "
-        "counted as zero in the equity used for risk."
+        f"{_flagged_in(source)}Held in {p.currency}, not {base}: it cannot be valued "
+        f"without FX, so it is left out of the equity used for risk, and the risk gate "
+        f"blocks every new entry while it is held. It can still be exited."
     )
 
 
 def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
-    """The proposer's needs-attention list for the run, then every stale holding in the
-    latest snapshot. When the run did not succeed, every other held position is listed
-    too, so each one can be exited by hand: nothing from that run can be approved."""
+    """The proposer's needs-attention list for the run, then every stale, unpriced or
+    foreign-currency holding in the run's snapshot that is still held. When the run did
+    not succeed, every other held position is listed too, so each one can be exited by
+    hand: nothing from that run can be approved."""
     pr = proposer_run(store, run_id)
     entries = pr.result.get("needs_attention", []) if pr and isinstance(pr.result, dict) else []
     snap = store.latest_snapshot()
@@ -451,6 +471,19 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
                     symbol=p.symbol,
                     outcome="stale price",
                     failure_reason=stale_reason(p, source),
+                    analysis=None,
+                    held_qty=held[p.symbol],
+                    pending_exit=pending_exit(store, p.symbol),
+                )
+            )
+            listed.add(p.symbol)
+    for p in () if flagged is None else flagged.positions:
+        if p.currency != flagged.currency and p.symbol not in listed and p.symbol in held:
+            items.append(
+                AttentionItem(
+                    symbol=p.symbol,
+                    outcome="foreign currency",
+                    failure_reason=foreign_reason(p, flagged.currency, source),
                     analysis=None,
                     held_qty=held[p.symbol],
                     pending_exit=pending_exit(store, p.symbol),

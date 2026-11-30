@@ -118,6 +118,11 @@ def build_subjects(
     return tuple(subjects)
 
 
+def _unpriced(p: Position) -> Position:
+    """No price on or before as_of: stale, of unknown date and age."""
+    return Position(p.symbol, p.qty, p.last_price, p.currency, stale=True)
+
+
 def mark_to_market(
     positions: Iterable[Position],
     provider: DataProvider,
@@ -131,18 +136,27 @@ def mark_to_market(
     whose price is more than ``max_stale`` trading days old is flagged stale and keeps
     its last known price, for display; the gate and sizing count it as zero.
 
+    A position the data source does not list, or has no bars for on or before
+    ``as_of``, cannot be priced: it is flagged stale with no price date, keeps its last
+    recorded price for display only, and so counts as zero like any stale holding.
+
     Raises DataError if the data source prices a position in another currency than
     the position is held in: its close would be stored as a price it is not."""
     out = []
     for p in positions:
-        priced_in = provider.currency(p.symbol)
+        try:
+            priced_in = provider.currency(p.symbol)
+        except DataError:  # not listed by the data source
+            out.append(_unpriced(p))
+            continue
         if priced_in != p.currency:
             raise DataError(
                 f"{p.symbol} is held in {p.currency} but the data source prices it in {priced_in}"
             )
         bars = provider.bars([p.symbol], as_of)[p.symbol]
         if not bars:
-            raise DataError(f"held position {p.symbol} has no bars on or before {as_of}")
+            out.append(_unpriced(p))
+            continue
         last = bars[-1]
         age = calendar.count_after(last.date, as_of)
         out.append(

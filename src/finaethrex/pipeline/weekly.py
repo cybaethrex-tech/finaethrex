@@ -15,10 +15,11 @@ Steps, in order (``STEPS``):
    evidence pack for each selected candidate and each held position that is not stale.
 5. **analyst**: run the analyst over them (two agreeing calls per symbol).
 6. **snapshot**: record the account for this run: cash, and the positions as marked in
-   the packs step. Its equity is the equity used for risk: a stale holding keeps its
-   last known price, for display, but counts as zero. Taken before the proposer so it
-   sizes against current prices, and so nothing that can fail runs after proposals are
-   written except finish.
+   the packs step. Its equity is the equity used for risk: a stale or unpriced holding
+   keeps its last known price, for display, but counts as zero, and a holding in
+   another currency is recorded but left out (it cannot be valued without FX). Taken
+   before the proposer so it sizes against current prices, and so nothing that can
+   fail runs after proposals are written except finish.
 7. **proposer**: size, price, gate and log the proposals.
 8. **finish**: mark the run succeeded.
 
@@ -250,14 +251,13 @@ class WeeklyRun:
         positions = self.result.held  # marked once, in the packs step
         if sorted(p.symbol for p in positions) != sorted(p.symbol for p in state.positions):
             raise ValueError("the held positions changed between the packs and snapshot steps")
-        other = sorted(p.symbol for p in positions if p.currency != currency)
-        if other:
-            raise ValueError(
-                f"positions not in {currency} cannot be valued without FX: {', '.join(other)}"
-            )
-        # The equity used for risk: a stale holding counts as zero (see risk.Position).
+        # The equity used for risk: a stale holding counts as zero (see risk.Position),
+        # and so does one in another currency, which cannot be valued without FX. Both
+        # are recorded, listed under Needs attention, and can be exited; the gate blocks
+        # entries while a foreign holding exists.
         equity = state.cash + sum(
-            (p.last_price * p.qty for p in positions if not p.stale), Decimal(0)
+            (p.last_price * p.qty for p in positions if not p.stale and p.currency == currency),
+            Decimal(0),
         )
         self.result.snapshot = self.store.add_snapshot(
             taken_at=now,
