@@ -14,6 +14,7 @@ from finaethrex.analyst.stub import STUB_MODEL
 from finaethrex.api.evidence import EvidenceView, cited_evidence
 from finaethrex.risk import Decision, Order, Position
 from finaethrex.store import (
+    AccountSnapshot,
     Analysis,
     AnalystRun,
     Approval,
@@ -381,13 +382,25 @@ class AttentionItem:
     pending_exit: int | None
 
 
-def stale_reason(p: Position) -> str:
+def stale_reason(p: Position, source: AccountSnapshot | None = None) -> str:
+    """Why a stale holding needs attention. ``source`` is the snapshot that flagged it
+    when that is not the run's own (the run failed before its snapshot step): the
+    reason then names it, and does not claim the run being shown left it out."""
     age = "of unknown age" if p.price_age is None else f"{p.price_age} trading days old"
     when = "" if p.price_date is None else f" on {p.price_date}"
+    price = f"Its last price, {p.last_price} {p.currency}{when}, is {age}"
+    if source is None:
+        return (
+            f"{price}: older than the staleness limit, so the stock may be suspended. It "
+            "was not sent to the analyst, and it is counted as zero in the equity used "
+            "for risk."
+        )
+    taken = source.taken_at.strftime("%Y-%m-%d %H:%M UTC")
+    whose = "the account snapshot" if source.run_id is None else f"run #{source.run_id}'s snapshot"
     return (
-        f"Its last price, {p.last_price} {p.currency}{when}, is {age}: older than the "
-        "staleness limit, so the stock may be suspended. It was not sent to the analyst, "
-        "and it is counted as zero in the equity used for risk."
+        f"Flagged stale in {whose}, taken {taken}: this run took no snapshot of its own. "
+        f"{price}: older than the staleness limit, so the stock may be suspended. It is "
+        "counted as zero in the equity used for risk."
     )
 
 
@@ -420,13 +433,18 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
             )
         )
     listed = {item.symbol for item in items}
-    for p in () if snap is None else snap.positions:
+    # Stale flags come from this run's own snapshot. A run that failed before its
+    # snapshot step has none: then the latest snapshot's flags are shown, named as such.
+    own = store.snapshot_for_run(run_id)
+    flagged = own if own is not None else snap
+    source = None if own is not None else snap
+    for p in () if flagged is None else flagged.positions:
         if p.stale and p.symbol not in listed:
             items.append(
                 AttentionItem(
                     symbol=p.symbol,
                     outcome="stale price",
-                    failure_reason=stale_reason(p),
+                    failure_reason=stale_reason(p, source),
                     analysis=None,
                     held_qty=p.qty,
                     pending_exit=pending_exit(store, p.symbol),

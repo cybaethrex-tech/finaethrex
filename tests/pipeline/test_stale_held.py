@@ -79,3 +79,25 @@ def test_a_fresh_holding_is_reviewed_and_counted():
     assert store.latest_snapshot().equity == CASH + qvrn.last_price * 100
     assert [a.mode for a in store.get_analyses(1) if a.symbol == "QVRN"]
     assert "QVRN" not in {i.symbol for i in queries.needs_attention(store, 1)}
+
+
+def test_needs_attention_for_a_run_without_a_snapshot_names_the_snapshot_it_used(
+    stale_store, monkeypatch
+):
+    """Run 2 fails at the packs step, before it takes a snapshot. The stale flag on VELK
+    is run 1's: run 2 never marked or analysed anything, so it must not say it did."""
+    from finaethrex.pipeline import StepFailed, WeeklyRun
+
+    def boom(self):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(WeeklyRun, "packs", boom)
+    with pytest.raises(StepFailed):
+        run(stale_store, rerun=True, starting_cash=None)
+    assert stale_store.snapshot_for_run(2) is None
+
+    velk = {i.symbol: i for i in queries.needs_attention(stale_store, 2)}["VELK"]
+    assert velk.outcome == "stale price"
+    assert "run #1" in velk.failure_reason  # whose snapshot flagged it
+    assert "It was not sent to the analyst" not in velk.failure_reason  # not run 2's claim
+    assert "10 trading days old" in velk.failure_reason
