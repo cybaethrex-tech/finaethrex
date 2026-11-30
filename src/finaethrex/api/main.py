@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI
 
-from finaethrex.api.account import SnapshotAccountProvider
+from finaethrex.account import SnapshotAccountProvider
 from finaethrex.api.app import create_app
 from finaethrex.api.clock import Clock, SystemClock
 from finaethrex.api.security import (

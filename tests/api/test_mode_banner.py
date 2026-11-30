@@ -2,7 +2,8 @@
 
 import pytest
 
-from finaethrex.api import FixedClock, SnapshotAccountProvider, create_app
+from finaethrex.account import SnapshotAccountProvider
+from finaethrex.api import FixedClock, create_app
 from finaethrex.store import Store
 from finaethrex.trading_mode import TradingMode
 from tests.api.helpers import LIMITS, NOW, ZONE, login, make_client, seeded_store

@@ -502,6 +502,12 @@ class Store:
     def get_run(self, run_id: int) -> Run:
         return _run(self._get("runs", _int(run_id, "run_id")))
 
+    def latest_succeeded_run_id(self) -> int | None:
+        """The most recent run that succeeded, by id (runs start one at a time). Only
+        its proposals from an analysis can be approved (migration 0007)."""
+        row = _row(self.conn, "SELECT max(id) FROM runs WHERE status = 'succeeded'")
+        return None if row is None else row[0]
+
     def open_runs(self) -> tuple[Run, ...]:
         """Every run still running, oldest first."""
         rows = _rows(self.conn, "SELECT * FROM runs WHERE status = 'running' ORDER BY id")

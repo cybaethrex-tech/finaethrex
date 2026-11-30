@@ -11,7 +11,7 @@ from datetime import datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from finaethrex.api.account import (
+from finaethrex.account import (
     AccountUnavailable,
     SnapshotAccountProvider,
     day_window,

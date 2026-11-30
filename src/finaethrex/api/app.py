@@ -27,8 +27,8 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoes
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from finaethrex.account import AccountProvider
 from finaethrex.api import decisions, queries
-from finaethrex.api.account import AccountProvider
 from finaethrex.api.clock import Clock
 from finaethrex.api.decisions import BadText, Result, clean_text
 from finaethrex.api.security import (
@@ -86,6 +86,12 @@ MESSAGES: dict[str, tuple[str, str]] = {
         "error",
         "This proposal's run is still running, so it cannot be approved yet. Nothing was "
         "recorded. Try again once the run has finished: if it succeeds, this can be approved.",
+    ),
+    Result.EXPIRED: (
+        "error",
+        "This proposal has expired: a newer run has succeeded since, and only the most "
+        "recent successful run's proposals can be approved. Nothing was recorded. You can "
+        "still reject it.",
     ),
     Result.ALREADY_DECIDED: (
         "error",

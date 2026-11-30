@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from finaethrex.api.account import AccountProvider, AccountUnavailable
+from finaethrex.account import AccountProvider, AccountUnavailable
 from finaethrex.api.clock import Clock
 from finaethrex.api.queries import approved_unsent_orders, pending_exit
 from finaethrex.risk import Decision, Order, RiskLimits, Verdict, evaluate
@@ -40,6 +40,7 @@ class Result(StrEnum):
     BLOCKED = "blocked"  # the latest stored verdict is a BLOCK: cannot be approved
     RUN_NOT_SUCCEEDED = "run_not_succeeded"  # from an analysis in a failed run
     RUN_STILL_RUNNING = "run_still_running"  # from an analysis in a run still open
+    EXPIRED = "expired"  # from an analysis in a run a newer successful run superseded
     ALREADY_DECIDED = "already_decided"
     NO_VERDICT = "no_verdict"
     NO_ACCOUNT = "no_account"
@@ -132,6 +133,8 @@ def approve(
                     return Outcome(Result.RUN_STILL_RUNNING, proposal_id)
                 if status is not RunStatus.SUCCEEDED:
                     return Outcome(Result.RUN_NOT_SUCCEEDED, proposal_id)
+                if p.run_id != store.latest_succeeded_run_id():
+                    return Outcome(Result.EXPIRED, proposal_id)
             order = t.proposal.order
             is_exit = order.intent == "exit"
             if t.risk_verdicts[-1].decision is not Decision.PASS and not is_exit:

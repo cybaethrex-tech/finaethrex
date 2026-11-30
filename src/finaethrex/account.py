@@ -1,8 +1,9 @@
 """Where the account state for the risk gate comes from.
 
 The dashboard asks an :class:`AccountProvider` for the state at the moment of a
-decision. :class:`SnapshotAccountProvider` reads the latest stored account snapshot; the
-broker module will supply a live provider later.
+decision, and the pipeline at each step of a run. It lives outside both, so the
+pipeline does not import the web stack. :class:`SnapshotAccountProvider` reads the
+latest stored account snapshot; the broker module will supply a live provider later.
 """
 
 from __future__ import annotations

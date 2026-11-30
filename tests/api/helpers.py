@@ -11,8 +11,9 @@ from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 
+from finaethrex.account import SnapshotAccountProvider
 from finaethrex.analyst.config import load_config as load_analyst_config
-from finaethrex.api import FixedClock, SnapshotAccountProvider, create_app
+from finaethrex.api import FixedClock, create_app
 from finaethrex.api.demo import seed_run
 from finaethrex.proposer import load_config as load_proposer_config
 from finaethrex.risk import Order, Position, evaluate, load_limits

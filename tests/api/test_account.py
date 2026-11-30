@@ -5,8 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from finaethrex.api import AccountUnavailable, SnapshotAccountProvider
-from finaethrex.api.account import day_window, week_window
+from finaethrex.account import AccountUnavailable, SnapshotAccountProvider, day_window, week_window
 from finaethrex.risk import Position
 from finaethrex.store import Store, connect, migrate
 from tests.api.helpers import ZONE
