@@ -208,3 +208,23 @@ def test_mark_to_market_flags_a_price_older_than_the_staleness_limit(tmp_path, l
     )
     assert (marked.stale, marked.price_age, str(marked.price_date)) == (stale, age, last)
     assert marked.last_price == Decimal("9.00")  # the last known price is kept
+
+
+def test_mark_to_market_refuses_a_position_whose_currency_the_data_disagrees_with(tmp_path):
+    """The snapshot says GBP, the data source prices AAA in USD: a USD close stored as a
+    GBP price would put a wrong figure into the equity every entry is sized against."""
+    manifest = {
+        "symbols": {
+            "AAA": {"name": "Alpha Example", "currency": "USD"},
+            "BBB": {"name": "Beta Example", "currency": "GBP"},
+        }
+    }
+    p = FileDataProvider(write_dir(tmp_path / "d", manifest=manifest))
+    with pytest.raises(DataError, match="AAA is held in GBP but the data source prices it in USD"):
+        mark_to_market(
+            [Position("AAA", 10, Decimal("1.00"), "GBP")], p, AS_OF, CALENDAR, max_stale=5
+        )
+    (marked,) = mark_to_market(
+        [Position("BBB", 10, Decimal("1.00"), "GBP")], p, AS_OF, CALENDAR, max_stale=5
+    )
+    assert marked.currency == "GBP"

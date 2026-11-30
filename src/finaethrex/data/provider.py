@@ -27,6 +27,10 @@ class DataProvider(Protocol):
         """Every instrument, with its bars and fundamentals known on ``as_of``."""
         ...
 
+    def currency(self, symbol: str) -> str:
+        """The ISO currency the source prices ``symbol`` in. Raises DataError if unknown."""
+        ...
+
     def bars(self, symbols: Iterable[str], as_of: date) -> Mapping[str, tuple[Bar, ...]]:
         """Daily bars on or before ``as_of`` for each symbol, as the proposer takes them."""
         ...

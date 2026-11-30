@@ -129,9 +129,17 @@ def mark_to_market(
     """Each position at its last close on or before ``as_of``, with that close's date
     and age in trading days (counted as the screener counts staleness). A position
     whose price is more than ``max_stale`` trading days old is flagged stale and keeps
-    its last known price, for display; the gate and sizing count it as zero."""
+    its last known price, for display; the gate and sizing count it as zero.
+
+    Raises DataError if the data source prices a position in another currency than
+    the position is held in: its close would be stored as a price it is not."""
     out = []
     for p in positions:
+        priced_in = provider.currency(p.symbol)
+        if priced_in != p.currency:
+            raise DataError(
+                f"{p.symbol} is held in {p.currency} but the data source prices it in {priced_in}"
+            )
         bars = provider.bars([p.symbol], as_of)[p.symbol]
         if not bars:
             raise DataError(f"held position {p.symbol} has no bars on or before {as_of}")
