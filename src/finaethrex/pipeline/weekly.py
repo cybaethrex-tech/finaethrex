@@ -2,7 +2,8 @@
 
 Steps, in order (``STEPS``):
 
-1. **start**: in one transaction, refuse if any run is still open, if as_of is earlier
+1. **start**: in one transaction, refuse if any run is still open, if as_of is after
+   today in the proposer's market zone, if as_of is earlier
    than the as_of of the latest run that succeeded or recorded a snapshot (even with
    ``rerun``), or if a run
    for the same as_of has already succeeded (unless ``rerun``); otherwise start the run
@@ -141,8 +142,11 @@ def describe_error(exc: BaseException) -> str:
     return text if len(text) <= MAX_ERROR_CHARS else text[: MAX_ERROR_CHARS - 1] + "…"
 
 
-def check_can_start(store: Store, as_of: date, *, rerun: bool) -> None:
-    """Raise PipelineRefused if a run is still open, if as_of is earlier than the as_of
+def check_can_start(store: Store, as_of: date, *, rerun: bool, today: date) -> None:
+    """Raise PipelineRefused if a run is still open, if as_of is after ``today`` (the
+    market day in the proposer's zone: the proposer would refuse it, but only after the
+    snapshot step, and that snapshot would then block every run until the date came),
+    if as_of is earlier than the as_of
     of the latest run that succeeded or recorded a snapshot (``rerun`` does not override
     this: a backdated run would write a snapshot and proposals priced from old data that
     look current), or (without ``rerun``) a run for this as_of has already succeeded."""
@@ -153,6 +157,8 @@ def check_can_start(store: Store, as_of: date, *, rerun: bool) -> None:
             f"run {ids} is still open. If it is not running any more, close it with "
             f"`python -m finaethrex.pipeline abandon --run {open_runs[0].id} --db ...`"
         )
+    if as_of > today:
+        raise PipelineRefused(f"as_of {as_of} is after today, {today}: there is no data for it yet")
     latest = store.latest_priced_as_of()
     if latest is not None and as_of < latest[0]:
         raise PipelineRefused(
@@ -283,8 +289,10 @@ class WeeklyRun:
 
     def start(self, *, data_dir: str, rerun: bool) -> Run:
         with self.store.transaction():
-            check_can_start(self.store, self.as_of, rerun=rerun)
-            run = self.store.start_run(self.clock())
+            now = self.clock()
+            today = now.astimezone(self.configs.proposer.zone).date()
+            check_can_start(self.store, self.as_of, rerun=rerun, today=today)
+            run = self.store.start_run(now)
             self.store.add_pipeline_run(
                 run.id,
                 as_of=self.as_of,

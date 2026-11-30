@@ -1,7 +1,7 @@
 """The weekly run on the sample data with the stub analyst, checked through trace()."""
 
 import sqlite3
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -303,6 +303,25 @@ def test_a_failed_run_that_wrote_a_snapshot_blocks_an_earlier_as_of(store, monke
     assert store.snapshot_for_run(1) is not None
     with pytest.raises(PipelineRefused, match="earlier than 2026-11-27, the as_of of run 1"):
         run(store, as_of=date(2026, 11, 26), clock=Ticker(store.get_run(1).finished_at))
+
+
+@pytest.mark.parametrize("rerun", [False, True])
+def test_refuses_an_as_of_after_today_before_anything_is_written(store, rerun):
+    """A future as_of used to run up to the proposer, write a snapshot and fail there.
+    That snapshot then set the floor for every later run, so no run could start until
+    the future date arrived. It must be refused at start, with nothing written."""
+    with pytest.raises(PipelineRefused, match="2026-12-04 is after today, 2026-11-28"):
+        run(store, as_of=date(2026, 12, 4), rerun=rerun)  # T0 is Saturday 2026-11-28
+    for table in ("runs", "pipeline_runs", "account_snapshots", "proposals", "analyses"):
+        assert count(store, table) == 0, table
+    assert run(store).run.status is RunStatus.SUCCEEDED  # nothing was left behind
+
+
+def test_an_as_of_of_today_in_the_market_zone_is_allowed(store):
+    """'Today' is the market day in the proposer's zone (London): 23:30 UTC on the
+    27th is still the 27th there, so an as_of of the 27th is today, not the future."""
+    late = Ticker(datetime(2026, 11, 27, 23, 30, tzinfo=UTC))
+    assert run(store, as_of=AS_OF, clock=late).run.status is RunStatus.SUCCEEDED
 
 
 def test_a_failed_later_run_does_not_block_an_earlier_as_of(store):
