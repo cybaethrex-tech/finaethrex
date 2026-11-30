@@ -184,6 +184,7 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
     prices: dict[str, Decimal] = {}
     currencies: dict[str, str] = {}
     foreign: list[str] = []
+    stale: set[str] = set()
     for pos in account.positions:
         if not isinstance(pos, Position):
             raise _InvalidAccount(f"not a Position: {type(pos).__name__}")
@@ -201,9 +202,13 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
             raise _InvalidAccount(f"position {pos.symbol} has no last_price")
         if not isinstance(pos.currency, str) or not CURRENCY_RE.fullmatch(pos.currency):
             raise _InvalidAccount(f"position {pos.symbol} has invalid currency {pos.currency!r}")
+        if not isinstance(pos.stale, bool):
+            raise _InvalidAccount(f"position {pos.symbol} stale must be a bool")
         positions[pos.symbol] = pos.qty
         prices[pos.symbol] = price
         currencies[pos.symbol] = pos.currency
+        if pos.stale:
+            stale.add(pos.symbol)
         if pos.currency != base:
             foreign.append(f"position {pos.symbol} in {pos.currency}")
 
@@ -221,9 +226,12 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
     today_entries = [o for o in today if o.intent == "entry" and o.currency == base]
 
     # Equity counts only base-currency holdings. With foreign holdings present it is
-    # incomplete, but then every entry is blocked and exits do not use it.
+    # incomplete, but then every entry is blocked and exits do not use it. A stale
+    # holding counts as zero: its last price may be far from what it would fetch, so
+    # leaving it out sizes new positions smaller, never larger.
     equity = cash + sum(
-        (prices[s] * q for s, q in positions.items() if currencies[s] == base), Decimal(0)
+        (prices[s] * q for s, q in positions.items() if currencies[s] == base and s not in stale),
+        Decimal(0),
     )
     if equity <= 0 and not foreign:
         raise _InvalidAccount(f"equity must be positive: {equity}")

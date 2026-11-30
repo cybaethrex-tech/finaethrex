@@ -60,9 +60,14 @@ class _Planned:
 
 def gate_equity(account: AccountState, limits: RiskLimits) -> Decimal:
     """Equity as the gate measures it: cash plus base-currency positions at their last
-    price. Sizing against the same figure keeps sizing and the gate in step."""
+    price, with stale positions counted as zero. Sizing against the same figure keeps
+    sizing and the gate in step."""
     return account.cash + sum(
-        (p.last_price * p.qty for p in account.positions if p.currency == limits.base_currency),
+        (
+            p.last_price * p.qty
+            for p in account.positions
+            if p.currency == limits.base_currency and not p.stale
+        ),
         Decimal(0),
     )
 

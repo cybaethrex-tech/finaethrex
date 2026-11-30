@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% block heading %}Needs attention{% if run is not none %} <span class="muted">· run #{{ run.id }}</span>{% endif %}{% endblock %}
-{% block subtitle %}<p class="subtitle">Held positions whose review failed or where the two analyst calls disagreed. Nothing is proposed for them automatically.</p>{% endblock %}
+{% block subtitle %}<p class="subtitle">Held positions whose review failed or where the two analyst calls disagreed, held positions whose price is stale, and, when the latest run did not succeed, every held position. Nothing is proposed for them automatically.</p>{% endblock %}
 {% block content %}
 {% if not items %}
 <section class="panel empty">{{ icon("check", "icon icon-xl") }}<p class="lead">Nothing needs attention.</p></section>

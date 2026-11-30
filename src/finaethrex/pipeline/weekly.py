@@ -2,16 +2,21 @@
 
 Steps, in order (``STEPS``):
 
-1. **start**: in one transaction, refuse if any run is still open, or if a run for the
-   same as_of has already succeeded (unless ``rerun``); otherwise start the run and
-   record how it was started (as_of, live or stub analyst, data directory, rerun).
+1. **start**: in one transaction, refuse if any run is still open, if as_of is earlier
+   than the as_of of the latest run that succeeded (even with ``rerun``), or if a run
+   for the same as_of has already succeeded (unless ``rerun``); otherwise start the run
+   and record how it was started (as_of, live or stub analyst, data directory, rerun).
 2. **universe**: load every instrument from the data provider, cut at as_of.
 3. **screen**: screen it and record the result and the selected candidates.
-4. **packs**: build an evidence pack for each selected candidate and each held position.
+4. **packs**: mark each held position at its last close on or before as_of, flagging
+   it stale when that close is older than the screener's staleness limit. Build an
+   evidence pack for each selected candidate and each held position that is not stale.
 5. **analyst**: run the analyst over them (two agreeing calls per symbol).
-6. **snapshot**: record the account for this run: cash, and positions marked at their
-   last close on or before as_of. Taken before the proposer so it sizes against current
-   prices, and so nothing that can fail runs after proposals are written except finish.
+6. **snapshot**: record the account for this run: cash, and the positions as marked in
+   the packs step. Its equity is the equity used for risk: a stale holding keeps its
+   last known price, for display, but counts as zero. Taken before the proposer so it
+   sizes against current prices, and so nothing that can fail runs after proposals are
+   written except finish.
 7. **proposer**: size, price, gate and log the proposals.
 8. **finish**: mark the run succeeded.
 
@@ -41,7 +46,7 @@ from finaethrex.api.account import AccountProvider
 from finaethrex.data import DataProvider, build_subjects, mark_to_market
 from finaethrex.proposer import ProposerConfig, ProposerSummary, propose
 from finaethrex.proposer import load_config as load_proposer_config
-from finaethrex.risk import RiskLimits, load_limits
+from finaethrex.risk import Position, RiskLimits, load_limits
 from finaethrex.screener import (
     Instrument,
     ScreenerConfig,
@@ -119,6 +124,7 @@ class WeeklyResult:
     universe: tuple[Instrument, ...] = ()
     screen: ScreenResult | None = None
     subjects: tuple[Subject, ...] = ()
+    held: tuple[Position, ...] = ()  # held positions marked at as_of, stale ones flagged
     analyst: RunSummary | None = None
     snapshot: AccountSnapshot | None = None
     proposer: ProposerSummary | None = None
@@ -200,12 +206,22 @@ class WeeklyRun:
 
     def packs(self) -> None:
         state = self.account.account_state(self.clock())
+        held = mark_to_market(
+            state.positions,
+            self.provider,
+            self.as_of,
+            self.configs.calendar,
+            max_stale=self.configs.screener.eligibility.max_stale_trading_days,
+        )
+        self.result.held = held
+        # A stale holding is not sent to the analyst: its view would rest on old
+        # prices. It is listed under Needs attention from the snapshot instead.
         self.result.subjects = build_subjects(
             self.store,
             self.run_id,
             self.provider,
             self.as_of,
-            state.positions,
+            [p for p in held if not p.stale],
             clock=self.clock,
         )
 
@@ -223,13 +239,18 @@ class WeeklyRun:
         now = self.clock()
         state = self.account.account_state(now)
         currency = self.configs.limits.base_currency
-        positions = mark_to_market(state.positions, self.provider, self.as_of)
+        positions = self.result.held  # marked once, in the packs step
+        if sorted(p.symbol for p in positions) != sorted(p.symbol for p in state.positions):
+            raise ValueError("the held positions changed between the packs and snapshot steps")
         other = sorted(p.symbol for p in positions if p.currency != currency)
         if other:
             raise ValueError(
                 f"positions not in {currency} cannot be valued without FX: {', '.join(other)}"
             )
-        equity = state.cash + sum((p.last_price * p.qty for p in positions), Decimal(0))
+        # The equity used for risk: a stale holding counts as zero (see risk.Position).
+        equity = state.cash + sum(
+            (p.last_price * p.qty for p in positions if not p.stale), Decimal(0)
+        )
         self.result.snapshot = self.store.add_snapshot(
             taken_at=now,
             currency=currency,

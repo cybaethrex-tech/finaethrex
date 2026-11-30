@@ -12,7 +12,7 @@ from typing import Any
 
 from finaethrex.analyst.stub import STUB_MODEL
 from finaethrex.api.evidence import EvidenceView, cited_evidence
-from finaethrex.risk import Decision, Order
+from finaethrex.risk import Decision, Order, Position
 from finaethrex.store import (
     Analysis,
     AnalystRun,
@@ -207,6 +207,13 @@ class ProposalView:
     order: OrderRecord | None
     run_status: RunStatus | None = None
     other_exits: tuple[int, ...] = ()  # other live exits of the same symbol
+    # Holdings the run's snapshot flagged stale: left out of ``equity``.
+    stale_positions: tuple[Position, ...] = ()
+
+    @property
+    def stale_value(self) -> Decimal:
+        """The stale holdings at their last known prices: what ``equity`` leaves out."""
+        return sum((p.last_price * p.qty for p in self.stale_positions), Decimal(0))
 
     @property
     def run_allows_approval(self) -> bool:
@@ -285,7 +292,13 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
         order=t.order,
         run_status=None if p.run_id is None else store.get_run(p.run_id).status,
         other_exits=other_live_exits(store, o.symbol, p.id) if live else (),
+        stale_positions=_stale_in_run(store, p.run_id),
     )
+
+
+def _stale_in_run(store: Store, run_id: int | None) -> tuple[Position, ...]:
+    snap = None if run_id is None else store.snapshot_for_run(run_id)
+    return () if snap is None else tuple(p for p in snap.positions if p.stale)
 
 
 def run_proposals(store: Store, run_id: int) -> list[ProposalView]:
@@ -358,10 +371,20 @@ class AttentionItem:
     pending_exit: int | None
 
 
+def stale_reason(p: Position) -> str:
+    age = "of unknown age" if p.price_age is None else f"{p.price_age} trading days old"
+    when = "" if p.price_date is None else f" on {p.price_date}"
+    return (
+        f"Its last price, {p.last_price} {p.currency}{when}, is {age}: older than the "
+        "staleness limit, so the stock may be suspended. It was not sent to the analyst, "
+        "and it is counted as zero in the equity used for risk."
+    )
+
+
 def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
-    """The proposer's needs-attention list for the run. When the run did not succeed,
-    every other held position is listed too, so each one can be exited by hand: nothing
-    from that run can be approved."""
+    """The proposer's needs-attention list for the run, then every stale holding in the
+    latest snapshot. When the run did not succeed, every other held position is listed
+    too, so each one can be exited by hand: nothing from that run can be approved."""
     pr = proposer_run(store, run_id)
     entries = pr.result.get("needs_attention", []) if pr and isinstance(pr.result, dict) else []
     snap = store.latest_snapshot()
@@ -386,9 +409,22 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
                 pending_exit=pending_exit(store, symbol),
             )
         )
+    listed = {item.symbol for item in items}
+    for p in () if snap is None else snap.positions:
+        if p.stale and p.symbol not in listed:
+            items.append(
+                AttentionItem(
+                    symbol=p.symbol,
+                    outcome="stale price",
+                    failure_reason=stale_reason(p),
+                    analysis=None,
+                    held_qty=p.qty,
+                    pending_exit=pending_exit(store, p.symbol),
+                )
+            )
+            listed.add(p.symbol)
     run = store.get_run(run_id)
     if run.status is not RunStatus.SUCCEEDED:
-        listed = {item.symbol for item in items}
         reason = (
             f"Run #{run_id} did not succeed, so nothing from it can be approved. Exit by "
             "hand here if this position should be closed."

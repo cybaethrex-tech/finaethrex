@@ -142,6 +142,59 @@ def test_snapshot_round_trip(store):
     assert snap.run_id == run.id
 
 
+def test_snapshot_round_trip_keeps_the_stale_flag_and_price_date(store):
+    from datetime import date
+
+    stale = Position(
+        "VELK", 100, Decimal("6.91"), "GBP", stale=True, price_date=date(2026, 11, 13), price_age=10
+    )
+    fresh = Position(
+        "XYZ", 50, Decimal("100.05"), "GBP", price_date=date(2026, 11, 27), price_age=0
+    )
+    snap = store.add_snapshot(
+        taken_at=at(10),
+        currency="GBP",
+        cash=Decimal("1000"),
+        equity=Decimal("6002.50"),  # cash and the fresh position only
+        positions=[stale, fresh],
+    )
+    assert snap.positions == (stale, fresh)
+    raw = store.conn.execute("SELECT positions_json FROM account_snapshots").fetchone()[0]
+    assert '"stale":true' in raw and '"price_date":"2026-11-13"' in raw
+
+
+def test_a_snapshot_written_without_the_stale_keys_reads_back_as_fresh(store):
+    """Snapshots from before the flag existed have no stale or price_date keys."""
+    store.conn.execute(
+        "INSERT INTO account_snapshots (taken_at, currency, cash, equity, positions_json)"
+        " VALUES (?, 'GBP', '1', '11', ?)",
+        (
+            "2026-11-01T00:00:00.000000+00:00",
+            '[{"symbol": "XYZ", "qty": 1, "last_price": "10", "currency": "GBP"}]',
+        ),
+    )
+    (p,) = store.latest_snapshot().positions
+    assert (p.stale, p.price_date, p.price_age) == (False, None, None)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"stale": 1}, {"price_date": "2026-11-13"}, {"price_age": -1}, {"price_age": True}],
+)
+def test_snapshot_refuses_a_malformed_stale_flag_or_price_date(store, changes):
+    from dataclasses import replace
+
+    position = replace(Position("XYZ", 50, Decimal("1"), "GBP"), **changes)
+    with pytest.raises(StoreError, match="positions"):
+        store.add_snapshot(
+            taken_at=at(0),
+            currency="GBP",
+            cash=Decimal("1"),
+            equity=Decimal("1"),
+            positions=[position],
+        )
+
+
 def test_latest_snapshot(store):
     assert store.latest_snapshot() is None
     for seconds, cash in [(20, "2"), (10, "1"), (30, "3")]:

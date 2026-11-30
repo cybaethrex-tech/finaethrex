@@ -15,9 +15,11 @@ from finaethrex.data import (
     price_summary,
 )
 from finaethrex.risk import Position
-from finaethrex.screener import Bar
+from finaethrex.screener import Bar, TradingCalendar
 from finaethrex.store import Store, connect, migrate
 from tests.data.helpers import HEADER, write_dir
+
+CALENDAR = TradingCalendar(())
 
 AS_OF = date(2026, 11, 27)
 T0 = datetime(2026, 11, 28, 9, 0, tzinfo=UTC)
@@ -186,5 +188,23 @@ def test_mark_to_market_uses_the_last_close_on_or_before_as_of(tmp_path):
     text = HEADER + "2026-11-26,9.00,9.00,9.00,9.00,1\n2026-11-27,9.50,9.50,9.50,9.50,1\n"
     text += "2026-11-30,20.00,20.00,20.00,20.00,1\n"
     p = FileDataProvider(write_dir(tmp_path / "d", bars={"AAA": text, "BBB": text}))
-    (marked,) = mark_to_market([Position("AAA", 10, Decimal("1.00"), "GBP")], p, AS_OF)
-    assert marked == Position("AAA", 10, Decimal("9.50"), "GBP")
+    (marked,) = mark_to_market(
+        [Position("AAA", 10, Decimal("1.00"), "GBP")], p, AS_OF, CALENDAR, max_stale=5
+    )
+    assert marked == Position(
+        "AAA", 10, Decimal("9.50"), "GBP", stale=False, price_date=AS_OF, price_age=0
+    )
+
+
+@pytest.mark.parametrize(
+    ("last", "age", "stale"), [("2026-11-20", 5, False), ("2026-11-19", 6, True)]
+)
+def test_mark_to_market_flags_a_price_older_than_the_staleness_limit(tmp_path, last, age, stale):
+    """Ages count trading days after the last close up to as_of, as the screener does."""
+    text = HEADER + f"{last},9.00,9.00,9.00,9.00,1\n"
+    p = FileDataProvider(write_dir(tmp_path / "d", bars={"AAA": text, "BBB": text}))
+    (marked,) = mark_to_market(
+        [Position("AAA", 10, Decimal("1.00"), "GBP")], p, AS_OF, CALENDAR, max_stale=5
+    )
+    assert (marked.stale, marked.price_age, str(marked.price_date)) == (stale, age, last)
+    assert marked.last_price == Decimal("9.00")  # the last known price is kept

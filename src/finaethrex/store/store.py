@@ -324,8 +324,18 @@ def _fill(r: sqlite3.Row) -> Fill:
 
 
 def _snapshot_record(r: sqlite3.Row) -> AccountSnapshot:
+    # Snapshots written before the stale flag existed have no stale, price_date or
+    # price_age keys: they read back as fresh, with the price's age unknown.
     positions = tuple(
-        Position(p["symbol"], p["qty"], p["last_price"], p["currency"])
+        Position(
+            p["symbol"],
+            p["qty"],
+            p["last_price"],
+            p["currency"],
+            stale=p.get("stale", False),
+            price_date=None if p.get("price_date") is None else decode_date(p["price_date"]),
+            price_age=p.get("price_age"),
+        )
         for p in decode_json(r["positions_json"])
     )
     return AccountSnapshot(
@@ -1102,12 +1112,25 @@ class Store:
                 raise StoreError(f"positions[{i}] must be a finaethrex.risk.Position")
             if not isinstance(p.last_price, Decimal):
                 raise StoreError(f"positions[{i}].last_price must be a Decimal")
+            if not isinstance(p.stale, bool):
+                raise StoreError(f"positions[{i}].stale must be a bool")
+            if p.price_date is not None and (
+                isinstance(p.price_date, datetime) or not isinstance(p.price_date, date)
+            ):
+                raise StoreError(f"positions[{i}].price_date must be a date or None")
+            if p.price_age is not None:
+                _int(p.price_age, f"positions[{i}].price_age")
+                if p.price_age < 0:
+                    raise StoreError(f"positions[{i}].price_age must not be negative")
             items.append(
                 {
                     "symbol": _text(p.symbol, f"positions[{i}].symbol"),
                     "qty": _int(p.qty, f"positions[{i}].qty"),
                     "last_price": p.last_price,
                     "currency": _text(p.currency, f"positions[{i}].currency"),
+                    "stale": p.stale,
+                    "price_date": None if p.price_date is None else p.price_date.isoformat(),
+                    "price_age": p.price_age,
                 }
             )
         row_id = self._insert(
@@ -1133,6 +1156,15 @@ class Store:
             (self._encode(encode_ts, start, "start"), self._encode(encode_ts, end, "end")),
         )
         return tuple(_proposal(r).order for r in rows)
+
+    def snapshot_for_run(self, run_id: int) -> AccountSnapshot | None:
+        """The newest snapshot a run recorded, or None if it recorded none."""
+        row = _row(
+            self.conn,
+            "SELECT * FROM account_snapshots WHERE run_id = ? ORDER BY id DESC",
+            (_int(run_id, "run_id"),),
+        )
+        return None if row is None else _snapshot_record(row)
 
     def latest_snapshot(self) -> AccountSnapshot | None:
         row = _row(self.conn, "SELECT * FROM account_snapshots ORDER BY taken_at DESC, id DESC")

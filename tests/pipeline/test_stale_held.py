@@ -1,0 +1,81 @@
+"""A held position whose price is stale: the run goes on, the position skips the
+analyst, counts as zero in the equity used for risk, and is listed under Needs
+attention with its price's age. VELK stopped trading on 2026-11-13, ten trading days
+before the sample data's end."""
+
+from datetime import date, timedelta
+from decimal import Decimal
+
+import pytest
+
+from finaethrex.api import queries
+from finaethrex.risk import Position
+from finaethrex.store import RunStatus
+from tests.pipeline.helpers import CASH, T0, new_store, run
+
+VELK = Position("VELK", 100, Decimal("6.00"), "GBP")
+
+
+def holding(position: Position = VELK):
+    store = new_store()
+    store.add_snapshot(
+        taken_at=T0 - timedelta(hours=1),
+        currency="GBP",
+        cash=CASH,
+        equity=CASH + position.last_price * position.qty,
+        positions=(position,),
+    )
+    return store
+
+
+@pytest.fixture
+def stale_store():
+    store = holding()
+    run(store, starting_cash=None)
+    yield store
+    store.conn.close()
+
+
+def test_the_run_succeeds_with_a_stale_holding(stale_store):
+    assert stale_store.get_run(1).status is RunStatus.SUCCEEDED
+
+
+def test_a_stale_holding_is_not_sent_to_the_analyst(stale_store):
+    assert [a for a in stale_store.get_analyses(1) if a.symbol == "VELK"] == []
+
+
+def test_the_snapshot_keeps_the_last_price_flagged_stale_and_leaves_it_out_of_equity(
+    stale_store,
+):
+    snap = stale_store.latest_snapshot()
+    assert snap.run_id == 1
+    (velk,) = snap.positions
+    assert velk.stale is True
+    assert (velk.price_date, velk.price_age) == (date(2026, 11, 13), 10)
+    assert velk.last_price == Decimal("6.91")  # the last known close, for display
+    assert snap.equity == CASH  # VELK counts as zero
+
+
+def test_sizing_uses_equity_without_the_stale_holding(stale_store):
+    assert Decimal(str(queries.run_equity(stale_store, 1))) == CASH
+
+
+def test_needs_attention_lists_the_stale_holding_with_its_age(stale_store):
+    items = {i.symbol: i for i in queries.needs_attention(stale_store, 1)}
+    velk = items["VELK"]
+    assert velk.outcome == "stale price"
+    assert velk.held_qty == 100
+    assert "2026-11-13" in velk.failure_reason
+    assert "10 trading days old" in velk.failure_reason
+    assert "not sent to the analyst" in velk.failure_reason
+    assert "counted as zero" in velk.failure_reason
+
+
+def test_a_fresh_holding_is_reviewed_and_counted():
+    store = holding(Position("QVRN", 100, Decimal("6.00"), "GBP"))
+    run(store, starting_cash=None)
+    (qvrn,) = store.latest_snapshot().positions
+    assert (qvrn.stale, qvrn.price_age) == (False, 0)
+    assert store.latest_snapshot().equity == CASH + qvrn.last_price * 100
+    assert [a.mode for a in store.get_analyses(1) if a.symbol == "QVRN"]
+    assert "QVRN" not in {i.symbol for i in queries.needs_attention(store, 1)}

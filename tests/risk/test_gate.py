@@ -707,3 +707,23 @@ def test_passes_with_mixed_valid_batch(invested, limits):
 def test_order_type_is_frozen():
     with pytest.raises(AttributeError):
         entry().qty = 1  # type: ignore[misc]
+
+
+# --- stale held positions ----------------------------------------------------------------
+
+
+def test_a_stale_position_counts_as_zero_in_equity(invested, limits):
+    """Cash 30,000 + AAPL 50,000 + MSFT 20,000. Risk 1,000 is 1% of 100,000: it passes.
+    With AAPL's price stale, equity is 50,000 and the same 1,000 is 2%: it blocks."""
+    order = entry("XYZ", qty=50, entry_price="100", stop="80", target="140")
+    assert_pass(one(order, invested, limits))
+    stale = tuple(replace(p, stale=True) if p.symbol == "AAPL" else p for p in invested.positions)
+    assert_block(one(order, replace(invested, positions=stale), limits), Code.LOSS_PER_TRADE)
+
+
+def test_a_stale_position_still_uses_a_slot_and_can_be_exited(invested, limits):
+    stale = tuple(replace(p, stale=True) for p in invested.positions)
+    account = replace(invested, positions=stale)
+    assert_pass(one(exit_order("AAPL", qty=250), account, limits))
+    full = replace(limits, max_open_positions=2)
+    assert_block(one(small("XYZ"), account, full), Code.OPEN_POSITIONS)

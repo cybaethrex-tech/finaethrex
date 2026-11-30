@@ -25,6 +25,7 @@ from finaethrex.analyst.analyst import held_candidate
 from finaethrex.analyst.models import EvidencePack, Mode, PriceSummary, Subject
 from finaethrex.data.provider import DataError, DataProvider
 from finaethrex.risk import Position
+from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.screener.models import Bar
 from finaethrex.store import Candidate, Store
 
@@ -118,13 +119,33 @@ def build_subjects(
 
 
 def mark_to_market(
-    positions: Iterable[Position], provider: DataProvider, as_of: date
+    positions: Iterable[Position],
+    provider: DataProvider,
+    as_of: date,
+    calendar: TradingCalendar,
+    *,
+    max_stale: int,
 ) -> tuple[Position, ...]:
-    """Each position at its last close on or before ``as_of``."""
+    """Each position at its last close on or before ``as_of``, with that close's date
+    and age in trading days (counted as the screener counts staleness). A position
+    whose price is more than ``max_stale`` trading days old is flagged stale and keeps
+    its last known price, for display; the gate and sizing count it as zero."""
     out = []
     for p in positions:
         bars = provider.bars([p.symbol], as_of)[p.symbol]
         if not bars:
             raise DataError(f"held position {p.symbol} has no bars on or before {as_of}")
-        out.append(Position(p.symbol, p.qty, Decimal(bars[-1].close), p.currency))
+        last = bars[-1]
+        age = calendar.count_after(last.date, as_of)
+        out.append(
+            Position(
+                p.symbol,
+                p.qty,
+                Decimal(last.close),
+                p.currency,
+                stale=age > max_stale,
+                price_date=last.date,
+                price_age=age,
+            )
+        )
     return tuple(out)

@@ -77,7 +77,10 @@
         <div><dt>Target</dt><dd>{{ o.target | money(o.currency) }}</dd></div>
         <div><dt>Quantity</dt><dd>{{ o.qty }}</dd></div>
         <div><dt>Cost</dt><dd>{{ v.cost | money(o.currency) }}</dd></div>
-        <div class="wide risk"><dt>Loss at the stop</dt><dd>{{ v.loss_at_stop | money(o.currency) }}{% if v.loss_pct is not none %} ({{ v.loss_pct | pct }} of {{ v.equity | money(o.currency) }} equity){% endif %}</dd></div>
+        <div class="wide risk"><dt>Loss at the stop</dt><dd>{{ v.loss_at_stop | money(o.currency) }}{% if v.loss_pct is not none %} ({{ v.loss_pct | pct }} of {{ v.equity | money(o.currency) }} {{ "equity used for risk" if v.stale_positions else "equity" }}){% endif %}</dd></div>
+        {% if v.stale_positions %}
+        <div class="wide"><dt>Equity used for risk</dt><dd>{{ v.equity | money(o.currency) }}. Not counted: stale holdings worth {{ v.stale_value | money(o.currency) }} at their last known prices:{% for s in v.stale_positions %} {{ s.symbol }} {{ s.qty }} at {{ s.last_price | money(s.currency) }}{% if s.price_date %} on {{ s.price_date }}{% endif %} ({{ (s.last_price * s.qty) | money(s.currency) }}){% if not loop.last %};{% endif %}{% endfor %}.</dd></div>
+        {% endif %}
       </dl>
       {% endif %}
     </section>

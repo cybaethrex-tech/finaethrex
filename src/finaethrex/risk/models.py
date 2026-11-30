@@ -8,7 +8,7 @@ rather than crash on it. All validation happens in the gate.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
@@ -38,10 +38,22 @@ class Order:
 
 @dataclass(frozen=True)
 class Position:
+    """A held position at its last known price.
+
+    ``stale`` marks a price older than the screener's staleness limit (a suspended
+    stock, say). The gate and sizing count a stale position as zero in equity, so new
+    positions are sized smaller, not larger; it still uses a slot and can be exited.
+    ``price_date`` and ``price_age`` (trading days from that date to the as_of it was
+    marked at) say how old the price is. All three are left at their defaults when
+    the price's age is not known."""
+
     symbol: str
     qty: int
     last_price: Decimal
     currency: str
+    stale: bool = False
+    price_date: date | None = None
+    price_age: int | None = None
 
 
 @dataclass(frozen=True)
