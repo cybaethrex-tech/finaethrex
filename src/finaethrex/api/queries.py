@@ -226,6 +226,10 @@ class ProposalView:
         )
 
     @property
+    def run_still_running(self) -> bool:
+        return self.run_status is RunStatus.RUNNING
+
+    @property
     def order_spec(self) -> Order:
         return self.proposal.order
 
@@ -438,15 +442,17 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
     own = store.snapshot_for_run(run_id)
     flagged = own if own is not None else snap
     source = None if own is not None else snap
+    # Only what is still held (the latest snapshot) is listed, at the quantity held now:
+    # a holding sold since that snapshot has nothing left to exit.
     for p in () if flagged is None else flagged.positions:
-        if p.stale and p.symbol not in listed:
+        if p.stale and p.symbol not in listed and p.symbol in held:
             items.append(
                 AttentionItem(
                     symbol=p.symbol,
                     outcome="stale price",
                     failure_reason=stale_reason(p, source),
                     analysis=None,
-                    held_qty=p.qty,
+                    held_qty=held[p.symbol],
                     pending_exit=pending_exit(store, p.symbol),
                 )
             )

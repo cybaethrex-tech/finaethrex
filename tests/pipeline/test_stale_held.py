@@ -101,3 +101,26 @@ def test_needs_attention_for_a_run_without_a_snapshot_names_the_snapshot_it_used
     assert "run #1" in velk.failure_reason  # whose snapshot flagged it
     assert "It was not sent to the analyst" not in velk.failure_reason  # not run 2's claim
     assert "10 trading days old" in velk.failure_reason
+
+
+def test_needs_attention_does_not_offer_a_stale_holding_that_has_since_been_sold(stale_store):
+    """Run 1's snapshot flags VELK stale, but a later snapshot shows it sold: there is
+    nothing left to exit, so it must not be listed with run 1's quantity."""
+    stale_store.add_snapshot(
+        taken_at=T0 + timedelta(days=1), currency="GBP", cash=CASH, equity=CASH, positions=()
+    )
+    assert "VELK" not in {i.symbol for i in queries.needs_attention(stale_store, 1)}
+
+
+def test_needs_attention_shows_the_quantity_held_now_for_a_stale_holding(stale_store):
+    """Part sold since run 1: the quantity offered for exit is what is held now."""
+    velk = stale_store.snapshot_for_run(1).positions[0]
+    stale_store.add_snapshot(
+        taken_at=T0 + timedelta(days=1),
+        currency="GBP",
+        cash=CASH,
+        equity=CASH,
+        positions=(Position("VELK", 40, velk.last_price, "GBP", stale=True),),
+    )
+    velk_item = {i.symbol: i for i in queries.needs_attention(stale_store, 1)}["VELK"]
+    assert velk_item.held_qty == 40
