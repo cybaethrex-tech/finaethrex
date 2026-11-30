@@ -207,6 +207,8 @@ class ProposalView:
     approval: Approval | None
     order: OrderRecord | None
     run_status: RunStatus | None = None
+    # The most recent run that succeeded, when it is not this proposal's own run.
+    superseded_by: int | None = None
     other_exits: tuple[int, ...] = ()  # other live exits of the same symbol
     # Holdings the run's snapshot flagged stale: left out of ``equity``.
     stale_positions: tuple[Position, ...] = ()
@@ -217,12 +219,21 @@ class ProposalView:
         return sum((p.last_price * p.qty for p in self.stale_positions), Decimal(0))
 
     @property
-    def run_allows_approval(self) -> bool:
-        """A proposal from an analysis needs its run to have succeeded. Rule and manual
-        exits do not depend on any run."""
+    def expired(self) -> bool:
+        """From an analysis in a run that succeeded, but a newer run has succeeded
+        since: it can be rejected, never approved (migration 0007)."""
         return (
-            self.proposal.source is not ProposalSource.ANALYSIS
-            or self.run_status is RunStatus.SUCCEEDED
+            self.proposal.source is ProposalSource.ANALYSIS
+            and self.run_status is RunStatus.SUCCEEDED
+            and self.superseded_by is not None
+        )
+
+    @property
+    def run_allows_approval(self) -> bool:
+        """A proposal from an analysis needs its run to be the most recent one that
+        succeeded. Rule and manual exits do not depend on any run."""
+        return self.proposal.source is not ProposalSource.ANALYSIS or (
+            self.run_status is RunStatus.SUCCEEDED and self.superseded_by is None
         )
 
     @property
@@ -279,12 +290,15 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
             if equity:
                 pct = loss / equity * HUNDRED
     run_status = None if p.run_id is None else store.get_run(p.run_id).status
+    latest = store.latest_succeeded_run_id()
+    superseded_by = (
+        latest
+        if p.source is ProposalSource.ANALYSIS and latest is not None and latest != p.run_id
+        else None
+    )
     # The same rule as _LIVE_EXITS: approvable now, or approved and not yet sent.
     live = o.intent == "exit" and (
-        (
-            t.approval is None
-            and (p.source is not ProposalSource.ANALYSIS or run_status is RunStatus.SUCCEEDED)
-        )
+        (t.approval is None and (p.source is not ProposalSource.ANALYSIS or p.run_id == latest))
         or (
             t.approval is not None
             and t.approval.decision is ApprovalDecision.APPROVE
@@ -306,6 +320,7 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
         approval=t.approval,
         order=t.order,
         run_status=run_status,
+        superseded_by=superseded_by,
         other_exits=other_live_exits(store, o.symbol, p.id) if live else (),
         stale_positions=_stale_in_run(store, p.run_id),
     )
@@ -346,15 +361,15 @@ def approved_unsent_orders(store: Store, exclude: int | None = None) -> list[Ord
 
 
 # An exit that stands in the way of another exit of the same symbol: approvable right
-# now (undecided, and not from an analysis whose run has not succeeded), or approved and
-# not yet sent. An exit in an open or failed run is neither: it cannot be approved, and
-# a run can stay open for a long time, so it must never stop the user selling by hand.
+# now (undecided, and either not from an analysis or from the most recent run that
+# succeeded), or approved and not yet sent. An exit in an open, failed or superseded run
+# is neither: it cannot be approved, so it must never stop the user selling by hand.
 _LIVE_EXITS = (
     "SELECT p.id FROM proposals p LEFT JOIN approvals a ON a.proposal_id = p.id"
     " LEFT JOIN orders o ON o.approval_id = a.id"
-    " LEFT JOIN runs r ON r.id = p.run_id"
     " WHERE p.symbol = ? AND p.intent = 'exit'"
-    " AND ((a.id IS NULL AND (p.source != 'analysis' OR r.status = 'succeeded'))"
+    " AND ((a.id IS NULL AND (p.source != 'analysis'"
+    "      OR p.run_id IS (SELECT max(id) FROM runs WHERE status = 'succeeded')))"
     "      OR (a.decision = 'approve' AND o.id IS NULL))"
 )
 

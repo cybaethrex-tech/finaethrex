@@ -87,6 +87,12 @@ MESSAGES: dict[str, tuple[str, str]] = {
         "This proposal's run is still running, so it cannot be approved yet. Nothing was "
         "recorded. Try again once the run has finished: if it succeeds, this can be approved.",
     ),
+    Result.EXPIRED: (
+        "error",
+        "This proposal has expired: a newer run has succeeded since, and only the most "
+        "recent successful run's proposals can be approved. Nothing was recorded. You can "
+        "still reject it.",
+    ),
     Result.ALREADY_DECIDED: (
         "error",
         "This proposal already has a decision. Each proposal can be decided only once.",

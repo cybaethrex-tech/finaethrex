@@ -90,7 +90,6 @@ def test_a_second_decision_is_refused_with_a_clear_message(client, store):
 
 
 def test_approved_but_unsent_entries_count_before_a_new_approval(client, store):
-    second = add_entry(store, "NEWB", NOW)
     # Equity 100000 with 35000 cash: one entry of ~10000 leaves 25000 (over the 20%
     # buffer), two leave ~15000 (under it).
     add_snapshot(
@@ -101,6 +100,8 @@ def test_approved_but_unsent_entries_count_before_a_new_approval(client, store):
     )
     post(client, f"/proposals/{proposal_id(store, 'ACME')}/approve")
     assert store.trace(proposal_id(store, "ACME")).approval is not None
+    # A newer run, after ACME's approval: ACME stays approved and unsent, and counts.
+    second = add_entry(store, "NEWB", NOW)
     post(client, f"/proposals/{second}/approve")
     t = store.trace(second)
     assert t.approval is None
