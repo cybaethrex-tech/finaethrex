@@ -39,8 +39,11 @@ python -m finaethrex.pipeline weekly --analyst live --data DIR --db finaethrex.d
 python -m finaethrex.pipeline abandon --run ID --db finaethrex.db
 ```
 
-`--analyst` has no default. `--as-of` defaults to the last trading day on the
-screener's calendar. `--starting-cash` is needed only until the first account snapshot.
+`--analyst` has no default. `--as-of` defaults to the last trading day strictly
+before today on the screener's calendar. Any as_of must be a trading day whose prices
+are in the data: at least `min_as_of_coverage_pct` (config/pipeline.toml, 80 by default)
+of the universe must have a bar dated that day, or the run is refused before it starts.
+`--starting-cash` is needed only until the first account snapshot.
 A second run for an as_of that already succeeded needs `--rerun`. If a step fails, the
 run is recorded as failed with the step and error, and nothing from it can be approved.
 `sample_data/` is invented (`python scripts/make_sample_data.py` regenerates it).

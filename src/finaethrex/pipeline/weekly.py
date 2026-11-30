@@ -37,8 +37,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import date, datetime
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -47,6 +47,7 @@ from finaethrex.analyst import load_config as load_analyst_config
 from finaethrex.analyst.stub import STUB_MODEL, StubClient, stub_config
 from finaethrex.api.account import AccountProvider
 from finaethrex.data import DataProvider, build_subjects, mark_to_market
+from finaethrex.pipeline.config import PipelineConfig, load_pipeline_config
 from finaethrex.proposer import ProposerConfig, ProposerSummary, propose
 from finaethrex.proposer import load_config as load_proposer_config
 from finaethrex.risk import Position, RiskLimits, load_limits
@@ -104,6 +105,7 @@ class Configs:
     analyst: AnalystConfig
     proposer: ProposerConfig
     limits: RiskLimits
+    pipeline: PipelineConfig = field(default_factory=PipelineConfig)
 
     @classmethod
     def load(cls, config_dir: str | Path) -> Configs:
@@ -114,6 +116,7 @@ class Configs:
             analyst=load_analyst_config(folder / "analyst.toml"),
             proposer=load_proposer_config(folder / "proposer.toml", limits),
             limits=limits,
+            pipeline=load_pipeline_config(folder / "pipeline.toml"),
         )
 
     @property
@@ -134,8 +137,39 @@ class WeeklyResult:
 
 
 def default_as_of(today: date, calendar: TradingCalendar) -> date:
-    """The last trading day on or before ``today`` on the screener's calendar."""
-    return calendar.window_start(today, 1)
+    """The last trading day strictly before ``today`` on the screener's calendar: on a
+    trading day, today's bars are not in the data until after the close."""
+    return calendar.window_start(today - timedelta(days=1), 1)
+
+
+def day_text(day: date) -> str:
+    return f"{day.day} {day:%b %Y}"  # 27 Nov 2026
+
+
+def check_trading_day(as_of: date, calendar: TradingCalendar) -> None:
+    """Raise PipelineRefused if ``as_of`` is a weekend or a listed holiday."""
+    if calendar.is_trading_day(as_of):
+        return
+    why = f"it is a {as_of:%A}" if as_of.weekday() >= 5 else "it is a listed market holiday"
+    raise PipelineRefused(f"{day_text(as_of)} is not a trading day: {why}")
+
+
+def check_as_of_prices(
+    universe: tuple[Instrument, ...] | list[Instrument],
+    as_of: date,
+    calendar: TradingCalendar,
+    min_pct: Decimal,
+) -> None:
+    """Raise PipelineRefused unless ``as_of`` is a trading day and at least ``min_pct``
+    percent of ``universe`` has a bar dated exactly ``as_of``."""
+    check_trading_day(as_of, calendar)
+    total = len(universe)
+    priced = sum(1 for i in universe if i.bars and i.bars[-1].date == as_of)
+    if total == 0 or Decimal(priced) * 100 < min_pct * total:
+        raise PipelineRefused(
+            f"prices for {day_text(as_of)} are not in the data yet: {priced} of {total} "
+            f"symbols have a bar for that date (at least {min_pct}% needed)"
+        )
 
 
 def describe_error(exc: BaseException) -> str:
@@ -200,12 +234,16 @@ class WeeklyRun:
         self.analyst_config = stub_config(configs.analyst) if analyst == "stub" else configs.analyst
         self.clock = clock
         self.result: WeeklyResult | None = None
+        self.preloaded: tuple[Instrument, ...] | None = None
 
     @property
     def run_id(self) -> int:
         return self.result.run.id
 
     def universe(self) -> None:
+        if self.preloaded is not None:  # loaded and checked before the run started
+            self.result.universe = self.preloaded
+            return
         self.result.universe = self.provider.universe(self.as_of)
 
     def screen(self) -> None:
@@ -287,10 +325,33 @@ class WeeklyRun:
     def finish(self) -> None:
         self.result.run = self.store.finish_run(self.run_id, RunStatus.SUCCEEDED, self.clock())
 
+    def check_data(self, today: date) -> None:
+        """Before anything is written: refuse a future as_of, a day that is not a
+        trading day, and a day whose prices are not in the data yet. A data source
+        that cannot be read is left to fail the universe step, where it is recorded."""
+        if self.as_of > today:
+            raise PipelineRefused(
+                f"as_of {self.as_of} is after today, {today}: there is no data for it yet"
+            )
+        check_trading_day(self.as_of, self.configs.calendar)
+        try:
+            universe = tuple(self.provider.universe(self.as_of))
+        except Exception as exc:
+            logger.info("data not loaded before start (%s): the universe step will fail", exc)
+            return
+        check_as_of_prices(
+            universe,
+            self.as_of,
+            self.configs.calendar,
+            self.configs.pipeline.min_as_of_coverage_pct,
+        )
+        self.preloaded = universe
+
     def start(self, *, data_dir: str, rerun: bool) -> Run:
+        now = self.clock()
+        today = now.astimezone(self.configs.proposer.zone).date()
+        self.check_data(today)
         with self.store.transaction():
-            now = self.clock()
-            today = now.astimezone(self.configs.proposer.zone).date()
             check_can_start(self.store, self.as_of, rerun=rerun, today=today)
             run = self.store.start_run(now)
             self.store.add_pipeline_run(

@@ -75,7 +75,7 @@ def parser() -> argparse.ArgumentParser:
     w.add_argument("--analyst", choices=("live", "stub"), required=True)
     w.add_argument("--data", type=Path, required=True, help="data directory")
     w.add_argument("--db", required=True, help="SQLite database file")
-    w.add_argument("--as-of", type=_date, help="default: the last trading day")
+    w.add_argument("--as-of", type=_date, help="default: the last trading day before today")
     w.add_argument(
         "--starting-cash",
         type=_cash,

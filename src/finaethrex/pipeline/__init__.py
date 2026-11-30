@@ -7,6 +7,7 @@ command line.
 """
 
 from finaethrex.pipeline.account import PipelineAccount
+from finaethrex.pipeline.config import PipelineConfig, PipelineConfigError, load_pipeline_config
 from finaethrex.pipeline.weekly import (
     ANALYSTS,
     STEPS,
@@ -17,6 +18,7 @@ from finaethrex.pipeline.weekly import (
     WeeklyResult,
     WeeklyRun,
     abandon,
+    check_as_of_prices,
     check_can_start,
     default_as_of,
     run_weekly,
@@ -28,12 +30,16 @@ __all__ = [
     "Configs",
     "FailureNotRecorded",
     "PipelineAccount",
+    "PipelineConfig",
+    "PipelineConfigError",
     "PipelineRefused",
     "StepFailed",
     "WeeklyResult",
     "WeeklyRun",
     "abandon",
+    "check_as_of_prices",
     "check_can_start",
     "default_as_of",
+    "load_pipeline_config",
     "run_weekly",
 ]

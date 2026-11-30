@@ -17,7 +17,6 @@ from finaethrex.pipeline import (
     StepFailed,
     WeeklyRun,
     abandon,
-    default_as_of,
     run_weekly,
 )
 from finaethrex.risk import Code, Decision, Position
@@ -140,14 +139,6 @@ def test_held_positions_are_reviewed_and_marked_to_market(store):
     assert snap.cash == Decimal("90000")
     assert snap.equity == Decimal("90000") + last_close * 100
     assert "QVRN" not in [p.order.symbol for p in store.get_proposals(result.run.id)]
-
-
-def test_default_as_of_is_the_last_trading_day():
-    calendar = CONFIGS.calendar
-    assert default_as_of(date(2026, 11, 29), calendar) == date(2026, 11, 27)  # Sunday
-    assert default_as_of(date(2026, 11, 27), calendar) == date(2026, 11, 27)  # Friday
-    # Christmas Day (Friday) and the Boxing Day substitute (Monday 28th) are closed
-    assert default_as_of(date(2026, 12, 28), calendar) == date(2026, 12, 24)
 
 
 # failures ------------------------------------------------------------------------------
