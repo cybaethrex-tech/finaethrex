@@ -790,3 +790,14 @@ def test_exits_still_pass_after_an_entry_is_blocked_for_money(invested, limits):
 def test_a_structurally_invalid_account_still_blocks_an_exit(invested, limits, change):
     verdict = one(exit_order("AAPL", qty=250), replace(invested, **change), limits)
     assert verdict.codes == (Code.INVALID_ACCOUNT,)
+
+
+def test_an_unfilled_exit_ahead_does_not_shrink_an_entry_position_size_check(flat, limits):
+    """60 XYZ held at 100 (6,000) of 100,000 equity: buying 50 more makes 11,000, over the
+    10% limit. An approved exit of the 60 ahead of it has not filled, and may never: the
+    shares are still held, so the entry is sized against them all the same."""
+    account = replace(flat, cash=D(94000), positions=(Position("XYZ", 60, D(100), "GBP"),))
+    assert_block(one(entry("XYZ"), account, limits), Code.POSITION_SIZE)
+    sold, bought = run_gate([exit_order("XYZ", 60), entry("XYZ")], account, limits)
+    assert_pass(sold)
+    assert Code.POSITION_SIZE in bought.codes

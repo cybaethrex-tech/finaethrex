@@ -98,6 +98,9 @@ class _Running:
     # duplicate or malformed position, a malformed placed order) raise _InvalidAccount
     # instead and block everything: the gate cannot trust what is held.
     money_problems: list[str] = field(default_factory=list)
+    # Shares that passed exits in the batch will sell. They are still held until those
+    # exits fill, so entries are sized as if they were not sold.
+    exiting: dict[str, int] = field(default_factory=dict)
 
 
 def _to_decimal(name: str, value: Any) -> Decimal:
@@ -298,6 +301,7 @@ def _check_exit(order: _Parsed, run: _Running) -> tuple[list[Reason], _Apply]:
     def apply() -> None:
         # Position shrinks; cash is not credited and the slot is not freed until filled.
         run.positions[order.symbol] -= order.qty
+        run.exiting[order.symbol] = run.exiting.get(order.symbol, 0) + order.qty
 
     return [], apply
 
@@ -353,7 +357,10 @@ def _check_entry(order: _Parsed, run: _Running, limits: RiskLimits) -> tuple[lis
     held = run.positions.get(order.symbol, 0)
     new_qty = held - qty if short else held + qty
     ref_price = max(entry, run.prices.get(order.symbol, entry))
-    position_value = abs(new_qty) * ref_price
+    # Sized against what is held until the exits ahead fill, not after.
+    still_held = held + run.exiting.get(order.symbol, 0)
+    sized_qty = still_held - qty if short else still_held + qty
+    position_value = max(abs(new_qty), abs(sized_qty)) * ref_price
     max_position = run.equity * limits.max_position_pct / HUNDRED
     if position_value > max_position:
         reasons.append(
