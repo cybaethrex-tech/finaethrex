@@ -49,6 +49,8 @@ def price_summary(bars: Sequence[Bar], as_of: date) -> PriceSummary:
         raise DataError(f"no bars on or before {as_of}")
     last = known[-1]
     year = [b for b in known if b.date > as_of - YEAR]
+    if not year:
+        raise DataError(f"no bars in the year before {as_of}: the last is {last.date}")
     return PriceSummary(
         last_date=last.date,
         last_close=last.close,
@@ -74,13 +76,17 @@ def build_pack(candidate: Candidate, provider: DataProvider, as_of: date) -> Evi
     symbol = candidate.symbol
     bars = provider.bars([symbol], as_of)[symbol]
     scores, raw = _scores(candidate.scores)
+    try:
+        price = price_summary(bars, as_of)
+    except DataError as exc:
+        raise DataError(f"{symbol}: {exc}") from exc
     return EvidencePack(
         symbol=symbol,
         currency=candidate.currency,
         as_of=as_of,
         scores=scores,
         raw_values=raw,
-        price=price_summary(bars, as_of),
+        price=price,
         fundamentals=provider.fundamentals(symbol, as_of),
         evidence=provider.evidence(symbol, as_of),
     )

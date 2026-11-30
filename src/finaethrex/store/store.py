@@ -571,6 +571,15 @@ class Store:
         )
         return tuple(_run(r) for r in rows)
 
+    def latest_succeeded_as_of(self) -> tuple[date, int] | None:
+        """The latest as_of any pipeline run succeeded for, and the newest such run."""
+        row = _row(
+            self.conn,
+            "SELECT p.as_of, r.id FROM runs r JOIN pipeline_runs p ON p.run_id = r.id"
+            " WHERE r.status = 'succeeded' ORDER BY p.as_of DESC, r.id DESC",
+        )
+        return None if row is None else (decode_date(row[0]), row[1])
+
     # screener and analyst
 
     def add_candidate(

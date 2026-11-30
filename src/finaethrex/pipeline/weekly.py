@@ -27,6 +27,7 @@ Nothing here reads the system clock: ``clock`` is passed in.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -56,6 +57,8 @@ STEPS = ("universe", "screen", "packs", "analyst", "snapshot", "proposer", "fini
 ANALYSTS = ("live", "stub")
 MAX_ERROR_CHARS = 2000
 
+logger = logging.getLogger(__name__)
+
 
 class PipelineRefused(Exception):
     """The pipeline would not start. Nothing was written."""
@@ -69,6 +72,22 @@ class StepFailed(Exception):
         self.run = run
         self.step = step
         self.error = error
+
+
+class FailureNotRecorded(Exception):
+    """A step raised, and recording that failure raised too (a lock timeout, say). The
+    run is still open; both errors are kept here and logged."""
+
+    def __init__(self, run_id: int, step: str, error: str, record_error: str) -> None:
+        super().__init__(
+            f"run {run_id} failed at step {step}: {error}. Recording the failure also "
+            f"failed: {record_error}. The run is still open: close it with "
+            f"`python -m finaethrex.pipeline abandon --run {run_id} --db ...`"
+        )
+        self.run_id = run_id
+        self.step = step
+        self.error = error
+        self.record_error = record_error
 
 
 @dataclass(frozen=True)
@@ -116,14 +135,23 @@ def describe_error(exc: BaseException) -> str:
 
 
 def check_can_start(store: Store, as_of: date, *, rerun: bool) -> None:
-    """Raise PipelineRefused if a run is still open, or (without ``rerun``) a run for
-    this as_of has already succeeded."""
+    """Raise PipelineRefused if a run is still open, if as_of is earlier than the as_of
+    of the latest run that succeeded (``rerun`` does not override this: a backdated run
+    would write a snapshot and proposals priced from old data that look current), or
+    (without ``rerun``) a run for this as_of has already succeeded."""
     open_runs = store.open_runs()
     if open_runs:
         ids = ", ".join(str(r.id) for r in open_runs)
         raise PipelineRefused(
             f"run {ids} is still open. If it is not running any more, close it with "
             f"`python -m finaethrex.pipeline abandon --run {open_runs[0].id} --db ...`"
+        )
+    latest = store.latest_succeeded_as_of()
+    if latest is not None and as_of < latest[0]:
+        raise PipelineRefused(
+            f"as_of {as_of} is earlier than {latest[0]}, the as_of of run {latest[1]}, "
+            "which succeeded. A backdated run would price the account snapshot and its "
+            "proposals from old data, so it is refused even with --rerun"
         )
     done = store.succeeded_runs_for(as_of)
     if done and not rerun:
@@ -251,7 +279,15 @@ class WeeklyRun:
                 getattr(self, step)()
             except Exception as exc:
                 error = describe_error(exc)
-                run = self.store.fail_run(self.run_id, step=step, error=error, at=self.clock())
+                logger.error("run %s failed at step %s: %s", self.run_id, step, error)
+                try:
+                    run = self.store.fail_run(self.run_id, step=step, error=error, at=self.clock())
+                except Exception as record_exc:
+                    record_error = describe_error(record_exc)
+                    logger.error(
+                        "run %s: recording the failure failed: %s", self.run_id, record_error
+                    )
+                    raise FailureNotRecorded(self.run_id, step, error, record_error) from exc
                 self.result.run = run
                 raise StepFailed(run, step, error) from exc
         return self.result

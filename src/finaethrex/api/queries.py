@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from finaethrex.analyst.stub import STUB_MODEL
 from finaethrex.api.evidence import EvidenceView, cited_evidence
 from finaethrex.risk import Decision, Order
 from finaethrex.store import (
@@ -55,9 +56,6 @@ def get_run(store: Store, run_id: int) -> Run | None:
         return store.get_run(run_id)
     except StoreError:
         return None
-
-
-STUB_MODEL = "stub"
 
 
 @dataclass(frozen=True)
@@ -313,12 +311,18 @@ def approved_unsent_entries(store: Store, exclude: int | None = None) -> list[Or
 
 
 def pending_exit(store: Store, symbol: str) -> int | None:
-    """An exit for ``symbol`` that is undecided, or approved and not yet sent."""
+    """An exit for ``symbol`` that is undecided, or approved and not yet sent.
+
+    An undecided exit from an analysis in a failed run is not counted: it can never be
+    approved (migration 0006), so it must not stand in the way of a manual exit. One
+    in a run that is still open is counted, because that run may yet succeed."""
     row = store.conn.execute(
         "SELECT p.id FROM proposals p LEFT JOIN approvals a ON a.proposal_id = p.id"
         " LEFT JOIN orders o ON o.approval_id = a.id"
+        " LEFT JOIN runs r ON r.id = p.run_id"
         " WHERE p.symbol = ? AND p.intent = 'exit'"
         " AND (a.id IS NULL OR (a.decision = 'approve' AND o.id IS NULL))"
+        " AND NOT (p.source = 'analysis' AND a.id IS NULL AND r.status = 'failed')"
         " ORDER BY p.id DESC LIMIT 1",
         (symbol,),
     ).fetchone()
@@ -339,13 +343,15 @@ class AttentionItem:
 
 
 def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
+    """The proposer's needs-attention list for the run. When the run did not succeed,
+    every other held position is listed too, so each one can be exited by hand: nothing
+    from that run can be approved."""
     pr = proposer_run(store, run_id)
-    if pr is None or not isinstance(pr.result, dict):
-        return []
+    entries = pr.result.get("needs_attention", []) if pr and isinstance(pr.result, dict) else []
     snap = store.latest_snapshot()
     held = {} if snap is None else {p.symbol: p.qty for p in snap.positions}
     items = []
-    for entry in pr.result.get("needs_attention", []):
+    for entry in entries:
         symbol = str(entry.get("symbol"))
         analysis = None
         analysis_id = entry.get("analysis_id")
@@ -364,6 +370,24 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
                 pending_exit=pending_exit(store, symbol),
             )
         )
+    run = store.get_run(run_id)
+    if run.status is not RunStatus.SUCCEEDED:
+        listed = {item.symbol for item in items}
+        reason = (
+            f"Run #{run_id} did not succeed, so nothing from it can be approved. Exit by "
+            "hand here if this position should be closed."
+        )
+        for symbol in sorted(set(held) - listed):
+            items.append(
+                AttentionItem(
+                    symbol=symbol,
+                    outcome=None,
+                    failure_reason=reason,
+                    analysis=None,
+                    held_qty=held[symbol],
+                    pending_exit=pending_exit(store, symbol),
+                )
+            )
     return items
 
 

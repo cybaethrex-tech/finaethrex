@@ -1,5 +1,6 @@
 """The weekly run on the sample data with the stub analyst, checked through trace()."""
 
+import sqlite3
 from datetime import date
 from decimal import Decimal
 
@@ -10,6 +11,7 @@ from finaethrex.analyst.stub import STUB_MODEL
 from finaethrex.data import FileDataProvider
 from finaethrex.pipeline import (
     STEPS,
+    FailureNotRecorded,
     PipelineAccount,
     PipelineRefused,
     StepFailed,
@@ -19,7 +21,7 @@ from finaethrex.pipeline import (
     run_weekly,
 )
 from finaethrex.risk import Decision, Position
-from finaethrex.store import RunStatus, StoreError
+from finaethrex.store import RunStatus, Store, StoreError
 from tests.pipeline.helpers import (
     AS_OF,
     CASH,
@@ -177,6 +179,27 @@ def test_a_failing_step_fails_the_run_and_nothing_later_runs(store, monkeypatch,
         assert count(store, "proposals") == 0
 
 
+def test_a_failure_to_record_the_failure_keeps_both_errors(store, monkeypatch, caplog):
+    """If fail_run itself raises (a lock timeout, say), the step's error is not lost."""
+
+    def locked(self, *args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(WeeklyRun, "analyst", boom)
+    monkeypatch.setattr(Store, "fail_run", locked)
+    with pytest.raises(FailureNotRecorded) as info:
+        run(store)
+    e = info.value
+    assert (e.run_id, e.step, e.error) == (1, "analyst", "RuntimeError: injected failure")
+    assert e.record_error == "OperationalError: database is locked"
+    message = str(e)
+    assert "RuntimeError: injected failure" in message
+    assert "database is locked" in message
+    assert "abandon --run 1" in message
+    assert "RuntimeError: injected failure" in caplog.text
+    assert store.get_run(1).status is RunStatus.RUNNING  # still open: abandon closes it
+
+
 def test_a_failure_to_finish_leaves_proposals_that_cannot_be_approved(store, monkeypatch):
     """Only the finish step comes after the proposer. If it fails, the proposals are
     already written, so the database refuses to approve any of them."""
@@ -252,10 +275,35 @@ def test_rerun_allows_a_second_run_for_the_same_as_of(store):
     assert [r.id for r in store.succeeded_runs_for(AS_OF)] == [1, 2]
 
 
-def test_a_different_as_of_needs_no_rerun(store):
-    run(store)
-    later = run(store, as_of=date(2026, 11, 26), clock=Ticker(store.get_run(1).finished_at))
+def test_a_later_as_of_needs_no_rerun(store):
+    run(store, as_of=date(2026, 11, 26))
+    later = run(store, clock=Ticker(store.get_run(1).finished_at))
     assert later.run.status is RunStatus.SUCCEEDED
+
+
+@pytest.mark.parametrize("rerun", [False, True])
+def test_refuses_an_as_of_earlier_than_the_latest_success(store, rerun):
+    """A backdated run would price proposals and the snapshot from old data."""
+    run(store)
+    before = (count(store, "runs"), count(store, "account_snapshots"), count(store, "proposals"))
+    with pytest.raises(PipelineRefused, match="earlier than 2026-11-27, the as_of of run 1"):
+        run(
+            store, as_of=date(2026, 11, 26), rerun=rerun, clock=Ticker(store.get_run(1).finished_at)
+        )
+    after = (count(store, "runs"), count(store, "account_snapshots"), count(store, "proposals"))
+    assert after == before
+
+
+def test_a_failed_later_run_does_not_block_an_earlier_as_of(store):
+    """Only a run that succeeded sets the floor."""
+    clock = Ticker()
+    r = store.start_run(clock())
+    store.add_pipeline_run(
+        r.id, as_of=AS_OF, analyst="stub", data_dir="x", rerun=False, created_at=clock()
+    )
+    store.fail_run(r.id, step="universe", error="boom", at=clock())
+    earlier = run(store, as_of=date(2026, 11, 26), clock=clock)
+    assert earlier.run.status is RunStatus.SUCCEEDED
 
 
 def test_analyst_kind_must_match_the_client(store):

@@ -109,3 +109,14 @@ def test_a_proposal_from_a_failed_run_is_refused_with_a_message(monkeypatch):
         assert response.status_code == 200
         assert "comes from a run that did not succeed" in response.text
     assert store.trace(pid).approval is None
+
+
+def test_the_dashboard_uses_the_stub_modules_model_name():
+    """One definition: if the stub's model name changes, the banner still follows it."""
+    import inspect
+
+    from finaethrex.analyst import stub
+    from finaethrex.api import queries
+
+    assert queries.STUB_MODEL is stub.STUB_MODEL
+    assert "STUB_MODEL =" not in inspect.getsource(queries)

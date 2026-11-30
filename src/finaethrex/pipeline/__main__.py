@@ -8,14 +8,17 @@
 ANTHROPIC_API_KEY; ``stub`` reads verdicts from ``stub_verdicts.json`` in the data
 directory and is recorded, and shown, as not real AI output.
 
-Exit codes: 0 the run succeeded (or was abandoned), 1 a step failed (the run is recorded
-as failed), 2 refused before anything was written.
+Exit codes: 0 the run succeeded (or was abandoned); 1 a step failed (the run is recorded
+as failed, or, if recording that failed too, left open for ``abandon``); 2 refused: no
+run was started. A refusal after the arguments are checked may already have created the
+database file and brought its schema up to date, but it records no run.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import sqlite3
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, date, datetime
@@ -30,6 +33,7 @@ from finaethrex.data.files import PLAIN_DECIMAL
 from finaethrex.pipeline.account import PipelineAccount
 from finaethrex.pipeline.weekly import (
     Configs,
+    FailureNotRecorded,
     PipelineRefused,
     StepFailed,
     WeeklyResult,
@@ -181,9 +185,17 @@ def weekly(
         except StepFailed as exc:
             print(f"failed: {exc}. No proposal from this run can be approved.", file=err)
             return FAILED
+        except FailureNotRecorded as exc:
+            print(f"failed: {exc}. No proposal from this run can be approved.", file=err)
+            return FAILED
         print(f"as_of {as_of}", file=out)
         _report(result, args.analyst, out)
         return 0
+    except (StoreError, sqlite3.Error) as exc:
+        # Every step's errors become StepFailed, so these come from opening the store or
+        # starting the run. Starting is one transaction: no run was recorded.
+        print(f"refused: could not start the run: {type(exc).__name__}: {exc}", file=err)
+        return REFUSED
     finally:
         conn.close()
 

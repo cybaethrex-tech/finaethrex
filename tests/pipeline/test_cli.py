@@ -1,10 +1,12 @@
 """python -m finaethrex.pipeline: flags, refusals and exit codes. Offline."""
 
 import io
+import sqlite3
 from datetime import UTC, datetime
 
 import pytest
 
+from finaethrex.pipeline import WeeklyRun
 from finaethrex.pipeline.__main__ import main
 from finaethrex.store import RunStatus, Store, connect
 from tests.pipeline.helpers import SAMPLE, Ticker
@@ -95,7 +97,7 @@ def test_starting_cash_is_ignored_once_there_is_a_snapshot(tmp_path):
             "--analyst",
             "stub",
             "--as-of",
-            "2026-11-27",
+            "2026-11-26",
             "--starting-cash",
             "100000",
             clock=clock,
@@ -103,7 +105,7 @@ def test_starting_cash_is_ignored_once_there_is_a_snapshot(tmp_path):
         == 0
     )
     code, _, err = weekly(
-        db, "--analyst", "stub", "--as-of", "2026-11-26", "--starting-cash", "5", clock=clock
+        db, "--analyst", "stub", "--as-of", "2026-11-27", "--starting-cash", "5", clock=clock
     )
     assert code == 0, err
     assert "--starting-cash is ignored" in err
@@ -161,6 +163,36 @@ def test_a_failed_step_exits_1(tmp_path):
     store = open_store(db)
     assert store.get_run(1).status is RunStatus.FAILED
     assert store.get_run_failure(1).step == "universe"
+
+
+def test_a_failure_to_record_a_failure_exits_1_with_both_errors(tmp_path, monkeypatch):
+    def boom(self):
+        raise RuntimeError("injected failure")
+
+    def locked(self, *args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(WeeklyRun, "analyst", boom)
+    monkeypatch.setattr(Store, "fail_run", locked)
+    code, _, err = weekly(
+        tmp_path / "w.db", "--analyst", "stub", "--as-of", "2026-11-27", "--starting-cash", "1000"
+    )
+    assert code == 1
+    assert "injected failure" in err and "database is locked" in err
+    assert "Traceback" not in err
+
+
+def test_a_store_error_when_starting_exits_2_without_a_traceback(tmp_path, monkeypatch):
+    def locked(self, *args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(Store, "start_run", locked)
+    code, _, err = weekly(
+        tmp_path / "w.db", "--analyst", "stub", "--as-of", "2026-11-27", "--starting-cash", "1000"
+    )
+    assert code == 2
+    assert "refused" in err and "database is locked" in err
+    assert open_store(tmp_path / "w.db").open_runs() == ()
 
 
 def test_abandon_command(tmp_path):

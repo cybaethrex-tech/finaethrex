@@ -86,6 +86,12 @@ def test_price_summary_needs_a_bar():
         price_summary([bar(AS_OF + timedelta(days=1), "10.00")], AS_OF)
 
 
+def test_price_summary_needs_a_bar_in_the_last_year():
+    old = AS_OF - timedelta(days=400)
+    with pytest.raises(DataError, match=f"no bars in the year before {AS_OF}"):
+        price_summary([bar(old, "10.00")], AS_OF)
+
+
 # packs from the store ------------------------------------------------------------------
 
 
@@ -165,6 +171,15 @@ def test_held_position_missing_from_the_data_fails(store, provider):
     held = [Position("ZZZ", 10, Decimal("1.00"), "GBP")]
     with pytest.raises(DataError, match="ZZZ is not in"):
         build_subjects(store, run.id, provider, AS_OF, held, clock=clock)
+
+
+def test_pack_names_the_symbol_with_no_bars_in_the_last_year(store, tmp_path):
+    old = HEADER + "2025-09-01,9.00,9.00,9.00,9.00,1\n"
+    p = FileDataProvider(write_dir(tmp_path / "d", bars={"AAA": old, "BBB": old}))
+    run = screened(store)
+    (candidate,) = store.get_candidates(run.id)
+    with pytest.raises(DataError, match=f"AAA: no bars in the year before {AS_OF}"):
+        build_pack(candidate, p, AS_OF)
 
 
 def test_mark_to_market_uses_the_last_close_on_or_before_as_of(tmp_path):

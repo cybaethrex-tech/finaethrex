@@ -1,0 +1,84 @@
+"""A held position can always be exited by hand after a run fails, even when the failed
+run left an AI exit for it that can never be approved."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from decimal import Decimal
+
+from finaethrex.risk import Order, evaluate
+from finaethrex.store import ApprovalDecision
+from tests.api.helpers import LIMITS, NOW, post, proposal_id
+
+
+def held_qty(store, symbol: str) -> int:
+    return next(p.qty for p in store.latest_snapshot().positions if p.symbol == symbol)
+
+
+def stuck_ai_exit(store, symbol: str) -> int:
+    """A run that proposed an AI exit of ``symbol`` and then failed at ``finish``."""
+    run = store.start_run(NOW - timedelta(minutes=10))
+    c = store.add_candidate(run.id, symbol, "GBP", {"combined": 0.5}, NOW - timedelta(minutes=9))
+    a = store.add_analysis(
+        c.id,
+        model="claude-opus-5-5",
+        prompt="{}",
+        response="{}",
+        verdict="sell",
+        confidence=Decimal("0.8"),
+        thesis="Time to leave.",
+        invalidation="It recovers.",
+        created_at=NOW - timedelta(minutes=8),
+        mode="review",
+        kind="outcome",
+        prompt_hash="ab" * 32,
+        outcome="agreed",
+        key_risks=["Market"],
+        evidence_ids=["n1"],
+    )
+    order = Order(
+        symbol=symbol,
+        side="sell",
+        intent="exit",
+        qty=held_qty(store, symbol),
+        instrument="equity",
+        currency="GBP",
+    )
+    p = store.add_proposal(a.id, order, NOW - timedelta(minutes=7))
+    from finaethrex.api import SnapshotAccountProvider
+    from tests.api.helpers import ZONE
+
+    account = SnapshotAccountProvider(store, ZONE).account_state(NOW)
+    (verdict,) = evaluate([order], account, LIMITS, now=NOW - timedelta(minutes=6))
+    store.add_risk_verdict(p.id, verdict)
+    store.fail_run(run.id, step="finish", error="boom", at=NOW - timedelta(minutes=5))
+    return p.id
+
+
+def test_a_stuck_ai_exit_does_not_stop_a_manual_exit(client, store):
+    stuck = stuck_ai_exit(store, "HLDB")
+    blocked = post(client, f"/proposals/{stuck}/approve")
+    assert "did not succeed" in blocked.text
+
+    form = post(client, "/attention/exit", {"symbol": "HLDB", "reason": "Out."}, follow=False)
+    assert form.status_code == 303
+    pid = proposal_id(store, "HLDB")
+    assert pid != stuck
+    response = post(client, f"/proposals/{pid}/approve")
+    assert "Approved." in response.text
+    assert store.trace(pid).approval.decision is ApprovalDecision.APPROVE
+
+
+def test_needs_attention_offers_every_held_position_after_a_failed_run(client, store):
+    stuck_ai_exit(store, "HLDB")
+    page = client.get("/attention").text
+    # HLDA still has an approvable exit from the earlier, successful run.
+    assert f'href="/proposals/{proposal_id(store, "HLDA")}">proposal #' in page
+    for symbol in ("HLDB", "HLDC", "HLDD"):
+        assert f'name="symbol" value="{symbol}"' in page, symbol
+    assert "did not succeed" in page
+
+
+def test_needs_attention_does_not_list_every_position_after_a_successful_run(client, store):
+    page = client.get("/attention").text
+    assert 'name="symbol" value="HLDD"' not in page
