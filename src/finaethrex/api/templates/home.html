@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% from "_ui.html" import alert, badge, card, empty, equity_note, help, meter, missing, pnl, run_badge, sort_th, stat_tile, step_badge, symbol, term, duration %}
+{% block subtitle %}<p class="subtitle">What needs you, how much risk is in use, and what the latest run did.</p>{% endblock %}
+{% block content %}
+{% set h = home %}
+{% if h.first_run %}
+<div class="grid">
+  {% call card("Getting started", span=12, id="getting-started") %}
+  <p>Nothing has been recorded yet. Run one weekly cycle on the invented sample data, with the stub analyst (no API key, no cost, not real analysis):</p>
+  <pre class="command"><code>python -m finaethrex.pipeline weekly --analyst stub --data sample_data --db {{ db_path }} --starting-cash 100000</code></pre>
+  <p class="muted">Then reload this page. The run screens the sample universe, asks the stub for a verdict on each selected stock, sizes proposals and checks each one with the risk gate. Nothing is ever sent to a broker: approving only records your decision.</p>
+  {% endcall %}
+</div>
+{% else %}
+{% set cur = h.note.currency if h.note else "GBP" %}
+<div class="grid">
+  {% if h.tiles %}
+  <dl class="tiles span-12" aria-label="Account">
+    {% for t in h.tiles %}{{ stat_tile(t, cur, h.note.taken_at | stamp if h.note else none) }}{% endfor %}
+  </dl>
+  {% if h.note and h.note.uncounted %}<div class="span-12">{{ equity_note(h.note) }}</div>{% endif %}
+  {% else %}
+  <div class="span-12">{{ alert("warn", "No account snapshot is recorded.", "The account tiles appear after the first run that reaches its snapshot step.") }}</div>
+  {% endif %}
+
+  {% call card("Action needed", span=6, id="actions") %}
+  {% if h.actions %}
+  <ul class="actions">
+    {% for a in h.actions %}
+    <li class="action action-{{ a.kind }}">
+      <a href="{{ a.href }}"><strong>{{ a.title }}</strong></a>
+      <span class="muted">{{ a.detail }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  {{ empty("Nothing needs you right now.", "No proposal is waiting, no position needs attention and the latest run succeeded.") }}
+  {% endif %}
+  {% if h.expired %}
+  <div class="muted small note-line">{{ h.expired }} undecided proposal{{ "" if h.expired == 1 else "s" }} from older runs {{ "has" if h.expired == 1 else "have" }} expired{{ help("expired") }}: {{ "it" if h.expired == 1 else "they" }} can be rejected, not approved, and {{ "is" if h.expired == 1 else "are" }} not counted as waiting.</div>
+  {% endif %}
+  {% endcall %}
+
+  {% call card("Risk in use", span=6, id="risk", aside="against the risk limits") %}
+  {% if h.meters %}
+  <div class="meters">{% for m in h.meters %}{{ meter(m) }}{% endfor %}</div>
+  {% else %}
+  {{ empty("No account state to measure.", "The meters need an account snapshot.") }}
+  {% endif %}
+  {% endcall %}
+
+  {% call card("Open positions", span=12, id="positions", aside=(h.positions | length) ~ " held") %}
+  {% if h.positions %}
+  <div class="table-scroll">
+  <table class="data">
+    <caption class="sr-only">Open positions, sortable by the column headers</caption>
+    <thead><tr>
+      {{ sort_th("Symbol", "symbol", h.sort, h.direction) }}
+      <th scope="col">Name</th>
+      {{ sort_th("Quantity", "qty", h.sort, h.direction, True) }}
+      <th scope="col" class="num">Average cost{{ help("average_cost") }}</th>
+      <th scope="col" class="num">Last price</th>
+      {{ sort_th("Value", "value", h.sort, h.direction, True) }}
+      {{ sort_th("P&L", "pnl", h.sort, h.direction, True) }}
+      {{ sort_th("P&L %", "pnl_pct", h.sort, h.direction, True) }}
+      {{ sort_th("To stop", "to_stop", h.sort, h.direction, True, "distance_to_stop") }}
+      <th scope="col" class="num">To target{{ help("distance_to_target") }}</th>
+    </tr></thead>
+    <tbody>
+    {% for r in h.positions %}
+    <tr>
+      <th scope="row">{{ symbol(r.symbol) }}{% if r.kind != "counted" %} {{ badge("warn", {"stale": "stale", "unpriced": "no price", "foreign": r.currency}[r.kind]) }}{% endif %}</th>
+      <td>{% if r.name %}{{ r.name }}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="num">{{ r.qty | number }}</td>
+      <td class="num">{% if r.avg_cost is none %}<span class="muted" title="{{ r.cost_reason }}">—</span>{% else %}{{ r.avg_cost | money(r.currency) }}{% endif %}</td>
+      <td class="num">{% if r.kind == "unpriced" %}<span class="muted">unknown</span>{% else %}{{ r.last_price | money(r.currency) }}<span class="cell-sub">{{ r.price_date | day }}</span>{% endif %}</td>
+      <td class="num">{% if r.value is none %}<span class="muted">—</span>{% else %}{{ r.value | money(r.currency) }}{% endif %}</td>
+      <td class="num">{% if r.pnl is none %}<span class="muted">—</span>{% else %}{{ pnl(r.pnl, r.currency) }}{% endif %}</td>
+      <td class="num">{% if r.pnl_pct is none %}<span class="muted">—</span>{% else %}{{ pnl(r.pnl_pct, kind="pct") }}{% endif %}</td>
+      <td class="num">{% if r.to_stop_pct is none %}<span class="muted">—</span>{% else %}<span class="num">{{ r.to_stop_pct | signed_pct }}</span><span class="cell-sub">{{ r.stop | money(r.currency) }}</span>{% endif %}</td>
+      <td class="num">{% if r.to_target_pct is none %}<span class="muted">—</span>{% else %}<span class="num">{{ r.to_target_pct | signed_pct }}</span><span class="cell-sub">{{ r.target | money(r.currency) }}</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% set reasons = h.positions | map(attribute="cost_reason") | reject("none") | unique | list %}
+  {% if reasons %}<p class="table-note">Average cost, P&amp;L and distances shown as — : {{ reasons | join(" ") }}</p>{% endif %}
+  {% if h.positions | selectattr("name", "none") | list %}<p class="table-note">Names shown as — : the data source is not available to the dashboard (start it with --data-dir) or does not list the symbol.</p>{% endif %}
+  {% else %}
+  {{ empty("No positions are held.", "Approved entries become positions once the broker module sends them and they fill.") }}
+  {% endif %}
+  {% endcall %}
+
+  {% if h.panel %}{% set p = h.panel %}
+  {% call card("Latest run", span=12, id="latest-run", aside="Run #" ~ p.run.id) %}
+  <dl class="run-facts">
+    <div><dt>Status</dt><dd>{{ run_badge(p.run) }}{% if p.stub %} {{ badge("stub", "stub analyst") }}{% endif %}</dd></div>
+    <div><dt>{{ term("as_of") }}</dt><dd class="num">{{ p.as_of | day }}</dd></div>
+    <div><dt>Started</dt><dd class="num">{{ p.run.started_at | stamp }}</dd></div>
+    <div><dt>Duration</dt><dd class="num">{% if p.duration is none %}still running{% else %}{{ duration(p.duration) }}{% endif %}</dd></div>
+    <div><dt>{{ term("analyst_cost") }}</dt><dd class="num">{% if p.analyst %}{{ p.analyst.estimated_cost | money(p.analyst.cost_currency) }} <span class="muted">estimated, {{ "{:,}".format(p.analyst.total_tokens) }} tokens</span>{% else %}{{ missing("No analyst record for this run.") }}{% endif %}</dd></div>
+  </dl>
+  <ol class="pipeline" aria-label="Steps of run #{{ p.run.id }}">
+    {% for s in p.steps %}
+    <li class="pipe-step is-{{ s.status | replace(' ', '-') }}">
+      <span class="pipe-name">{{ s.name }}</span>
+      {{ step_badge(s.status) }}
+      <span class="pipe-summary">{{ s.summary }}</span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% endcall %}
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

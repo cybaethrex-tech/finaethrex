@@ -26,6 +26,7 @@ from finaethrex.api.security import (
     check_bind,
     token_from_env,
 )
+from finaethrex.data import FileDataProvider
 from finaethrex.proposer import load_config as load_proposer_config
 from finaethrex.risk import load_limits
 from finaethrex.store import Store, connect, migrate
@@ -39,6 +40,7 @@ def build(
     config_dir: Path,
     environ: Mapping[str, str],
     clock: Clock,
+    data_dir: Path | None = None,
 ) -> FastAPI:
     """Check the settings, open the store and build the app. Raises on a bad setting."""
     token = token_from_env(environ)
@@ -57,6 +59,8 @@ def build(
         clock=clock,
         token=token,
         allowed_hosts=allowed_hosts(host),
+        data=None if data_dir is None else FileDataProvider(data_dir),
+        db_path=db,
     )
 
 
@@ -66,6 +70,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--config-dir", type=Path, default=Path("config"))
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=None,
+        help="the data source, for company names and price charts (e.g. sample_data)",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
@@ -75,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
             config_dir=args.config_dir,
             environ=os.environ,
             clock=SystemClock(),
+            data_dir=args.data_dir,
         )
     except (DashboardConfigError, TradingModeError) as exc:
         print(f"dashboard not started: {exc}", file=sys.stderr)

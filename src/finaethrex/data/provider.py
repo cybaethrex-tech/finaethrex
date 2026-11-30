@@ -27,6 +27,10 @@ class DataProvider(Protocol):
         """Every instrument, with its bars and fundamentals known on ``as_of``."""
         ...
 
+    def name(self, symbol: str) -> str:
+        """The company's name, for display. Raises DataError if unknown."""
+        ...
+
     def currency(self, symbol: str) -> str:
         """The ISO currency the source prices ``symbol`` in. Raises DataError if unknown."""
         ...

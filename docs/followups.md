@@ -12,6 +12,6 @@ they were found. One line each, with where it came from.
 - PR #13: `abandon` crashes with a traceback (exit 1) on a database error in `migrate` or Store setup instead of "refused" with exit 2 (`pipeline/__main__.py` abandon_command).
 - PR #13: the card's stale value adds stale holdings of different currencies into one figure in the order's currency (`api/queries.py` `stale_value`, `_card.html`).
 - PR #13: `PipelineAccount.describe()` prints "starting cash None" when there is no snapshot and no starting cash (`pipeline/account.py`).
-- PR #14: Overview's "Undecided … waiting for you" tile and the History page count expired proposals as undecided (`api/queries.py` `run_summary`); count them apart.
-- PR #14: `latest_run` and `all_runs` order runs by `started_at`, while expiry takes the most recent successful run by id (`api/queries.py`); with a clock that steps back, the default run shown can be an expired one. Order both by id.
+- [x] Done in the dashboard redesign: Home's "waiting for your decision" leaves expired proposals out and counts them apart. PR #14: Overview's "Undecided … waiting for you" tile and the History page count expired proposals as undecided (`api/queries.py` `run_summary`); count them apart.
+- [x] Done in the dashboard redesign: `latest_run` is the highest run that succeeded (else the highest), `all_runs` is ordered by id. PR #14: `latest_run` and `all_runs` order runs by `started_at`, while expiry takes the most recent successful run by id (`api/queries.py`); with a clock that steps back, the default run shown can be an expired one. Order both by id.
 - PR #14: `proposal_view` queries the latest successful run id once per card (`api/queries.py`); fetch it once per page in `run_proposals` and `exits_outside_runs`.

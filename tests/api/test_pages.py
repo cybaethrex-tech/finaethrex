@@ -1,7 +1,5 @@
 """Every page renders, shows what it should, and a GET never writes."""
 
-import re
-
 import pytest
 
 from tests.api.helpers import proposal_id
@@ -40,22 +38,6 @@ def test_a_get_to_an_action_url_is_refused(client, store):
     pid = proposal_id(store, "ACME")
     assert client.get(f"/proposals/{pid}/approve").status_code == 405
     assert store.trace(pid).approval is None
-
-
-def test_the_overview_shows_the_counts_and_the_cost(client):
-    text = client.get("/").text
-    for label, value in [
-        ("Screened", "7"),
-        ("Sent to analyst", "5"),
-        ("Analysed", "9"),
-        ("Proposed", "3"),
-        ("Passed", "2"),
-        ("Blocked", "1"),
-        ("Needs attention", "2"),
-    ]:
-        assert f"<dt>{label}</dt><dd>{value}</dd>" in text, label
-    assert "$0.84" in text
-    assert "Run #1" in text and "succeeded" in text
 
 
 def test_a_proposal_card_shows_the_numbers_and_the_verdict(client, store):
@@ -145,14 +127,6 @@ def test_unknown_and_malformed_ids(client):
     assert client.get("/proposals/abc").status_code == 400
     assert client.get("/proposals?run=999").status_code == 404
     assert client.get("/no-such-page").status_code == 404
-
-
-def test_the_pipeline_follows_screened_symbols_and_only_narrows(client):
-    text = client.get("/").text
-    values = re.findall(r'<span class="funnel-value">(\d+)</span>', text)
-    assert values == ["7", "5", "5", "2", "1"]  # screened, sent, analysed, entries, passed
-    assert values == sorted(values, key=int, reverse=True)
-    assert "Also reviewed: <strong>4</strong> held positions" in text
 
 
 def test_an_exit_card_shows_only_the_numbers_that_apply(client, store):

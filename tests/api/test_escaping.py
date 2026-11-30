@@ -14,7 +14,7 @@ TEMPLATE_TAGS = {
     "header", "nav", "a", "form", "input", "button", "main", "p", "h1", "h2", "h3", "h4",
     "section", "ul", "ol", "li", "details", "summary", "code", "dl", "dt", "dd", "label",
     "textarea", "article", "pre", "br", "table", "thead", "tbody", "tr", "th", "td",
-    "select", "option", "aside", "footer", "blockquote", "small",
+    "select", "option", "aside", "footer", "blockquote", "small", "caption",
     "svg", "path", "rect", "circle", "ellipse",
 }  # fmt: skip
 
@@ -43,7 +43,8 @@ def assert_inert(text):
     c = parse(text)
     assert set(c.tags) <= TEMPLATE_TAGS, set(c.tags) - TEMPLATE_TAGS
     assert not [name for name, _ in c.attrs if name.startswith("on")]
-    assert c.scripts == [{"src": "/static/app.js", "defer": None}]
+    # Not deferred: it sets the remembered theme before the first paint.
+    assert c.scripts == [{"src": "/static/app.js"}]
     assert "<script>" not in text and "<img" not in text and "<b>" not in text
 
 

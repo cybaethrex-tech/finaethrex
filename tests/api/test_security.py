@@ -199,10 +199,10 @@ def test_the_token_never_appears_in_a_page(client, store):
 
 
 def test_a_server_error_shows_nothing_of_the_cause(client, store, monkeypatch, caplog):
-    def boom(*_):
+    def boom(*_, **__):
         raise RuntimeError(f"secret detail {TOKEN}")
 
-    monkeypatch.setattr("finaethrex.api.queries.run_summary", boom)
+    monkeypatch.setattr("finaethrex.api.workspace.home", boom)
     response = client.get("/")
     assert response.status_code == 500
     assert "secret detail" not in response.text and TOKEN not in response.text

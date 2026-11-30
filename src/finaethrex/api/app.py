@@ -28,9 +28,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from finaethrex.account import AccountProvider
-from finaethrex.api import decisions, queries
+from finaethrex.api import decisions, queries, workspace
+from finaethrex.api import format as fmt
 from finaethrex.api.clock import Clock
 from finaethrex.api.decisions import BadText, Result, clean_text
+from finaethrex.api.glossary import GLOSSARY
 from finaethrex.api.security import (
     LOGIN_COOKIE,
     LOOPBACK_HOSTS,
@@ -44,6 +46,7 @@ from finaethrex.api.security import (
     same,
     same_origin,
 )
+from finaethrex.data import DataProvider
 from finaethrex.risk import RiskLimits
 from finaethrex.risk.gate import SYMBOL_RE
 from finaethrex.store import Store, StoreError
@@ -130,6 +133,8 @@ class Deps:
     account: AccountProvider
     clock: Clock
     sessions: Sessions
+    data: DataProvider | None = None
+    db_path: str | None = None
 
 
 def _money(value: Any, currency: str | None = None) -> str:
@@ -163,6 +168,8 @@ def _environment() -> Environment:
         lstrip_blocks=True,
     )
     env.filters.update(money=_money, pct=_pct, ts=_ts, opt=_opt)
+    env.filters.update({k: v for k, v in fmt.FILTERS.items() if k not in ("money", "pct")})
+    env.globals["GLOSSARY"] = GLOSSARY
     # tojson for stored JSON, which holds Decimals. Jinja's tojson still escapes < > & '.
     env.policies["json.dumps_function"] = _dumps
     return env
@@ -188,13 +195,17 @@ def create_app(
     clock: Clock,
     token: str | None,
     allowed_hosts: list[str] | tuple[str, ...] = LOOPBACK_HOSTS,
+    data: DataProvider | None = None,
+    db_path: str | None = None,
 ) -> FastAPI:
     """Build the app around an open store. The caller owns the connection."""
     if store.allow_live != mode.live:
         raise ValueError("Store(allow_live=...) must come from the trading mode")
-    deps = Deps(store, limits, mode, account, clock, Sessions(token, clock))
+    deps = Deps(store, limits, mode, account, clock, Sessions(token, clock), data, db_path)
     env = _environment()
-    lock = threading.Lock()  # one request at a time touches the store
+    # One request at a time touches the store. Re-entrant: render() reads the store for
+    # the top bar, and is also called from inside a handler's ``with lock``.
+    lock = threading.RLock()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.deps = deps
@@ -205,7 +216,14 @@ def create_app(
         code = request.query_params.get("result")
         message = MESSAGES.get(code) if code else None
         context.setdefault("flags", None)
+        shell = None
+        try:
+            with lock:
+                shell = workspace.shell(deps.store)
+        except Exception as exc:  # the top bar must never stop a page, least an error page
+            logger.error("dashboard shell failed: %s", type(exc).__name__)
         html = env.get_template(name).render(
+            shell=shell,
             mode=deps.mode,
             session=session,
             csrf=session.csrf if session else "",
@@ -362,19 +380,37 @@ def create_app(
         return queries.latest_run(deps.store) if run is None else queries.get_run(deps.store, run)
 
     @app.get("/")
-    async def overview(request: Request):
+    async def home(request: Request, sort: str = "symbol", dir: str = "asc"):
+        now = deps.clock.now()
         with lock:
+            view = workspace.home(
+                deps.store,
+                limits=deps.limits,
+                account=deps.account,
+                provider=deps.data,
+                now=now,
+                today=now.date(),
+                sort=sort,
+                direction=dir,
+            )
             run = queries.latest_run(deps.store)
-            summary = None if run is None else queries.run_summary(deps.store, run)
-            account_line = deps.account.describe()
+            flags = None if run is None else queries.run_flags(deps.store, run.id)
         return render(
             request,
-            "overview.html",
-            title="Overview",
-            summary=summary,
-            account_line=account_line,
-            flags=None if summary is None else summary.flags,
+            "home.html",
+            title="Home",
+            home=view,
+            flags=flags,
+            db_path=deps.db_path or "finaethrex.db",
         )
+
+    @app.get("/symbols/{symbol}")
+    async def symbol_page(request: Request, symbol: str):
+        # The Symbol page is built in the next part of the redesign. Until then a symbol
+        # link opens what exists for it: where it got to in the latest run.
+        if not SYMBOL_RE.fullmatch(symbol):
+            return page_error(request, 404, "No such symbol.")
+        return redirect("/why-not", symbol=symbol)
 
     @app.get("/proposals")
     async def proposals(request: Request, run: int | None = None):
