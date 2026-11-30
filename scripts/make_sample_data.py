@@ -4,6 +4,11 @@ code always writes the same bytes (a test checks the committed copy against it).
     python scripts/make_sample_data.py            # writes sample_data/
     python scripts/make_sample_data.py --out DIR
 
+It writes into a new directory beside the target and swaps it into place. An existing
+target is replaced only if it holds the generator's marker file (.finaethrex-sample-data);
+the repository root, the home directory, a filesystem root and the current directory or
+its ancestors are always refused.
+
 Everything here is invented: the companies, their tickers, the prices, the figures and
 the news. None of it describes a real company or a real market.
 
@@ -31,6 +36,8 @@ import json
 import math
 import random
 import shutil
+import sys
+import tempfile
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -256,6 +263,7 @@ def build() -> dict[str, str]:
     files["fundamentals.json"] = dump(fundamentals)
     files["stub_verdicts.json"] = dump(stub)
     files["README.md"] = README
+    files[MARKER] = MARKER_TEXT  # lets a later run replace this directory, and only this
     return files
 
 
@@ -273,19 +281,74 @@ marks every page of it "STUB ANALYST: not real AI output".
 """
 
 
+MARKER = ".finaethrex-sample-data"
+MARKER_TEXT = "Written by scripts/make_sample_data.py. Replaced whole on regeneration.\n"
+
+
+class Refused(Exception):
+    """The target is not one the generator may replace. Nothing was changed."""
+
+
+def check_target(out: Path) -> Path:
+    """The resolved target, or Refused if writing there could destroy something."""
+    target = out.expanduser().resolve()
+    cwd = Path.cwd().resolve()
+    if target == Path(target.anchor):
+        raise Refused(f"{target} is a filesystem root")
+    if target == ROOT:
+        raise Refused(f"{target} is the repository root")
+    if target == Path.home().resolve():
+        raise Refused(f"{target} is the home directory")
+    if cwd == target or target in cwd.parents:
+        raise Refused(f"{target} is the current directory or one of its ancestors")
+    if target.exists() or target.is_symlink():
+        if not target.is_dir():
+            raise Refused(f"{target} exists and is not a directory")
+        if not (target / MARKER).is_file():
+            raise Refused(
+                f"{target} has no {MARKER} marker, so this generator did not write it. "
+                "Remove it yourself or choose another --out"
+            )
+    return target
+
+
 def write(out: Path) -> None:
-    if out.exists():
-        shutil.rmtree(out)
-    for rel, text in build().items():
-        path = out / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8", newline="\n")
+    """Write into a new directory beside ``out``, then swap it into place. An existing
+    ``out`` is replaced only if it holds the marker; rmtree only ever runs on a
+    directory that holds it."""
+    target = check_target(out)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fresh = Path(tempfile.mkdtemp(prefix=f".{target.name}.new-", dir=target.parent))
+    (fresh / MARKER).write_text(MARKER_TEXT, encoding="utf-8", newline="\n")
+    old = None
+    try:
+        for rel, text in build().items():
+            path = fresh / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="\n")
+        if target.exists():
+            old = Path(tempfile.mkdtemp(prefix=f".{target.name}.old-", dir=target.parent))
+            old.rmdir()  # only its unique name is wanted
+            target.rename(old)
+        fresh.rename(target)
+    except BaseException:
+        if old is not None and old.exists() and not target.exists():
+            old.rename(target)  # put the previous copy back
+        if (fresh / MARKER).is_file():
+            shutil.rmtree(fresh)
+        raise
+    if old is not None and (old / MARKER).is_file():
+        shutil.rmtree(old)
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", type=Path, default=ROOT / "sample_data")
-    write(p.parse_args().out)
+    try:
+        write(p.parse_args().out)
+    except Refused as exc:
+        print(f"refused: {exc}. Nothing was changed.", file=sys.stderr)
+        raise SystemExit(2) from exc
 
 
 if __name__ == "__main__":
