@@ -1,4 +1,6 @@
-"""A proposal from an analysis can be approved only while its run is the most recent
+"""Lives under tests/pipeline/ because it runs the pipeline on sample_data/ (CLAUDE.md).
+
+A proposal from an analysis can be approved only while its run is the most recent
 run that succeeded. Once a newer run succeeds (a later as_of, or a --rerun of the same
 one) the older run's proposals have expired: still shown, still rejectable, never
 approvable. Manual and rule exits do not depend on any run and are exempt. Enforced in
