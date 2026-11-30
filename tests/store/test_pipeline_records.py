@@ -198,3 +198,40 @@ def test_second_success_for_the_same_as_of_needs_rerun(store):
     store.finish_run(third.id, "succeeded", at(25))
     assert [r.id for r in store.succeeded_runs_for(AS_OF)] == [first.id, third.id]
     assert store.succeeded_runs_for(date(2026, 11, 13)) == ()
+
+
+def started_for(store: Store, started: float, as_of: date):
+    run = store.start_run(at(started))
+    store.add_pipeline_run(
+        run.id, as_of=as_of, analyst="stub", data_dir="d", rerun=False, created_at=at(started)
+    )
+    return run
+
+
+def test_database_refuses_a_pipeline_run_backdated_before_a_succeeded_one(store):
+    """The pipeline refuses this first (check_can_start); the database is the backstop
+    that keeps "most recent run by id" (proposal expiry, 0007) also the latest as_of."""
+    done = started_for(store, 0, AS_OF)
+    store.finish_run(done.id, "succeeded", at(5))
+    backdated = store.start_run(at(10))
+    with pytest.raises(StoreError, match="earlier than the as_of of a run that succeeded"):
+        store.add_pipeline_run(
+            backdated.id,
+            as_of=date(2026, 11, 12),
+            analyst="stub",
+            data_dir="d",
+            rerun=True,
+            created_at=at(10),
+        )
+    assert store.get_pipeline_run(backdated.id) is None
+
+
+def test_the_same_or_a_later_as_of_is_allowed_and_failed_runs_do_not_count(store):
+    done = started_for(store, 0, AS_OF)  # 20 Nov, succeeded
+    store.finish_run(done.id, "succeeded", at(5))
+    failed = started_for(store, 10, date(2026, 11, 27))  # later, but failed
+    store.fail_run(failed.id, step="universe", error="boom", at=at(12))
+    # earlier than the failed run, later than the success: allowed
+    between = started_for(store, 20, date(2026, 11, 24))
+    store.fail_run(between.id, step="universe", error="boom", at=at(22))
+    assert started_for(store, 30, AS_OF).id  # the same as_of as the success (a rerun)
