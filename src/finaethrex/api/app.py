@@ -28,7 +28,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from finaethrex.account import AccountProvider
-from finaethrex.api import decisions, queries, workspace
+from finaethrex.api import decisions, pages, queries, workspace
 from finaethrex.api import format as fmt
 from finaethrex.api.clock import Clock
 from finaethrex.api.decisions import BadText, Result, clean_text
@@ -404,32 +404,24 @@ def create_app(
             db_path=deps.db_path or "finaethrex.db",
         )
 
-    @app.get("/symbols/{symbol}")
-    async def symbol_page(request: Request, symbol: str):
-        # The Symbol page is built in the next part of the redesign. Until then a symbol
-        # link opens what exists for it: where it got to in the latest run.
-        if not SYMBOL_RE.fullmatch(symbol):
-            return page_error(request, 404, "No such symbol.")
-        return redirect("/why-not", symbol=symbol)
-
     @app.get("/proposals")
-    async def proposals(request: Request, run: int | None = None):
+    async def proposals(request: Request, tab: str = "awaiting", run: int | None = None):
         with lock:
-            chosen = chosen_run(run)
-            if run is not None and chosen is None:
-                return page_error(request, 404, "No such run.")
-            cards = [] if chosen is None else queries.run_proposals(deps.store, chosen.id)
-            exits = queries.exits_outside_runs(deps.store)
+            chosen = None
+            if run is not None:
+                chosen = queries.get_run(deps.store, run)
+                if chosen is None:
+                    return page_error(request, 404, "No such run.")
+            rec = pages.recommendations(deps.store, deps.data, tab, chosen)
             account_line = deps.account.describe()
             flags = None if chosen is None else queries.run_flags(deps.store, chosen.id)
         return render(
             request,
-            "proposals.html",
-            title="Proposals",
+            "recommendations.html",
+            title="Recommendations",
             flags=flags,
-            run=chosen,
-            cards=cards,
-            exits=exits,
+            rec=rec,
+            tabs=pages.TABS,
             account_line=account_line,
         )
 
@@ -437,11 +429,12 @@ def create_app(
     async def proposal(request: Request, pid: int):
         with lock:
             try:
-                card = queries.proposal_view(deps.store, pid)
+                view = queries.proposal_view(deps.store, pid)
             except StoreError:
                 return page_error(request, 404, "No such proposal.")
+            card = pages.rec_card(deps.store, deps.data, view)
             account_line = deps.account.describe()
-            flags = queries.run_flags(deps.store, card.proposal.run_id)
+            flags = queries.run_flags(deps.store, view.proposal.run_id)
         return render(
             request,
             "proposal.html",
@@ -481,34 +474,72 @@ def create_app(
 
     @app.get("/why-not")
     async def why_not(request: Request, symbol: str = "", run: int | None = None):
-        symbol = symbol.strip().upper()
-        error = None
-        stages = []
-        with lock:
-            chosen = chosen_run(run)
-            runs = queries.all_runs(deps.store)
-            if symbol and not SYMBOL_RE.fullmatch(symbol):
-                error = "That is not a valid symbol."
-            elif symbol and chosen is not None:
-                stages = queries.why_not(deps.store, chosen.id, symbol)
-            flags = None if chosen is None else queries.run_flags(deps.store, chosen.id)
-        return render(
-            request,
-            "whynot.html",
-            title="Why not",
-            flags=flags,
-            symbol=symbol if error is None else "",
-            run=chosen,
-            runs=runs,
-            stages=stages,
-            error=error,
-        )
+        # Replaced by Research, which shows the same path for every symbol at once.
+        params: dict[str, Any] = {}
+        if run is not None:
+            params["run"] = run
+        if symbol.strip():
+            params["q"] = symbol.strip().upper()[:64]
+        return redirect("/research", **params)
 
     @app.get("/history")
     async def history(request: Request):
+        return redirect("/activity", type="run")
+
+    @app.get("/research")
+    async def research(
+        request: Request,
+        run: int | None = None,
+        q: str = "",
+        status: str = "",
+        sort: str = "rank",
+        dir: str = "asc",
+    ):
         with lock:
-            summaries = [queries.run_summary(deps.store, r) for r in queries.all_runs(deps.store)]
-        return render(request, "history.html", title="History", summaries=summaries)
+            chosen = chosen_run(run)
+            if run is not None and chosen is None:
+                return page_error(request, 404, "No such run.")
+            res = pages.research(
+                deps.store, deps.data, chosen, q=q[:64], status=status, sort=sort, direction=dir
+            )
+            flags = None if chosen is None else queries.run_flags(deps.store, chosen.id)
+        return render(
+            request,
+            "research.html",
+            title="Research",
+            res=res,
+            statuses=pages.STATUSES,
+            flags=flags,
+        )
+
+    @app.get("/symbols/{symbol}")
+    async def symbol_page(request: Request, symbol: str):
+        symbol = symbol.upper()
+        if not SYMBOL_RE.fullmatch(symbol):
+            return page_error(request, 404, "No such symbol.")
+        with lock:
+            sv = pages.symbol_view(deps.store, deps.data, symbol)
+        if sv is None:
+            return page_error(request, 404, f"Nothing is recorded for {symbol}.")
+        return render(request, "symbol.html", title=symbol, sv=sv)
+
+    @app.get("/portfolio")
+    async def portfolio(request: Request, sort: str = "symbol", dir: str = "asc"):
+        with lock:
+            view = pages.portfolio(deps.store, deps.data, sort, dir)
+        return render(request, "portfolio.html", title="Portfolio", portfolio=view)
+
+    @app.get("/performance")
+    async def performance(request: Request):
+        with lock:
+            view = pages.performance(deps.store, deps.data)
+        return render(request, "performance.html", title="Performance", perf=view)
+
+    @app.get("/activity")
+    async def activity(request: Request, type: str = ""):
+        with lock:
+            events, kind = pages.activity(deps.store, type)
+        return render(request, "activity.html", title="Activity", events=events, kind=kind)
 
     # decisions ------------------------------------------------------------------------
 

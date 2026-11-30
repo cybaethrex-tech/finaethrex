@@ -1,42 +1,52 @@
-{% from "_ui.html" import equity_note %}
+{% from "_ui.html" import badge, equity_note, help, missing, symbol, term, verdict_badge %}
+{% from "_charts.html" import bars_chart, chart_frame, chart_missing %}
 {% from "_icons.html" import icon, status_icon %}
-{% macro card(v, csrf, read_only, linked=True) %}
+{#- One proposal: header; price chart and scores beside the analyst's case; the numbers
+    strip; the risk gate with every reason in plain English and its verdict history; and
+    the decision controls. The approve, reject and re-check forms are unchanged: the
+    same fields, actions and buttons. -#}
+{#- show_note: False when the list shows the one shared equity note above the cards. -#}
+{% macro card(c, csrf, read_only, linked=True, show_note=True) %}
+{% set v = c.view %}
 {% set p = v.proposal %}
 {% set o = p.order %}
 {% set decision = v.latest.decision.value if v.latest is not none else "BLOCK" %}
-<article class="card is-{{ 'blocked' if v.blocked else 'pass' }}" id="proposal-{{ p.id }}">
-  <header class="card-head">
-    <div class="ticker" aria-hidden="true">{{ o.symbol[:2] }}</div>
-    <div class="card-title">
-      <h3>{% if linked %}<a href="/proposals/{{ p.id }}">{{ o.symbol }}</a>{% else %}{{ o.symbol }}{% endif %}</h3>
-      <div class="meta">
-        <span class="pill side-{{ o.side }}">{{ o.side | upper }}</span>
-        <span class="pill">{{ o.intent }}</span>
-        <span class="pill">{{ p.source.value }}</span>
-        <span class="muted small">#{{ p.id }} · {{ p.created_at | ts }}</span>
+<article class="card rec is-{{ 'blocked' if v.blocked else 'pass' }}" id="proposal-{{ p.id }}" aria-labelledby="proposal-{{ p.id }}-title">
+  <header class="rec-head">
+    <div class="rec-title">
+      <h2 id="proposal-{{ p.id }}-title">{{ symbol(o.symbol) }}{% if c.name %} <span class="rec-name">{{ c.name }}</span>{% endif %}</h2>
+      <div class="rec-meta">
+        {{ badge("neutral", o.side | upper) }}
+        {{ badge("neutral", o.intent) }}
+        {% if p.source.value != "analysis" %}{{ badge("neutral", p.source.value ~ " exit") }}{% endif %}
+        {% if v.analysis is not none and v.analysis.confidence is not none %}<span class="fact">confidence <strong class="num">{{ v.analysis.confidence }}</strong></span>{% endif %}
+        {% if c.rank is not none %}<span class="fact">rank <strong class="num">{{ c.rank }}</strong></span>{% endif %}
+        <span class="fact muted">{% if linked %}<a href="/proposals/{{ p.id }}">Proposal #{{ p.id }}</a>{% else %}Proposal #{{ p.id }}{% endif %} · {{ p.created_at | stamp }}{% if p.run_id is not none %} · run #{{ p.run_id }}{% endif %}</span>
       </div>
     </div>
-    <div class="badge badge-{{ decision }}">{{ status_icon(decision) }}<span>{{ decision }}</span></div>
+    <div class="rec-state">
+      {{ verdict_badge(decision) }}
+      {% if c.tab == "expired" %}{{ badge("neutral", "expired") }}{% elif c.tab == "approved" %}{{ badge("ok", "approved", "✓") }}{% elif c.tab == "rejected" %}{{ badge("neutral", "rejected") }}{% endif %}
+    </div>
   </header>
 
-  <div class="card-body">
-    <section class="card-main">
-      {% if v.analysis is not none %}
-      {% set a = v.analysis %}
-      <div class="section-head">
-        <h4>Analyst</h4>
-        {% if a.confidence is not none %}
-        <span class="confidence" title="Analyst confidence {{ a.confidence }}">
-          <svg viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="6" rx="3"/><rect class="fill" width="{{ (a.confidence * 100) | round(1) }}" height="6" rx="3"/></svg>
-          <span>verdict <strong>{{ a.verdict | opt }}</strong> · confidence <strong>{{ a.confidence }}</strong></span>
-        </span>
-        {% endif %}
-      </div>
+  <div class="rec-body">
+    <section class="rec-charts" aria-label="Prices and scores">
+      {% if c.chart is not none %}{{ chart_frame(c.chart, "price-" ~ p.id) }}{% else %}{{ chart_missing(o.symbol ~ ": daily close", c.chart_reason) }}{% endif %}
+      {% if c.scores is not none %}{{ bars_chart(c.scores, "scores-" ~ p.id, c.as_of) }}
+      {% elif p.source.value == "analysis" %}<p class="muted small">No screener scores: {{ o.symbol }} was reviewed as a held position, not screened.</p>{% endif %}
+    </section>
+
+    <section class="rec-case" aria-label="The analyst's case">
+      {% if v.analysis is not none %}{% set a = v.analysis %}
+      <h3>The analyst's verdict: <span class="verdict-word">{{ a.verdict | opt }}</span></h3>
+      <p class="label">Thesis</p>
       <blockquote class="thesis">{{ a.thesis | opt }}</blockquote>
-      <p class="field"><span class="label">Invalidation</span> {{ a.invalidation | opt }}</p>
+      <p class="label">What would prove it wrong</p>
+      <p>{{ a.invalidation | opt }}</p>
       {% if a.key_risks %}
       <p class="label">Key risks</p>
-      <ul class="chips">{% for r in a.key_risks %}<li>{{ r }}</li>{% endfor %}</ul>
+      <ul class="risks">{% for r in a.key_risks %}<li>{{ r }}</li>{% endfor %}</ul>
       {% endif %}
       {% if v.evidence %}
       <p class="label">Cited evidence</p>
@@ -44,10 +54,10 @@
         {% for e in v.evidence %}
         <li>
           {% if e.text is none %}
-          {{ icon("doc") }}<code>{{ e.id }}</code> <span class="muted">(not found in the logged prompt)</span>
+          <code>{{ e.id }}</code> <span class="muted">(not found in the logged prompt)</span>
           {% else %}
           <details>
-            <summary>{{ icon("doc") }}<code>{{ e.id }}</code><span class="ev-kind">{{ e.kind }}</span><span class="ev-source">{{ e.source }}</span><span class="muted small">{{ e.published_at }}</span></summary>
+            <summary><code>{{ e.id }}</code> <span class="ev-kind">{{ e.kind }}</span> <span class="ev-source">{{ e.source }}</span> <span class="muted small">{{ e.published_at }}</span></summary>
             <p class="evidence-text">{{ e.text }}</p>
           </details>
           {% endif %}
@@ -56,51 +66,57 @@
       </ul>
       {% endif %}
       {% elif p.reason %}
-      <div class="section-head"><h4>Reason</h4></div>
+      <h3>Reason for this {{ p.source.value }} exit</h3>
       <blockquote class="thesis">{{ p.reason }}</blockquote>
-      {% endif %}
-    </section>
-
-    <section class="card-side">
-      <h4>Numbers</h4>
-      {% if o.intent == "exit" and o.entry_price is none %}
-      <dl class="numbers">
-        <div><dt>Quantity</dt><dd>{{ o.qty }}</dd></div>
-        <div><dt>Limit</dt><dd>none (market)</dd></div>
-        <div class="wide"><dt>Currency</dt><dd>{{ o.currency }}</dd></div>
-      </dl>
-      <p class="hint">A full exit at market: it has no stop, target or loss at the stop.</p>
-      {% else %}
-      <dl class="numbers">
-        <div><dt>Reference price</dt><dd>{{ p.reference_price | money(o.currency) }}{% if p.reference_date %} on {{ p.reference_date }}{% endif %}</dd></div>
-        <div><dt>Limit</dt><dd>{% if o.entry_price is none %}none (market){% else %}{{ o.entry_price | money(o.currency) }}{% endif %}</dd></div>
-        <div><dt>Stop</dt><dd>{{ o.stop | money(o.currency) }}</dd></div>
-        <div><dt>Target</dt><dd>{{ o.target | money(o.currency) }}</dd></div>
-        <div><dt>Quantity</dt><dd>{{ o.qty }}</dd></div>
-        <div><dt>Cost</dt><dd>{{ v.cost | money(o.currency) }}</dd></div>
-        {% set uncounted = v.note is not none and v.note.uncounted %}
-        <div class="wide risk"><dt>Loss at the stop</dt><dd>{{ v.loss_at_stop | money(o.currency) }}{% if v.loss_pct is not none %} ({{ v.loss_pct | pct }} of {{ v.equity | money(o.currency) }} {{ "equity used for risk" if uncounted else "equity" }}){% endif %}</dd></div>
-      </dl>
-      {{ equity_note(v.note) }}
       {% endif %}
     </section>
   </div>
 
-  <section class="gate gate-{{ decision }}">
+  <section class="rec-numbers" aria-label="The order's numbers">
+    {% if o.intent == "exit" and o.entry_price is none %}
+    <dl class="strip">
+      <div><dt>Quantity</dt><dd>{{ o.qty }}</dd></div>
+      <div><dt>Limit</dt><dd>none (market)</dd></div>
+      <div><dt>Currency</dt><dd>{{ o.currency }}</dd></div>
+    </dl>
+    <p class="hint">A full exit at market: it has no stop, target or loss at the stop.</p>
+    {% else %}
+    {% set uncounted = v.note is not none and v.note.uncounted %}
+    <dl class="strip">
+      <div><dt>Reference price</dt><dd>{{ p.reference_price | money(o.currency) }}{% if p.reference_date %}<span class="cell-sub">on {{ p.reference_date | day }}</span>{% endif %}</dd></div>
+      <div><dt>Limit</dt><dd>{% if o.entry_price is none %}none (market){% else %}{{ o.entry_price | money(o.currency) }}{% endif %}</dd></div>
+      <div><dt>Stop</dt><dd>{{ o.stop | money(o.currency) }}</dd></div>
+      <div><dt>Target</dt><dd>{{ o.target | money(o.currency) }}</dd></div>
+      <div><dt>Quantity</dt><dd>{{ o.qty }}</dd></div>
+      <div><dt>Cost</dt><dd>{{ v.cost | money(o.currency) }}</dd></div>
+      {% if p.atr is not none %}<div><dt>{{ term("atr", "ATR") }}</dt><dd>{{ p.atr | money(o.currency) }}</dd></div>{% endif %}
+      <div class="wide risk"><dt>{{ term("loss_at_stop") }}</dt><dd>{{ v.loss_at_stop | money(o.currency) }}{% if v.loss_pct is not none %} ({{ v.loss_pct | pct }} of {{ v.equity | money(o.currency) }} {{ "equity used for risk" if uncounted else "equity" }}){% endif %}</dd></div>
+    </dl>
+    {% if show_note %}{{ equity_note(v.note) }}{% endif %}
+    {% endif %}
+  </section>
+
+  <section class="gate gate-{{ decision }}" aria-label="Risk gate">
     <div class="section-head">
-      <h4>Risk gate</h4>
+      <h3>{{ term("risk_gate") }}</h3>
       {% if v.latest is none %}
-      <p class="verdict BLOCK">No verdict</p>
+      <p class="verdict BLOCK">{{ icon("block") }}No verdict</p>
       {% else %}
-      <p class="verdict {{ v.latest.decision.value }}">{{ v.latest.decision.value }} <span class="muted small">at {{ v.latest.created_at | ts }}</span></p>
+      <p class="verdict {{ v.latest.decision.value }}">{{ status_icon(v.latest.decision.value) }}{{ v.latest.decision.value }} <span class="muted small">at {{ v.latest.created_at | stamp }}</span></p>
       {% endif %}
     </div>
-    {% if v.latest is not none and v.latest.reasons %}
-    <ul class="reasons">{% for r in v.latest.reasons %}<li>{{ icon("block") }}<code>{{ r.code.value }}</code><span>{{ r.detail }}</span></li>{% endfor %}</ul>
+    {% if c.reasons %}
+    <ul class="gate-reasons">
+      {% for r in c.reasons %}
+      <li><strong>{{ r.plain }}</strong><span class="muted small"><code>{{ r.code }}</code> {{ r.detail }}</span></li>
+      {% endfor %}
+    </ul>
+    {% elif v.latest is not none %}
+    <p class="muted small">Every risk check passed.</p>
     {% endif %}
     {% if v.verdicts | length > 1 %}
-    <details class="history"><summary>All {{ v.verdicts | length }} verdicts</summary>
-      <ol>{% for x in v.verdicts %}<li><span class="verdict {{ x.decision.value }}">{{ x.decision.value }}</span> <span class="muted">{{ x.created_at | ts }}</span>{% for r in x.reasons %} · <code>{{ r.code.value }}</code> {{ r.detail }}{% endfor %}</li>{% endfor %}</ol>
+    <details class="history"><summary>Verdict history: {{ v.verdicts | length }} verdicts</summary>
+      <ol class="timeline">{% for x in v.verdicts %}<li><span class="verdict {{ x.decision.value }}">{{ x.decision.value }}</span> <span class="muted">{{ x.created_at | stamp }}</span>{% for r in x.reasons %} · <code>{{ r.code.value }}</code> {{ r.detail }}{% endfor %}</li>{% endfor %}</ol>
     </details>
     {% endif %}
   </section>
@@ -110,13 +126,13 @@
     <p class="callout warning">{{ icon("attention") }}<span><strong>Another exit of {{ p.order.symbol }} is also waiting:</strong> {% for other in v.other_exits %}<a href="/proposals/{{ other }}">proposal #{{ other }}</a>{% if not loop.last %}, {% endif %}{% endfor %}. Only one can be sent. Once one is approved, the other would be selling shares that are no longer held, and the risk gate blocks it.</span></p>
     {% endif %}
     {% if v.approval is not none %}
-    <p class="decided {{ v.approval.decision.value }}">{{ status_icon(v.approval.decision.value) }}<span>{{ "Approved" if v.approval.decision.value == "approve" else "Rejected" }} at {{ v.approval.created_at | ts }}{% if v.approval.note %}: {{ v.approval.note }}{% endif %}</span></p>
-    {% if v.order is not none %}<p class="muted small">Order {{ v.order.client_order_id }} sent {{ v.order.sent_at | ts }} ({{ v.order.mode.value }})</p>{% endif %}
+    <p class="decided {{ v.approval.decision.value }}">{{ status_icon(v.approval.decision.value) }}<span>{{ "Approved" if v.approval.decision.value == "approve" else "Rejected" }} at {{ v.approval.created_at | stamp }}{% if v.approval.note %}: {{ v.approval.note }}{% endif %}</span></p>
+    {% if v.order is not none %}<p class="muted small">Order {{ v.order.client_order_id }} sent {{ v.order.sent_at | stamp }} ({{ v.order.mode.value }})</p>{% endif %}
     {% elif read_only %}
     <p class="muted">{{ icon("lock") }} Undecided. Read-only: decisions are disabled.</p>
     {% else %}
     {% if v.expired %}
-    <p class="callout warning">{{ icon("clock") }}<span><strong>This proposal has expired.</strong> Run #{{ v.superseded_by }} has succeeded since, and only the most recent successful run's proposals can be approved: this one was priced and checked against an older account and older prices. You can still reject it.</span></p>
+    <div class="callout warning">{{ icon("clock") }}<span><strong>This proposal has expired.</strong> Run #{{ v.superseded_by }} has succeeded since, and only the most recent successful run's proposals can be approved: this one was priced and checked against an older account and older prices. You can still reject it.{{ help("expired") }}</span></div>
     {% elif not v.run_allows_approval and v.run_still_running %}
     <p class="callout warning">{{ icon("clock") }}<span><strong>This run is still running, so nothing from it can be approved yet.</strong> Come back once it has finished: if it succeeds, this can be approved. To leave a held position now, propose a manual exit from Needs attention.</span></p>
     {% elif not v.run_allows_approval %}

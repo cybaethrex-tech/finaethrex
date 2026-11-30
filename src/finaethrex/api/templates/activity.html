@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_ui.html" import badge, empty %}
+{% block subtitle %}<p class="subtitle">Runs, decisions, orders and fills, newest first. Each links to its full record.</p>{% endblock %}
+{% block content %}
+<nav class="tabs" aria-label="Activity by type">
+  {% for key, label in [("", "All"), ("run", "Runs"), ("decision", "Decisions"), ("order", "Orders"), ("fill", "Fills")] %}
+  <a href="/activity{% if key %}?type={{ key }}{% endif %}"{% if kind == key %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{% if events %}
+<ol class="timeline activity card">
+  {% for e in events %}
+  <li class="tl-item">
+    <span class="tl-when num">{{ e.when | stamp }}</span>
+    <span class="tl-kind">{{ badge(e.status or "neutral", e.kind) }}</span>
+    <span class="tl-body"><strong>{{ e.title }}</strong>{% if e.detail %} <span class="muted">{{ e.detail }}</span>{% endif %}</span>
+    <a class="tl-link" href="{{ e.href }}">{{ e.link }}</a>
+  </li>
+  {% endfor %}
+</ol>
+{% else %}
+{{ empty({"": "Nothing has happened yet.", "run": "No run has been recorded.", "decision": "No decision has been recorded.", "order": "No order has been sent: the broker module does not send orders yet.", "fill": "No fill has been recorded: the broker module does not send orders yet."}[kind]) }}
+{% endif %}
+{% endblock %}

@@ -31,6 +31,9 @@ class Names:
             raise DataError(f"{symbol} is not listed")
         return self.names[symbol]
 
+    def bars(self, symbols, as_of):
+        raise DataError("this fake has no prices")
+
 
 def client_for(store, *, data=None, now=NOW):
     client = make_client(store, FixedClock(now), data=data)
@@ -70,11 +73,12 @@ def test_every_symbol_links_to_its_symbol_page(client):
     assert {"HLDA", "HLDB", "HLDC", "HLDD"} <= set(symbols)
 
 
-def test_a_symbol_link_opens_what_exists_for_it(client):
-    response = client.get("/symbols/HLDA", follow_redirects=False)
-    assert response.status_code == 303
-    assert response.headers["location"] == "/why-not?symbol=HLDA"
+def test_a_symbol_link_opens_its_symbol_page(client):
+    response = client.get("/symbols/HLDA")
+    assert response.status_code == 200
+    assert "<h1>HLDA" in response.text
     assert client.get("/symbols/%3Cx%3E").status_code == 404
+    assert client.get("/symbols/ZZZZ").status_code == 404  # nothing recorded for it
 
 
 def test_action_needed_counts_the_proposals_waiting_and_links_to_them(client):
@@ -241,7 +245,7 @@ def test_home_is_inert_and_a_get_never_writes(client, store):
 
 
 def test_the_footer_and_theme_switch_are_on_every_page(client):
-    for page in ("/", "/proposals", "/attention", "/why-not", "/history"):
+    for page in ("/", "/proposals", "/attention", "/research", "/activity"):
         text = client.get(page).text
         assert (
             "Paper trading research tool. Past results do not predict future results. "

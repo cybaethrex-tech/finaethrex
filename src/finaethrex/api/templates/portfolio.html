@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "_ui.html" import alert, badge, card, empty, equity_note, help, missing, pnl, sort_th, symbol, term %}
+{% from "_charts.html" import bars_chart, chart_frame %}
+{% block subtitle %}<p class="subtitle">What is held, how the equity used for risk is spread, what every stop would cost, and how equity has moved.</p>{% endblock %}
+{% block content %}
+{% set pf = portfolio %}
+<div class="grid">
+  {% if pf.note is none %}
+  <div class="span-12">{{ alert("warn", "No account snapshot is recorded.", "The portfolio appears after the first run that reaches its snapshot step.") }}</div>
+  {% else %}
+  <div class="span-12">{% if pf.note.uncounted %}{{ equity_note(pf.note) }}{% else %}<div class="muted">{{ term("equity_used_for_risk") }}: <strong class="num">{{ pf.note.equity | money(pf.note.currency) }}</strong>, every holding counted. From the snapshot taken {{ pf.note.taken_at | stamp }}.</div>{% endif %}</div>
+
+  {% call card("Positions", span=12, id="positions", aside=(pf.rows | length) ~ " held") %}
+  {% if pf.rows %}
+  <div class="table-scroll"><table class="data">
+    <caption class="sr-only">Positions, sortable by the column headers</caption>
+    <thead><tr>
+      {{ sort_th("Symbol", "symbol", pf.sort, pf.direction) }}<th scope="col">Name</th>
+      {{ sort_th("Quantity", "qty", pf.sort, pf.direction, True) }}
+      <th scope="col" class="num">Average cost{{ help("average_cost") }}</th><th scope="col" class="num">Last price</th>
+      {{ sort_th("Value", "value", pf.sort, pf.direction, True) }}
+      {{ sort_th("P&L", "pnl", pf.sort, pf.direction, True) }}
+      {{ sort_th("To stop", "to_stop", pf.sort, pf.direction, True, "distance_to_stop") }}
+      <th scope="col" class="num">Loss if stopped{{ help("loss_at_stop") }}</th>
+    </tr></thead>
+    <tbody>{% for r in pf.rows %}
+    <tr>
+      <th scope="row">{{ symbol(r.symbol) }}{% if r.kind != "counted" %} {{ badge("warn", {"stale": "stale", "unpriced": "no price", "foreign": r.currency}[r.kind]) }}{% endif %}</th>
+      <td>{{ r.name or "—" }}</td><td class="num">{{ r.qty | number }}</td>
+      <td class="num">{{ r.avg_cost | money(r.currency) if r.avg_cost is not none else "—" }}</td>
+      <td class="num">{% if r.kind == "unpriced" %}unknown{% else %}{{ r.last_price | money(r.currency) }}<span class="cell-sub">{{ r.price_date | day }}</span>{% endif %}</td>
+      <td class="num">{{ r.value | money(r.currency) if r.value is not none else "—" }}</td>
+      <td class="num">{% if r.pnl is none %}—{% else %}{{ pnl(r.pnl, r.currency) }}{% endif %}</td>
+      <td class="num">{{ r.to_stop_pct | signed_pct if r.to_stop_pct is not none else "—" }}</td>
+      <td class="num">{% if r.stop is none or r.kind != "counted" %}—{% else %}{{ ((r.last_price - r.stop) * r.qty) | money(r.currency) }}{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% set reasons = pf.rows | map(attribute="cost_reason") | reject("none") | unique | list %}
+  {% if reasons %}<p class="table-note">Shown as — : {{ reasons | join(" ") }}</p>{% endif %}
+  {% else %}{{ empty("No positions are held.") }}{% endif %}
+  {% endcall %}
+
+  {% call card("If every stop were hit", span=4, id="stops", aside="counted holdings") %}
+  {% if pf.loss_at_stops is not none %}
+  <p class="tile-value">{{ pnl(-pf.loss_at_stops, pf.note.currency) }}</p>
+  <p class="muted small">{% if pf.loss_pct is not none %}{{ pf.loss_pct | pct }} of the equity used for risk. {% endif %}Each counted holding sold at its stop, before fees.</p>
+  {% else %}
+  {{ missing(pf.loss_reason) }}
+  {% endif %}
+  {% endcall %}
+
+  {% call card("Allocation", span=8, id="allocation") %}
+  {% if pf.allocation %}{{ bars_chart(pf.allocation, "allocation", shell.as_of if shell else none) }}{% endif %}
+  {% if pf.note and pf.note.uncounted %}<p class="chart-note">Not in the chart: {{ pf.note.uncounted | map(attribute="position.symbol") | join(", ") }}, which count as zero in the equity used for risk.</p>{% endif %}
+  {% endcall %}
+
+  {% call card("Equity", span=12, id="equity") %}{{ chart_frame(pf.curve, "equity") }}{% endcall %}
+  {% endif %}
+</div>
+{% endblock %}

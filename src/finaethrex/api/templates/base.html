@@ -25,9 +25,11 @@
       {% for href, label, match in [
           ("/", "Home", path == "/"),
           ("/proposals", "Recommendations", path.startswith("/proposals")),
-          ("/why-not", "Research", path == "/why-not"),
+          ("/research", "Research", path == "/research" or path.startswith("/symbols/")),
+          ("/portfolio", "Portfolio", path == "/portfolio"),
+          ("/performance", "Performance", path == "/performance"),
+          ("/activity", "Activity", path == "/activity"),
           ("/attention", "Needs attention", path == "/attention"),
-          ("/history", "Activity", path == "/history"),
       ] %}
       <li><a href="{{ href }}"{{ ' aria-current=page' if match else '' }}>{{ label }}</a></li>
       {% endfor %}
@@ -53,9 +55,9 @@
       <div class="topbar-facts">
         {% if shell and shell.latest %}
         <span class="fact">{{ help("as_of") }}<span>Data as of <strong class="num">{{ shell.as_of | day }}</strong></span></span>
-        <span class="fact"><span>Run <a href="/history">#{{ shell.latest.id }}</a></span> {{ run_badge(shell.latest) }}</span>
+        <span class="fact"><span>Run <a href="/research?run={{ shell.latest.id }}">#{{ shell.latest.id }}</a></span> {{ run_badge(shell.latest) }}</span>
         {% for r in shell.newer %}
-        <span class="fact"><span>Run <a href="/history">#{{ r.id }}</a></span> {{ run_badge(r) }}</span>
+        <span class="fact"><span>Run <a href="/activity?type=run">#{{ r.id }}</a></span> {{ run_badge(r) }}</span>
         {% endfor %}
         {% elif shell %}
         <span class="fact muted">No run yet</span>

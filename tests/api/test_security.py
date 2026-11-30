@@ -33,7 +33,7 @@ def test_the_only_state_changing_routes_are_the_known_ones(client):
 
 
 def test_pages_need_a_login_when_a_token_is_set(anon, store):
-    for page in ["/", "/proposals", "/attention", "/why-not", "/history", "/proposals/1/trace"]:
+    for page in ["/", "/proposals", "/attention", "/research", "/activity", "/proposals/1/trace"]:
         response = anon.get(page)
         assert response.status_code == 303 and response.headers["location"] == "/login"
     assert anon.get("/login").status_code == 200
@@ -89,7 +89,7 @@ def test_a_post_with_no_origin_falls_back_to_the_referer(client, store):
 
 
 def test_read_only_without_a_token(readonly, store):
-    for page in ["/", "/proposals", "/attention", "/history", "/proposals/1/trace"]:
+    for page in ["/", "/proposals", "/attention", "/activity", "/proposals/1/trace"]:
         response = readonly.get(page)
         assert response.status_code == 200
         assert "Read-only" in response.text
@@ -193,7 +193,7 @@ def test_every_response_carries_the_security_headers(client, anon, store):
 
 
 def test_the_token_never_appears_in_a_page(client, store):
-    pages = ["/", "/proposals", "/attention", "/why-not", "/history", "/login", "/nope"]
+    pages = ["/", "/proposals", "/attention", "/research", "/activity", "/login", "/nope"]
     for page in pages:
         assert TOKEN not in client.get(page).text
 

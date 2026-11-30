@@ -1,30 +1,28 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_ui.html" import badge, empty, help, symbol %}
 {% block heading %}Needs attention{% if run is not none %} <span class="muted">· run #{{ run.id }}</span>{% endif %}{% endblock %}
-{% block subtitle %}<p class="subtitle">Held positions whose review failed or where the two analyst calls disagreed, held positions whose price is stale, and, when the latest run did not succeed, every held position. Nothing is proposed for them automatically.</p>{% endblock %}
+{% block subtitle %}<p class="subtitle">Held positions the analyst could not review, whose two calls disagreed, whose price is stale or unknown, or held in another currency; and, while the newest run has failed or is still open, every held position. Nothing is proposed for them automatically: each can be exited by hand here.</p>{% endblock %}
 {% block content %}
 {% if not items %}
-<section class="panel empty">{{ icon("check", "icon icon-xl") }}<p class="lead">Nothing needs attention.</p></section>
+{{ empty("Nothing needs attention.", "Every held position was reviewed and can be valued.") }}
 {% endif %}
-<div class="cards">
+<div class="rec-list">
 {% for item in items %}
-<article class="card is-attention">
-  <header class="card-head">
-    <div class="ticker warn" aria-hidden="true">{{ item.symbol[:2] }}</div>
-    <div class="card-title">
-      <h3>{{ item.symbol }}</h3>
-      <div class="meta"><span class="pill">{{ item.outcome | opt }}</span><span class="muted small">{{ item.failure_reason | opt }}</span></div>
+<article class="card attention-item" aria-labelledby="att-{{ loop.index }}">
+  <header class="rec-head">
+    <div class="rec-title">
+      <h2 id="att-{{ loop.index }}">{{ symbol(item.symbol) }}</h2>
+      <div class="rec-meta">{% if item.outcome %}{{ badge("warn", item.outcome) }}{% endif %}
+        <span class="fact">Held: <strong class="num">{% if item.held_qty is none %}not in the latest snapshot{% else %}{{ item.held_qty | number }} shares{% endif %}</strong></span>
+        {% if item.analysis is not none %}<a class="fact" href="/research?run={{ item.analysis.run_id }}&amp;q={{ item.symbol | urlencode }}">In run #{{ item.analysis.run_id }}'s research</a>{% endif %}
+      </div>
     </div>
-    <div class="badge badge-warning">{{ icon("attention") }}<span>Review</span></div>
   </header>
-  <dl class="numbers compact">
-    <div><dt>Held</dt><dd>{% if item.held_qty is none %}not in the latest snapshot{% else %}{{ item.held_qty }} shares{% endif %}</dd></div>
-    <div><dt>Why it is here</dt><dd>{{ item.failure_reason | opt }}</dd></div>
-    {% if item.analysis is not none %}<div><dt>Path</dt><dd><a href="/why-not?symbol={{ item.symbol | urlencode }}&amp;run={{ item.analysis.run_id }}">Why not</a></dd></div>{% endif %}
-  </dl>
+  <p class="why">{{ item.failure_reason | opt }}</p>
   <footer class="decision">
   {% if item.pending_exit is not none %}
-  <p class="callout neutral">{{ icon("clock") }}<span>An exit is already waiting: <a href="/proposals/{{ item.pending_exit }}">proposal #{{ item.pending_exit }}</a>.</span></p>
+  <p class="callout">{{ icon("clock") }}<span>An exit is already waiting: <a href="/proposals/{{ item.pending_exit }}">proposal #{{ item.pending_exit }}</a>.</span></p>
   {% elif item.held_qty is none %}
   {% elif read_only %}
   <p class="muted">{{ icon("lock") }} Read-only: manual exits are disabled.</p>

@@ -94,11 +94,13 @@
 {%- endmacro %}
 
 {#- A sortable column header: a link that sorts on the server. -#}
-{% macro sort_th(label, key, current, direction, numeric=False, help_term=None) -%}
+{#- ``extra``: the page's other query parameters, as plain "&name=value" text (it is
+    autoescaped here, so it is never written as markup). -#}
+{% macro sort_th(label, key, current, direction, numeric=False, help_term=None, extra="") -%}
 {%- set active = key == current -%}
 {%- set next_dir = "desc" if active and direction == "asc" else "asc" -%}
 <th scope="col" class="{{ 'num' if numeric else '' }}"{% if active %} aria-sort="{{ 'ascending' if direction == 'asc' else 'descending' }}"{% endif %}>
-  <a class="sort" href="?sort={{ key }}&amp;dir={{ next_dir }}">{{ label }}<span class="sort-mark" aria-hidden="true">{{ ("▲" if direction == "asc" else "▼") if active else "↕" }}</span></a>{% if help_term %}{{ help(help_term) }}{% endif %}
+  <a class="sort" href="?sort={{ key }}&amp;dir={{ next_dir }}{{ extra }}">{{ label }}<span class="sort-mark" aria-hidden="true">{{ ("▲" if direction == "asc" else "▼") if active else "↕" }}</span></a>{% if help_term %}{{ help(help_term) }}{% endif %}
 </th>
 {%- endmacro %}
 

@@ -8,6 +8,7 @@ the reason, never estimated.
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -22,6 +23,7 @@ from finaethrex.data import DataError, DataProvider
 from finaethrex.risk import Decision, RiskLimits
 from finaethrex.store import AccountSnapshot, FillSide, Run, RunStatus, Store
 
+logger = logging.getLogger(__name__)
 HUNDRED = Decimal(100)
 NO_FILLS = "No fills recorded: the broker module does not send orders yet."
 NO_DATA_DIR = "Names need the data source: start the dashboard with --data-dir."
@@ -174,6 +176,9 @@ def symbol_name(provider: DataProvider | None, symbol: str) -> str | None:
     try:
         return provider.name(symbol)
     except DataError:
+        return None
+    except Exception as exc:  # a broken data source costs the name, never the page
+        logger.error("data source failed for a name: %s", type(exc).__name__)
         return None
 
 
@@ -375,7 +380,7 @@ def actions(
                     f"Run #{r.id} is still running",
                     "Nothing from it can be approved until it finishes and succeeds. If it "
                     "is not running any more, close it with the pipeline's abandon command.",
-                    "/history",
+                    "/activity?type=run",
                 )
             )
         else:
@@ -387,7 +392,7 @@ def actions(
                     f"Run #{r.id} failed{where}",
                     (failure.error if failure else "No failure was recorded.")
                     + " Nothing from it can be approved; the latest successful run is shown.",
-                    "/history",
+                    "/activity?type=run",
                 )
             )
     if sh.as_of is not None and (today - sh.as_of).days > OLD_DATA_DAYS:
@@ -396,7 +401,7 @@ def actions(
                 "data",
                 f"The latest data is {(today - sh.as_of).days} days old",
                 "Run the weekly pipeline to bring prices, scores and proposals up to date.",
-                "/history",
+                "/activity?type=run",
             )
         )
     if sh.stub and sh.latest is not None:
@@ -415,7 +420,7 @@ def actions(
                 "account",
                 "No account snapshot",
                 "No account state is recorded, so nothing can be approved.",
-                "/history",
+                "/activity?type=run",
             )
         )
     return tuple(out)

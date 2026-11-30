@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "_card.html" import card %}
+{% from "_ui.html" import empty, equity_note, help %}
+{% block heading %}Recommendations{% if rec.run %} <span class="muted">· run #{{ rec.run.id }}</span>{% endif %}{% endblock %}
+{% block subtitle %}<p class="subtitle">Each proposal with the analyst's verdict, its numbers and the risk gate's checks. {{ account_line }}</p>{% endblock %}
+{% block content %}
+<nav class="tabs" aria-label="Proposals by state">
+  {% for key, label in tabs %}
+  <a href="?tab={{ key }}{% if rec.run %}&amp;run={{ rec.run.id }}{% endif %}"{% if rec.tab == key %} aria-current="page"{% endif %}>{{ label }} <span class="tab-count num">{{ rec.counts[key] }}</span></a>
+  {% endfor %}
+</nav>
+{% if rec.tab == "expired" %}<div class="muted small tab-note">Undecided proposals from runs older than the latest successful one{{ help("expired") }}. They can be rejected, not approved.</div>{% endif %}
+{% if rec.tab == "blocked" %}<p class="muted small tab-note">Undecided proposals that cannot be approved: blocked by the risk gate, or from a run that did not succeed or is still running. Each says why.</p>{% endif %}
+{% if rec.cards %}
+{#- One snapshot behind every card: its equity note once, above them. -#}
+{% set notes = rec.cards | map(attribute="view.note") | list %}
+{% set shared = notes | unique | list | length == 1 and notes[0] is not none %}
+{% if shared %}<div class="list-note">{{ equity_note(notes[0]) }}</div>{% endif %}
+<div class="rec-list">{% for c in rec.cards %}{{ card(c, csrf, read_only, show_note=not shared) }}{% endfor %}</div>
+{% else %}
+{{ empty({
+  "awaiting": "Nothing is waiting for your decision.",
+  "approved": "Nothing has been approved yet.",
+  "rejected": "Nothing has been rejected.",
+  "blocked": "Nothing is blocked.",
+  "expired": "No proposal has expired.",
+}[rec.tab], "No run has been recorded yet: run the weekly pipeline first." if shell and not shell.latest else none) }}
+{% endif %}
+{% endblock %}

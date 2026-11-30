@@ -1,0 +1,796 @@
+"""Read-only views for Recommendations, Research, the Symbol page, Portfolio,
+Performance and Activity. Nothing here writes; every figure comes from the store, the
+risk limits or the data provider, and a figure that cannot be known says why.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+from finaethrex.api import charts, queries, workspace
+from finaethrex.api.equity import EquityNote, equity_note
+from finaethrex.api.reasons import plain
+from finaethrex.data import DataError, DataProvider
+from finaethrex.risk import Decision
+from finaethrex.store import ApprovalDecision, Run, Store, StoreError
+
+logger = logging.getLogger(__name__)
+NO_DATA = "No price data: the dashboard was started without --data-dir."
+MIN_CLOSED_TRADES = 20
+
+
+# shared -----------------------------------------------------------------------------------
+
+
+def _bars(provider: DataProvider | None, symbol: str, as_of: date | None):
+    """(bars, None) or (None, the reason there are none)."""
+    if provider is None:
+        return None, NO_DATA
+    if as_of is None:
+        return None, "No run has recorded an as-of date to cut the prices at."
+    try:
+        return provider.bars([symbol], as_of)[symbol], None
+    except DataError:
+        return None, f"The data source does not list {symbol}."
+    except Exception as exc:  # a broken data source costs the chart, never the page
+        logger.error("data source failed for a chart: %s", type(exc).__name__)
+        return None, f"The data source could not supply prices for {symbol}."
+
+
+def _screen_entry(store: Store, run_id: int | None, symbol: str) -> dict | None:
+    if run_id is None:
+        return None
+    screen = queries.screen_run(store, run_id)
+    if screen is None or not isinstance(screen.result, dict):
+        return None
+    return queries._find(screen.result.get("scored"), symbol)
+
+
+@dataclass(frozen=True)
+class GateReason:
+    code: str
+    detail: str
+    plain: str
+
+
+def gate_reasons(view: queries.ProposalView) -> tuple[GateReason, ...]:
+    if view.latest is None:
+        return ()
+    return tuple(
+        GateReason(r.code.value, r.detail, plain("risk", r.code)) for r in view.latest.reasons
+    )
+
+
+# Recommendations ------------------------------------------------------------------------------
+
+TABS = (
+    ("awaiting", "Awaiting decision"),
+    ("approved", "Approved"),
+    ("rejected", "Rejected"),
+    ("blocked", "Blocked"),
+    ("expired", "Expired"),
+)
+
+
+def tab_of(view: queries.ProposalView) -> str:
+    if view.approval is not None:
+        return "approved" if view.approval.decision is ApprovalDecision.APPROVE else "rejected"
+    if view.expired:
+        return "expired"
+    if view.can_approve or view.can_recheck:
+        return "awaiting"
+    return "blocked"
+
+
+@dataclass(frozen=True)
+class RecCard:
+    view: queries.ProposalView
+    name: str | None
+    rank: int | None
+    as_of: date | None
+    chart: charts.Frame | None
+    chart_reason: str | None
+    scores: charts.Bars | None
+    reasons: tuple[GateReason, ...]
+    tab: str
+
+
+def rec_card(store: Store, provider: DataProvider | None, view: queries.ProposalView) -> RecCard:
+    p, o = view.proposal, view.proposal.order
+    as_of = (
+        workspace.run_as_of(store, p.run_id)
+        if p.run_id is not None
+        else workspace.shell(store).as_of
+    )
+    bars, reason = _bars(provider, o.symbol, as_of)
+    chart = None
+    if bars is not None:
+        levels = (
+            []
+            if o.intent == "exit"
+            else [("Limit", o.entry_price), ("Stop", o.stop), ("Target", o.target)]
+        )
+        chart = charts.price_chart(o.symbol, bars, as_of, o.currency, levels)
+    scored = _screen_entry(store, p.run_id, o.symbol)
+    return RecCard(
+        view=view,
+        name=workspace.symbol_name(provider, o.symbol),
+        rank=None if scored is None else scored.get("rank"),
+        as_of=as_of,
+        chart=chart,
+        chart_reason=reason,
+        scores=None if scored is None else charts.score_bars(o.symbol, scored),
+        reasons=gate_reasons(view),
+        tab=tab_of(view),
+    )
+
+
+@dataclass(frozen=True)
+class Recommendations:
+    tab: str
+    counts: dict[str, int]
+    cards: list[RecCard]
+    run: Run | None
+
+
+def recommendations(
+    store: Store, provider: DataProvider | None, tab: str, run: Run | None = None
+) -> Recommendations:
+    if tab not in dict(TABS):
+        tab = "awaiting"
+    sql = "SELECT id FROM proposals" + (" WHERE run_id = ?" if run else "") + " ORDER BY id DESC"
+    ids = [r[0] for r in store.conn.execute(sql, (run.id,) if run else ()).fetchall()]
+    views = [queries.proposal_view(store, pid) for pid in ids]
+    counts = {key: 0 for key, _ in TABS}
+    chosen = []
+    for v in views:
+        t = tab_of(v)
+        counts[t] += 1
+        if t == tab:
+            chosen.append(v)
+    return Recommendations(tab, counts, [rec_card(store, provider, v) for v in chosen], run)
+
+
+# Research -----------------------------------------------------------------------------------
+
+STATUSES = ("proposed", "blocked", "skipped", "not selected", "excluded")
+
+
+@dataclass(frozen=True)
+class ResearchRow:
+    rank: int | None
+    symbol: str
+    name: str | None
+    combined: float | None
+    components: dict[str, float]
+    verdict: str | None
+    confidence: Decimal | None
+    status: str
+    reason: str
+    detail: str | None = None
+    proposal_id: int | None = None
+    held: bool = False  # a held position reviewed by the analyst, outside the screen
+
+
+def _row_status(store: Store, run_id: int, symbol: str, scored: dict | None, result: dict):
+    """(status, plain reason, recorded detail, verdict, confidence, proposal id)."""
+    if scored is not None and not scored.get("selected"):
+        held = store.find_candidate(run_id, symbol)
+        if held is None or held.origin != "held":
+            return (
+                "not selected",
+                f"Ranked {scored.get('rank')} of {result.get('eligible_count')} eligible; "
+                f"only the top {result.get('top_n')} go to the analyst.",
+                None,
+                None,
+                None,
+                None,
+            )
+    candidate = store.find_candidate(run_id, symbol)
+    if candidate is None:
+        return ("skipped", "Not a candidate in this run.", None, None, None, None)
+    outcome = next(
+        (a for a in queries.outcomes(store, run_id) if a.candidate_id == candidate.id), None
+    )
+    if outcome is None:
+        return ("skipped", "No analyst outcome was recorded.", None, None, None, None)
+    if outcome.kind == "outcome" and outcome.outcome != "agreed":
+        return (
+            "skipped",
+            plain("outcome", outcome.outcome),
+            outcome.failure_reason,
+            None,
+            None,
+            None,
+        )
+    verdict, confidence = outcome.verdict, outcome.confidence
+    proposal = next((p for p in store.get_proposals(run_id) if p.analysis_id == outcome.id), None)
+    if proposal is None:
+        if verdict in ("hold", "avoid"):
+            return ("skipped", plain("verdict", verdict), None, verdict, confidence, None)
+        pr = queries.proposer_run(store, run_id)
+        skipped = None
+        if pr is not None and isinstance(pr.result, dict):
+            skipped = next(
+                (
+                    s
+                    for s in pr.result.get("skipped", [])
+                    if isinstance(s, dict) and s.get("analysis_id") == outcome.id
+                ),
+                None,
+            )
+        if skipped is not None:
+            return (
+                "skipped",
+                plain("skip", skipped.get("reason")),
+                skipped.get("detail"),
+                verdict,
+                confidence,
+                None,
+            )
+        return (
+            "skipped",
+            "Not proposed, and no reason was recorded.",
+            None,
+            verdict,
+            confidence,
+            None,
+        )
+    view = queries.proposal_view(store, proposal.id)
+    if view.latest is not None and view.latest.decision is not Decision.PASS:
+        reasons = gate_reasons(view)
+        return (
+            "blocked",
+            " ".join(r.plain for r in reasons) or "Blocked by the risk gate.",
+            "; ".join(f"{r.code}: {r.detail}" for r in reasons) or None,
+            verdict,
+            confidence,
+            proposal.id,
+        )
+    state = {
+        "approved": "Passed the risk gate and approved.",
+        "rejected": "Passed the risk gate; you rejected it.",
+        "expired": "Passed the risk gate; it has expired, as a newer run has succeeded.",
+        "awaiting": "Passed the risk gate; waiting for your decision.",
+        "blocked": "Passed the risk gate, but its run did not succeed.",
+    }[tab_of(view)]
+    return ("proposed", state, None, verdict, confidence, proposal.id)
+
+
+RESEARCH_SORT = {
+    "rank": lambda r: r.rank,
+    "symbol": lambda r: r.symbol,
+    "combined": lambda r: r.combined,
+    "momentum": lambda r: r.components.get("momentum"),
+    "trend": lambda r: r.components.get("trend"),
+    "quality": lambda r: r.components.get("quality"),
+    "volatility": lambda r: r.components.get("volatility"),
+    "confidence": lambda r: r.confidence,
+    "status": lambda r: STATUSES.index(r.status),
+}
+
+
+@dataclass(frozen=True)
+class Research:
+    run: Run | None
+    runs: list[Run]
+    as_of: date | None
+    rows: list[ResearchRow]
+    total: int
+    q: str
+    status: str
+    sort: str
+    direction: str
+    counts: dict[str, int] = field(default_factory=dict)
+
+
+def research(
+    store: Store,
+    provider: DataProvider | None,
+    run: Run | None,
+    *,
+    q: str = "",
+    status: str = "",
+    sort: str = "rank",
+    direction: str = "asc",
+) -> Research:
+    runs = queries.all_runs(store)
+    if run is None:
+        return Research(None, runs, None, [], 0, q, status, "rank", "asc")
+    screen = queries.screen_run(store, run.id)
+    result = screen.result if screen is not None and isinstance(screen.result, dict) else {}
+    rows: list[ResearchRow] = []
+    for s in result.get("scored", []):
+        st, reason, detail, verdict, confidence, pid = _row_status(
+            store, run.id, s["symbol"], s, result
+        )
+        rows.append(
+            ResearchRow(
+                s.get("rank"),
+                s["symbol"],
+                workspace.symbol_name(provider, s["symbol"]),
+                s.get("combined"),
+                dict(s.get("components") or {}),
+                verdict,
+                confidence,
+                st,
+                reason,
+                detail,
+                pid,
+            )
+        )
+    for e in result.get("excluded", []):
+        rows.append(
+            ResearchRow(
+                None,
+                e["symbol"],
+                workspace.symbol_name(provider, e["symbol"]),
+                None,
+                {},
+                None,
+                None,
+                "excluded",
+                plain("exclusion", e.get("code")),
+                e.get("detail"),
+            )
+        )
+    listed = {r.symbol for r in rows}
+    for c in store.get_candidates(run.id):
+        if c.origin == "held" and c.symbol not in listed:
+            st, reason, detail, verdict, confidence, pid = _row_status(
+                store, run.id, c.symbol, None, result
+            )
+            rows.append(
+                ResearchRow(
+                    None,
+                    c.symbol,
+                    workspace.symbol_name(provider, c.symbol),
+                    None,
+                    {},
+                    verdict,
+                    confidence,
+                    st,
+                    reason,
+                    detail,
+                    pid,
+                    held=True,
+                )
+            )
+            listed.add(c.symbol)
+    total = len(rows)
+    counts = {s: sum(1 for r in rows if r.status == s) for s in STATUSES}
+    needle = q.strip().lower()
+    if needle:
+        rows = [r for r in rows if needle in r.symbol.lower() or needle in (r.name or "").lower()]
+    if status in STATUSES:
+        rows = [r for r in rows if r.status == status]
+    else:
+        status = ""
+    rows, sort, direction = workspace.sort_rows(rows, RESEARCH_SORT, sort, direction)
+    return Research(
+        run,
+        runs,
+        workspace.run_as_of(store, run.id),
+        rows,
+        total,
+        q,
+        status,
+        sort,
+        direction,
+        counts,
+    )
+
+
+# the Symbol page -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ScoreRow:
+    run_id: int
+    as_of: date | None
+    rank: int | None
+    combined: float | None
+    components: dict[str, float]
+    note: str
+
+
+@dataclass(frozen=True)
+class VerdictRow:
+    run_id: int
+    as_of: date | None
+    when: datetime
+    mode: str | None
+    verdict: str | None
+    confidence: Decimal | None
+    thesis: str | None
+    outcome: str | None
+    agreed: bool | None
+    explanation: str
+
+
+@dataclass(frozen=True)
+class SymbolView:
+    symbol: str
+    name: str | None
+    as_of: date | None
+    chart: charts.Frame | None
+    chart_reason: str | None
+    scores: list[ScoreRow]
+    verdicts: list[VerdictRow]
+    proposals: list[tuple[queries.ProposalView, str]]
+    position: workspace.PositionRow | None
+    note: EquityNote | None
+
+
+def symbol_view(store: Store, provider: DataProvider | None, symbol: str) -> SymbolView | None:
+    """None when neither the store nor the data source knows ``symbol``."""
+    sh = workspace.shell(store)
+    scores = []
+    for r in sorted(queries.all_runs(store), key=lambda r: r.id):
+        screen = queries.screen_run(store, r.id)
+        if screen is None or not isinstance(screen.result, dict):
+            continue
+        scored = queries._find(screen.result.get("scored"), symbol)
+        excluded = queries._find(screen.result.get("excluded"), symbol)
+        if scored is not None:
+            note = "selected for the analyst" if scored.get("selected") else "not selected"
+            scores.append(
+                ScoreRow(
+                    r.id,
+                    screen.as_of,
+                    scored.get("rank"),
+                    scored.get("combined"),
+                    dict(scored.get("components") or {}),
+                    note,
+                )
+            )
+        elif excluded is not None:
+            scores.append(
+                ScoreRow(
+                    r.id,
+                    screen.as_of,
+                    None,
+                    None,
+                    {},
+                    f"excluded: {plain('exclusion', excluded.get('code'))}",
+                )
+            )
+    verdicts = []
+    rows = store.conn.execute(
+        "SELECT id FROM analyses WHERE symbol = ? AND (kind = 'outcome' OR kind IS NULL)"
+        " ORDER BY id",
+        (symbol,),
+    ).fetchall()
+    for (aid,) in rows:
+        a = store.get_analysis(aid)
+        agreed = None if a.kind is None else a.outcome == "agreed"
+        explanation = (
+            plain("verdict", a.verdict) if agreed or a.kind is None else plain("outcome", a.outcome)
+        )
+        verdicts.append(
+            VerdictRow(
+                a.run_id,
+                workspace.run_as_of(store, a.run_id),
+                a.created_at,
+                a.mode,
+                a.verdict,
+                a.confidence,
+                a.thesis,
+                a.outcome,
+                agreed,
+                explanation,
+            )
+        )
+    pids = [
+        r[0]
+        for r in store.conn.execute(
+            "SELECT id FROM proposals WHERE symbol = ? ORDER BY id", (symbol,)
+        ).fetchall()
+    ]
+    proposals = []
+    for pid in pids:
+        v = queries.proposal_view(store, pid)
+        proposals.append((v, tab_of(v)))
+    snapshot = store.latest_snapshot()
+    position = next(
+        (r for r in workspace.position_rows(store, snapshot, provider) if r.symbol == symbol),
+        None,
+    )
+    name = workspace.symbol_name(provider, symbol)
+    if not (scores or verdicts or proposals or position or name):
+        return None
+    bars, reason = _bars(provider, symbol, sh.as_of)
+    chart = None if bars is None else charts.price_chart(symbol, bars, sh.as_of)
+    note = equity_note(snapshot) if position is not None else None
+    return SymbolView(
+        symbol, name, sh.as_of, chart, reason, scores, verdicts, proposals, position, note
+    )
+
+
+# Portfolio ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Portfolio:
+    note: EquityNote | None
+    rows: list[workspace.PositionRow]
+    sort: str
+    direction: str
+    allocation: charts.Bars | None
+    loss_at_stops: Decimal | None
+    loss_reason: str | None
+    loss_pct: Decimal | None
+    curve: charts.Frame
+
+
+def snapshots(store: Store) -> list:
+    rows = store.conn.execute("SELECT id FROM account_snapshots ORDER BY taken_at, id").fetchall()
+    out = []
+    for (sid,) in rows:
+        row = store.conn.execute(
+            "SELECT taken_at, equity, currency FROM account_snapshots WHERE id = ?", (sid,)
+        ).fetchone()
+        out.append((datetime.fromisoformat(row[0]), Decimal(row[1]), row[2]))
+    return out
+
+
+def equity_points(store: Store) -> tuple[list[charts.Point], str]:
+    snaps = snapshots(store)
+    currency = snaps[-1][2] if snaps else "GBP"
+    return [charts.Point(t, e) for t, e, c in snaps if c == currency], currency
+
+
+def portfolio(
+    store: Store, provider: DataProvider | None, sort: str = "symbol", direction: str = "asc"
+) -> Portfolio:
+    snapshot = store.latest_snapshot()
+    rows = workspace.position_rows(store, snapshot, provider)
+    rows, sort, direction = workspace.sort_rows(rows, workspace.SORT_KEYS, sort, direction)
+    note = equity_note(snapshot)
+    alloc = None
+    loss = reason = pct = None
+    if snapshot is not None:
+        counted = [(r.symbol, r.value) for r in rows if r.kind == "counted" and r.value is not None]
+        alloc = charts.allocation(counted, snapshot.cash, snapshot.equity, snapshot.currency)
+        counted_rows = [r for r in rows if r.kind == "counted"]
+        if not counted_rows:
+            loss, reason = Decimal(0), None
+        elif any(r.stop is None for r in counted_rows):
+            reason = next(r.levels_reason for r in counted_rows if r.stop is None)
+        else:
+            loss = sum(((r.last_price - r.stop) * r.qty for r in counted_rows), Decimal(0))
+            pct = loss / snapshot.equity * 100 if snapshot.equity else None
+    points, currency = equity_points(store)
+    return Portfolio(
+        note, rows, sort, direction, alloc, loss, reason, pct, charts.equity_curve(points, currency)
+    )
+
+
+# Performance ----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Stat:
+    label: str
+    value: str | None
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class BuyRow:
+    symbol: str
+    name: str | None
+    run_id: int
+    as_of: date | None
+    confidence: Decimal | None
+    close_then: Decimal | None
+    close_now: Decimal | None
+    now_date: date | None
+    reason: str | None
+    currency: str = "GBP"
+
+    @property
+    def change(self) -> Decimal | None:
+        if self.close_then is None or self.close_now is None or not self.close_then:
+            return None
+        return (self.close_now / self.close_then - 1) * 100
+
+
+@dataclass(frozen=True)
+class Performance:
+    curve: charts.Frame
+    closed: int
+    stats: tuple[Stat, ...]
+    buys: list[BuyRow]
+    latest_as_of: date | None
+
+
+def _last_close(provider, symbol, as_of):
+    bars, reason = _bars(provider, symbol, as_of)
+    if bars is None:
+        return None, None, reason
+    if not bars:
+        return None, None, f"No price for {symbol} on or before {as_of}."
+    return bars[-1].close, bars[-1].date, None
+
+
+def performance(store: Store, provider: DataProvider | None) -> Performance:
+    from finaethrex.api import format as fmt
+
+    points, currency = equity_points(store)
+    basis = workspace.cost_basis(store)
+    closed = basis.closed
+    n = len(closed)
+    enough = n >= MIN_CLOSED_TRADES
+    short = (
+        f"{n} closed trade{'' if n == 1 else 's'}: not enough data yet (needs {MIN_CLOSED_TRADES})."
+    )
+    if not basis.has_fills:
+        short = f"{short} {workspace.NO_FILLS}"
+    wins = [t.pnl for t in closed if t.pnl > 0]
+    losses = [t.pnl for t in closed if t.pnl <= 0]
+
+    def stat(label, value):
+        return Stat(label, value if enough else None, None if enough else short)
+
+    stats = (
+        Stat("Closed trades", f"{n:,}"),
+        stat("Win rate", fmt.pct(Decimal(len(wins)) / n * 100) if n else None),
+        stat("Average win", fmt.money(sum(wins) / len(wins), currency) if wins else fmt.MISSING),
+        stat(
+            "Average loss",
+            fmt.signed_money(sum(losses) / len(losses), currency) if losses else fmt.MISSING,
+        ),
+    )
+    latest = workspace.shell(store).as_of
+    buys = []
+    rows = store.conn.execute(
+        "SELECT id FROM analyses WHERE kind = 'outcome' AND outcome = 'agreed' AND verdict = 'buy'"
+        " ORDER BY id DESC"
+    ).fetchall()
+    for (aid,) in rows:
+        a = store.get_analysis(aid)
+        then_as_of = workspace.run_as_of(store, a.run_id)
+        then, _, reason = _last_close(provider, a.symbol, then_as_of)
+        now, now_date, reason_now = _last_close(provider, a.symbol, latest)
+        buys.append(
+            BuyRow(
+                a.symbol,
+                workspace.symbol_name(provider, a.symbol),
+                a.run_id,
+                then_as_of,
+                a.confidence,
+                then,
+                now,
+                now_date,
+                reason or reason_now,
+                store.get_candidate(a.candidate_id).currency,
+            )
+        )
+    return Performance(charts.equity_curve(points, currency), n, stats, buys, latest)
+
+
+# Activity -------------------------------------------------------------------------------------
+
+KINDS = ("run", "decision", "order", "fill")
+
+
+@dataclass(frozen=True)
+class Event:
+    when: datetime
+    kind: str
+    title: str
+    detail: str
+    href: str
+    link: str
+    status: str = ""  # a badge kind
+
+
+def activity(store: Store, kind: str = "") -> tuple[list[Event], str]:
+    from finaethrex.api import format as fmt
+
+    if kind not in KINDS:
+        kind = ""
+    events: list[Event] = []
+    if kind in ("", "run"):
+        for r in queries.all_runs(store):
+            flags = queries.run_flags(store, r.id)
+            stub = " with the stub analyst" if flags and flags.stub else ""
+            as_of = workspace.run_as_of(store, r.id)
+            on = f" for {fmt.day(as_of)}" if as_of else ""
+            events.append(
+                Event(
+                    r.started_at,
+                    "run",
+                    f"Run #{r.id} started{on}{stub}",
+                    "",
+                    f"/research?run={r.id}",
+                    "Its research",
+                    "info",
+                )
+            )
+            if r.finished_at is not None:
+                failure = store.get_run_failure(r.id)
+                if failure:
+                    events.append(
+                        Event(
+                            r.finished_at,
+                            "run",
+                            f"Run #{r.id} failed at step {failure.step}",
+                            failure.error,
+                            f"/research?run={r.id}",
+                            "Its research",
+                            "block",
+                        )
+                    )
+                else:
+                    events.append(
+                        Event(
+                            r.finished_at,
+                            "run",
+                            f"Run #{r.id} {r.status.value}",
+                            "",
+                            f"/research?run={r.id}",
+                            "Its research",
+                            "ok",
+                        )
+                    )
+    if kind in ("", "decision"):
+        for _aid, pid in store.conn.execute("SELECT id, proposal_id FROM approvals").fetchall():
+            t = store.trace(pid)
+            a, o = t.approval, t.proposal.order
+            word = "Approved" if a.decision is ApprovalDecision.APPROVE else "Rejected"
+            events.append(
+                Event(
+                    a.created_at,
+                    "decision",
+                    f"{word} {o.side} {o.qty:,} {o.symbol}",
+                    a.note or "",
+                    f"/proposals/{pid}/trace",
+                    "Full trace",
+                    "ok" if word == "Approved" else "neutral",
+                )
+            )
+    if kind in ("", "order", "fill"):
+        for _oid, pid in store.conn.execute("SELECT id, proposal_id FROM orders").fetchall():
+            t = store.trace(pid)
+            o = t.proposal.order
+            if kind in ("", "order") and t.order is not None:
+                events.append(
+                    Event(
+                        t.order.sent_at,
+                        "order",
+                        f"Order sent: {o.side} {o.qty:,} {o.symbol}",
+                        f"{t.order.mode.value} · {t.order.broker} · {t.order.client_order_id}",
+                        f"/proposals/{pid}/trace",
+                        "Full trace",
+                        "info",
+                    )
+                )
+            if kind in ("", "fill"):
+                for f in t.fills:
+                    events.append(
+                        Event(
+                            f.filled_at,
+                            "fill",
+                            f"Filled {f.side.value} {f.qty:,} {o.symbol} at "
+                            f"{fmt.money(f.price, f.currency)}",
+                            f"fee {fmt.money(f.fee, f.currency)} · {f.leg.value}",
+                            f"/proposals/{pid}/trace",
+                            "Full trace",
+                            "neutral",
+                        )
+                    )
+    events.sort(key=lambda e: e.when, reverse=True)
+    return events, kind
+
+
+def find_run(store: Store, run_id: Any) -> Run | None:
+    try:
+        return store.get_run(int(run_id))
+    except (StoreError, TypeError, ValueError):
+        return None
