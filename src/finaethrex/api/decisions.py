@@ -38,7 +38,8 @@ class Result(StrEnum):
     NOW_BLOCKED = "now_blocked"  # the fresh verdict is a BLOCK: nothing approved
     EXIT_BLOCKED = "exit_blocked"  # an exit's fresh verdict is a BLOCK: it can be re-checked
     BLOCKED = "blocked"  # the latest stored verdict is a BLOCK: cannot be approved
-    RUN_NOT_SUCCEEDED = "run_not_succeeded"  # from an analysis in a failed or open run
+    RUN_NOT_SUCCEEDED = "run_not_succeeded"  # from an analysis in a failed run
+    RUN_STILL_RUNNING = "run_still_running"  # from an analysis in a run still open
     ALREADY_DECIDED = "already_decided"
     NO_VERDICT = "no_verdict"
     NO_ACCOUNT = "no_account"
@@ -125,10 +126,12 @@ def approve(
             if not t.risk_verdicts:
                 return Outcome(Result.NO_VERDICT, proposal_id)
             p = t.proposal
-            if p.source is ProposalSource.ANALYSIS and (
-                store.get_run(p.run_id).status is not RunStatus.SUCCEEDED
-            ):
-                return Outcome(Result.RUN_NOT_SUCCEEDED, proposal_id)
+            if p.source is ProposalSource.ANALYSIS:
+                status = store.get_run(p.run_id).status
+                if status is RunStatus.RUNNING:
+                    return Outcome(Result.RUN_STILL_RUNNING, proposal_id)
+                if status is not RunStatus.SUCCEEDED:
+                    return Outcome(Result.RUN_NOT_SUCCEEDED, proposal_id)
             order = t.proposal.order
             is_exit = order.intent == "exit"
             if t.risk_verdicts[-1].decision is not Decision.PASS and not is_exit:

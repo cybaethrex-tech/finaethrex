@@ -82,6 +82,11 @@ MESSAGES: dict[str, tuple[str, str]] = {
         "This proposal comes from a run that did not succeed, so it cannot be approved. "
         "You can reject it, or exit a held position by hand from Needs attention.",
     ),
+    Result.RUN_STILL_RUNNING: (
+        "error",
+        "This proposal's run is still running, so it cannot be approved yet. Nothing was "
+        "recorded. Try again once the run has finished: if it succeeds, this can be approved.",
+    ),
     Result.ALREADY_DECIDED: (
         "error",
         "This proposal already has a decision. Each proposal can be decided only once.",

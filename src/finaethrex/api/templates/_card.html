@@ -115,7 +115,9 @@
     {% elif read_only %}
     <p class="muted">{{ icon("lock") }} Undecided. Read-only: decisions are disabled.</p>
     {% else %}
-    {% if not v.run_allows_approval %}
+    {% if not v.run_allows_approval and v.run_still_running %}
+    <p class="callout warning">{{ icon("clock") }}<span><strong>This run is still running, so nothing from it can be approved yet.</strong> Come back once it has finished: if it succeeds, this can be approved. To leave a held position now, propose a manual exit from Needs attention.</span></p>
+    {% elif not v.run_allows_approval %}
     <p class="callout critical">{{ icon("block") }}<span><strong>This run did not succeed, so nothing from it can be approved.</strong> You can reject it. To leave a held position, propose a manual exit from Needs attention.</span></p>
     {% elif v.can_recheck %}
     <p class="callout warning">{{ icon("refresh") }}<span><strong>This exit is blocked. A blocked exit can be re-checked.</strong> "Check again and approve" re-runs the risk gate against the current account. You can check again as often as you need.</span></p>
@@ -132,7 +134,7 @@
         {% elif v.can_recheck %}
         <button type="submit" formaction="/proposals/{{ p.id }}/approve" class="btn btn-recheck">{{ icon("refresh") }}<span>Check again and approve</span></button>
         {% else %}
-        <button type="button" class="btn" disabled title="{{ 'Its run did not succeed' if not v.run_allows_approval else 'Blocked by the risk gate' }}">{{ icon("block") }}<span>Approve</span></button>
+        <button type="button" class="btn" disabled title="{{ ('Its run is still running' if v.run_still_running else 'Its run did not succeed') if not v.run_allows_approval else 'Blocked by the risk gate' }}">{{ icon("block") }}<span>Approve</span></button>
         {% endif %}
         {% if v.can_reject %}
         <button type="submit" formaction="/proposals/{{ p.id }}/reject" class="btn btn-reject">{{ icon("block") }}<span>Reject</span></button>

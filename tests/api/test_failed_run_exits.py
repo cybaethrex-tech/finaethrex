@@ -95,7 +95,7 @@ def manual_exit(client, store, symbol: str) -> int:
 
 def test_a_manual_exit_is_allowed_while_a_run_with_an_ai_exit_is_open(client, store):
     stuck = stuck_ai_exit(store, "HLDB", fail=False)
-    assert "did not succeed" in post(client, f"/proposals/{stuck}/approve").text
+    assert "still running" in post(client, f"/proposals/{stuck}/approve").text
     pid = manual_exit(client, store, "HLDB")
     assert pid != stuck
     assert "Approved." in post(client, f"/proposals/{pid}/approve").text
@@ -140,3 +140,20 @@ def test_an_exit_that_cannot_be_approved_gets_no_only_one_note(client, store):
     manual = manual_exit(client, store, "HLDB")
     for pid in (stuck, manual):
         assert "Only one can be sent" not in client.get(f"/proposals/{pid}").text, pid
+
+
+def test_a_proposal_from_a_run_still_running_says_so_not_that_it_failed(client, store):
+    """An open run may yet succeed: rejecting now would throw away an approvable order."""
+    pid = stuck_ai_exit(store, "HLDB", fail=False)
+    card = client.get(f"/proposals/{pid}").text
+    assert "did not succeed" not in card
+    assert "still running" in card
+    refused = post(client, f"/proposals/{pid}/approve")
+    assert "still running" in refused.text and "did not succeed" not in refused.text
+    assert store.trace(pid).approval is None
+
+
+def test_a_proposal_from_a_failed_run_still_says_it_did_not_succeed(client, store):
+    pid = stuck_ai_exit(store, "HLDB")
+    assert "did not succeed" in client.get(f"/proposals/{pid}").text
+    assert "did not succeed" in post(client, f"/proposals/{pid}/approve").text
