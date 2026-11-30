@@ -1,0 +1,23 @@
+[
+  {
+    "id": "SNTV-n1",
+    "kind": "news",
+    "published_at": "2026-10-01T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Santevo Biotech won a multi-year supply contract with an unnamed regional customer. (Synthetic sample text.)"
+  },
+  {
+    "id": "SNTV-f2",
+    "kind": "filing",
+    "published_at": "2026-10-28T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Santevo Biotech announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
+  },
+  {
+    "id": "SNTV-n3",
+    "kind": "news",
+    "published_at": "2026-11-05T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Santevo Biotech said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  }
+]

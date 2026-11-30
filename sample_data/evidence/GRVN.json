@@ -1,0 +1,23 @@
+[
+  {
+    "id": "GRVN-n1",
+    "kind": "news",
+    "published_at": "2026-09-30T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Gravenor Shipping said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  },
+  {
+    "id": "GRVN-n3",
+    "kind": "news",
+    "published_at": "2026-10-14T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Gravenor Shipping said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  },
+  {
+    "id": "GRVN-f2",
+    "kind": "filing",
+    "published_at": "2026-11-14T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Gravenor Shipping reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  }
+]

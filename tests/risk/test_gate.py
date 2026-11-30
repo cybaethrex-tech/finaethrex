@@ -513,7 +513,23 @@ def test_exit_reduces_position_for_later_orders(cash_at_buffer, limits):
     assert_pass(b)
     a, b = run_gate([exit_order("AAPL", 400), exit_order("AAPL", 1)], cash_at_buffer, limits)
     assert_pass(a)
-    assert_block(b, Code.MALFORMED)  # nothing left to exit
+    assert_block(b, Code.ALREADY_EXITING)  # nothing left to exit
+
+
+def test_a_second_exit_of_shares_already_being_sold_says_so(cash_at_buffer, limits):
+    """Not MALFORMED ("declared exit ... is an entry"): the order is fine, but an exit
+    ahead of it in the batch (an approved, unsent one) already sells those shares."""
+    a, b = run_gate([exit_order("AAPL", 400), exit_order("AAPL", 400)], cash_at_buffer, limits)
+    assert_pass(a)
+    assert b.codes == (Code.ALREADY_EXITING,)
+    detail = b.reasons[0].detail
+    assert "already sell 400 of the 400 AAPL held" in detail
+    assert "0 left" in detail and "is an entry" not in detail
+
+
+def test_an_exit_larger_than_ever_held_is_still_malformed(cash_at_buffer, limits):
+    assert_block(one(exit_order("AAPL", 401), cash_at_buffer, limits), Code.MALFORMED)
+    assert_block(one(exit_order("NOPE", 1), cash_at_buffer, limits), Code.MALFORMED)
 
 
 def test_exit_does_not_free_a_position_slot_in_same_batch(cash_at_buffer, limits):
@@ -638,9 +654,7 @@ def test_order_that_cannot_be_hashed_still_blocks(flat, limits):
 
 
 INVALID_ACCOUNTS = {
-    "negative cash": {"cash": D(-1)},
     "float cash": {"cash": 100000.0},
-    "zero start equity": {"start_of_day_equity": D(0)},
     "nan pnl": {"pnl_today": D("NaN")},
     "duplicate position": {
         "positions": (Position("AAPL", 1, D(1), "GBP"), Position("AAPL", 2, D(1), "GBP")),
@@ -707,3 +721,83 @@ def test_passes_with_mixed_valid_batch(invested, limits):
 def test_order_type_is_frozen():
     with pytest.raises(AttributeError):
         entry().qty = 1  # type: ignore[misc]
+
+
+# --- stale held positions ----------------------------------------------------------------
+
+
+def test_a_stale_position_counts_as_zero_in_equity(invested, limits):
+    """Cash 30,000 + AAPL 50,000 + MSFT 20,000. Risk 1,000 is 1% of 100,000: it passes.
+    With AAPL's price stale, equity is 50,000 and the same 1,000 is 2%: it blocks."""
+    order = entry("XYZ", qty=50, entry_price="100", stop="80", target="140")
+    assert_pass(one(order, invested, limits))
+    stale = tuple(replace(p, stale=True) if p.symbol == "AAPL" else p for p in invested.positions)
+    assert_block(one(order, replace(invested, positions=stale), limits), Code.LOSS_PER_TRADE)
+
+
+def test_a_stale_position_still_uses_a_slot_and_can_be_exited(invested, limits):
+    stale = tuple(replace(p, stale=True) for p in invested.positions)
+    account = replace(invested, positions=stale)
+    assert_pass(one(exit_order("AAPL", qty=250), account, limits))
+    full = replace(limits, max_open_positions=2)
+    assert_block(one(small("XYZ"), account, full), Code.OPEN_POSITIONS)
+
+
+# --- money problems block entries only ----------------------------------------------------
+# Negative cash (fees, a fill above the expected price) or equity at or below zero (every
+# holding stale) must never stop a sale: selling is how the account is put right.
+
+
+def _all_stale(account):
+    return tuple(replace(p, stale=True) for p in account.positions)
+
+
+MONEY_PROBLEMS = {
+    "negative cash": lambda a: replace(a, cash=D(-500)),
+    "zero equity": lambda a: replace(a, cash=D(0), positions=_all_stale(a)),
+    "negative cash and equity": lambda a: replace(a, cash=D(-500), positions=_all_stale(a)),
+    "zero start equity": lambda a: replace(a, start_of_day_equity=D(0)),
+}
+
+
+@pytest.mark.parametrize("change", MONEY_PROBLEMS.values(), ids=MONEY_PROBLEMS.keys())
+def test_a_money_problem_lets_an_exit_through(invested, limits, change):
+    assert_pass(one(exit_order("AAPL", qty=250), change(invested), limits))
+
+
+@pytest.mark.parametrize("change", MONEY_PROBLEMS.values(), ids=MONEY_PROBLEMS.keys())
+def test_a_money_problem_blocks_every_entry(invested, limits, change):
+    for verdict in run_gate([small("XYZ"), small("ABC")], change(invested), limits):
+        assert verdict.codes == (Code.INVALID_ACCOUNT,)
+        assert "entries are blocked" in verdict.reasons[0].detail
+
+
+def test_exits_still_pass_after_an_entry_is_blocked_for_money(invested, limits):
+    account = replace(invested, cash=D(-500))
+    verdicts = run_gate([small("XYZ"), exit_order("MSFT", qty=50)], account, limits)
+    assert [v.decision for v in verdicts] == [Decision.BLOCK, Decision.PASS]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"positions": (Position("AAPL", 250, D(200), "GBP"), Position("AAPL", 1, D(1), "GBP"))},
+        {"positions": (Position("AAPL", 250, D(0), "GBP"),)},
+        {"placed_this_week": (replace(entry(), side="hold"),)},
+    ],
+    ids=["duplicate position", "malformed position", "malformed placed order"],
+)
+def test_a_structurally_invalid_account_still_blocks_an_exit(invested, limits, change):
+    verdict = one(exit_order("AAPL", qty=250), replace(invested, **change), limits)
+    assert verdict.codes == (Code.INVALID_ACCOUNT,)
+
+
+def test_an_unfilled_exit_ahead_does_not_shrink_an_entry_position_size_check(flat, limits):
+    """60 XYZ held at 100 (6,000) of 100,000 equity: buying 50 more makes 11,000, over the
+    10% limit. An approved exit of the 60 ahead of it has not filled, and may never: the
+    shares are still held, so the entry is sized against them all the same."""
+    account = replace(flat, cash=D(94000), positions=(Position("XYZ", 60, D(100), "GBP"),))
+    assert_block(one(entry("XYZ"), account, limits), Code.POSITION_SIZE)
+    sold, bought = run_gate([exit_order("XYZ", 60), entry("XYZ")], account, limits)
+    assert_pass(sold)
+    assert Code.POSITION_SIZE in bought.codes

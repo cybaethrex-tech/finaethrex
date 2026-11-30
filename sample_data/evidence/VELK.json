@@ -1,0 +1,23 @@
+[
+  {
+    "id": "VELK-e2",
+    "kind": "earnings",
+    "published_at": "2026-09-29T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Velkora Metals announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
+  },
+  {
+    "id": "VELK-n3",
+    "kind": "news",
+    "published_at": "2026-10-26T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Velkora Metals won a multi-year supply contract with an unnamed regional customer. (Synthetic sample text.)"
+  },
+  {
+    "id": "VELK-n1",
+    "kind": "news",
+    "published_at": "2026-11-03T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Velkora Metals completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
+  }
+]

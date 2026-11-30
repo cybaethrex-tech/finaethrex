@@ -125,6 +125,7 @@ def test_block_verdict_cannot_be_approved(store):
     blocked = store.add_risk_verdict(
         chain.proposal.id, gate(chain.proposal.order, at(190), passing=False)
     )
+    store.finish_run(chain.run.id, "succeeded", at(195))
     with pytest.raises(StoreError, match="only a PASS verdict can be approved"):
         store.add_approval(blocked.id, "approve", at(200))
     # Rejecting a BLOCK is fine: it records that the user saw it.
@@ -136,6 +137,7 @@ def test_approved_verdict_must_be_pass_even_if_the_approval_guard_is_bypassed(st
     blocked = store.add_risk_verdict(
         chain.proposal.id, gate(chain.proposal.order, at(190), passing=False)
     )
+    store.finish_run(chain.run.id, "succeeded", at(195))
     conn.execute("DROP TRIGGER approvals_approve_needs_pass")
     chain.approval = store.add_approval(blocked.id, "approve", at(200))
     chain.send_verdict = store.add_risk_verdict(
@@ -154,6 +156,7 @@ def test_only_one_approval_per_proposal(store):
 def test_approval_cannot_predate_the_verdict(store):
     chain = build_proposal(store)
     verdict = store.add_risk_verdict(chain.proposal.id, gate(chain.proposal.order, at(190)))
+    store.finish_run(chain.run.id, "succeeded", at(195))
     with pytest.raises(StoreError, match="earlier than the verdict"):
         store.add_approval(verdict.id, "approve", at(189))
 

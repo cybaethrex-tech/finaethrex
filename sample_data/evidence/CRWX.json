@@ -1,0 +1,23 @@
+[
+  {
+    "id": "CRWX-n1",
+    "kind": "news",
+    "published_at": "2026-10-20T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Corwex Logistics completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
+  },
+  {
+    "id": "CRWX-n3",
+    "kind": "news",
+    "published_at": "2026-11-02T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Corwex Logistics said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  },
+  {
+    "id": "CRWX-f2",
+    "kind": "filing",
+    "published_at": "2026-11-08T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Corwex Logistics reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  }
+]

@@ -12,6 +12,10 @@ Rules:
 * Exits that only reduce an existing position skip every limit check, and pass in any
   currency as long as it matches the position's currency. Entries must be in the base
   currency, and are all blocked while the account holds anything in another currency.
+* Negative cash, or equity or start-of-day equity at or below zero, blocks every entry
+  and no exit: selling is how such an account is put right. A structurally invalid
+  account (a duplicate or malformed position, a malformed placed order) blocks every
+  order, exits included, because what is held cannot be trusted.
 * GBX (pence) is rejected everywhere: prices must be converted to pounds first.
 * Shorting, margin and options are blocked even when enabled: none has a risk model yet.
 * Every verdict is bound to the order, limits, account and the caller-supplied time.
@@ -80,6 +84,7 @@ class _Running:
     equity: Decimal  # base-currency holdings, fixed at batch start; base for every % limit
     cash: Decimal  # debited by passed entries, never credited by exits
     positions: dict[str, int]  # signed quantity
+    held_at_start: dict[str, int]  # positions before any order in the batch
     prices: dict[str, Decimal]
     currencies: dict[str, str]  # position symbol -> currency
     foreign: list[str]  # non-base positions/placed orders; while present, entries block
@@ -88,6 +93,14 @@ class _Running:
     daily_budget: Decimal
     daily_used: Decimal
     entry_keys: set[tuple[str, str]] = field(default_factory=set)
+    # Negative cash or equity at or below zero: every entry is blocked, but no exit,
+    # because selling is how such an account is put right. Structural problems (a
+    # duplicate or malformed position, a malformed placed order) raise _InvalidAccount
+    # instead and block everything: the gate cannot trust what is held.
+    money_problems: list[str] = field(default_factory=list)
+    # Shares that passed exits in the batch will sell. They are still held until those
+    # exits fill, so entries are sized as if they were not sold.
+    exiting: dict[str, int] = field(default_factory=dict)
 
 
 def _to_decimal(name: str, value: Any) -> Decimal:
@@ -174,16 +187,19 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
         pnl_today = _to_decimal("pnl_today", account.pnl_today)
     except _Malformed as exc:
         raise _InvalidAccount(str(exc)) from exc
+    # Money problems block entries only (see _Running.money_problems).
+    money_problems: list[str] = []
     if cash < 0:
-        raise _InvalidAccount(f"cash is negative: {cash}")
+        money_problems.append(f"cash is negative: {cash}")
     if sod_equity <= 0:
-        raise _InvalidAccount(f"start_of_day_equity must be positive: {sod_equity}")
+        money_problems.append(f"start_of_day_equity is not positive: {sod_equity}")
 
     base = limits.base_currency
     positions: dict[str, int] = {}
     prices: dict[str, Decimal] = {}
     currencies: dict[str, str] = {}
     foreign: list[str] = []
+    stale: set[str] = set()
     for pos in account.positions:
         if not isinstance(pos, Position):
             raise _InvalidAccount(f"not a Position: {type(pos).__name__}")
@@ -201,9 +217,13 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
             raise _InvalidAccount(f"position {pos.symbol} has no last_price")
         if not isinstance(pos.currency, str) or not CURRENCY_RE.fullmatch(pos.currency):
             raise _InvalidAccount(f"position {pos.symbol} has invalid currency {pos.currency!r}")
+        if not isinstance(pos.stale, bool):
+            raise _InvalidAccount(f"position {pos.symbol} stale must be a bool")
         positions[pos.symbol] = pos.qty
         prices[pos.symbol] = price
         currencies[pos.symbol] = pos.currency
+        if pos.stale:
+            stale.add(pos.symbol)
         if pos.currency != base:
             foreign.append(f"position {pos.symbol} in {pos.currency}")
 
@@ -221,17 +241,21 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
     today_entries = [o for o in today if o.intent == "entry" and o.currency == base]
 
     # Equity counts only base-currency holdings. With foreign holdings present it is
-    # incomplete, but then every entry is blocked and exits do not use it.
+    # incomplete, but then every entry is blocked and exits do not use it. A stale
+    # holding counts as zero: its last price may be far from what it would fetch, so
+    # leaving it out sizes new positions smaller, never larger.
     equity = cash + sum(
-        (prices[s] * q for s, q in positions.items() if currencies[s] == base), Decimal(0)
+        (prices[s] * q for s, q in positions.items() if currencies[s] == base and s not in stale),
+        Decimal(0),
     )
     if equity <= 0 and not foreign:
-        raise _InvalidAccount(f"equity must be positive: {equity}")
+        money_problems.append(f"equity is not positive: {equity}")
 
     return _Running(
         equity=equity,
         cash=cash,
         positions=positions,
+        held_at_start=dict(positions),
         prices=prices,
         currencies=currencies,
         foreign=sorted(set(foreign)),
@@ -241,6 +265,7 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
         daily_used=max(Decimal(0), -pnl_today)
         + sum((_placed_entry_risk(o) for o in today_entries), Decimal(0)),
         entry_keys={(o.symbol, o.side) for o in today_entries},
+        money_problems=money_problems,
     )
 
 
@@ -254,10 +279,29 @@ def _derive_intent(order: _Parsed, run: _Running) -> str:
     return "entry"
 
 
+def _already_exiting(order: _Parsed, run: _Running, derived: str) -> Reason | None:
+    """A declared exit that would have been one at the start of the batch, but exits
+    ahead of it (approved, not yet sent) already sell those shares. Said plainly rather
+    than as MALFORMED: the order is fine, the shares are spoken for."""
+    if order.intent != "exit" or derived != "entry":
+        return None
+    start = run.held_at_start.get(order.symbol, 0)
+    left = run.positions.get(order.symbol, 0)
+    if not (order.side == "sell" and order.instrument == "equity" and 0 < order.qty <= start):
+        return None
+    return Reason(
+        Code.ALREADY_EXITING,
+        f"exits ahead of this one (approved, not yet sent) already sell {start - left} of "
+        f"the {start} {order.symbol} held ({left} left): this exit of {order.qty} would "
+        "sell shares that are no longer held",
+    )
+
+
 def _check_exit(order: _Parsed, run: _Running) -> tuple[list[Reason], _Apply]:
     def apply() -> None:
         # Position shrinks; cash is not credited and the slot is not freed until filled.
         run.positions[order.symbol] -= order.qty
+        run.exiting[order.symbol] = run.exiting.get(order.symbol, 0) + order.qty
 
     return [], apply
 
@@ -313,7 +357,10 @@ def _check_entry(order: _Parsed, run: _Running, limits: RiskLimits) -> tuple[lis
     held = run.positions.get(order.symbol, 0)
     new_qty = held - qty if short else held + qty
     ref_price = max(entry, run.prices.get(order.symbol, entry))
-    position_value = abs(new_qty) * ref_price
+    # Sized against what is held until the exits ahead fill, not after.
+    still_held = held + run.exiting.get(order.symbol, 0)
+    sized_qty = still_held - qty if short else still_held + qty
+    position_value = max(abs(new_qty), abs(sized_qty)) * ref_price
     max_position = run.equity * limits.max_position_pct / HUNDRED
     if position_value > max_position:
         reasons.append(
@@ -387,6 +434,9 @@ def _check(raw: Any, run: _Running, limits: RiskLimits) -> tuple[list[Reason], s
     try:
         order = _parse_order(raw)
         derived = _derive_intent(order, run)
+        exiting = _already_exiting(order, run, derived)
+        if exiting is not None:
+            return [exiting], None, lambda: None
         if order.intent != derived:
             raise _Malformed(
                 f"declared intent {order.intent!r} but a {order.side} of {order.qty} "
@@ -407,6 +457,9 @@ def _check(raw: Any, run: _Running, limits: RiskLimits) -> tuple[list[Reason], s
             if order.currency != base:
                 detail = f"entry currency {order.currency} is not the base currency {base}"
                 return [Reason(Code.CURRENCY_UNSUPPORTED, detail)], derived, lambda: None
+            if run.money_problems:
+                detail = f"entries are blocked: {'; '.join(run.money_problems)}"
+                return [Reason(Code.INVALID_ACCOUNT, detail)], derived, lambda: None
             if run.foreign:
                 detail = (
                     f"entries are blocked while the account holds non-{base} items "

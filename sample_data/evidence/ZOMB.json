@@ -1,0 +1,23 @@
+[
+  {
+    "id": "ZOMB-n3",
+    "kind": "news",
+    "published_at": "2026-10-06T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Zombra Textiles warned that higher input costs would weigh on margins in the second half. (Synthetic sample text.)"
+  },
+  {
+    "id": "ZOMB-e2",
+    "kind": "earnings",
+    "published_at": "2026-10-20T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Zombra Textiles expects full-year results in line with its guidance. (Synthetic sample text.)"
+  },
+  {
+    "id": "ZOMB-n1",
+    "kind": "news",
+    "published_at": "2026-11-24T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Zombra Textiles announced a new chief financial officer, effective from the start of next year. (Synthetic sample text.)"
+  }
+]

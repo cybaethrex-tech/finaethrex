@@ -1,0 +1,1082 @@
+{
+  "BLMX": [
+    {
+      "debt_to_equity": "0.51",
+      "market_cap": "414486144",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.211"
+    },
+    {
+      "debt_to_equity": "0.64",
+      "market_cap": "457574400",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.199"
+    },
+    {
+      "debt_to_equity": "0.67",
+      "market_cap": "439313792",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.214"
+    },
+    {
+      "debt_to_equity": "0.66",
+      "market_cap": "432492544",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.213"
+    },
+    {
+      "debt_to_equity": "0.66",
+      "market_cap": "430247040",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.213"
+    }
+  ],
+  "BRKZ": [
+    {
+      "debt_to_equity": "0.55",
+      "market_cap": "1693646092",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.250"
+    },
+    {
+      "debt_to_equity": "0.56",
+      "market_cap": "1962045606",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.275"
+    },
+    {
+      "debt_to_equity": "0.54",
+      "market_cap": "1693253408",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.269"
+    },
+    {
+      "debt_to_equity": "0.51",
+      "market_cap": "2136397302",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.264"
+    },
+    {
+      "debt_to_equity": "0.43",
+      "market_cap": "1856217268",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.254"
+    }
+  ],
+  "CRWX": [
+    {
+      "debt_to_equity": "0.71",
+      "market_cap": "4106421696",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.115"
+    },
+    {
+      "debt_to_equity": "0.77",
+      "market_cap": "4404920448",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.110"
+    },
+    {
+      "debt_to_equity": "0.75",
+      "market_cap": "3938271744",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.097"
+    },
+    {
+      "debt_to_equity": "0.73",
+      "market_cap": "3880049280",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.084"
+    },
+    {
+      "debt_to_equity": "0.89",
+      "market_cap": "4632596352",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.089"
+    }
+  ],
+  "CYLD": [
+    {
+      "debt_to_equity": "1.45",
+      "market_cap": "3646758654",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.248"
+    },
+    {
+      "debt_to_equity": "1.46",
+      "market_cap": "2959614306",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.243"
+    },
+    {
+      "debt_to_equity": "1.19",
+      "market_cap": "3481599330",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.251"
+    },
+    {
+      "debt_to_equity": "1.18",
+      "market_cap": "3050349984",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.234"
+    },
+    {
+      "debt_to_equity": "1.20",
+      "market_cap": "3743951178",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.255"
+    }
+  ],
+  "DRVQ": [
+    {
+      "debt_to_equity": "0.59",
+      "market_cap": "2067062976",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.196"
+    },
+    {
+      "debt_to_equity": "0.57",
+      "market_cap": "2142508104",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.205"
+    },
+    {
+      "debt_to_equity": "0.58",
+      "market_cap": "2004970968",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.214"
+    },
+    {
+      "debt_to_equity": "0.67",
+      "market_cap": "2310089760",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.210"
+    },
+    {
+      "debt_to_equity": "0.87",
+      "market_cap": "2513279736",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.202"
+    }
+  ],
+  "FLMB": [
+    {
+      "debt_to_equity": "0.93",
+      "market_cap": "262190880",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.171"
+    },
+    {
+      "debt_to_equity": "0.84",
+      "market_cap": "293333040",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.166"
+    },
+    {
+      "debt_to_equity": "0.88",
+      "market_cap": "264615120",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.161"
+    },
+    {
+      "debt_to_equity": "0.77",
+      "market_cap": "274844880",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.202"
+    },
+    {
+      "debt_to_equity": "0.82",
+      "market_cap": "230196240",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.204"
+    }
+  ],
+  "GLTH": [
+    {
+      "debt_to_equity": "0.96",
+      "market_cap": "4078956420",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.225"
+    },
+    {
+      "debt_to_equity": "1.04",
+      "market_cap": "3761384220",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.238"
+    },
+    {
+      "debt_to_equity": "0.98",
+      "market_cap": "4070463210",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.246"
+    },
+    {
+      "debt_to_equity": "0.94",
+      "market_cap": "4018396140",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.267"
+    },
+    {
+      "debt_to_equity": "0.98",
+      "market_cap": "4086341820",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.268"
+    }
+  ],
+  "GRVN": [
+    {
+      "debt_to_equity": "0.19",
+      "market_cap": "3278995500",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.212"
+    },
+    {
+      "debt_to_equity": "0.29",
+      "market_cap": "2529261540",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.242"
+    },
+    {
+      "debt_to_equity": "0.20",
+      "market_cap": "2509485780",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.252"
+    },
+    {
+      "debt_to_equity": "0.16",
+      "market_cap": "3110029080",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.245"
+    },
+    {
+      "debt_to_equity": "0.37",
+      "market_cap": "2535950400",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.248"
+    }
+  ],
+  "HMBQ": [
+    {
+      "debt_to_equity": "1.19",
+      "market_cap": "2107062720",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.142"
+    },
+    {
+      "debt_to_equity": "1.17",
+      "market_cap": "2037616980",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.145"
+    },
+    {
+      "debt_to_equity": "1.13",
+      "market_cap": "2181618180",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.113"
+    },
+    {
+      "debt_to_equity": "1.09",
+      "market_cap": "2026468500",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.109"
+    },
+    {
+      "debt_to_equity": "1.16",
+      "market_cap": "2595505500",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.114"
+    }
+  ],
+  "HRVZ": [
+    {
+      "debt_to_equity": "0.98",
+      "market_cap": "1960418040",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.160"
+    },
+    {
+      "debt_to_equity": "1.08",
+      "market_cap": "1947912400",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.135"
+    },
+    {
+      "debt_to_equity": "1.10",
+      "market_cap": "1843840040",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.151"
+    },
+    {
+      "debt_to_equity": "1.09",
+      "market_cap": "2106458480",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.138"
+    },
+    {
+      "debt_to_equity": "1.22",
+      "market_cap": "2126382720",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.158"
+    }
+  ],
+  "JSPR": [
+    {
+      "debt_to_equity": "1.47",
+      "market_cap": "323923866",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.088"
+    },
+    {
+      "debt_to_equity": "1.57",
+      "market_cap": "343093398",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.118"
+    },
+    {
+      "debt_to_equity": "1.51",
+      "market_cap": "351338358",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.109"
+    },
+    {
+      "debt_to_equity": "1.63",
+      "market_cap": "358999300",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.113"
+    },
+    {
+      "debt_to_equity": "1.72",
+      "market_cap": "348074728",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.110"
+    }
+  ],
+  "KNTO": [
+    {
+      "debt_to_equity": "0.21",
+      "market_cap": "30639694800",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.019"
+    },
+    {
+      "debt_to_equity": "0.07",
+      "market_cap": "35858221542",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.014"
+    },
+    {
+      "debt_to_equity": "0.08",
+      "market_cap": "27856045932",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.020"
+    },
+    {
+      "debt_to_equity": "0.13",
+      "market_cap": "31268786406",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.011"
+    },
+    {
+      "debt_to_equity": "0.26",
+      "market_cap": "34766274972",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.013"
+    }
+  ],
+  "MDNA": [
+    {
+      "debt_to_equity": "1.03",
+      "market_cap": "3997902363",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.198"
+    },
+    {
+      "debt_to_equity": "1.11",
+      "market_cap": "4274796561",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.209"
+    },
+    {
+      "debt_to_equity": "1.04",
+      "market_cap": "4235240247",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.191"
+    },
+    {
+      "debt_to_equity": "1.08",
+      "market_cap": "3515082648",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.180"
+    },
+    {
+      "debt_to_equity": "1.13",
+      "market_cap": "3480567825",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.184"
+    }
+  ],
+  "NEWQ": [
+    {
+      "debt_to_equity": "1.19",
+      "market_cap": "7141422462",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.090"
+    },
+    {
+      "debt_to_equity": "1.14",
+      "market_cap": "9165815382",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.078"
+    },
+    {
+      "debt_to_equity": "1.10",
+      "market_cap": "7521205266",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.059"
+    },
+    {
+      "debt_to_equity": "1.03",
+      "market_cap": "7937795214",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.072"
+    },
+    {
+      "debt_to_equity": "0.95",
+      "market_cap": "8187079962",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.087"
+    }
+  ],
+  "NRVQ": [
+    {
+      "debt_to_equity": "0.71",
+      "market_cap": "2735919552",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.215"
+    },
+    {
+      "debt_to_equity": "0.73",
+      "market_cap": "2851673952",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.217"
+    },
+    {
+      "debt_to_equity": "0.89",
+      "market_cap": "2738749104",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.228"
+    },
+    {
+      "debt_to_equity": "0.95",
+      "market_cap": "2565889200",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.245"
+    },
+    {
+      "debt_to_equity": "0.95",
+      "market_cap": "2210651808",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.235"
+    }
+  ],
+  "ORBX": [
+    {
+      "debt_to_equity": "1.26",
+      "market_cap": "5291889900",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.159"
+    },
+    {
+      "debt_to_equity": "1.27",
+      "market_cap": "5453642700",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.163"
+    },
+    {
+      "debt_to_equity": "1.18",
+      "market_cap": "5706075100",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.167"
+    },
+    {
+      "debt_to_equity": "1.16",
+      "market_cap": "6514839100",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.151"
+    },
+    {
+      "debt_to_equity": "1.27",
+      "market_cap": "6881233700",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.156"
+    }
+  ],
+  "OSKV": [
+    {
+      "debt_to_equity": "0.48",
+      "market_cap": "796009788",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.053"
+    },
+    {
+      "debt_to_equity": "0.47",
+      "market_cap": "671364477",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.069"
+    },
+    {
+      "debt_to_equity": "0.41",
+      "market_cap": "724773987",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.085"
+    },
+    {
+      "debt_to_equity": "0.35",
+      "market_cap": "618926049",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.092"
+    },
+    {
+      "debt_to_equity": "0.34",
+      "market_cap": "670601484",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.097"
+    }
+  ],
+  "PLNQ": [
+    {
+      "debt_to_equity": "0.51",
+      "market_cap": "6410902680",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.018"
+    },
+    {
+      "debt_to_equity": "0.49",
+      "market_cap": "6471042480",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "-0.019"
+    },
+    {
+      "debt_to_equity": "0.53",
+      "market_cap": "5727027240",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "-0.008"
+    },
+    {
+      "debt_to_equity": "0.50",
+      "market_cap": "5068353240",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.039"
+    },
+    {
+      "debt_to_equity": "0.61",
+      "market_cap": "6043190760",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.056"
+    }
+  ],
+  "PXTR": [
+    {
+      "debt_to_equity": "0.56",
+      "market_cap": "764622495",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.210"
+    },
+    {
+      "debt_to_equity": "0.70",
+      "market_cap": "929403930",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.197"
+    },
+    {
+      "debt_to_equity": "0.77",
+      "market_cap": "813665580",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.183"
+    },
+    {
+      "debt_to_equity": "0.77",
+      "market_cap": "843058125",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.164"
+    },
+    {
+      "debt_to_equity": "0.72",
+      "market_cap": "941394090",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.176"
+    }
+  ],
+  "QVRN": [
+    {
+      "debt_to_equity": "1.17",
+      "market_cap": "17133242688",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.093"
+    },
+    {
+      "debt_to_equity": "1.03",
+      "market_cap": "16292419704",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.080"
+    },
+    {
+      "debt_to_equity": "1.08",
+      "market_cap": "15338700648",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.093"
+    },
+    {
+      "debt_to_equity": "1.10",
+      "market_cap": "16774334280",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.096"
+    },
+    {
+      "debt_to_equity": "1.10",
+      "market_cap": "18464405328",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.080"
+    },
+    {
+      "debt_to_equity": "1.18",
+      "market_cap": "17028771696",
+      "period_end": "2026-12-31",
+      "published_on": "2027-03-11",
+      "roe": "0.090"
+    }
+  ],
+  "QXDL": [
+    {
+      "debt_to_equity": "0.34",
+      "market_cap": "5232940440",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.071"
+    },
+    {
+      "debt_to_equity": "0.29",
+      "market_cap": "4758981240",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.048"
+    },
+    {
+      "debt_to_equity": "0.29",
+      "market_cap": "4580707950",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.063"
+    },
+    {
+      "debt_to_equity": "0.29",
+      "market_cap": "4714816860",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.051"
+    },
+    {
+      "debt_to_equity": "0.34",
+      "market_cap": "5944956420",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.066"
+    }
+  ],
+  "SNTV": [
+    {
+      "debt_to_equity": "0.98",
+      "market_cap": "2135775600",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.017"
+    },
+    {
+      "debt_to_equity": "0.94",
+      "market_cap": "1954246500",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.020"
+    },
+    {
+      "debt_to_equity": "0.94",
+      "market_cap": "1969620300",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.016"
+    },
+    {
+      "debt_to_equity": "0.93",
+      "market_cap": "2095370100",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.027"
+    },
+    {
+      "debt_to_equity": "0.94",
+      "market_cap": "1914432300",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.009"
+    }
+  ],
+  "SVRD": [
+    {
+      "debt_to_equity": "0.48",
+      "market_cap": "5983081856",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.220"
+    },
+    {
+      "debt_to_equity": "0.47",
+      "market_cap": "5857553416",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.210"
+    },
+    {
+      "debt_to_equity": "0.39",
+      "market_cap": "6087468664",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.227"
+    },
+    {
+      "debt_to_equity": "0.35",
+      "market_cap": "7564740200",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.209"
+    },
+    {
+      "debt_to_equity": "0.18",
+      "market_cap": "6640454476",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.199"
+    }
+  ],
+  "TLMZ": [
+    {
+      "debt_to_equity": "1.11",
+      "market_cap": "1376276184",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.033"
+    },
+    {
+      "debt_to_equity": "1.09",
+      "market_cap": "1574179272",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.044"
+    },
+    {
+      "debt_to_equity": "1.20",
+      "market_cap": "1386555084",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.046"
+    },
+    {
+      "debt_to_equity": "1.18",
+      "market_cap": "1228534128",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.070"
+    },
+    {
+      "debt_to_equity": "1.15",
+      "market_cap": "1188789048",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.074"
+    }
+  ],
+  "TRYD": [
+    {
+      "debt_to_equity": "0.78",
+      "market_cap": "9603106176",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.179"
+    },
+    {
+      "debt_to_equity": "0.72",
+      "market_cap": "9310457856",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.166"
+    },
+    {
+      "debt_to_equity": "0.75",
+      "market_cap": "9420731136",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.174"
+    },
+    {
+      "debt_to_equity": "0.75",
+      "market_cap": "8953342080",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.184"
+    },
+    {
+      "debt_to_equity": "0.72",
+      "market_cap": "9735434112",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.196"
+    }
+  ],
+  "ULNX": [
+    {
+      "debt_to_equity": "0.85",
+      "market_cap": "2648932384",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.127"
+    },
+    {
+      "debt_to_equity": "0.92",
+      "market_cap": "2906664896",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.116"
+    },
+    {
+      "debt_to_equity": "0.77",
+      "market_cap": "2898082752",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.107"
+    },
+    {
+      "debt_to_equity": "0.76",
+      "market_cap": "2740654048",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.095"
+    },
+    {
+      "debt_to_equity": "0.79",
+      "market_cap": "2828084640",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.093"
+    }
+  ],
+  "VELK": [
+    {
+      "debt_to_equity": "0.48",
+      "market_cap": "3806999640",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.099"
+    },
+    {
+      "debt_to_equity": "0.50",
+      "market_cap": "4185825840",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.085"
+    },
+    {
+      "debt_to_equity": "0.48",
+      "market_cap": "4222893780",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.094"
+    },
+    {
+      "debt_to_equity": "0.44",
+      "market_cap": "4297029660",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.110"
+    },
+    {
+      "debt_to_equity": "0.56",
+      "market_cap": "4489294140",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.096"
+    }
+  ],
+  "WNDL": [
+    {
+      "debt_to_equity": "1.04",
+      "market_cap": "3076677864",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.079"
+    },
+    {
+      "debt_to_equity": "0.99",
+      "market_cap": "3214810365",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.078"
+    },
+    {
+      "debt_to_equity": "0.99",
+      "market_cap": "3302592410",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.101"
+    },
+    {
+      "debt_to_equity": "0.99",
+      "market_cap": "3144253476",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.086"
+    },
+    {
+      "debt_to_equity": "1.05",
+      "market_cap": "3556332208",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.101"
+    }
+  ],
+  "ZOMB": [
+    {
+      "debt_to_equity": "0.49",
+      "market_cap": "757895508",
+      "period_end": "2024-06-30",
+      "published_on": "2024-09-12",
+      "roe": "0.056"
+    },
+    {
+      "debt_to_equity": "0.47",
+      "market_cap": "850809867",
+      "period_end": "2024-12-31",
+      "published_on": "2025-03-13",
+      "roe": "0.069"
+    },
+    {
+      "debt_to_equity": "0.58",
+      "market_cap": "762805314",
+      "period_end": "2025-06-30",
+      "published_on": "2025-09-11",
+      "roe": "0.078"
+    },
+    {
+      "debt_to_equity": "0.59",
+      "market_cap": "774856656",
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "roe": "0.089"
+    },
+    {
+      "debt_to_equity": "0.58",
+      "market_cap": "696969279",
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-10",
+      "roe": "0.096"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+[
+  {
+    "id": "TLMZ-e2",
+    "kind": "earnings",
+    "published_at": "2026-10-01T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Talmuz Media announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
+  },
+  {
+    "id": "TLMZ-n1",
+    "kind": "news",
+    "published_at": "2026-10-16T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Talmuz Media won a multi-year supply contract with an unnamed regional customer. (Synthetic sample text.)"
+  },
+  {
+    "id": "TLMZ-n3",
+    "kind": "news",
+    "published_at": "2026-10-31T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Talmuz Media announced a new chief financial officer, effective from the start of next year. (Synthetic sample text.)"
+  }
+]

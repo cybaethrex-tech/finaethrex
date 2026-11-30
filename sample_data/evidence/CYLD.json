@@ -1,0 +1,16 @@
+[
+  {
+    "id": "CYLD-e2",
+    "kind": "earnings",
+    "published_at": "2026-10-04T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Cyldra Water reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  },
+  {
+    "id": "CYLD-n1",
+    "kind": "news",
+    "published_at": "2026-11-13T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Cyldra Water won a multi-year supply contract with an unnamed regional customer. (Synthetic sample text.)"
+  }
+]

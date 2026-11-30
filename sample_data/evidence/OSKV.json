@@ -1,0 +1,16 @@
+[
+  {
+    "id": "OSKV-f2",
+    "kind": "filing",
+    "published_at": "2026-10-18T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Oskiva Telecom announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
+  },
+  {
+    "id": "OSKV-n1",
+    "kind": "news",
+    "published_at": "2026-10-26T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Oskiva Telecom won a multi-year supply contract with an unnamed regional customer. (Synthetic sample text.)"
+  }
+]

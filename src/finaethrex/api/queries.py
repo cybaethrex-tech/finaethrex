@@ -10,18 +10,24 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from finaethrex.analyst.stub import STUB_MODEL
 from finaethrex.api.evidence import EvidenceView, cited_evidence
-from finaethrex.risk import Decision, Order
+from finaethrex.risk import Decision, Order, Position
 from finaethrex.store import (
+    AccountSnapshot,
     Analysis,
     AnalystRun,
     Approval,
     ApprovalDecision,
     OrderRecord,
+    PipelineRun,
     Proposal,
+    ProposalSource,
     ProposerRun,
     RiskVerdictRecord,
     Run,
+    RunFailure,
+    RunStatus,
     ScreenRun,
     Store,
     StoreError,
@@ -51,6 +57,31 @@ def get_run(store: Store, run_id: int) -> Run | None:
         return store.get_run(run_id)
     except StoreError:
         return None
+
+
+@dataclass(frozen=True)
+class RunFlags:
+    """What every page about a run must say up front: whether its analyst was the stub
+    (not real AI output) and, for a failed run, the step that failed and why."""
+
+    run: Run
+    stub: bool
+    failure: RunFailure | None
+    pipeline: PipelineRun | None
+
+
+def run_flags(store: Store, run_id: int | None) -> RunFlags | None:
+    if run_id is None:
+        return None
+    run = get_run(store, run_id)
+    if run is None:
+        return None
+    pipeline = store.get_pipeline_run(run_id)
+    analyst = analyst_run(store, run_id)
+    stub = (pipeline is not None and pipeline.stub) or (
+        analyst is not None and analyst.model == STUB_MODEL
+    )
+    return RunFlags(run, stub, store.get_run_failure(run_id), pipeline)
 
 
 def _optional(fn, run_id: int):
@@ -109,6 +140,7 @@ class RunSummary:
     entries_passed: int = 0
     held_reviewed: int = 0  # held positions the analyst reviewed (shown apart)
     exits_proposed: int = 0
+    flags: RunFlags | None = None
 
 
 def latest_verdict(store: Store, proposal_id: int) -> RiskVerdictRecord | None:
@@ -155,6 +187,7 @@ def run_summary(store: Store, run: Run) -> RunSummary:
         undecided=undecided,
         needs_attention=attention,
         analyst=analyst_run(store, run.id),
+        flags=run_flags(store, run.id),
     )
 
 
@@ -173,6 +206,28 @@ class ProposalView:
     verdicts: tuple[RiskVerdictRecord, ...]
     approval: Approval | None
     order: OrderRecord | None
+    run_status: RunStatus | None = None
+    other_exits: tuple[int, ...] = ()  # other live exits of the same symbol
+    # Holdings the run's snapshot flagged stale: left out of ``equity``.
+    stale_positions: tuple[Position, ...] = ()
+
+    @property
+    def stale_value(self) -> Decimal:
+        """The stale holdings at their last known prices: what ``equity`` leaves out."""
+        return sum((p.last_price * p.qty for p in self.stale_positions), Decimal(0))
+
+    @property
+    def run_allows_approval(self) -> bool:
+        """A proposal from an analysis needs its run to have succeeded. Rule and manual
+        exits do not depend on any run."""
+        return (
+            self.proposal.source is not ProposalSource.ANALYSIS
+            or self.run_status is RunStatus.SUCCEEDED
+        )
+
+    @property
+    def run_still_running(self) -> bool:
+        return self.run_status is RunStatus.RUNNING
 
     @property
     def order_spec(self) -> Order:
@@ -192,12 +247,18 @@ class ProposalView:
 
     @property
     def can_approve(self) -> bool:
-        return self.approval is None and not self.blocked
+        return self.approval is None and not self.blocked and self.run_allows_approval
 
     @property
     def can_recheck(self) -> bool:
         """A blocked exit: approving re-runs the gate and approves on a fresh PASS."""
-        return self.approval is None and self.blocked and self.is_exit and self.latest is not None
+        return (
+            self.approval is None
+            and self.blocked
+            and self.is_exit
+            and self.latest is not None
+            and self.run_allows_approval
+        )
 
     @property
     def can_reject(self) -> bool:
@@ -217,6 +278,19 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
             loss = (o.entry_price - o.stop) * o.qty
             if equity:
                 pct = loss / equity * HUNDRED
+    run_status = None if p.run_id is None else store.get_run(p.run_id).status
+    # The same rule as _LIVE_EXITS: approvable now, or approved and not yet sent.
+    live = o.intent == "exit" and (
+        (
+            t.approval is None
+            and (p.source is not ProposalSource.ANALYSIS or run_status is RunStatus.SUCCEEDED)
+        )
+        or (
+            t.approval is not None
+            and t.approval.decision is ApprovalDecision.APPROVE
+            and t.order is None
+        )
+    )
     evidence = []
     if t.analysis is not None:
         evidence = cited_evidence(t.analysis.prompt, t.analysis.evidence_ids)
@@ -231,7 +305,15 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
         verdicts=t.risk_verdicts,
         approval=t.approval,
         order=t.order,
+        run_status=run_status,
+        other_exits=other_live_exits(store, o.symbol, p.id) if live else (),
+        stale_positions=_stale_in_run(store, p.run_id),
     )
+
+
+def _stale_in_run(store: Store, run_id: int | None) -> tuple[Position, ...]:
+    snap = None if run_id is None else store.snapshot_for_run(run_id)
+    return () if snap is None else tuple(p for p in snap.positions if p.stale)
 
 
 def run_proposals(store: Store, run_id: int) -> list[ProposalView]:
@@ -247,31 +329,48 @@ def exits_outside_runs(store: Store, limit: int = 50) -> list[ProposalView]:
     return [proposal_view(store, r[0]) for r in rows]
 
 
-def approved_unsent_entries(store: Store, exclude: int | None = None) -> list[Order]:
-    """Entries the user approved that have not been sent yet, oldest approval first.
+def approved_unsent_orders(store: Store, exclude: int | None = None) -> list[Order]:
+    """Orders the user approved that have not been sent yet, oldest approval first.
 
-    They go through the gate ahead of a new approval, so that approvals cannot add up
-    past cash, position slots or the weekly cap before any of them is sent."""
+    They go through the gate ahead of a new approval: entries so that approvals cannot
+    add up past cash, position slots or the weekly cap before any of them is sent, and
+    exits so that a second exit of the same shares is seen as selling shares that are
+    no longer held, and blocked."""
     rows = store.conn.execute(
         "SELECT p.id FROM approvals a JOIN proposals p ON p.id = a.proposal_id"
         " LEFT JOIN orders o ON o.approval_id = a.id"
-        " WHERE a.decision = 'approve' AND o.id IS NULL AND p.intent = 'entry'"
+        " WHERE a.decision = 'approve' AND o.id IS NULL"
         " ORDER BY a.created_at, a.id"
     ).fetchall()
     return [store.trace(r[0]).proposal.order for r in rows if r[0] != exclude]
 
 
+# An exit that stands in the way of another exit of the same symbol: approvable right
+# now (undecided, and not from an analysis whose run has not succeeded), or approved and
+# not yet sent. An exit in an open or failed run is neither: it cannot be approved, and
+# a run can stay open for a long time, so it must never stop the user selling by hand.
+_LIVE_EXITS = (
+    "SELECT p.id FROM proposals p LEFT JOIN approvals a ON a.proposal_id = p.id"
+    " LEFT JOIN orders o ON o.approval_id = a.id"
+    " LEFT JOIN runs r ON r.id = p.run_id"
+    " WHERE p.symbol = ? AND p.intent = 'exit'"
+    " AND ((a.id IS NULL AND (p.source != 'analysis' OR r.status = 'succeeded'))"
+    "      OR (a.decision = 'approve' AND o.id IS NULL))"
+)
+
+
 def pending_exit(store: Store, symbol: str) -> int | None:
-    """An exit for ``symbol`` that is undecided, or approved and not yet sent."""
-    row = store.conn.execute(
-        "SELECT p.id FROM proposals p LEFT JOIN approvals a ON a.proposal_id = p.id"
-        " LEFT JOIN orders o ON o.approval_id = a.id"
-        " WHERE p.symbol = ? AND p.intent = 'exit'"
-        " AND (a.id IS NULL OR (a.decision = 'approve' AND o.id IS NULL))"
-        " ORDER BY p.id DESC LIMIT 1",
-        (symbol,),
-    ).fetchone()
+    """The newest exit of ``symbol`` that blocks a manual exit (see ``_LIVE_EXITS``)."""
+    row = store.conn.execute(_LIVE_EXITS + " ORDER BY p.id DESC LIMIT 1", (symbol,)).fetchone()
     return None if row is None else row[0]
+
+
+def other_live_exits(store: Store, symbol: str, proposal_id: int) -> tuple[int, ...]:
+    """Other exits of ``symbol`` that are approvable now or approved and unsent. Two can
+    exist when a manual exit was proposed while a run was open and that run then
+    succeeded with an AI exit of its own. Only one of them can be sent."""
+    rows = store.conn.execute(_LIVE_EXITS + " AND p.id != ? ORDER BY p.id", (symbol, proposal_id))
+    return tuple(r[0] for r in rows.fetchall())
 
 
 # needs attention -----------------------------------------------------------------------
@@ -287,14 +386,58 @@ class AttentionItem:
     pending_exit: int | None
 
 
+def _flagged_in(source: AccountSnapshot | None) -> str:
+    """'' for the run's own snapshot; otherwise which snapshot the flag comes from."""
+    if source is None:
+        return ""
+    taken = source.taken_at.strftime("%Y-%m-%d %H:%M UTC")
+    whose = "the account snapshot" if source.run_id is None else f"run #{source.run_id}'s snapshot"
+    return f"Flagged in {whose}, taken {taken}: this run took no snapshot of its own. "
+
+
+def stale_reason(p: Position, source: AccountSnapshot | None = None) -> str:
+    """Why a stale or unpriced holding needs attention. ``source`` is the snapshot that
+    flagged it when that is not the run's own (the run failed before its snapshot
+    step): the reason then names it, and does not claim the run shown left it out."""
+    if p.price_date is None:
+        what = (
+            f"The data source has no price for it: it does not list {p.symbol}, or has no "
+            "bars for it on or before the run's as_of. Its price is unknown; "
+            f"{p.last_price} {p.currency} is only the last price recorded for it."
+        )
+    else:
+        age = "of unknown age" if p.price_age is None else f"{p.price_age} trading days old"
+        what = (
+            f"Its last price, {p.last_price} {p.currency} on {p.price_date}, is {age}: "
+            "older than the staleness limit, so the stock may be suspended."
+        )
+    tail = (
+        " It was not sent to the analyst, and it is counted as zero in the equity used for risk."
+        if source is None
+        else " It is counted as zero in the equity used for risk."
+    )
+    return f"{_flagged_in(source)}{what}{tail}"
+
+
+def foreign_reason(p: Position, base: str, source: AccountSnapshot | None = None) -> str:
+    return (
+        f"{_flagged_in(source)}Held in {p.currency}, not {base}: it cannot be valued "
+        f"without FX, so it is left out of the equity used for risk, and the risk gate "
+        f"blocks every new entry while it is held. It can still be exited."
+    )
+
+
 def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
+    """The proposer's needs-attention list for the run, then every stale, unpriced or
+    foreign-currency holding in the run's snapshot that is still held. When the run did
+    not succeed, every other held position is listed too, so each one can be exited by
+    hand: nothing from that run can be approved."""
     pr = proposer_run(store, run_id)
-    if pr is None or not isinstance(pr.result, dict):
-        return []
+    entries = pr.result.get("needs_attention", []) if pr and isinstance(pr.result, dict) else []
     snap = store.latest_snapshot()
     held = {} if snap is None else {p.symbol: p.qty for p in snap.positions}
     items = []
-    for entry in pr.result.get("needs_attention", []):
+    for entry in entries:
         symbol = str(entry.get("symbol"))
         analysis = None
         analysis_id = entry.get("analysis_id")
@@ -313,6 +456,63 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
                 pending_exit=pending_exit(store, symbol),
             )
         )
+    listed = {item.symbol for item in items}
+    # Stale flags come from this run's own snapshot. A run that failed before its
+    # snapshot step has none: then the latest snapshot's flags are shown, named as such.
+    own = store.snapshot_for_run(run_id)
+    flagged = own if own is not None else snap
+    source = None if own is not None else snap
+    # Only what is still held (the latest snapshot) is listed, at the quantity held now:
+    # a holding sold since that snapshot has nothing left to exit.
+    for p in () if flagged is None else flagged.positions:
+        if p.stale and p.symbol not in listed and p.symbol in held:
+            items.append(
+                AttentionItem(
+                    symbol=p.symbol,
+                    outcome="stale price",
+                    failure_reason=stale_reason(p, source),
+                    analysis=None,
+                    held_qty=held[p.symbol],
+                    pending_exit=pending_exit(store, p.symbol),
+                )
+            )
+            listed.add(p.symbol)
+    for p in () if flagged is None else flagged.positions:
+        if p.currency != flagged.currency and p.symbol not in listed and p.symbol in held:
+            items.append(
+                AttentionItem(
+                    symbol=p.symbol,
+                    outcome="foreign currency",
+                    failure_reason=foreign_reason(p, flagged.currency, source),
+                    analysis=None,
+                    held_qty=held[p.symbol],
+                    pending_exit=pending_exit(store, p.symbol),
+                )
+            )
+            listed.add(p.symbol)
+    run = store.get_run(run_id)
+    if run.status is not RunStatus.SUCCEEDED:
+        if run.status is RunStatus.RUNNING:
+            reason = (
+                f"Run #{run_id} is still running, so nothing from it can be approved yet. "
+                "Exit by hand here if this position should be closed now."
+            )
+        else:
+            reason = (
+                f"Run #{run_id} did not succeed, so nothing from it can be approved. Exit "
+                "by hand here if this position should be closed."
+            )
+        for symbol in sorted(set(held) - listed):
+            items.append(
+                AttentionItem(
+                    symbol=symbol,
+                    outcome=None,
+                    failure_reason=reason,
+                    analysis=None,
+                    held_qty=held[symbol],
+                    pending_exit=pending_exit(store, symbol),
+                )
+            )
     return items
 
 

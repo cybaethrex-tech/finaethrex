@@ -1,0 +1,23 @@
+[
+  {
+    "id": "PXTR-f2",
+    "kind": "filing",
+    "published_at": "2026-10-01T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Paxtera Property reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  },
+  {
+    "id": "PXTR-n3",
+    "kind": "news",
+    "published_at": "2026-10-04T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Paxtera Property warned that higher input costs would weigh on margins in the second half. (Synthetic sample text.)"
+  },
+  {
+    "id": "PXTR-n1",
+    "kind": "news",
+    "published_at": "2026-11-18T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Paxtera Property warned that higher input costs would weigh on margins in the second half. (Synthetic sample text.)"
+  }
+]

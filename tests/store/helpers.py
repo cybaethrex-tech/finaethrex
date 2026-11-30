@@ -88,12 +88,14 @@ def build_proposal(store: Store, symbol: str = "XYZ", run: Run | None = None) ->
     return Chain(run, candidate, analysis, proposal)
 
 
-def build_approved(store: Store, symbol: str = "XYZ") -> Chain:
-    """Proposal, a PASS shown to the user at +190s, approved at +400s (verdict now stale),
-    and a fresh PASS from re-running the gate at +410s, ready to send."""
-    chain = build_proposal(store, symbol)
+def build_approved(store: Store, symbol: str = "XYZ", *, chain: Chain | None = None) -> Chain:
+    """Proposal, a PASS shown to the user at +190s, the run finished as succeeded at +300s
+    (only then can a proposal from an analysis be approved), approved at +400s (verdict
+    now stale), and a fresh PASS from re-running the gate at +410s, ready to send."""
+    chain = chain or build_proposal(store, symbol)
     order = chain.proposal.order
     chain.shown_verdict = store.add_risk_verdict(chain.proposal.id, gate(order, at(190)))
+    chain.run = store.finish_run(chain.run.id, "succeeded", at(300))
     chain.approval = store.add_approval(chain.shown_verdict.id, "approve", at(400), note="ok")
     chain.send_verdict = store.add_risk_verdict(chain.proposal.id, gate(order, at(410)))
     return chain
@@ -111,9 +113,9 @@ def send(store: Store, chain: Chain, *, client_order_id: str | None = None, **ch
     return store.add_order(chain.approval.id, chain.send_verdict.id, **kwargs)
 
 
-def build_full(store: Store) -> Chain:
+def build_full(store: Store, *, chain: Chain | None = None) -> Chain:
     """The whole fixture chain: sent at +411s, events and fills at +412s onward."""
-    chain = build_approved(store)
+    chain = build_approved(store, chain=chain)
     chain.order = send(store, chain)
     fills = iter(CHAIN["fills"])
     for i, event in enumerate(CHAIN["events"]):

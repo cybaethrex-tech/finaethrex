@@ -62,6 +62,35 @@ class Run:
 
 
 @dataclass(frozen=True)
+class PipelineRun:
+    """How the weekly pipeline started a run: as_of, which analyst ("live" or "stub"),
+    the data directory, and whether --rerun was passed."""
+
+    id: int
+    run_id: int
+    as_of: date
+    analyst: str
+    data_dir: str
+    rerun: bool
+    created_at: datetime
+
+    @property
+    def stub(self) -> bool:
+        return self.analyst == "stub"
+
+
+@dataclass(frozen=True)
+class RunFailure:
+    """Why a run failed: the step that raised (or "abandoned") and the error."""
+
+    id: int
+    run_id: int
+    step: str
+    error: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
 class Candidate:
     """A symbol considered in a run: selected by the screener, or already held (origin
     "held") and added so the analyst can review it."""

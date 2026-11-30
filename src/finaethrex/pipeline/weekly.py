@@ -1,0 +1,425 @@
+"""The weekly run, step by step, through the existing modules and the Store API.
+
+Steps, in order (``STEPS``):
+
+1. **start**: in one transaction, refuse if any run is still open, if as_of is after
+   today in the proposer's market zone, if as_of is earlier
+   than the as_of of the latest run that succeeded or recorded a snapshot (even with
+   ``rerun``), or if a run
+   for the same as_of has already succeeded (unless ``rerun``); otherwise start the run
+   and record how it was started (as_of, live or stub analyst, data directory, rerun).
+2. **universe**: load every instrument from the data provider, cut at as_of.
+3. **screen**: screen it and record the result and the selected candidates.
+4. **packs**: mark each held position at its last close on or before as_of, flagging
+   it stale when that close is older than the screener's staleness limit. Build an
+   evidence pack for each selected candidate and each held position that is not stale.
+5. **analyst**: run the analyst over them (two agreeing calls per symbol).
+6. **snapshot**: record the account for this run: cash, and the positions as marked in
+   the packs step. Its equity is the equity used for risk: a stale or unpriced holding
+   keeps its last known price, for display, but counts as zero, and a holding in
+   another currency is recorded but left out (it cannot be valued without FX). Taken
+   before the proposer so it sizes against current prices, and so nothing that can
+   fail runs after proposals are written except finish.
+7. **proposer**: size, price, gate and log the proposals.
+8. **finish**: mark the run succeeded.
+
+If a step raises, the run is finished as failed with the step and the error recorded
+(``Store.fail_run``), and nothing after it runs. Every step before the proposer writes
+no proposals, and the proposer writes its proposals in one transaction, so a run that
+fails at any step up to and including the proposer has none. Only a failure to finish
+can leave proposals in a failed run, and the database refuses to approve a proposal
+from an analysis unless its run succeeded (migration 0006).
+
+Nothing here reads the system clock: ``clock`` is passed in.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+from finaethrex.analyst import AnalystConfig, LLMClient, RunSummary, Subject, run_analyst
+from finaethrex.analyst import load_config as load_analyst_config
+from finaethrex.analyst.stub import STUB_MODEL, StubClient, stub_config
+from finaethrex.api.account import AccountProvider
+from finaethrex.data import DataProvider, build_subjects, mark_to_market
+from finaethrex.pipeline.config import PipelineConfig, load_pipeline_config
+from finaethrex.proposer import ProposerConfig, ProposerSummary, propose
+from finaethrex.proposer import load_config as load_proposer_config
+from finaethrex.risk import Position, RiskLimits, load_limits
+from finaethrex.screener import (
+    Instrument,
+    ScreenerConfig,
+    ScreenResult,
+    TradingCalendar,
+    record_screen,
+    screen,
+)
+from finaethrex.screener import load_config as load_screener_config
+from finaethrex.store import AccountSnapshot, Run, RunStatus, Store
+
+STEPS = ("universe", "screen", "packs", "analyst", "snapshot", "proposer", "finish")
+ANALYSTS = ("live", "stub")
+MAX_ERROR_CHARS = 2000
+
+logger = logging.getLogger(__name__)
+
+
+class PipelineRefused(Exception):
+    """The pipeline would not start. Nothing was written."""
+
+
+class StepFailed(Exception):
+    """A step raised. The run has been finished as failed with the step and error."""
+
+    def __init__(self, run: Run, step: str, error: str) -> None:
+        super().__init__(f"run {run.id} failed at step {step}: {error}")
+        self.run = run
+        self.step = step
+        self.error = error
+
+
+class FailureNotRecorded(Exception):
+    """A step raised, and recording that failure raised too (a lock timeout, say). The
+    run is still open; both errors are kept here and logged."""
+
+    def __init__(self, run_id: int, step: str, error: str, record_error: str) -> None:
+        super().__init__(
+            f"run {run_id} failed at step {step}: {error}. Recording the failure also "
+            f"failed: {record_error}. The run is still open: close it with "
+            f"`python -m finaethrex.pipeline abandon --run {run_id} --db ...`"
+        )
+        self.run_id = run_id
+        self.step = step
+        self.error = error
+        self.record_error = record_error
+
+
+@dataclass(frozen=True)
+class Configs:
+    screener: ScreenerConfig
+    analyst: AnalystConfig
+    proposer: ProposerConfig
+    limits: RiskLimits
+    pipeline: PipelineConfig = field(default_factory=PipelineConfig)
+
+    @classmethod
+    def load(cls, config_dir: str | Path) -> Configs:
+        folder = Path(config_dir)
+        limits = load_limits(folder / "risk_limits.toml")
+        return cls(
+            screener=load_screener_config(folder / "screener.toml"),
+            analyst=load_analyst_config(folder / "analyst.toml"),
+            proposer=load_proposer_config(folder / "proposer.toml", limits),
+            limits=limits,
+            pipeline=load_pipeline_config(folder / "pipeline.toml"),
+        )
+
+    @property
+    def calendar(self) -> TradingCalendar:
+        return TradingCalendar(self.screener.holidays)
+
+
+@dataclass
+class WeeklyResult:
+    run: Run
+    universe: tuple[Instrument, ...] = ()
+    screen: ScreenResult | None = None
+    subjects: tuple[Subject, ...] = ()
+    held: tuple[Position, ...] = ()  # held positions marked at as_of, stale ones flagged
+    analyst: RunSummary | None = None
+    snapshot: AccountSnapshot | None = None
+    proposer: ProposerSummary | None = None
+
+
+def default_as_of(today: date, calendar: TradingCalendar) -> date:
+    """The last trading day strictly before ``today`` on the screener's calendar: on a
+    trading day, today's bars are not in the data until after the close."""
+    return calendar.window_start(today - timedelta(days=1), 1)
+
+
+def day_text(day: date) -> str:
+    return f"{day.day} {day:%b %Y}"  # 27 Nov 2026
+
+
+def check_trading_day(as_of: date, calendar: TradingCalendar) -> None:
+    """Raise PipelineRefused if ``as_of`` is a weekend or a listed holiday."""
+    if calendar.is_trading_day(as_of):
+        return
+    why = f"it is a {as_of:%A}" if as_of.weekday() >= 5 else "it is a listed market holiday"
+    raise PipelineRefused(f"{day_text(as_of)} is not a trading day: {why}")
+
+
+def check_as_of_prices(
+    universe: tuple[Instrument, ...] | list[Instrument],
+    as_of: date,
+    calendar: TradingCalendar,
+    min_pct: Decimal,
+) -> None:
+    """Raise PipelineRefused unless ``as_of`` is a trading day and at least ``min_pct``
+    percent of ``universe`` has a bar dated exactly ``as_of``."""
+    check_trading_day(as_of, calendar)
+    total = len(universe)
+    priced = sum(1 for i in universe if i.bars and i.bars[-1].date == as_of)
+    if total == 0 or Decimal(priced) * 100 < min_pct * total:
+        raise PipelineRefused(
+            f"prices for {day_text(as_of)} are not in the data yet: {priced} of {total} "
+            f"symbols have a bar for that date (at least {min_pct}% needed)"
+        )
+
+
+def describe_error(exc: BaseException) -> str:
+    text = f"{type(exc).__name__}: {exc}".strip()
+    return text if len(text) <= MAX_ERROR_CHARS else text[: MAX_ERROR_CHARS - 1] + "…"
+
+
+def check_can_start(store: Store, as_of: date, *, rerun: bool, today: date) -> None:
+    """Raise PipelineRefused if a run is still open, if as_of is after ``today`` (the
+    market day in the proposer's zone: the proposer would refuse it, but only after the
+    snapshot step, and that snapshot would then block every run until the date came),
+    if as_of is earlier than the as_of
+    of the latest run that succeeded or recorded a snapshot (``rerun`` does not override
+    this: a backdated run would write a snapshot and proposals priced from old data that
+    look current), or (without ``rerun``) a run for this as_of has already succeeded."""
+    open_runs = store.open_runs()
+    if open_runs:
+        ids = ", ".join(str(r.id) for r in open_runs)
+        raise PipelineRefused(
+            f"run {ids} is still open. If it is not running any more, close it with "
+            f"`python -m finaethrex.pipeline abandon --run {open_runs[0].id} --db ...`"
+        )
+    if as_of > today:
+        raise PipelineRefused(f"as_of {as_of} is after today, {today}: there is no data for it yet")
+    latest = store.latest_priced_as_of()
+    if latest is not None and as_of < latest[0]:
+        raise PipelineRefused(
+            f"as_of {as_of} is earlier than {latest[0]}, the as_of of run {latest[1]}, "
+            "which priced the account (it succeeded or recorded a snapshot). A backdated "
+            "run would price the account snapshot and its proposals from old data, so it "
+            "is refused even with --rerun"
+        )
+    done = store.succeeded_runs_for(as_of)
+    if done and not rerun:
+        raise PipelineRefused(
+            f"run {done[-1].id} already succeeded for as_of {as_of}; pass --rerun to run again"
+        )
+
+
+class WeeklyRun:
+    """One weekly run. Each step is a method named after it, called in ``STEPS`` order."""
+
+    def __init__(
+        self,
+        store: Store,
+        provider: DataProvider,
+        llm: LLMClient,
+        configs: Configs,
+        account: AccountProvider,
+        *,
+        as_of: date,
+        analyst: str,
+        clock: Callable[[], datetime],
+    ) -> None:
+        self.store = store
+        self.provider = provider
+        self.llm = llm
+        self.configs = configs
+        self.account = account
+        self.as_of = as_of
+        self.analyst_kind = analyst
+        self.analyst_config = stub_config(configs.analyst) if analyst == "stub" else configs.analyst
+        self.clock = clock
+        self.result: WeeklyResult | None = None
+        self.preloaded: tuple[Instrument, ...] | None = None
+
+    @property
+    def run_id(self) -> int:
+        return self.result.run.id
+
+    def universe(self) -> None:
+        if self.preloaded is not None:  # loaded and checked before the run started
+            self.result.universe = self.preloaded
+            return
+        self.result.universe = self.provider.universe(self.as_of)
+
+    def screen(self) -> None:
+        result = screen(self.result.universe, self.as_of, self.configs.screener)
+        record_screen(self.store, self.run_id, result, self.clock())
+        self.result.screen = result
+
+    def packs(self) -> None:
+        state = self.account.account_state(self.clock())
+        held = mark_to_market(
+            state.positions,
+            self.provider,
+            self.as_of,
+            self.configs.calendar,
+            max_stale=self.configs.screener.eligibility.max_stale_trading_days,
+        )
+        self.result.held = held
+        # A stale holding is not sent to the analyst: its view would rest on old
+        # prices. It is listed under Needs attention from the snapshot instead.
+        self.result.subjects = build_subjects(
+            self.store,
+            self.run_id,
+            self.provider,
+            self.as_of,
+            [p for p in held if not p.stale],
+            clock=self.clock,
+        )
+
+    def analyst(self) -> None:
+        self.result.analyst = run_analyst(
+            self.store,
+            self.run_id,
+            self.result.subjects,
+            self.llm,
+            self.analyst_config,
+            clock=self.clock,
+        )
+
+    def snapshot(self) -> None:
+        now = self.clock()
+        state = self.account.account_state(now)
+        currency = self.configs.limits.base_currency
+        positions = self.result.held  # marked once, in the packs step
+        if sorted(p.symbol for p in positions) != sorted(p.symbol for p in state.positions):
+            raise ValueError("the held positions changed between the packs and snapshot steps")
+        # The equity used for risk: a stale holding counts as zero (see risk.Position),
+        # and so does one in another currency, which cannot be valued without FX. Both
+        # are recorded, listed under Needs attention, and can be exited; the gate blocks
+        # entries while a foreign holding exists.
+        equity = state.cash + sum(
+            (p.last_price * p.qty for p in positions if not p.stale and p.currency == currency),
+            Decimal(0),
+        )
+        self.result.snapshot = self.store.add_snapshot(
+            taken_at=now,
+            currency=currency,
+            cash=state.cash,
+            equity=equity,
+            positions=positions,
+            run_id=self.run_id,
+        )
+
+    def proposer(self) -> None:
+        now = self.clock()
+        state = self.account.account_state(now)
+        symbols = [s.pack.symbol for s in self.result.subjects]
+        self.result.proposer = propose(
+            self.store,
+            self.run_id,
+            self.provider.bars(symbols, self.as_of),
+            state,
+            self.configs.limits,
+            self.configs.proposer,
+            self.configs.calendar,
+            self.as_of,
+            now=now,
+        )
+
+    def finish(self) -> None:
+        self.result.run = self.store.finish_run(self.run_id, RunStatus.SUCCEEDED, self.clock())
+
+    def check_data(self, today: date) -> None:
+        """Before anything is written: refuse a future as_of, a day that is not a
+        trading day, and a day whose prices are not in the data yet. A data source
+        that cannot be read is left to fail the universe step, where it is recorded."""
+        if self.as_of > today:
+            raise PipelineRefused(
+                f"as_of {self.as_of} is after today, {today}: there is no data for it yet"
+            )
+        check_trading_day(self.as_of, self.configs.calendar)
+        try:
+            universe = tuple(self.provider.universe(self.as_of))
+        except Exception as exc:
+            logger.info("data not loaded before start (%s): the universe step will fail", exc)
+            return
+        check_as_of_prices(
+            universe,
+            self.as_of,
+            self.configs.calendar,
+            self.configs.pipeline.min_as_of_coverage_pct,
+        )
+        self.preloaded = universe
+
+    def start(self, *, data_dir: str, rerun: bool) -> Run:
+        now = self.clock()
+        today = now.astimezone(self.configs.proposer.zone).date()
+        self.check_data(today)
+        with self.store.transaction():
+            check_can_start(self.store, self.as_of, rerun=rerun, today=today)
+            run = self.store.start_run(now)
+            self.store.add_pipeline_run(
+                run.id,
+                as_of=self.as_of,
+                analyst=self.analyst_kind,
+                data_dir=data_dir,
+                rerun=rerun,
+                created_at=self.clock(),
+            )
+        self.result = WeeklyResult(run=run)
+        return run
+
+    def execute(self) -> WeeklyResult:
+        for step in STEPS:
+            try:
+                getattr(self, step)()
+            except Exception as exc:
+                error = describe_error(exc)
+                logger.error("run %s failed at step %s: %s", self.run_id, step, error)
+                try:
+                    run = self.store.fail_run(self.run_id, step=step, error=error, at=self.clock())
+                except Exception as record_exc:
+                    record_error = describe_error(record_exc)
+                    logger.error(
+                        "run %s: recording the failure failed: %s", self.run_id, record_error
+                    )
+                    raise FailureNotRecorded(self.run_id, step, error, record_error) from exc
+                self.result.run = run
+                raise StepFailed(run, step, error) from exc
+        return self.result
+
+
+def run_weekly(
+    store: Store,
+    provider: DataProvider,
+    llm: LLMClient,
+    configs: Configs,
+    account: AccountProvider,
+    *,
+    as_of: date,
+    analyst: str,
+    data_dir: str,
+    rerun: bool = False,
+    clock: Callable[[], datetime],
+) -> WeeklyResult:
+    """Run one weekly cycle. Raises PipelineRefused (nothing written) or StepFailed (the
+    run is recorded as failed). Returns the result of a run that succeeded."""
+    if analyst not in ANALYSTS:
+        raise PipelineRefused(f"analyst must be one of {', '.join(ANALYSTS)}, got {analyst!r}")
+    is_stub = isinstance(llm, StubClient)
+    if (analyst == "stub") != is_stub:
+        raise PipelineRefused(
+            f"analyst {analyst!r} does not match the client ({type(llm).__name__}): "
+            f"the stub must always be recorded as {STUB_MODEL!r}"
+        )
+    if isinstance(as_of, datetime) or not isinstance(as_of, date):
+        raise PipelineRefused("as_of must be a date")
+    weekly = WeeklyRun(
+        store, provider, llm, configs, account, as_of=as_of, analyst=analyst, clock=clock
+    )
+    weekly.start(data_dir=data_dir, rerun=rerun)
+    return weekly.execute()
+
+
+def abandon(store: Store, run_id: int, *, reason: str, clock: Callable[[], datetime]) -> Run:
+    """Close a run left open (e.g. by a crash) as failed, with step "abandoned".
+
+    Refuses (StoreError) a run that is not open: a run that has succeeded or failed is
+    never changed. The database enforces this too."""
+    return store.fail_run(run_id, step="abandoned", error=reason, at=clock())

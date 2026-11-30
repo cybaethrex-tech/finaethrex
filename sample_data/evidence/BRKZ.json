@@ -1,0 +1,23 @@
+[
+  {
+    "id": "BRKZ-f2",
+    "kind": "filing",
+    "published_at": "2026-10-20T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Brakza Housebuilders expects full-year results in line with its guidance. (Synthetic sample text.)"
+  },
+  {
+    "id": "BRKZ-n1",
+    "kind": "news",
+    "published_at": "2026-10-25T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Brakza Housebuilders said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  },
+  {
+    "id": "BRKZ-n3",
+    "kind": "news",
+    "published_at": "2026-11-02T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Brakza Housebuilders announced a new chief financial officer, effective from the start of next year. (Synthetic sample text.)"
+  }
+]

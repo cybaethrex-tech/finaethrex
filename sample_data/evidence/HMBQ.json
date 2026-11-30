@@ -1,0 +1,16 @@
+[
+  {
+    "id": "HMBQ-n1",
+    "kind": "news",
+    "published_at": "2026-10-22T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Hambrique Brewing said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  },
+  {
+    "id": "HMBQ-f2",
+    "kind": "filing",
+    "published_at": "2026-11-16T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Hambrique Brewing reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  }
+]

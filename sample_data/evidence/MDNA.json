@@ -1,0 +1,23 @@
+[
+  {
+    "id": "MDNA-n1",
+    "kind": "news",
+    "published_at": "2026-10-07T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Medanor Utilities said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  },
+  {
+    "id": "MDNA-n3",
+    "kind": "news",
+    "published_at": "2026-10-23T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Medanor Utilities completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
+  },
+  {
+    "id": "MDNA-f2",
+    "kind": "filing",
+    "published_at": "2026-11-02T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Medanor Utilities reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  }
+]

@@ -1,0 +1,5 @@
+# Weekly pipeline settings (src/finaethrex/pipeline). Unknown keys are refused.
+
+# A run is refused unless at least this share of the universe has a bar dated exactly
+# its as_of: below it, that day's prices are not in the data yet.
+min_as_of_coverage_pct = 80

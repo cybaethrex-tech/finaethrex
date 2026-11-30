@@ -1,0 +1,16 @@
+[
+  {
+    "id": "TRYD-e2",
+    "kind": "earnings",
+    "published_at": "2026-10-30T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Tryddon Engineering reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  },
+  {
+    "id": "TRYD-n1",
+    "kind": "news",
+    "published_at": "2026-11-15T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Tryddon Engineering warned that higher input costs would weigh on margins in the second half. (Synthetic sample text.)"
+  }
+]

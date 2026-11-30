@@ -1,0 +1,27 @@
+"""Data: where the pipeline's market data comes from, cut at as_of.
+
+``DataProvider`` is the contract; ``FileDataProvider`` reads a directory of CSV and JSON
+files and is strict about it. ``packs`` builds the analyst's evidence packs from the
+screener's stored scores and the provider's data. Typical use::
+
+    provider = FileDataProvider("sample_data")
+    universe = provider.universe(as_of)
+    subjects = build_subjects(store, run.id, provider, as_of, positions, clock=now)
+
+Positions and cash do not come from here: they come from the account.
+"""
+
+from finaethrex.data.files import FileDataProvider, load_directory
+from finaethrex.data.packs import build_pack, build_subjects, mark_to_market, price_summary
+from finaethrex.data.provider import DataError, DataProvider
+
+__all__ = [
+    "DataError",
+    "DataProvider",
+    "FileDataProvider",
+    "build_pack",
+    "build_subjects",
+    "load_directory",
+    "mark_to_market",
+    "price_summary",
+]

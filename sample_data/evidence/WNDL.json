@@ -1,0 +1,23 @@
+[
+  {
+    "id": "WNDL-n1",
+    "kind": "news",
+    "published_at": "2026-10-24T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Windle Aerospace said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  },
+  {
+    "id": "WNDL-f2",
+    "kind": "filing",
+    "published_at": "2026-11-08T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Windle Aerospace reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  },
+  {
+    "id": "WNDL-n3",
+    "kind": "news",
+    "published_at": "2026-11-18T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Windle Aerospace said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  }
+]

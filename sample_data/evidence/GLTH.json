@@ -1,0 +1,23 @@
+[
+  {
+    "id": "GLTH-f2",
+    "kind": "filing",
+    "published_at": "2026-10-06T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Galtheon Mining reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  },
+  {
+    "id": "GLTH-n1",
+    "kind": "news",
+    "published_at": "2026-10-12T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Galtheon Mining said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  },
+  {
+    "id": "GLTH-n3",
+    "kind": "news",
+    "published_at": "2026-10-29T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Galtheon Mining said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  }
+]

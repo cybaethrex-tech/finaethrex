@@ -46,11 +46,13 @@ from finaethrex.store.models import (
     OrderMode,
     OrderRecord,
     OrderStatus,
+    PipelineRun,
     Proposal,
     ProposalSource,
     ProposerRun,
     RiskVerdictRecord,
     Run,
+    RunFailure,
     RunStatus,
     ScreenRun,
     Trace,
@@ -117,6 +119,22 @@ def _run(r: sqlite3.Row) -> Run:
         decode_optional_ts(r["finished_at"]),
         RunStatus(r["status"]),
     )
+
+
+def _pipeline_run(r: sqlite3.Row) -> PipelineRun:
+    return PipelineRun(
+        r["id"],
+        r["run_id"],
+        decode_date(r["as_of"]),
+        r["analyst"],
+        r["data_dir"],
+        bool(r["rerun"]),
+        decode_ts(r["created_at"]),
+    )
+
+
+def _run_failure(r: sqlite3.Row) -> RunFailure:
+    return RunFailure(r["id"], r["run_id"], r["step"], r["error"], decode_ts(r["created_at"]))
 
 
 def _candidate(r: sqlite3.Row) -> Candidate:
@@ -306,8 +324,18 @@ def _fill(r: sqlite3.Row) -> Fill:
 
 
 def _snapshot_record(r: sqlite3.Row) -> AccountSnapshot:
+    # Snapshots written before the stale flag existed have no stale, price_date or
+    # price_age keys: they read back as fresh, with the price's age unknown.
     positions = tuple(
-        Position(p["symbol"], p["qty"], p["last_price"], p["currency"])
+        Position(
+            p["symbol"],
+            p["qty"],
+            p["last_price"],
+            p["currency"],
+            stale=p.get("stale", False),
+            price_date=None if p.get("price_date") is None else decode_date(p["price_date"]),
+            price_age=p.get("price_age"),
+        )
         for p in decode_json(r["positions_json"])
     )
     return AccountSnapshot(
@@ -473,6 +501,98 @@ class Store:
 
     def get_run(self, run_id: int) -> Run:
         return _run(self._get("runs", _int(run_id, "run_id")))
+
+    def open_runs(self) -> tuple[Run, ...]:
+        """Every run still running, oldest first."""
+        rows = _rows(self.conn, "SELECT * FROM runs WHERE status = 'running' ORDER BY id")
+        return tuple(_run(r) for r in rows)
+
+    def fail_run(self, run_id: int, *, step: str, error: str, at: datetime) -> Run:
+        """Record why a running run failed and finish it as failed, in one transaction.
+
+        Refused (StoreError) for a run that has already finished: the database does not
+        allow a failure row on a finished run, nor any change to a finished run."""
+        run_id = _int(run_id, "run_id")
+        with self.transaction():
+            run = self.get_run(run_id)
+            if run.status is not RunStatus.RUNNING:
+                raise StoreError(f"run {run_id} is not open: it has {run.status.value}")
+            self._insert(
+                "run_failures",
+                {
+                    "run_id": run_id,
+                    "step": _text(step, "step"),
+                    "error": _text(error, "error"),
+                    "created_at": self._encode(encode_ts, at, "at"),
+                },
+            )
+            return self.finish_run(run_id, RunStatus.FAILED, at)
+
+    def get_run_failure(self, run_id: int) -> RunFailure | None:
+        row = _row(
+            self.conn, "SELECT * FROM run_failures WHERE run_id = ?", (_int(run_id, "run_id"),)
+        )
+        return None if row is None else _run_failure(row)
+
+    # the weekly pipeline
+
+    def add_pipeline_run(
+        self,
+        run_id: int,
+        *,
+        as_of: date,
+        analyst: str,
+        data_dir: str,
+        rerun: bool,
+        created_at: datetime,
+    ) -> PipelineRun:
+        """Record how the pipeline started a run (at most one per run)."""
+        if analyst not in ("live", "stub"):
+            raise StoreError(f"analyst must be 'live' or 'stub', got {analyst!r}")
+        if not isinstance(rerun, bool):
+            raise StoreError("rerun must be a bool")
+        row_id = self._insert(
+            "pipeline_runs",
+            {
+                "run_id": _int(run_id, "run_id"),
+                "as_of": self._encode(encode_date, as_of, "as_of"),
+                "analyst": analyst,
+                "data_dir": _text(data_dir, "data_dir"),
+                "rerun": int(rerun),
+                "created_at": self._encode(encode_ts, created_at, "created_at"),
+            },
+        )
+        return _pipeline_run(self._get("pipeline_runs", row_id))
+
+    def get_pipeline_run(self, run_id: int) -> PipelineRun | None:
+        """None for a run the pipeline did not start (a seeded demo run, a test run)."""
+        row = _row(
+            self.conn, "SELECT * FROM pipeline_runs WHERE run_id = ?", (_int(run_id, "run_id"),)
+        )
+        return None if row is None else _pipeline_run(row)
+
+    def succeeded_runs_for(self, as_of: date) -> tuple[Run, ...]:
+        """The pipeline runs for ``as_of`` that succeeded, oldest first."""
+        rows = _rows(
+            self.conn,
+            "SELECT r.* FROM runs r JOIN pipeline_runs p ON p.run_id = r.id"
+            " WHERE p.as_of = ? AND r.status = 'succeeded' ORDER BY r.id",
+            (self._encode(encode_date, as_of, "as_of"),),
+        )
+        return tuple(_run(r) for r in rows)
+
+    def latest_priced_as_of(self) -> tuple[date, int] | None:
+        """The latest as_of of a pipeline run that succeeded or recorded an account
+        snapshot, and the newest such run. Either one priced the account at that as_of:
+        a run that failed after its snapshot step still left the latest snapshot."""
+        row = _row(
+            self.conn,
+            "SELECT p.as_of, r.id FROM runs r JOIN pipeline_runs p ON p.run_id = r.id"
+            " WHERE r.status = 'succeeded'"
+            " OR EXISTS (SELECT 1 FROM account_snapshots s WHERE s.run_id = r.id)"
+            " ORDER BY p.as_of DESC, r.id DESC",
+        )
+        return None if row is None else (decode_date(row[0]), row[1])
 
     # screener and analyst
 
@@ -996,12 +1116,25 @@ class Store:
                 raise StoreError(f"positions[{i}] must be a finaethrex.risk.Position")
             if not isinstance(p.last_price, Decimal):
                 raise StoreError(f"positions[{i}].last_price must be a Decimal")
+            if not isinstance(p.stale, bool):
+                raise StoreError(f"positions[{i}].stale must be a bool")
+            if p.price_date is not None and (
+                isinstance(p.price_date, datetime) or not isinstance(p.price_date, date)
+            ):
+                raise StoreError(f"positions[{i}].price_date must be a date or None")
+            if p.price_age is not None:
+                _int(p.price_age, f"positions[{i}].price_age")
+                if p.price_age < 0:
+                    raise StoreError(f"positions[{i}].price_age must not be negative")
             items.append(
                 {
                     "symbol": _text(p.symbol, f"positions[{i}].symbol"),
                     "qty": _int(p.qty, f"positions[{i}].qty"),
                     "last_price": p.last_price,
                     "currency": _text(p.currency, f"positions[{i}].currency"),
+                    "stale": p.stale,
+                    "price_date": None if p.price_date is None else p.price_date.isoformat(),
+                    "price_age": p.price_age,
                 }
             )
         row_id = self._insert(
@@ -1027,6 +1160,15 @@ class Store:
             (self._encode(encode_ts, start, "start"), self._encode(encode_ts, end, "end")),
         )
         return tuple(_proposal(r).order for r in rows)
+
+    def snapshot_for_run(self, run_id: int) -> AccountSnapshot | None:
+        """The newest snapshot a run recorded, or None if it recorded none."""
+        row = _row(
+            self.conn,
+            "SELECT * FROM account_snapshots WHERE run_id = ? ORDER BY id DESC",
+            (_int(run_id, "run_id"),),
+        )
+        return None if row is None else _snapshot_record(row)
 
     def latest_snapshot(self) -> AccountSnapshot | None:
         row = _row(self.conn, "SELECT * FROM account_snapshots ORDER BY taken_at DESC, id DESC")

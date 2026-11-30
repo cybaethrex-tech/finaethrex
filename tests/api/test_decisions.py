@@ -211,13 +211,15 @@ def test_the_run_exit_blocks_a_manual_exit_of_the_same_symbol(client, store):
 
 
 def invalid_snapshot(store, at):
-    """Negative cash: the gate refuses the whole account (INVALID_ACCOUNT)."""
-    return add_snapshot(store, "-1", store.latest_snapshot().positions, at)
+    """A duplicate position: the gate cannot trust what is held, so it refuses the whole
+    account (INVALID_ACCOUNT), exits included. (Negative cash would block entries only.)"""
+    positions = store.latest_snapshot().positions
+    return add_snapshot(store, "87100", (*positions, positions[0]), at)
 
 
 def valid_snapshot(store, at):
-    snap = store.latest_snapshot()
-    return add_snapshot(store, "87100", snap.positions, at)
+    unique = {p.symbol: p for p in store.latest_snapshot().positions}  # drop the duplicate
+    return add_snapshot(store, "87100", tuple(unique.values()), at)
 
 
 def test_an_exit_blocked_by_an_invalid_snapshot_is_approvable_once_it_is_valid(
@@ -293,3 +295,15 @@ def test_a_passing_exit_keeps_the_plain_approve_button(client, store):
     assert "<span>Approve</span></button>" in card
     assert "Check again and approve" not in card
     assert "records your decision only on a PASS" in card
+
+
+def test_a_manual_exit_is_approvable_while_a_failed_run_and_an_open_run_exist(client, store):
+    """An AI sell stuck in a failed run must never stop the user exiting by hand."""
+    failed = store.start_run(NOW - timedelta(minutes=10))
+    store.fail_run(failed.id, step="proposer", error="boom", at=NOW - timedelta(minutes=9))
+    store.start_run(NOW - timedelta(minutes=8))  # and another still open
+    form = post(client, "/attention/exit", {"symbol": "HLDB", "reason": "Out."}, follow=False)
+    pid = int(form.headers["location"].split("/")[2].split("?")[0])
+    response = post(client, f"/proposals/{pid}/approve")
+    assert "Approved." in response.text
+    assert store.trace(pid).approval.decision is ApprovalDecision.APPROVE

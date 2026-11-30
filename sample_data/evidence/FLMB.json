@@ -1,0 +1,16 @@
+[
+  {
+    "id": "FLMB-e2",
+    "kind": "earnings",
+    "published_at": "2026-10-21T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Flambury Leisure announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
+  },
+  {
+    "id": "FLMB-n1",
+    "kind": "news",
+    "published_at": "2026-10-28T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Flambury Leisure said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  }
+]

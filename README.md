@@ -6,13 +6,14 @@ Trading research platform built with FastAPI and SQLite. **Paper trading only** 
 
 ```
 src/finaethrex/
-  data/       market data ingestion and storage
+  data/       DataProvider; FileDataProvider (strict, cut at as_of); evidence packs
   screener/   candidate selection
   analyst/    LLM-assisted analysis (never sizes positions or sets stops/limits)
   risk/       position sizing, stops, limits and the risk gate
   broker/     IBKR connection (paper by default)
   store/      append-only SQLite decision log, numbered migrations, trace()
   api/        review dashboard: approve or reject proposals (never sends orders)
+  pipeline/   the weekly run as one command, up to proposals (no broker yet)
   trading_mode.py  paper or live, from config/trading.toml and LIVE_TRADING_ENABLED
 tests/        offline tests; saved fixtures in tests/fixtures/
 ```
@@ -25,6 +26,27 @@ source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env   # then fill in values
 ```
+
+## Weekly run
+
+```bash
+# on the synthetic sample data, with the stub analyst (no API key, not real AI output)
+python -m finaethrex.pipeline weekly --analyst stub --data sample_data \
+    --db finaethrex.db --as-of 2026-11-27 --starting-cash 100000
+# with Claude: needs ANTHROPIC_API_KEY
+python -m finaethrex.pipeline weekly --analyst live --data DIR --db finaethrex.db
+# close a run left open by a crash (refuses a run that has finished)
+python -m finaethrex.pipeline abandon --run ID --db finaethrex.db
+```
+
+`--analyst` has no default. `--as-of` defaults to the last trading day strictly
+before today on the screener's calendar. Any as_of must be a trading day whose prices
+are in the data: at least `min_as_of_coverage_pct` (config/pipeline.toml, 80 by default)
+of the universe must have a bar dated that day, or the run is refused before it starts.
+`--starting-cash` is needed only until the first account snapshot.
+A second run for an as_of that already succeeded needs `--rerun`. If a step fails, the
+run is recorded as failed with the step and error, and nothing from it can be approved.
+`sample_data/` is invented (`python scripts/make_sample_data.py` regenerates it).
 
 ## Dashboard
 

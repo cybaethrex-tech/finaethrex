@@ -77,6 +77,16 @@ MESSAGES: dict[str, tuple[str, str]] = {
         "Checked again: the risk gate still blocks this exit, so nothing was approved. The "
         "reasons are below. A blocked exit can be re-checked at any time.",
     ),
+    Result.RUN_NOT_SUCCEEDED: (
+        "error",
+        "This proposal comes from a run that did not succeed, so it cannot be approved. "
+        "You can reject it, or exit a held position by hand from Needs attention.",
+    ),
+    Result.RUN_STILL_RUNNING: (
+        "error",
+        "This proposal's run is still running, so it cannot be approved yet. Nothing was "
+        "recorded. Try again once the run has finished: if it succeeds, this can be approved.",
+    ),
     Result.ALREADY_DECIDED: (
         "error",
         "This proposal already has a decision. Each proposal can be decided only once.",
@@ -188,6 +198,7 @@ def create_app(
         session = getattr(request.state, "session", None)
         code = request.query_params.get("result")
         message = MESSAGES.get(code) if code else None
+        context.setdefault("flags", None)
         html = env.get_template(name).render(
             mode=deps.mode,
             session=session,
@@ -351,7 +362,12 @@ def create_app(
             summary = None if run is None else queries.run_summary(deps.store, run)
             account_line = deps.account.describe()
         return render(
-            request, "overview.html", title="Overview", summary=summary, account_line=account_line
+            request,
+            "overview.html",
+            title="Overview",
+            summary=summary,
+            account_line=account_line,
+            flags=None if summary is None else summary.flags,
         )
 
     @app.get("/proposals")
@@ -363,10 +379,12 @@ def create_app(
             cards = [] if chosen is None else queries.run_proposals(deps.store, chosen.id)
             exits = queries.exits_outside_runs(deps.store)
             account_line = deps.account.describe()
+            flags = None if chosen is None else queries.run_flags(deps.store, chosen.id)
         return render(
             request,
             "proposals.html",
             title="Proposals",
+            flags=flags,
             run=chosen,
             cards=cards,
             exits=exits,
@@ -381,8 +399,14 @@ def create_app(
             except StoreError:
                 return page_error(request, 404, "No such proposal.")
             account_line = deps.account.describe()
+            flags = queries.run_flags(deps.store, card.proposal.run_id)
         return render(
-            request, "proposal.html", title=f"Proposal #{pid}", card=card, account_line=account_line
+            request,
+            "proposal.html",
+            title=f"Proposal #{pid}",
+            card=card,
+            account_line=account_line,
+            flags=flags,
         )
 
     @app.get("/proposals/{pid}/trace")
@@ -398,14 +422,20 @@ def create_app(
                     deps.store, t.candidate.run_id, t.candidate.id
                 )
             card = queries.proposal_view(deps.store, pid)
-        return render(request, "trace.html", title=f"Trace #{pid}", t=t, calls=calls, card=card)
+            flags = queries.run_flags(deps.store, t.proposal.run_id)
+        return render(
+            request, "trace.html", title=f"Trace #{pid}", t=t, calls=calls, card=card, flags=flags
+        )
 
     @app.get("/attention")
     async def attention(request: Request):
         with lock:
             run = queries.latest_run(deps.store)
             items = [] if run is None else queries.needs_attention(deps.store, run.id)
-        return render(request, "attention.html", title="Needs attention", run=run, items=items)
+            flags = None if run is None else queries.run_flags(deps.store, run.id)
+        return render(
+            request, "attention.html", title="Needs attention", run=run, items=items, flags=flags
+        )
 
     @app.get("/why-not")
     async def why_not(request: Request, symbol: str = "", run: int | None = None):
@@ -419,10 +449,12 @@ def create_app(
                 error = "That is not a valid symbol."
             elif symbol and chosen is not None:
                 stages = queries.why_not(deps.store, chosen.id, symbol)
+            flags = None if chosen is None else queries.run_flags(deps.store, chosen.id)
         return render(
             request,
             "whynot.html",
             title="Why not",
+            flags=flags,
             symbol=symbol if error is None else "",
             run=chosen,
             runs=runs,

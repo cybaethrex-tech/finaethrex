@@ -1,0 +1,16 @@
+[
+  {
+    "id": "QXDL-n1",
+    "kind": "news",
+    "published_at": "2026-10-10T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Quixdale Instruments announced a new chief financial officer, effective from the start of next year. (Synthetic sample text.)"
+  },
+  {
+    "id": "QXDL-f2",
+    "kind": "filing",
+    "published_at": "2026-11-10T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Quixdale Instruments announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
+  }
+]

@@ -1,0 +1,16 @@
+[
+  {
+    "id": "DRVQ-f2",
+    "kind": "filing",
+    "published_at": "2026-11-13T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Dravequin Chemicals expects full-year results in line with its guidance. (Synthetic sample text.)"
+  },
+  {
+    "id": "DRVQ-n1",
+    "kind": "news",
+    "published_at": "2026-11-16T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Dravequin Chemicals said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  }
+]
