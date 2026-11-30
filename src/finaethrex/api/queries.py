@@ -206,6 +206,7 @@ class ProposalView:
     approval: Approval | None
     order: OrderRecord | None
     run_status: RunStatus | None = None
+    other_exits: tuple[int, ...] = ()  # other live exits of the same symbol
 
     @property
     def run_allows_approval(self) -> bool:
@@ -265,6 +266,9 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
             loss = (o.entry_price - o.stop) * o.qty
             if equity:
                 pct = loss / equity * HUNDRED
+    live = o.intent == "exit" and (
+        t.approval is None or (t.approval.decision is ApprovalDecision.APPROVE and t.order is None)
+    )
     evidence = []
     if t.analysis is not None:
         evidence = cited_evidence(t.analysis.prompt, t.analysis.evidence_ids)
@@ -280,6 +284,7 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
         approval=t.approval,
         order=t.order,
         run_status=None if p.run_id is None else store.get_run(p.run_id).status,
+        other_exits=other_live_exits(store, o.symbol, p.id) if live else (),
     )
 
 
@@ -296,37 +301,48 @@ def exits_outside_runs(store: Store, limit: int = 50) -> list[ProposalView]:
     return [proposal_view(store, r[0]) for r in rows]
 
 
-def approved_unsent_entries(store: Store, exclude: int | None = None) -> list[Order]:
-    """Entries the user approved that have not been sent yet, oldest approval first.
+def approved_unsent_orders(store: Store, exclude: int | None = None) -> list[Order]:
+    """Orders the user approved that have not been sent yet, oldest approval first.
 
-    They go through the gate ahead of a new approval, so that approvals cannot add up
-    past cash, position slots or the weekly cap before any of them is sent."""
+    They go through the gate ahead of a new approval: entries so that approvals cannot
+    add up past cash, position slots or the weekly cap before any of them is sent, and
+    exits so that a second exit of the same shares is seen as selling shares that are
+    no longer held, and blocked."""
     rows = store.conn.execute(
         "SELECT p.id FROM approvals a JOIN proposals p ON p.id = a.proposal_id"
         " LEFT JOIN orders o ON o.approval_id = a.id"
-        " WHERE a.decision = 'approve' AND o.id IS NULL AND p.intent = 'entry'"
+        " WHERE a.decision = 'approve' AND o.id IS NULL"
         " ORDER BY a.created_at, a.id"
     ).fetchall()
     return [store.trace(r[0]).proposal.order for r in rows if r[0] != exclude]
 
 
-def pending_exit(store: Store, symbol: str) -> int | None:
-    """An exit for ``symbol`` that is undecided, or approved and not yet sent.
+# An exit that stands in the way of another exit of the same symbol: approvable right
+# now (undecided, and not from an analysis whose run has not succeeded), or approved and
+# not yet sent. An exit in an open or failed run is neither: it cannot be approved, and
+# a run can stay open for a long time, so it must never stop the user selling by hand.
+_LIVE_EXITS = (
+    "SELECT p.id FROM proposals p LEFT JOIN approvals a ON a.proposal_id = p.id"
+    " LEFT JOIN orders o ON o.approval_id = a.id"
+    " LEFT JOIN runs r ON r.id = p.run_id"
+    " WHERE p.symbol = ? AND p.intent = 'exit'"
+    " AND ((a.id IS NULL AND (p.source != 'analysis' OR r.status = 'succeeded'))"
+    "      OR (a.decision = 'approve' AND o.id IS NULL))"
+)
 
-    An undecided exit from an analysis in a failed run is not counted: it can never be
-    approved (migration 0006), so it must not stand in the way of a manual exit. One
-    in a run that is still open is counted, because that run may yet succeed."""
-    row = store.conn.execute(
-        "SELECT p.id FROM proposals p LEFT JOIN approvals a ON a.proposal_id = p.id"
-        " LEFT JOIN orders o ON o.approval_id = a.id"
-        " LEFT JOIN runs r ON r.id = p.run_id"
-        " WHERE p.symbol = ? AND p.intent = 'exit'"
-        " AND (a.id IS NULL OR (a.decision = 'approve' AND o.id IS NULL))"
-        " AND NOT (p.source = 'analysis' AND a.id IS NULL AND r.status = 'failed')"
-        " ORDER BY p.id DESC LIMIT 1",
-        (symbol,),
-    ).fetchone()
+
+def pending_exit(store: Store, symbol: str) -> int | None:
+    """The newest exit of ``symbol`` that blocks a manual exit (see ``_LIVE_EXITS``)."""
+    row = store.conn.execute(_LIVE_EXITS + " ORDER BY p.id DESC LIMIT 1", (symbol,)).fetchone()
     return None if row is None else row[0]
+
+
+def other_live_exits(store: Store, symbol: str, proposal_id: int) -> tuple[int, ...]:
+    """Other exits of ``symbol`` that are approvable now or approved and unsent. Two can
+    exist when a manual exit was proposed while a run was open and that run then
+    succeeded with an AI exit of its own. Only one of them can be sent."""
+    rows = store.conn.execute(_LIVE_EXITS + " AND p.id != ? ORDER BY p.id", (symbol, proposal_id))
+    return tuple(r[0] for r in rows.fetchall())
 
 
 # needs attention -----------------------------------------------------------------------

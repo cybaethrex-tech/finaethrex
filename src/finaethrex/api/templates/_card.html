@@ -103,6 +103,9 @@
   </section>
 
   <footer class="decision">
+    {% if v.other_exits %}
+    <p class="callout warning">{{ icon("attention") }}<span><strong>Another exit of {{ p.order.symbol }} is also waiting:</strong> {% for other in v.other_exits %}<a href="/proposals/{{ other }}">proposal #{{ other }}</a>{% if not loop.last %}, {% endif %}{% endfor %}. Only one can be sent. Once one is approved, the other would be selling shares that are no longer held, and the risk gate blocks it.</span></p>
+    {% endif %}
     {% if v.approval is not none %}
     <p class="decided {{ v.approval.decision.value }}">{{ status_icon(v.approval.decision.value) }}<span>{{ "Approved" if v.approval.decision.value == "approve" else "Rejected" }} at {{ v.approval.created_at | ts }}{% if v.approval.note %}: {{ v.approval.note }}{% endif %}</span></p>
     {% if v.order is not none %}<p class="muted small">Order {{ v.order.client_order_id }} sent {{ v.order.sent_at | ts }} ({{ v.order.mode.value }})</p>{% endif %}

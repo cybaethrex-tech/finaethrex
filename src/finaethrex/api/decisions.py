@@ -25,7 +25,7 @@ from enum import StrEnum
 
 from finaethrex.api.account import AccountProvider, AccountUnavailable
 from finaethrex.api.clock import Clock
-from finaethrex.api.queries import approved_unsent_entries, pending_exit
+from finaethrex.api.queries import approved_unsent_orders, pending_exit
 from finaethrex.risk import Decision, Order, RiskLimits, Verdict, evaluate
 from finaethrex.store import ApprovalDecision, ProposalSource, RunStatus, Store, StoreError
 
@@ -84,10 +84,10 @@ def _gate(
     clock: Clock,
     exclude: int | None,
 ) -> Verdict:
-    """The order's verdict, checked after every approved-but-unsent entry."""
+    """The order's verdict, checked after every approved-but-unsent order."""
     now = clock.now()
     account = account_provider.account_state(now)
-    ahead = approved_unsent_entries(store, exclude=exclude)
+    ahead = approved_unsent_orders(store, exclude=exclude)
     verdicts = evaluate([*ahead, order], account, limits, now=now)
     return verdicts[-1]
 
