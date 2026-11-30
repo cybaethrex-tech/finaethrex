@@ -638,9 +638,7 @@ def test_order_that_cannot_be_hashed_still_blocks(flat, limits):
 
 
 INVALID_ACCOUNTS = {
-    "negative cash": {"cash": D(-1)},
     "float cash": {"cash": 100000.0},
-    "zero start equity": {"start_of_day_equity": D(0)},
     "nan pnl": {"pnl_today": D("NaN")},
     "duplicate position": {
         "positions": (Position("AAPL", 1, D(1), "GBP"), Position("AAPL", 2, D(1), "GBP")),
@@ -727,3 +725,52 @@ def test_a_stale_position_still_uses_a_slot_and_can_be_exited(invested, limits):
     assert_pass(one(exit_order("AAPL", qty=250), account, limits))
     full = replace(limits, max_open_positions=2)
     assert_block(one(small("XYZ"), account, full), Code.OPEN_POSITIONS)
+
+
+# --- money problems block entries only ----------------------------------------------------
+# Negative cash (fees, a fill above the expected price) or equity at or below zero (every
+# holding stale) must never stop a sale: selling is how the account is put right.
+
+
+def _all_stale(account):
+    return tuple(replace(p, stale=True) for p in account.positions)
+
+
+MONEY_PROBLEMS = {
+    "negative cash": lambda a: replace(a, cash=D(-500)),
+    "zero equity": lambda a: replace(a, cash=D(0), positions=_all_stale(a)),
+    "negative cash and equity": lambda a: replace(a, cash=D(-500), positions=_all_stale(a)),
+    "zero start equity": lambda a: replace(a, start_of_day_equity=D(0)),
+}
+
+
+@pytest.mark.parametrize("change", MONEY_PROBLEMS.values(), ids=MONEY_PROBLEMS.keys())
+def test_a_money_problem_lets_an_exit_through(invested, limits, change):
+    assert_pass(one(exit_order("AAPL", qty=250), change(invested), limits))
+
+
+@pytest.mark.parametrize("change", MONEY_PROBLEMS.values(), ids=MONEY_PROBLEMS.keys())
+def test_a_money_problem_blocks_every_entry(invested, limits, change):
+    for verdict in run_gate([small("XYZ"), small("ABC")], change(invested), limits):
+        assert verdict.codes == (Code.INVALID_ACCOUNT,)
+        assert "entries are blocked" in verdict.reasons[0].detail
+
+
+def test_exits_still_pass_after_an_entry_is_blocked_for_money(invested, limits):
+    account = replace(invested, cash=D(-500))
+    verdicts = run_gate([small("XYZ"), exit_order("MSFT", qty=50)], account, limits)
+    assert [v.decision for v in verdicts] == [Decision.BLOCK, Decision.PASS]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"positions": (Position("AAPL", 250, D(200), "GBP"), Position("AAPL", 1, D(1), "GBP"))},
+        {"positions": (Position("AAPL", 250, D(0), "GBP"),)},
+        {"placed_this_week": (replace(entry(), side="hold"),)},
+    ],
+    ids=["duplicate position", "malformed position", "malformed placed order"],
+)
+def test_a_structurally_invalid_account_still_blocks_an_exit(invested, limits, change):
+    verdict = one(exit_order("AAPL", qty=250), replace(invested, **change), limits)
+    assert verdict.codes == (Code.INVALID_ACCOUNT,)

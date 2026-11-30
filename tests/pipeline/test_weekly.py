@@ -294,6 +294,17 @@ def test_refuses_an_as_of_earlier_than_the_latest_success(store, rerun):
     assert after == before
 
 
+def test_a_failed_run_that_wrote_a_snapshot_blocks_an_earlier_as_of(store, monkeypatch):
+    """The snapshot step ran, so the latest account is priced at that as_of."""
+    with monkeypatch.context() as m:
+        m.setattr(WeeklyRun, "proposer", boom)
+        with pytest.raises(StepFailed):
+            run(store)
+    assert store.snapshot_for_run(1) is not None
+    with pytest.raises(PipelineRefused, match="earlier than 2026-11-27, the as_of of run 1"):
+        run(store, as_of=date(2026, 11, 26), clock=Ticker(store.get_run(1).finished_at))
+
+
 def test_a_failed_later_run_does_not_block_an_earlier_as_of(store):
     """Only a run that succeeded sets the floor."""
     clock = Ticker()

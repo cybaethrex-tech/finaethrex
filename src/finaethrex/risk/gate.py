@@ -12,6 +12,10 @@ Rules:
 * Exits that only reduce an existing position skip every limit check, and pass in any
   currency as long as it matches the position's currency. Entries must be in the base
   currency, and are all blocked while the account holds anything in another currency.
+* Negative cash, or equity or start-of-day equity at or below zero, blocks every entry
+  and no exit: selling is how such an account is put right. A structurally invalid
+  account (a duplicate or malformed position, a malformed placed order) blocks every
+  order, exits included, because what is held cannot be trusted.
 * GBX (pence) is rejected everywhere: prices must be converted to pounds first.
 * Shorting, margin and options are blocked even when enabled: none has a risk model yet.
 * Every verdict is bound to the order, limits, account and the caller-supplied time.
@@ -88,6 +92,11 @@ class _Running:
     daily_budget: Decimal
     daily_used: Decimal
     entry_keys: set[tuple[str, str]] = field(default_factory=set)
+    # Negative cash or equity at or below zero: every entry is blocked, but no exit,
+    # because selling is how such an account is put right. Structural problems (a
+    # duplicate or malformed position, a malformed placed order) raise _InvalidAccount
+    # instead and block everything: the gate cannot trust what is held.
+    money_problems: list[str] = field(default_factory=list)
 
 
 def _to_decimal(name: str, value: Any) -> Decimal:
@@ -174,10 +183,12 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
         pnl_today = _to_decimal("pnl_today", account.pnl_today)
     except _Malformed as exc:
         raise _InvalidAccount(str(exc)) from exc
+    # Money problems block entries only (see _Running.money_problems).
+    money_problems: list[str] = []
     if cash < 0:
-        raise _InvalidAccount(f"cash is negative: {cash}")
+        money_problems.append(f"cash is negative: {cash}")
     if sod_equity <= 0:
-        raise _InvalidAccount(f"start_of_day_equity must be positive: {sod_equity}")
+        money_problems.append(f"start_of_day_equity is not positive: {sod_equity}")
 
     base = limits.base_currency
     positions: dict[str, int] = {}
@@ -234,7 +245,7 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
         Decimal(0),
     )
     if equity <= 0 and not foreign:
-        raise _InvalidAccount(f"equity must be positive: {equity}")
+        money_problems.append(f"equity is not positive: {equity}")
 
     return _Running(
         equity=equity,
@@ -249,6 +260,7 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
         daily_used=max(Decimal(0), -pnl_today)
         + sum((_placed_entry_risk(o) for o in today_entries), Decimal(0)),
         entry_keys={(o.symbol, o.side) for o in today_entries},
+        money_problems=money_problems,
     )
 
 
@@ -415,6 +427,9 @@ def _check(raw: Any, run: _Running, limits: RiskLimits) -> tuple[list[Reason], s
             if order.currency != base:
                 detail = f"entry currency {order.currency} is not the base currency {base}"
                 return [Reason(Code.CURRENCY_UNSUPPORTED, detail)], derived, lambda: None
+            if run.money_problems:
+                detail = f"entries are blocked: {'; '.join(run.money_problems)}"
+                return [Reason(Code.INVALID_ACCOUNT, detail)], derived, lambda: None
             if run.foreign:
                 detail = (
                     f"entries are blocked while the account holds non-{base} items "

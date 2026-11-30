@@ -211,13 +211,15 @@ def test_the_run_exit_blocks_a_manual_exit_of_the_same_symbol(client, store):
 
 
 def invalid_snapshot(store, at):
-    """Negative cash: the gate refuses the whole account (INVALID_ACCOUNT)."""
-    return add_snapshot(store, "-1", store.latest_snapshot().positions, at)
+    """A duplicate position: the gate cannot trust what is held, so it refuses the whole
+    account (INVALID_ACCOUNT), exits included. (Negative cash would block entries only.)"""
+    positions = store.latest_snapshot().positions
+    return add_snapshot(store, "87100", (*positions, positions[0]), at)
 
 
 def valid_snapshot(store, at):
-    snap = store.latest_snapshot()
-    return add_snapshot(store, "87100", snap.positions, at)
+    unique = {p.symbol: p for p in store.latest_snapshot().positions}  # drop the duplicate
+    return add_snapshot(store, "87100", tuple(unique.values()), at)
 
 
 def test_an_exit_blocked_by_an_invalid_snapshot_is_approvable_once_it_is_valid(

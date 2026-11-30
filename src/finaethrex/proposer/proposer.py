@@ -205,8 +205,8 @@ def _check_inputs(
         raise ProposerInputError("bars must be a mapping of symbol to a sequence of Bar")
     if not isinstance(account, AccountState):
         raise ProposerInputError("account must be an AccountState")
-    if not isinstance(account.cash, Decimal) or not account.cash.is_finite() or account.cash < 0:
-        raise ProposerInputError(f"account cash must be a non-negative Decimal: {account.cash!r}")
+    if not isinstance(account.cash, Decimal) or not account.cash.is_finite():
+        raise ProposerInputError(f"account cash must be a finite Decimal: {account.cash!r}")
     if as_of > now.astimezone(config.zone).date():
         raise ProposerInputError(f"as_of {as_of} is after today in {config.market_timezone}")
     _require_years(calendar, as_of, as_of)
@@ -286,8 +286,13 @@ def propose(
 
     room, binding = capacity(account, limits)
     equity = gate_equity(account, limits)
-    if eligible and room > 0 and equity <= 0:
-        raise ProposerInputError(f"equity must be positive to size entries: {equity}")
+    if account.cash < 0 or equity <= 0:
+        # The gate blocks every entry on such an account, but no exit: selling is how
+        # it is put right. So entries are skipped and the exits above still go ahead.
+        detail = f"entries need positive cash and equity: cash {account.cash}, equity {equity}"
+        for a, _ in eligible:
+            skip(a, SkipReason.ACCOUNT_NOT_FUNDED, detail)
+        eligible = []
     cash = account.cash
     entries = 0
     for a, _ in eligible:

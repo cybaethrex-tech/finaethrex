@@ -122,3 +122,18 @@ def test_two_exits_after_the_open_run_succeeds_and_only_one_can_be_sent(client, 
     second = post(client, f"/proposals/{manual}/approve")
     assert "still blocks this exit" in second.text
     assert store.trace(manual).approval is None
+
+
+def test_needs_attention_says_still_running_while_the_run_is_open(client, store):
+    stuck_ai_exit(store, "HLDB", fail=False)
+    page = client.get("/attention").text
+    assert "is still running, so nothing from it can be approved yet" in page
+    assert "did not succeed, so nothing" not in page
+    assert 'name="symbol" value="HLDD"' in page  # a manual exit is still offered
+
+
+def test_an_exit_that_cannot_be_approved_gets_no_only_one_note(client, store):
+    stuck = stuck_ai_exit(store, "HLDB")  # failed run
+    manual = manual_exit(client, store, "HLDB")
+    for pid in (stuck, manual):
+        assert "Only one can be sent" not in client.get(f"/proposals/{pid}").text, pid

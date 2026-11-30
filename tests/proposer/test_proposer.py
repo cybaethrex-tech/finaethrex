@@ -555,3 +555,22 @@ def test_sizing_equity_leaves_out_stale_positions():
     stale = Position("BBB", 100, Decimal("50"), "GBP", stale=True)
     account = AccountState(Decimal("1000"), (fresh, stale), Decimal("7000"), Decimal(0))
     assert gate_equity(account, LIMITS) == Decimal("2000")
+
+
+@pytest.mark.parametrize(
+    "cash, stale",
+    [("-500", False), ("0", True), ("-500", True)],
+    ids=["negative cash", "zero equity", "negative cash and equity"],
+)
+def test_a_money_problem_skips_entries_but_still_proposes_exits(scenario, cash, stale):
+    """Selling is how such an account is put right, so the run must not fail on it."""
+    from dataclasses import replace
+
+    held = replace(position("ZZZ", 300), stale=stale)
+    scenario.account = account(cash=cash, positions=(held,))
+    scenario.buy("AAA")
+    scenario.review("ZZZ")
+    summary = scenario.propose()
+    (p,) = summary.proposals
+    assert (p.symbol, p.order.intent, p.passed) == ("ZZZ", "exit", True)
+    assert skips(summary) == [("AAA", SkipReason.ACCOUNT_NOT_FUNDED)]

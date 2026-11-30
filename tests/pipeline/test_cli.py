@@ -215,3 +215,36 @@ def test_abandon_command(tmp_path):
         assert code == 2
         assert "is not open" in err
     assert open_store(db).get_run(1).status is RunStatus.SUCCEEDED
+
+
+def test_a_database_that_cannot_be_opened_exits_2_without_a_traceback(tmp_path):
+    db = tmp_path / "no-such-dir" / "w.db"
+    code, _, err = weekly(db, "--analyst", "stub", "--as-of", "2026-11-27", "--starting-cash", "1")
+    assert code == 2
+    assert "refused" in err and "Traceback" not in err
+
+
+def test_live_without_the_anthropic_package_exits_2(tmp_path, monkeypatch):
+    import builtins
+
+    real_import = builtins.__import__
+
+    def no_anthropic(name, *args, **kwargs):
+        if name == "finaethrex.analyst.anthropic_client":
+            raise ImportError("No module named 'anthropic'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_anthropic)
+    db = tmp_path / "w.db"
+    code, _, err = weekly(
+        db, "--analyst", "live", "--starting-cash", "1", environ={"ANTHROPIC_API_KEY": "k"}
+    )
+    assert code == 2
+    assert "anthropic" in err and "Traceback" not in err
+    assert not db.exists()
+
+
+def test_abandon_with_a_database_that_cannot_be_opened_exits_2(tmp_path):
+    code, _, err = cli("abandon", "--run", "1", "--db", str(tmp_path / "no-such-dir" / "w.db"))
+    assert code == 2
+    assert "refused" in err

@@ -273,8 +273,18 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
             loss = (o.entry_price - o.stop) * o.qty
             if equity:
                 pct = loss / equity * HUNDRED
+    run_status = None if p.run_id is None else store.get_run(p.run_id).status
+    # The same rule as _LIVE_EXITS: approvable now, or approved and not yet sent.
     live = o.intent == "exit" and (
-        t.approval is None or (t.approval.decision is ApprovalDecision.APPROVE and t.order is None)
+        (
+            t.approval is None
+            and (p.source is not ProposalSource.ANALYSIS or run_status is RunStatus.SUCCEEDED)
+        )
+        or (
+            t.approval is not None
+            and t.approval.decision is ApprovalDecision.APPROVE
+            and t.order is None
+        )
     )
     evidence = []
     if t.analysis is not None:
@@ -290,7 +300,7 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
         verdicts=t.risk_verdicts,
         approval=t.approval,
         order=t.order,
-        run_status=None if p.run_id is None else store.get_run(p.run_id).status,
+        run_status=run_status,
         other_exits=other_live_exits(store, o.symbol, p.id) if live else (),
         stale_positions=_stale_in_run(store, p.run_id),
     )
@@ -425,10 +435,16 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
             listed.add(p.symbol)
     run = store.get_run(run_id)
     if run.status is not RunStatus.SUCCEEDED:
-        reason = (
-            f"Run #{run_id} did not succeed, so nothing from it can be approved. Exit by "
-            "hand here if this position should be closed."
-        )
+        if run.status is RunStatus.RUNNING:
+            reason = (
+                f"Run #{run_id} is still running, so nothing from it can be approved yet. "
+                "Exit by hand here if this position should be closed now."
+            )
+        else:
+            reason = (
+                f"Run #{run_id} did not succeed, so nothing from it can be approved. Exit "
+                "by hand here if this position should be closed."
+            )
         for symbol in sorted(set(held) - listed):
             items.append(
                 AttentionItem(

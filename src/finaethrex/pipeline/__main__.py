@@ -96,8 +96,10 @@ def _client(args: argparse.Namespace, configs: Configs, environ: Mapping[str, st
         return StubClient.from_file(args.data / STUB_FILE)
     if not environ.get(API_KEY_ENV, "").strip():
         raise PipelineRefused(f"--analyst live needs {API_KEY_ENV} in the environment")
-    from finaethrex.analyst.anthropic_client import AnthropicClient
-
+    try:
+        from finaethrex.analyst.anthropic_client import AnthropicClient
+    except ImportError as exc:
+        raise PipelineRefused(f"--analyst live needs the anthropic package: {exc}") from exc
     return AnthropicClient(configs.analyst.model)
 
 
@@ -142,7 +144,11 @@ def weekly(
     except (PipelineRefused, StubError, OSError, ValueError) as exc:
         print(f"refused: {exc}", file=err)
         return REFUSED
-    conn = connect(args.db)
+    try:
+        conn = connect(args.db)
+    except (StoreError, sqlite3.Error) as exc:
+        print(f"refused: could not open {args.db}: {type(exc).__name__}: {exc}", file=err)
+        return REFUSED
     try:
         migrate(conn, clock())
         store = Store(conn)
@@ -203,7 +209,11 @@ def weekly(
 def abandon_command(
     args: argparse.Namespace, *, clock: Callable[[], datetime], out=sys.stdout, err=sys.stderr
 ) -> int:
-    conn = connect(args.db)
+    try:
+        conn = connect(args.db)
+    except (StoreError, sqlite3.Error) as exc:
+        print(f"refused: could not open {args.db}: {type(exc).__name__}: {exc}", file=err)
+        return REFUSED
     try:
         migrate(conn, clock())
         store = Store(conn)

@@ -3,7 +3,8 @@
 Steps, in order (``STEPS``):
 
 1. **start**: in one transaction, refuse if any run is still open, if as_of is earlier
-   than the as_of of the latest run that succeeded (even with ``rerun``), or if a run
+   than the as_of of the latest run that succeeded or recorded a snapshot (even with
+   ``rerun``), or if a run
    for the same as_of has already succeeded (unless ``rerun``); otherwise start the run
    and record how it was started (as_of, live or stub analyst, data directory, rerun).
 2. **universe**: load every instrument from the data provider, cut at as_of.
@@ -142,9 +143,9 @@ def describe_error(exc: BaseException) -> str:
 
 def check_can_start(store: Store, as_of: date, *, rerun: bool) -> None:
     """Raise PipelineRefused if a run is still open, if as_of is earlier than the as_of
-    of the latest run that succeeded (``rerun`` does not override this: a backdated run
-    would write a snapshot and proposals priced from old data that look current), or
-    (without ``rerun``) a run for this as_of has already succeeded."""
+    of the latest run that succeeded or recorded a snapshot (``rerun`` does not override
+    this: a backdated run would write a snapshot and proposals priced from old data that
+    look current), or (without ``rerun``) a run for this as_of has already succeeded."""
     open_runs = store.open_runs()
     if open_runs:
         ids = ", ".join(str(r.id) for r in open_runs)
@@ -152,12 +153,13 @@ def check_can_start(store: Store, as_of: date, *, rerun: bool) -> None:
             f"run {ids} is still open. If it is not running any more, close it with "
             f"`python -m finaethrex.pipeline abandon --run {open_runs[0].id} --db ...`"
         )
-    latest = store.latest_succeeded_as_of()
+    latest = store.latest_priced_as_of()
     if latest is not None and as_of < latest[0]:
         raise PipelineRefused(
             f"as_of {as_of} is earlier than {latest[0]}, the as_of of run {latest[1]}, "
-            "which succeeded. A backdated run would price the account snapshot and its "
-            "proposals from old data, so it is refused even with --rerun"
+            "which priced the account (it succeeded or recorded a snapshot). A backdated "
+            "run would price the account snapshot and its proposals from old data, so it "
+            "is refused even with --rerun"
         )
     done = store.succeeded_runs_for(as_of)
     if done and not rerun:

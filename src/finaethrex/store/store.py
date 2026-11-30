@@ -581,12 +581,16 @@ class Store:
         )
         return tuple(_run(r) for r in rows)
 
-    def latest_succeeded_as_of(self) -> tuple[date, int] | None:
-        """The latest as_of any pipeline run succeeded for, and the newest such run."""
+    def latest_priced_as_of(self) -> tuple[date, int] | None:
+        """The latest as_of of a pipeline run that succeeded or recorded an account
+        snapshot, and the newest such run. Either one priced the account at that as_of:
+        a run that failed after its snapshot step still left the latest snapshot."""
         row = _row(
             self.conn,
             "SELECT p.as_of, r.id FROM runs r JOIN pipeline_runs p ON p.run_id = r.id"
-            " WHERE r.status = 'succeeded' ORDER BY p.as_of DESC, r.id DESC",
+            " WHERE r.status = 'succeeded'"
+            " OR EXISTS (SELECT 1 FROM account_snapshots s WHERE s.run_id = r.id)"
+            " ORDER BY p.as_of DESC, r.id DESC",
         )
         return None if row is None else (decode_date(row[0]), row[1])
 
