@@ -42,10 +42,10 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+from finaethrex.account import AccountProvider
 from finaethrex.analyst import AnalystConfig, LLMClient, RunSummary, Subject, run_analyst
 from finaethrex.analyst import load_config as load_analyst_config
 from finaethrex.analyst.stub import STUB_MODEL, StubClient, stub_config
-from finaethrex.api.account import AccountProvider
 from finaethrex.data import DataProvider, build_subjects, mark_to_market
 from finaethrex.pipeline.config import PipelineConfig, load_pipeline_config
 from finaethrex.proposer import ProposerConfig, ProposerSummary, propose

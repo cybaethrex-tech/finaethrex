@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from finaethrex.api.account import AccountProvider, AccountUnavailable
+from finaethrex.account import AccountProvider, AccountUnavailable
 from finaethrex.api.clock import Clock
 from finaethrex.api.queries import approved_unsent_orders, pending_exit
 from finaethrex.risk import Decision, Order, RiskLimits, Verdict, evaluate

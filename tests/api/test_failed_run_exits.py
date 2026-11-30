@@ -46,7 +46,7 @@ def stuck_ai_exit(store, symbol: str, *, fail: bool = True) -> int:
         currency="GBP",
     )
     p = store.add_proposal(a.id, order, NOW - timedelta(minutes=7))
-    from finaethrex.api import SnapshotAccountProvider
+    from finaethrex.account import SnapshotAccountProvider
     from tests.api.helpers import ZONE
 
     account = SnapshotAccountProvider(store, ZONE).account_state(NOW)
