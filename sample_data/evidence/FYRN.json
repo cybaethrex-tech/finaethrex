@@ -1,23 +1,23 @@
 [
   {
-    "id": "FYRN-e2",
-    "kind": "earnings",
-    "published_at": "2026-10-18T08:00:00+00:00",
-    "source": "Sample RNS (synthetic)",
-    "text": "Trading update: Fyrnace Industries expects full-year results in line with its guidance. (Synthetic sample text.)"
-  },
-  {
-    "id": "FYRN-n3",
+    "id": "FYRN-n1",
     "kind": "news",
-    "published_at": "2026-11-15T09:00:00+00:00",
+    "published_at": "2026-10-19T07:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
     "text": "Fyrnace Industries said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
   },
   {
-    "id": "FYRN-n1",
+    "id": "FYRN-e2",
+    "kind": "earnings",
+    "published_at": "2026-10-29T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Fyrnace Industries reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  },
+  {
+    "id": "FYRN-n3",
     "kind": "news",
-    "published_at": "2026-11-17T07:00:00+00:00",
+    "published_at": "2026-11-01T09:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
-    "text": "Fyrnace Industries completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
+    "text": "Fyrnace Industries said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
   }
 ]

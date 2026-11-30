@@ -2,15 +2,15 @@
   {
     "id": "HRVZ-f2",
     "kind": "filing",
-    "published_at": "2026-10-07T08:00:00+00:00",
+    "published_at": "2026-10-06T08:00:00+00:00",
     "source": "Sample RNS (synthetic)",
     "text": "Trading update: Harvezzo Retail reported revenue slightly below its own expectations. (Synthetic sample text.)"
   },
   {
     "id": "HRVZ-n1",
     "kind": "news",
-    "published_at": "2026-10-12T07:00:00+00:00",
+    "published_at": "2026-10-15T07:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
-    "text": "Harvezzo Retail won a multi-year supply contract with an unnamed regional customer. (Synthetic sample text.)"
+    "text": "Harvezzo Retail said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
   }
 ]

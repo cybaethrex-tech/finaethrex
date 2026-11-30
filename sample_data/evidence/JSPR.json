@@ -1,23 +1,23 @@
 [
   {
+    "id": "JSPR-e2",
+    "kind": "earnings",
+    "published_at": "2026-10-06T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Jasperine Bank announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
+  },
+  {
     "id": "JSPR-n1",
     "kind": "news",
-    "published_at": "2026-10-19T07:00:00+00:00",
+    "published_at": "2026-11-13T07:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
     "text": "Jasperine Bank announced a new chief financial officer, effective from the start of next year. (Synthetic sample text.)"
   },
   {
     "id": "JSPR-n3",
     "kind": "news",
-    "published_at": "2026-10-25T09:00:00+00:00",
+    "published_at": "2026-11-17T09:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
-    "text": "Jasperine Bank won a multi-year supply contract with an unnamed regional customer. (Synthetic sample text.)"
-  },
-  {
-    "id": "JSPR-e2",
-    "kind": "earnings",
-    "published_at": "2026-10-30T08:00:00+00:00",
-    "source": "Sample RNS (synthetic)",
-    "text": "Trading update: Jasperine Bank expects full-year results in line with its guidance. (Synthetic sample text.)"
+    "text": "Jasperine Bank said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
   }
 ]

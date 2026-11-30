@@ -2,22 +2,22 @@
   {
     "id": "MDNA-n1",
     "kind": "news",
-    "published_at": "2026-10-13T07:00:00+00:00",
+    "published_at": "2026-10-07T07:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
-    "text": "Medanor Utilities warned that higher input costs would weigh on margins in the second half. (Synthetic sample text.)"
+    "text": "Medanor Utilities said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
   },
   {
     "id": "MDNA-n3",
     "kind": "news",
-    "published_at": "2026-10-26T09:00:00+00:00",
+    "published_at": "2026-10-23T09:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
     "text": "Medanor Utilities completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
   },
   {
-    "id": "MDNA-e2",
-    "kind": "earnings",
-    "published_at": "2026-10-29T08:00:00+00:00",
+    "id": "MDNA-f2",
+    "kind": "filing",
+    "published_at": "2026-11-02T08:00:00+00:00",
     "source": "Sample RNS (synthetic)",
-    "text": "Medanor Utilities announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
+    "text": "Trading update: Medanor Utilities reported revenue slightly below its own expectations. (Synthetic sample text.)"
   }
 ]

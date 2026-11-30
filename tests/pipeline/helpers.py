@@ -20,7 +20,7 @@ AS_OF = date(2026, 11, 27)  # the sample data's last day, a Friday
 T0 = datetime(2026, 11, 28, 9, 0, tzinfo=UTC)  # Saturday morning
 CASH = Decimal("100000")
 # What the stub run on the sample data proposes, in the proposer's rank order.
-EXPECTED_ENTRIES = ["SNTV", "FYRN", "TRYD", "HMBQ", "CRWX"]
+EXPECTED_ENTRIES = ["WNDL", "GLTH", "SNTV", "GRVN", "TRYD"]
 
 
 class Ticker:

@@ -1,23 +1,23 @@
 [
   {
-    "id": "ULNX-n1",
+    "id": "ULNX-n3",
     "kind": "news",
-    "published_at": "2026-10-01T07:00:00+00:00",
+    "published_at": "2026-10-01T09:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
     "text": "Ulnexa Healthcare warned that higher input costs would weigh on margins in the second half. (Synthetic sample text.)"
   },
   {
-    "id": "ULNX-n3",
-    "kind": "news",
-    "published_at": "2026-10-02T09:00:00+00:00",
-    "source": "Sample Newswire (synthetic)",
-    "text": "Ulnexa Healthcare won a multi-year supply contract with an unnamed regional customer. (Synthetic sample text.)"
-  },
-  {
     "id": "ULNX-f2",
     "kind": "filing",
-    "published_at": "2026-10-27T08:00:00+00:00",
+    "published_at": "2026-10-11T08:00:00+00:00",
     "source": "Sample RNS (synthetic)",
-    "text": "Ulnexa Healthcare announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
+    "text": "Trading update: Ulnexa Healthcare reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  },
+  {
+    "id": "ULNX-n1",
+    "kind": "news",
+    "published_at": "2026-10-31T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Ulnexa Healthcare completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
   }
 ]

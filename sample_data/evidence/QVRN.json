@@ -1,24 +1,24 @@
 [
   {
-    "id": "QVRN-n3",
-    "kind": "news",
-    "published_at": "2026-10-16T09:00:00+00:00",
-    "source": "Sample Newswire (synthetic)",
-    "text": "Quarvenna Holdings announced a new chief financial officer, effective from the start of next year. (Synthetic sample text.)"
+    "id": "QVRN-f2",
+    "kind": "filing",
+    "published_at": "2026-10-11T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Quarvenna Holdings reported revenue slightly below its own expectations. (Synthetic sample text.)"
   },
   {
-    "id": "QVRN-n1",
+    "id": "QVRN-n3",
     "kind": "news",
-    "published_at": "2026-11-07T07:00:00+00:00",
+    "published_at": "2026-10-19T09:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
     "text": "Quarvenna Holdings won a multi-year supply contract with an unnamed regional customer. (Synthetic sample text.)"
   },
   {
-    "id": "QVRN-f2",
-    "kind": "filing",
-    "published_at": "2026-11-20T08:00:00+00:00",
-    "source": "Sample RNS (synthetic)",
-    "text": "Trading update: Quarvenna Holdings reported revenue slightly below its own expectations. (Synthetic sample text.)"
+    "id": "QVRN-n1",
+    "kind": "news",
+    "published_at": "2026-11-17T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Quarvenna Holdings said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
   },
   {
     "id": "QVRN-n9",

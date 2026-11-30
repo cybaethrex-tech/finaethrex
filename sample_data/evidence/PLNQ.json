@@ -2,15 +2,22 @@
   {
     "id": "PLNQ-n1",
     "kind": "news",
-    "published_at": "2026-10-26T07:00:00+00:00",
+    "published_at": "2026-10-08T07:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
-    "text": "Plenquist Pharma completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
+    "text": "Plenquist Pharma warned that higher input costs would weigh on margins in the second half. (Synthetic sample text.)"
   },
   {
-    "id": "PLNQ-f2",
-    "kind": "filing",
-    "published_at": "2026-11-04T08:00:00+00:00",
+    "id": "PLNQ-n3",
+    "kind": "news",
+    "published_at": "2026-10-20T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Plenquist Pharma said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  },
+  {
+    "id": "PLNQ-e2",
+    "kind": "earnings",
+    "published_at": "2026-11-03T08:00:00+00:00",
     "source": "Sample RNS (synthetic)",
-    "text": "Trading update: Plenquist Pharma expects full-year results in line with its guidance. (Synthetic sample text.)"
+    "text": "Trading update: Plenquist Pharma reported revenue slightly below its own expectations. (Synthetic sample text.)"
   }
 ]

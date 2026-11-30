@@ -12,8 +12,8 @@ its ancestors are always refused.
 Everything here is invented: the companies, their tickers, the prices, the figures and
 the news. None of it describes a real company or a real market.
 
-30 companies, two years of daily bars ending on 2026-11-27 (weekdays minus the holidays
-in config/screener.toml), half-yearly fundamentals and two or three evidence items each,
+30 companies, two years of daily bars ending on 2026-11-27 (weekdays minus the
+holidays in HOLIDAYS), half-yearly fundamentals and two or three evidence items each,
 plus ``stub_verdicts.json`` for the stub analyst. A few are built to be excluded by the
 screener, so the dashboard has something to show for each reason:
 
@@ -105,11 +105,21 @@ FILINGS = [
 ]
 
 
-def holidays() -> set[date]:
-    import tomllib
+# London Stock Exchange closures (England and Wales bank holidays) over START..END. The
+# generator keeps its own list, not the screener config's, so the sample data does not
+# change when the config does. The config's list must agree over these dates (a test
+# checks that no sample bar falls on a holiday either list names).
+HOLIDAYS = (
+    date(2024, 12, 25), date(2024, 12, 26),
+    date(2025, 1, 1), date(2025, 4, 18), date(2025, 4, 21), date(2025, 5, 5),
+    date(2025, 5, 26), date(2025, 8, 25), date(2025, 12, 25), date(2025, 12, 26),
+    date(2026, 1, 1), date(2026, 4, 3), date(2026, 4, 6), date(2026, 5, 4),
+    date(2026, 5, 25), date(2026, 8, 31),
+)  # fmt: skip
 
-    data = tomllib.loads((ROOT / "config" / "screener.toml").read_text())
-    return set(data["calendar"]["holidays"])
+
+def holidays() -> set[date]:
+    return set(HOLIDAYS)
 
 
 def trading_days(closed: set[date]) -> list[date]:

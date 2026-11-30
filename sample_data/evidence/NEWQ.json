@@ -1,16 +1,23 @@
 [
   {
-    "id": "NEWQ-n1",
+    "id": "NEWQ-f2",
+    "kind": "filing",
+    "published_at": "2026-10-23T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Newquell Labs reported revenue slightly below its own expectations. (Synthetic sample text.)"
+  },
+  {
+    "id": "NEWQ-n3",
     "kind": "news",
-    "published_at": "2026-11-05T07:00:00+00:00",
+    "published_at": "2026-11-06T09:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
     "text": "Newquell Labs announced a new chief financial officer, effective from the start of next year. (Synthetic sample text.)"
   },
   {
-    "id": "NEWQ-f2",
-    "kind": "filing",
-    "published_at": "2026-11-12T08:00:00+00:00",
-    "source": "Sample RNS (synthetic)",
-    "text": "Newquell Labs announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
+    "id": "NEWQ-n1",
+    "kind": "news",
+    "published_at": "2026-11-13T07:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Newquell Labs warned that higher input costs would weigh on margins in the second half. (Synthetic sample text.)"
   }
 ]

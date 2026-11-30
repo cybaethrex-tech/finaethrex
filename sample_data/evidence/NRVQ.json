@@ -1,23 +1,23 @@
 [
   {
+    "id": "NRVQ-n3",
+    "kind": "news",
+    "published_at": "2026-10-25T09:00:00+00:00",
+    "source": "Sample Newswire (synthetic)",
+    "text": "Norvique Energy said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  },
+  {
     "id": "NRVQ-n1",
     "kind": "news",
-    "published_at": "2026-10-29T07:00:00+00:00",
+    "published_at": "2026-10-28T07:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
     "text": "Norvique Energy completed a small acquisition that it said would add to earnings next year. (Synthetic sample text.)"
   },
   {
-    "id": "NRVQ-f2",
-    "kind": "filing",
-    "published_at": "2026-11-01T08:00:00+00:00",
+    "id": "NRVQ-e2",
+    "kind": "earnings",
+    "published_at": "2026-10-28T08:00:00+00:00",
     "source": "Sample RNS (synthetic)",
-    "text": "Trading update: Norvique Energy expects full-year results in line with its guidance. (Synthetic sample text.)"
-  },
-  {
-    "id": "NRVQ-n3",
-    "kind": "news",
-    "published_at": "2026-11-09T09:00:00+00:00",
-    "source": "Sample Newswire (synthetic)",
-    "text": "Norvique Energy announced a new chief financial officer, effective from the start of next year. (Synthetic sample text.)"
+    "text": "Norvique Energy announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
   }
 ]

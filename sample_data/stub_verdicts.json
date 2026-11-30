@@ -1,10 +1,10 @@
 {
   "BLMX": {
     "new": {
-      "confidence": 0.65,
+      "confidence": 0.73,
       "evidence_ids": [
         "BLMX-n1",
-        "BLMX-n3"
+        "BLMX-e2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -14,10 +14,10 @@
       "verdict": "avoid"
     },
     "review": {
-      "confidence": 0.65,
+      "confidence": 0.73,
       "evidence_ids": [
         "BLMX-n1",
-        "BLMX-n3"
+        "BLMX-e2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -29,7 +29,7 @@
   },
   "BRKZ": {
     "new": {
-      "confidence": 0.57,
+      "confidence": 0.71,
       "evidence_ids": [
         "BRKZ-f2",
         "BRKZ-n1"
@@ -42,7 +42,7 @@
       "verdict": "avoid"
     },
     "review": {
-      "confidence": 0.57,
+      "confidence": 0.71,
       "evidence_ids": [
         "BRKZ-f2",
         "BRKZ-n1"
@@ -57,10 +57,10 @@
   },
   "CRWX": {
     "new": {
-      "confidence": 0.75,
+      "confidence": 0.8,
       "evidence_ids": [
-        "CRWX-n3",
-        "CRWX-n1"
+        "CRWX-n1",
+        "CRWX-n3"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -70,10 +70,10 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.75,
+      "confidence": 0.8,
       "evidence_ids": [
-        "CRWX-n3",
-        "CRWX-n1"
+        "CRWX-n1",
+        "CRWX-n3"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -85,10 +85,10 @@
   },
   "CYLD": {
     "new": {
-      "confidence": 0.65,
+      "confidence": 0.78,
       "evidence_ids": [
-        "CYLD-n1",
-        "CYLD-e2"
+        "CYLD-e2",
+        "CYLD-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -98,10 +98,10 @@
       "verdict": "avoid"
     },
     "review": {
-      "confidence": 0.65,
+      "confidence": 0.78,
       "evidence_ids": [
-        "CYLD-n1",
-        "CYLD-e2"
+        "CYLD-e2",
+        "CYLD-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -113,9 +113,9 @@
   },
   "DRVQ": {
     "new": {
-      "confidence": 0.76,
+      "confidence": 0.77,
       "evidence_ids": [
-        "DRVQ-n3",
+        "DRVQ-f2",
         "DRVQ-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
@@ -126,9 +126,9 @@
       "verdict": "avoid"
     },
     "review": {
-      "confidence": 0.76,
+      "confidence": 0.77,
       "evidence_ids": [
-        "DRVQ-n3",
+        "DRVQ-f2",
         "DRVQ-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
@@ -141,7 +141,7 @@
   },
   "FLMB": {
     "new": {
-      "confidence": 0.63,
+      "confidence": 0.65,
       "evidence_ids": [
         "FLMB-e2",
         "FLMB-n1"
@@ -154,7 +154,7 @@
       "verdict": "avoid"
     },
     "review": {
-      "confidence": 0.63,
+      "confidence": 0.65,
       "evidence_ids": [
         "FLMB-e2",
         "FLMB-n1"
@@ -169,10 +169,10 @@
   },
   "FYRN": {
     "new": {
-      "confidence": 0.77,
+      "confidence": 0.66,
       "evidence_ids": [
-        "FYRN-e2",
-        "FYRN-n3"
+        "FYRN-n1",
+        "FYRN-e2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -182,10 +182,10 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.77,
+      "confidence": 0.66,
       "evidence_ids": [
-        "FYRN-e2",
-        "FYRN-n3"
+        "FYRN-n1",
+        "FYRN-e2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -197,9 +197,9 @@
   },
   "GLTH": {
     "new": {
-      "confidence": 0.74,
+      "confidence": 0.85,
       "evidence_ids": [
-        "GLTH-n3",
+        "GLTH-f2",
         "GLTH-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
@@ -210,9 +210,9 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.74,
+      "confidence": 0.85,
       "evidence_ids": [
-        "GLTH-n3",
+        "GLTH-f2",
         "GLTH-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
@@ -225,10 +225,10 @@
   },
   "GRVN": {
     "new": {
-      "confidence": 0.67,
+      "confidence": 0.82,
       "evidence_ids": [
-        "GRVN-n3",
-        "GRVN-f2"
+        "GRVN-n1",
+        "GRVN-n3"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -238,10 +238,10 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.67,
+      "confidence": 0.82,
       "evidence_ids": [
-        "GRVN-n3",
-        "GRVN-f2"
+        "GRVN-n1",
+        "GRVN-n3"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -253,7 +253,7 @@
   },
   "HMBQ": {
     "new": {
-      "confidence": 0.76,
+      "confidence": 0.71,
       "evidence_ids": [
         "HMBQ-n1",
         "HMBQ-f2"
@@ -266,7 +266,7 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.76,
+      "confidence": 0.71,
       "evidence_ids": [
         "HMBQ-n1",
         "HMBQ-f2"
@@ -281,7 +281,7 @@
   },
   "HRVZ": {
     "new": {
-      "confidence": 0.68,
+      "confidence": 0.59,
       "evidence_ids": [
         "HRVZ-f2",
         "HRVZ-n1"
@@ -294,7 +294,7 @@
       "verdict": "avoid"
     },
     "review": {
-      "confidence": 0.68,
+      "confidence": 0.59,
       "evidence_ids": [
         "HRVZ-f2",
         "HRVZ-n1"
@@ -309,10 +309,10 @@
   },
   "JSPR": {
     "new": {
-      "confidence": 0.72,
+      "confidence": 0.8,
       "evidence_ids": [
-        "JSPR-n1",
-        "JSPR-n3"
+        "JSPR-e2",
+        "JSPR-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -322,10 +322,10 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.72,
+      "confidence": 0.8,
       "evidence_ids": [
-        "JSPR-n1",
-        "JSPR-n3"
+        "JSPR-e2",
+        "JSPR-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -337,10 +337,10 @@
   },
   "KNTO": {
     "new": {
-      "confidence": 0.7,
+      "confidence": 0.75,
       "evidence_ids": [
-        "KNTO-n1",
-        "KNTO-f2"
+        "KNTO-n3",
+        "KNTO-e2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -350,10 +350,10 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.7,
+      "confidence": 0.75,
       "evidence_ids": [
-        "KNTO-n1",
-        "KNTO-f2"
+        "KNTO-n3",
+        "KNTO-e2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -365,7 +365,7 @@
   },
   "MDNA": {
     "new": {
-      "confidence": 0.8,
+      "confidence": 0.74,
       "evidence_ids": [
         "MDNA-n1",
         "MDNA-n3"
@@ -378,7 +378,7 @@
       "verdict": "avoid"
     },
     "review": {
-      "confidence": 0.8,
+      "confidence": 0.74,
       "evidence_ids": [
         "MDNA-n1",
         "MDNA-n3"
@@ -393,10 +393,10 @@
   },
   "NEWQ": {
     "new": {
-      "confidence": 0.67,
+      "confidence": 0.68,
       "evidence_ids": [
-        "NEWQ-n1",
-        "NEWQ-f2"
+        "NEWQ-f2",
+        "NEWQ-n3"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -406,10 +406,10 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.67,
+      "confidence": 0.68,
       "evidence_ids": [
-        "NEWQ-n1",
-        "NEWQ-f2"
+        "NEWQ-f2",
+        "NEWQ-n3"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -421,10 +421,10 @@
   },
   "NRVQ": {
     "new": {
-      "confidence": 0.59,
+      "confidence": 0.77,
       "evidence_ids": [
-        "NRVQ-n1",
-        "NRVQ-f2"
+        "NRVQ-n3",
+        "NRVQ-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -434,10 +434,10 @@
       "verdict": "avoid"
     },
     "review": {
-      "confidence": 0.59,
+      "confidence": 0.77,
       "evidence_ids": [
-        "NRVQ-n1",
-        "NRVQ-f2"
+        "NRVQ-n3",
+        "NRVQ-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -451,8 +451,8 @@
     "new": {
       "confidence": 0.65,
       "evidence_ids": [
-        "OSKV-n3",
-        "OSKV-e2"
+        "OSKV-f2",
+        "OSKV-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -464,8 +464,8 @@
     "review": {
       "confidence": 0.65,
       "evidence_ids": [
-        "OSKV-n3",
-        "OSKV-e2"
+        "OSKV-f2",
+        "OSKV-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -477,10 +477,10 @@
   },
   "PLNQ": {
     "new": {
-      "confidence": 0.69,
+      "confidence": 0.81,
       "evidence_ids": [
         "PLNQ-n1",
-        "PLNQ-f2"
+        "PLNQ-n3"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -490,10 +490,10 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.69,
+      "confidence": 0.81,
       "evidence_ids": [
         "PLNQ-n1",
-        "PLNQ-f2"
+        "PLNQ-n3"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -505,10 +505,10 @@
   },
   "PXTR": {
     "new": {
-      "confidence": 0.77,
+      "confidence": 0.73,
       "evidence_ids": [
-        "PXTR-n3",
-        "PXTR-e2"
+        "PXTR-f2",
+        "PXTR-n3"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -518,10 +518,10 @@
       "verdict": "avoid"
     },
     "review": {
-      "confidence": 0.77,
+      "confidence": 0.73,
       "evidence_ids": [
-        "PXTR-n3",
-        "PXTR-e2"
+        "PXTR-f2",
+        "PXTR-n3"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -533,10 +533,10 @@
   },
   "QVRN": {
     "new": {
-      "confidence": 0.62,
+      "confidence": 0.8,
       "evidence_ids": [
-        "QVRN-n3",
-        "QVRN-n1"
+        "QVRN-f2",
+        "QVRN-n3"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -546,10 +546,10 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.62,
+      "confidence": 0.8,
       "evidence_ids": [
-        "QVRN-n3",
-        "QVRN-n1"
+        "QVRN-f2",
+        "QVRN-n3"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -561,10 +561,10 @@
   },
   "QXDL": {
     "new": {
-      "confidence": 0.77,
+      "confidence": 0.8,
       "evidence_ids": [
-        "QXDL-f2",
-        "QXDL-n1"
+        "QXDL-n1",
+        "QXDL-f2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -574,10 +574,10 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.77,
+      "confidence": 0.8,
       "evidence_ids": [
-        "QXDL-f2",
-        "QXDL-n1"
+        "QXDL-n1",
+        "QXDL-f2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -589,9 +589,9 @@
   },
   "SNTV": {
     "new": {
-      "confidence": 0.85,
+      "confidence": 0.84,
       "evidence_ids": [
-        "SNTV-n3",
+        "SNTV-n1",
         "SNTV-f2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
@@ -602,9 +602,9 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.85,
+      "confidence": 0.84,
       "evidence_ids": [
-        "SNTV-n3",
+        "SNTV-n1",
         "SNTV-f2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
@@ -617,10 +617,10 @@
   },
   "SVRD": {
     "new": {
-      "confidence": 0.7,
+      "confidence": 0.78,
       "evidence_ids": [
         "SVRD-f2",
-        "SVRD-n3"
+        "SVRD-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -630,10 +630,10 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.7,
+      "confidence": 0.78,
       "evidence_ids": [
         "SVRD-f2",
-        "SVRD-n3"
+        "SVRD-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -645,9 +645,9 @@
   },
   "TLMZ": {
     "new": {
-      "confidence": 0.67,
+      "confidence": 0.66,
       "evidence_ids": [
-        "TLMZ-f2",
+        "TLMZ-e2",
         "TLMZ-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
@@ -658,9 +658,9 @@
       "verdict": "avoid"
     },
     "review": {
-      "confidence": 0.67,
+      "confidence": 0.66,
       "evidence_ids": [
-        "TLMZ-f2",
+        "TLMZ-e2",
         "TLMZ-n1"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
@@ -673,7 +673,7 @@
   },
   "TRYD": {
     "new": {
-      "confidence": 0.76,
+      "confidence": 0.81,
       "evidence_ids": [
         "TRYD-e2",
         "TRYD-n1"
@@ -686,7 +686,7 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.76,
+      "confidence": 0.81,
       "evidence_ids": [
         "TRYD-e2",
         "TRYD-n1"
@@ -701,10 +701,10 @@
   },
   "ULNX": {
     "new": {
-      "confidence": 0.65,
+      "confidence": 0.78,
       "evidence_ids": [
-        "ULNX-n1",
-        "ULNX-n3"
+        "ULNX-n3",
+        "ULNX-f2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -714,10 +714,10 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.65,
+      "confidence": 0.78,
       "evidence_ids": [
-        "ULNX-n1",
-        "ULNX-n3"
+        "ULNX-n3",
+        "ULNX-f2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -729,10 +729,10 @@
   },
   "VELK": {
     "new": {
-      "confidence": 0.57,
+      "confidence": 0.72,
       "evidence_ids": [
-        "VELK-n1",
-        "VELK-e2"
+        "VELK-e2",
+        "VELK-n3"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -742,10 +742,10 @@
       "verdict": "avoid"
     },
     "review": {
-      "confidence": 0.57,
+      "confidence": 0.72,
       "evidence_ids": [
-        "VELK-n1",
-        "VELK-e2"
+        "VELK-e2",
+        "VELK-n3"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -757,10 +757,10 @@
   },
   "WNDL": {
     "new": {
-      "confidence": 0.66,
+      "confidence": 0.85,
       "evidence_ids": [
-        "WNDL-e2",
-        "WNDL-n1"
+        "WNDL-n1",
+        "WNDL-f2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -770,10 +770,10 @@
       "verdict": "buy"
     },
     "review": {
-      "confidence": 0.66,
+      "confidence": 0.85,
       "evidence_ids": [
-        "WNDL-e2",
-        "WNDL-n1"
+        "WNDL-n1",
+        "WNDL-f2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -785,10 +785,10 @@
   },
   "ZOMB": {
     "new": {
-      "confidence": 0.78,
+      "confidence": 0.75,
       "evidence_ids": [
-        "ZOMB-e2",
-        "ZOMB-n1"
+        "ZOMB-n3",
+        "ZOMB-e2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -798,10 +798,10 @@
       "verdict": "avoid"
     },
     "review": {
-      "confidence": 0.78,
+      "confidence": 0.75,
       "evidence_ids": [
-        "ZOMB-e2",
-        "ZOMB-n1"
+        "ZOMB-n3",
+        "ZOMB-e2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [

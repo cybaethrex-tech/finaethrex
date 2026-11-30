@@ -23,7 +23,7 @@ def test_the_equity_label_and_the_stale_value_with_its_price_date():
     assert LABEL in card
     assert "VELK" in card
     assert "2026-11-13" in card
-    assert "£691.00" in card  # 100 at the last known close of 6.91
+    assert "£465.00" in card  # 100 at the last known close of 4.65
 
 
 def test_no_label_without_a_stale_holding():

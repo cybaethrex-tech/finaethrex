@@ -2,21 +2,14 @@
   {
     "id": "FLMB-e2",
     "kind": "earnings",
-    "published_at": "2026-10-20T08:00:00+00:00",
+    "published_at": "2026-10-21T08:00:00+00:00",
     "source": "Sample RNS (synthetic)",
-    "text": "Trading update: Flambury Leisure expects full-year results in line with its guidance. (Synthetic sample text.)"
+    "text": "Flambury Leisure announced a share buyback of up to five per cent of its issued shares. (Synthetic sample text.)"
   },
   {
     "id": "FLMB-n1",
     "kind": "news",
-    "published_at": "2026-11-02T07:00:00+00:00",
-    "source": "Sample Newswire (synthetic)",
-    "text": "Flambury Leisure won a multi-year supply contract with an unnamed regional customer. (Synthetic sample text.)"
-  },
-  {
-    "id": "FLMB-n3",
-    "kind": "news",
-    "published_at": "2026-11-24T09:00:00+00:00",
+    "published_at": "2026-10-28T07:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
     "text": "Flambury Leisure said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
   }

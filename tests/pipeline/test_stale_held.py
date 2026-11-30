@@ -52,7 +52,7 @@ def test_the_snapshot_keeps_the_last_price_flagged_stale_and_leaves_it_out_of_eq
     (velk,) = snap.positions
     assert velk.stale is True
     assert (velk.price_date, velk.price_age) == (date(2026, 11, 13), 10)
-    assert velk.last_price == Decimal("6.91")  # the last known close, for display
+    assert velk.last_price == Decimal("4.65")  # the last known close, for display
     assert snap.equity == CASH  # VELK counts as zero
 
 

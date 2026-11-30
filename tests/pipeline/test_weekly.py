@@ -20,7 +20,7 @@ from finaethrex.pipeline import (
     default_as_of,
     run_weekly,
 )
-from finaethrex.risk import Decision, Position
+from finaethrex.risk import Code, Decision, Position
 from finaethrex.store import RunStatus, Store, StoreError
 from tests.pipeline.helpers import (
     AS_OF,
@@ -98,7 +98,13 @@ def test_full_weekly_run_on_the_sample_data(store):
         assert t.analysis.model == STUB_MODEL
         assert t.proposal.order.intent == "entry"
         assert t.proposal.reference_date == AS_OF
-        assert [v.decision for v in t.risk_verdicts] == [Decision.PASS]
+        # The fifth entry would take the day's open risk past the 3% daily loss budget.
+        blocked = p.order.symbol == EXPECTED_ENTRIES[-1]
+        assert [v.decision for v in t.risk_verdicts] == [
+            Decision.BLOCK if blocked else Decision.PASS
+        ]
+        if blocked:
+            assert [r.code for r in t.risk_verdicts[0].reasons] == [Code.DAILY_LOSS]
         assert (t.approval, t.order, t.fills) == (None, None, ())
         assert snap.taken_at < t.proposal.created_at  # snapshot first, then the proposer
 

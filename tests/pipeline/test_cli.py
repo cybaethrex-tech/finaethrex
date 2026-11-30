@@ -36,7 +36,7 @@ def test_stub_run_succeeds_and_says_it_is_a_stub(tmp_path):
     assert code == 0, err
     assert "as_of 2026-11-27" in out
     assert "run 1 succeeded  [STUB ANALYST: not real AI output]" in out
-    assert "proposals 5: 5 passed the risk gate" in out
+    assert "proposals 5: 4 passed the risk gate, 1 blocked" in out
     store = open_store(db)
     assert store.get_run(1).status is RunStatus.SUCCEEDED
     assert store.get_pipeline_run(1).analyst == "stub"

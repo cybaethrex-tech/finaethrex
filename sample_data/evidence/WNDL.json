@@ -1,23 +1,23 @@
 [
   {
-    "id": "WNDL-e2",
-    "kind": "earnings",
-    "published_at": "2026-10-15T08:00:00+00:00",
-    "source": "Sample RNS (synthetic)",
-    "text": "Trading update: Windle Aerospace expects full-year results in line with its guidance. (Synthetic sample text.)"
-  },
-  {
     "id": "WNDL-n1",
     "kind": "news",
-    "published_at": "2026-10-26T07:00:00+00:00",
+    "published_at": "2026-10-24T07:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
-    "text": "Windle Aerospace warned that higher input costs would weigh on margins in the second half. (Synthetic sample text.)"
+    "text": "Windle Aerospace said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
+  },
+  {
+    "id": "WNDL-f2",
+    "kind": "filing",
+    "published_at": "2026-11-08T08:00:00+00:00",
+    "source": "Sample RNS (synthetic)",
+    "text": "Trading update: Windle Aerospace reported revenue slightly below its own expectations. (Synthetic sample text.)"
   },
   {
     "id": "WNDL-n3",
     "kind": "news",
-    "published_at": "2026-11-06T09:00:00+00:00",
+    "published_at": "2026-11-18T09:00:00+00:00",
     "source": "Sample Newswire (synthetic)",
-    "text": "Windle Aerospace won a multi-year supply contract with an unnamed regional customer. (Synthetic sample text.)"
+    "text": "Windle Aerospace said orders in its main division rose over the quarter, helped by new customers. (Synthetic sample text.)"
   }
 ]
