@@ -324,6 +324,33 @@ def research(
             )
         )
     for e in result.get("excluded", []):
+        candidate = store.find_candidate(run.id, e["symbol"])
+        if candidate is not None and candidate.origin == "held":
+            # Held, so the analyst reviewed it although the screen excluded it: show the
+            # review, and keep the exclusion beside it.
+            st, reason, detail, verdict, confidence, pid = _row_status(
+                store, run.id, e["symbol"], None, result
+            )
+            excluded = f"Excluded from the screen: {plain('exclusion', e.get('code'))}"
+            if e.get("detail"):
+                excluded += f" Recorded: {e['detail']}"
+            rows.append(
+                ResearchRow(
+                    None,
+                    e["symbol"],
+                    workspace.symbol_name(provider, e["symbol"]),
+                    None,
+                    {},
+                    verdict,
+                    confidence,
+                    st,
+                    reason,
+                    "; ".join(x for x in (detail, excluded) if x),
+                    pid,
+                    held=True,
+                )
+            )
+            continue
         rows.append(
             ResearchRow(
                 None,

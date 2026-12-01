@@ -2,6 +2,7 @@
 the latest run, on the fixture store, an empty store and a store whose latest run
 failed. Every figure comes from the store; a missing one is shown with its reason."""
 
+import dataclasses
 import re
 from datetime import timedelta
 from decimal import Decimal
@@ -13,6 +14,7 @@ from finaethrex.api import FixedClock, workspace
 from finaethrex.data import DataError
 from finaethrex.risk import Position
 from finaethrex.store import Store, connect, migrate
+from tests.api import helpers
 from tests.api.helpers import LIMITS, NOW, ZONE, add_entry, add_snapshot, login, make_client
 from tests.api.test_escaping import assert_inert
 from tests.store.helpers import build_full
@@ -265,3 +267,23 @@ def test_meters_show_both_numbers(store):
     assert by_term["open_positions"].limit_text == "10"
     assert by_term["daily_loss_budget"].ratio is None  # used is not known
     assert by_term["cash_buffer"].connector == "minimum"
+
+
+def test_a_zero_position_limit_shows_every_holding_over_it_and_home_still_renders(
+    store, monkeypatch
+):
+    """max_position_pct = 0 is a valid limit (no new positions); the meter must not divide
+    by it."""
+    zero = dataclasses.replace(LIMITS, max_position_pct=Decimal(0))
+    assert zero.validate() == []
+    meters = workspace.meters(
+        store.latest_snapshot(), zero, SnapshotAccountProvider(store, ZONE), NOW
+    )
+    largest = {m.term: m for m in meters}["largest_position"]
+    assert largest.over and largest.ratio == 1
+    monkeypatch.setattr(helpers, "LIMITS", zero)
+    with make_client(store, FixedClock(NOW)) as client:
+        login(client)
+        response = client.get("/")
+    assert response.status_code == 200
+    assert "over the limit" in response.text

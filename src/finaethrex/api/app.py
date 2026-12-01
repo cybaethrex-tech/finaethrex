@@ -207,6 +207,13 @@ def create_app(
     # the top bar, and is also called from inside a handler's ``with lock``.
     lock = threading.RLock()
 
+    def data_source() -> DataProvider | None:
+        """The data source, re-read first if its files changed since the last request."""
+        refresh = getattr(deps.data, "refresh", None)
+        if refresh is not None:
+            refresh()
+        return deps.data
+
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.deps = deps
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -387,7 +394,7 @@ def create_app(
                 deps.store,
                 limits=deps.limits,
                 account=deps.account,
-                provider=deps.data,
+                provider=data_source(),
                 now=now,
                 today=now.date(),
                 sort=sort,
@@ -412,7 +419,7 @@ def create_app(
                 chosen = queries.get_run(deps.store, run)
                 if chosen is None:
                     return page_error(request, 404, "No such run.")
-            rec = pages.recommendations(deps.store, deps.data, tab, chosen)
+            rec = pages.recommendations(deps.store, data_source(), tab, chosen)
             account_line = deps.account.describe()
             flags = None if chosen is None else queries.run_flags(deps.store, chosen.id)
         return render(
@@ -432,7 +439,7 @@ def create_app(
                 view = queries.proposal_view(deps.store, pid)
             except StoreError:
                 return page_error(request, 404, "No such proposal.")
-            card = pages.rec_card(deps.store, deps.data, view)
+            card = pages.rec_card(deps.store, data_source(), view)
             account_line = deps.account.describe()
             flags = queries.run_flags(deps.store, view.proposal.run_id)
         return render(
@@ -500,7 +507,7 @@ def create_app(
             if run is not None and chosen is None:
                 return page_error(request, 404, "No such run.")
             res = pages.research(
-                deps.store, deps.data, chosen, q=q[:64], status=status, sort=sort, direction=dir
+                deps.store, data_source(), chosen, q=q[:64], status=status, sort=sort, direction=dir
             )
             flags = None if chosen is None else queries.run_flags(deps.store, chosen.id)
         return render(
@@ -518,7 +525,7 @@ def create_app(
         if not SYMBOL_RE.fullmatch(symbol):
             return page_error(request, 404, "No such symbol.")
         with lock:
-            sv = pages.symbol_view(deps.store, deps.data, symbol)
+            sv = pages.symbol_view(deps.store, data_source(), symbol)
         if sv is None:
             return page_error(request, 404, f"Nothing is recorded for {symbol}.")
         return render(request, "symbol.html", title=symbol, sv=sv)
@@ -526,13 +533,13 @@ def create_app(
     @app.get("/portfolio")
     async def portfolio(request: Request, sort: str = "symbol", dir: str = "asc"):
         with lock:
-            view = pages.portfolio(deps.store, deps.data, sort, dir)
+            view = pages.portfolio(deps.store, data_source(), sort, dir)
         return render(request, "portfolio.html", title="Portfolio", portfolio=view)
 
     @app.get("/performance")
     async def performance(request: Request):
         with lock:
-            view = pages.performance(deps.store, deps.data)
+            view = pages.performance(deps.store, data_source())
         return render(request, "performance.html", title="Performance", perf=view)
 
     @app.get("/activity")

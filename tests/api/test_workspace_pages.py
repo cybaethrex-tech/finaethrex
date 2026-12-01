@@ -1,6 +1,7 @@
 """Recommendations, Research, the Symbol page, Portfolio, Performance and Activity on the
 fixture store, an empty store and a store whose latest run failed."""
 
+import copy
 import re
 from datetime import timedelta
 from decimal import Decimal
@@ -8,8 +9,24 @@ from decimal import Decimal
 import pytest
 
 from finaethrex.api import FixedClock, pages, workspace
+from finaethrex.api.demo import seed_run
 from finaethrex.risk import Position
-from tests.api.helpers import NOW, add_entry, add_snapshot, login, make_client, post, proposal_id
+from finaethrex.store import Store, connect, migrate
+from tests.api.helpers import (
+    ANALYST,
+    CALENDAR,
+    LIMITS,
+    NOW,
+    PROPOSER,
+    RUN_AT,
+    SPEC,
+    add_entry,
+    add_snapshot,
+    login,
+    make_client,
+    post,
+    proposal_id,
+)
 from tests.api.test_escaping import assert_inert
 from tests.api.test_home import HOSTILE, Names, empty_store
 from tests.store.helpers import build_full
@@ -31,6 +48,21 @@ def client_for(store, data=None):
     client = make_client(store, FixedClock(NOW), data=data)
     login(client)
     return client
+
+
+def seeded_store_from(spec) -> Store:
+    conn = connect(":memory:", check_same_thread=False)
+    migrate(conn, RUN_AT - timedelta(days=1))
+    store = Store(conn)
+    seed_run(
+        store,
+        spec,
+        limits=LIMITS,
+        proposer_config=PROPOSER,
+        analyst_config=ANALYST,
+        calendar=CALENDAR,
+    )
+    return store
 
 
 # Recommendations ------------------------------------------------------------------------------
@@ -262,3 +294,22 @@ def test_a_broken_data_source_costs_the_chart_not_the_page(store):
             "could not supply prices for ACME"
             in client.get(f"/proposals/{proposal_id(store, 'ACME')}").text
         )
+
+
+def test_a_held_position_the_screen_excluded_shows_the_analyst_review():
+    """HLDA is held, fails the screen as illiquid, and is still reviewed: Research shows the
+    review and its proposal, with the exclusion kept beside it."""
+    spec = copy.deepcopy(SPEC)
+    spec["screen"]["excluded"].append(
+        {"symbol": "HLDA", "code": "illiquid", "detail": "median value traded 1,200 < 50,000"}
+    )
+    held_store = seeded_store_from(spec)
+    with client_for(held_store) as client:
+        text = client.get("/research?run=1&q=hlda").text
+    row = text[text.index('href="/symbols/HLDA"') :]
+    row = row[: row.index("</tr>")]
+    assert ">proposed</span>" in row and ">excluded</span>" not in row
+    assert ">held</span>" in row
+    assert "Proposal #" in row
+    assert "Too little of it trades each day." in row  # the exclusion is not lost
+    assert text.count('href="/symbols/HLDA"') == 1  # one row, not two

@@ -20,13 +20,13 @@ from fastapi import FastAPI
 from finaethrex.account import SnapshotAccountProvider
 from finaethrex.api.app import create_app
 from finaethrex.api.clock import Clock, SystemClock
+from finaethrex.api.data_source import DashboardDataSource
 from finaethrex.api.security import (
     DashboardConfigError,
     allowed_hosts,
     check_bind,
     token_from_env,
 )
-from finaethrex.data import FileDataProvider
 from finaethrex.proposer import load_config as load_proposer_config
 from finaethrex.risk import load_limits
 from finaethrex.store import Store, connect, migrate
@@ -59,7 +59,7 @@ def build(
         clock=clock,
         token=token,
         allowed_hosts=allowed_hosts(host),
-        data=None if data_dir is None else FileDataProvider(data_dir),
+        data=None if data_dir is None else DashboardDataSource(data_dir),
         db_path=db,
     )
 

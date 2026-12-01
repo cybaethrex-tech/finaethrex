@@ -493,12 +493,16 @@ def meters(
             if not p.stale and p.currency == snapshot.currency
         ]
         largest = max(counted, default=Decimal(0)) / equity * HUNDRED
+        if limits.max_position_pct > 0:
+            ratio = largest / limits.max_position_pct
+        else:  # a zero limit (no positions allowed): any holding fills the bar
+            ratio = Decimal(1) if largest > 0 else Decimal(0)
         out.append(
             Meter(
                 "largest_position",
                 f"{largest:.2f}%",
                 f"{limits.max_position_pct}%",
-                largest / limits.max_position_pct,
+                ratio,
                 largest > limits.max_position_pct,
             )
         )
