@@ -157,3 +157,35 @@ def test_a_proposal_from_a_failed_run_still_says_it_did_not_succeed(client, stor
     pid = stuck_ai_exit(store, "HLDB")
     assert "did not succeed" in client.get(f"/proposals/{pid}").text
     assert "did not succeed" in post(client, f"/proposals/{pid}/approve").text
+
+
+def test_stale_flags_come_from_the_newest_runs_snapshot_when_it_failed(client, store):
+    """Run 2 snapshots the account with HLDD's price newly stale, then fails. Needs
+    attention flags HLDD from that snapshot, not from run 1's older one."""
+    from dataclasses import replace
+    from datetime import date
+
+    from finaethrex.risk import Position
+
+    latest = store.latest_snapshot()
+    run = store.start_run(NOW - timedelta(minutes=10))
+    positions = tuple(
+        replace(p, stale=True, price_date=date(2026, 11, 13), price_age=9)
+        if p.symbol == "HLDD"
+        else p
+        for p in latest.positions
+    )
+    assert all(isinstance(p, Position) for p in positions)
+    store.add_snapshot(
+        taken_at=NOW - timedelta(minutes=9),
+        currency=latest.currency,
+        cash=latest.cash,
+        equity=latest.equity,
+        positions=positions,
+        run_id=run.id,
+    )
+    store.fail_run(run.id, step="proposer", error="boom", at=NOW - timedelta(minutes=5))
+
+    page = client.get("/attention").text
+    assert "stale price" in page
+    assert "is 9 trading days old" in page  # the reason built from run 2's snapshot
