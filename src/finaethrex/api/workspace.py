@@ -569,7 +569,8 @@ def run_panel(store: Store, run: Run) -> RunPanel:
         passed = blocked = 0
         for p in proposals:
             verdicts_ = store.trace(p.id).risk_verdicts
-            if verdicts_ and verdicts_[0].decision is Decision.PASS:
+            # The latest verdict, as Recommendations files it: a re-check replaces the first.
+            if verdicts_ and verdicts_[-1].decision is Decision.PASS:
                 passed += 1
             else:
                 blocked += 1
@@ -609,6 +610,18 @@ def run_panel(store: Store, run: Run) -> RunPanel:
     )
 
 
+def _left_out(row: PositionRow, base: str) -> str:
+    """Why a holding cannot go into the total profit or loss."""
+    if row.kind == "unpriced":
+        return f"{row.symbol} has no price"
+    if row.kind == "stale":
+        return f"{row.symbol} is valued at a stale price"
+    return (
+        f"{row.symbol} is held in {row.currency}, which cannot be added to {base} "
+        "without exchange rates"
+    )
+
+
 def home(
     store: Store,
     *,
@@ -632,13 +645,12 @@ def home(
         invested = snapshot.equity - snapshot.cash
         basis = cost_basis(store)
         unrealised = [r.pnl for r in rows if r.kind == "counted"]
-        left_out = [f"{r.symbol} ({r.kind})" for r in rows if r.kind != "counted"]
+        left_out = [_left_out(r, snapshot.currency) for r in rows if r.kind != "counted"]
         total = total_reason = None
         if left_out:
             total_reason = (
-                f"Left out: {', '.join(left_out)} "
-                f"{'has' if len(left_out) == 1 else 'have'} no profit or loss that can be counted, "
-                "so a total would be wrong by an unknown amount."
+                f"Not added up: {'; '.join(left_out)}. "
+                "A total without them would be wrong by an unknown amount."
             )
         elif not basis.has_fills:
             total_reason = NO_FILLS

@@ -312,4 +312,40 @@ def test_total_pnl_is_unknown_when_a_holding_is_left_out(uncounted_store):
     total is not shown as a precise figure that silently leaves it out."""
     with client_for(uncounted_store) as client:
         text = client.get("/").text
-    assert "Left out: GONE (unpriced), STAL (stale), USDX (foreign) have no profit" in text
+    assert "Not added up: GONE has no price; STAL is valued at a stale price; USDX" in text
+
+
+def test_the_run_panel_counts_each_proposal_by_its_latest_verdict(store):
+    """ACME passed when proposed; a later re-check blocks it. Home counts it as BLOCK,
+    as Recommendations does, not by its first verdict."""
+    from dataclasses import replace as swap
+
+    from finaethrex.account import SnapshotAccountProvider
+    from finaethrex.api import workspace
+    from finaethrex.risk import evaluate
+    from tests.api.helpers import LIMITS, ZONE, proposal_id
+
+    run = store.get_run(1)
+    before = {s.name: s.summary for s in workspace.run_panel(store, run).steps}["Risk gate"]
+    pid = proposal_id(store, "ACME")
+    order = store.trace(pid).proposal.order
+    account = SnapshotAccountProvider(store, ZONE).account_state(NOW)
+    strict = swap(LIMITS, min_reward_risk=Decimal("100"))
+    (verdict,) = evaluate([order], account, strict, now=NOW)
+    assert verdict.decision.value == "BLOCK"
+    store.add_risk_verdict(pid, verdict)
+
+    after = {s.name: s.summary for s in workspace.run_panel(store, run).steps}["Risk gate"]
+    p0, b0 = (int(x.split()[0]) for x in before.split(", "))
+    p1, b1 = (int(x.split()[0]) for x in after.split(", "))
+    assert (p1, b1) == (p0 - 1, b0 + 1)
+
+
+def test_total_pnl_reason_says_why_each_holding_is_left_out(uncounted_store):
+    """Stale and foreign holdings do have a P&L; only an unpriced one has none."""
+    with client_for(uncounted_store) as client:
+        text = client.get("/").text
+    assert "GONE has no price" in text
+    assert "STAL is valued at a stale price" in text
+    assert "USDX is held in USD, which cannot be added to GBP without exchange rates" in text
+    assert "have no profit or loss that can be counted" not in text
