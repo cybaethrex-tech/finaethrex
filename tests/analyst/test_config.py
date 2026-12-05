@@ -27,6 +27,7 @@ def test_the_production_config_loads():
     assert cfg.model.name == "claude-opus-5-5"
     assert cfg.model.effort == "high"
     assert cfg.retry.transport_retries == 1
+    assert cfg.retry.validation_retries == 1
     assert cfg.pricing.input_per_mtok == Decimal("4.00")
     assert cfg.pricing.cache_read_per_mtok == Decimal("0.20")
 
@@ -74,6 +75,8 @@ def test_an_unknown_table_is_rejected(tmp_path):
         ("max_symbols_per_run = 60", "max_symbols_per_run = 0", "max_symbols_per_run"),
         ("max_tokens_per_run = 3000000", "max_tokens_per_run = true", "max_tokens_per_run"),
         ("transport_retries = 1", "transport_retries = -1", "transport_retries must be >= 0"),
+        ("validation_retries = 1", "validation_retries = -1", "validation_retries must be >= 0"),
+        ("validation_retries = 1", "validation_retries = 1.5", "validation_retries"),
         ('currency = "USD"', 'currency = "usd"', "pricing.currency"),
         ("input_per_mtok = 4.00", "input_per_mtok = -1.0", "input_per_mtok must be >= 0"),
         ("cache_read_per_mtok = 0.20", 'cache_read_per_mtok = "0.20"', "cache_read_per_mtok"),
@@ -117,3 +120,14 @@ def test_the_api_key_is_not_in_the_config():
     text = REPO_CONFIG.read_text().lower()
     assert "api_key" not in text.replace("anthropic_api_key", "")
     assert "sk-ant" not in text
+
+
+def test_a_missing_validation_retries_is_rejected(tmp_path):
+    text = base_text().replace("validation_retries = 1", "")
+    with pytest.raises(AnalystConfigError, match="retry: missing keys: validation_retries"):
+        load_config(write(tmp_path, text))
+
+
+def test_zero_validation_retries_is_allowed(tmp_path):
+    text = base_text().replace("validation_retries = 1", "validation_retries = 0")
+    assert load_config(write(tmp_path, text)).retry.validation_retries == 0

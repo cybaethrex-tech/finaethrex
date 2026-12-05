@@ -284,3 +284,74 @@ def test_the_api_schema_uses_only_supported_keywords():
     text = json.dumps([json_schema(m) for m in Mode])
     for unsupported in ("maxLength", "minLength", "maxItems", "minimum", "maximum"):
         assert unsupported not in text
+
+
+# every fault, not only the first -------------------------------------------------------
+
+
+def faults(text: str, mode: Mode = Mode.NEW, ids=IDS) -> list[FailureReason]:
+    from finaethrex.analyst.schema import answer_faults
+
+    verdict, found = answer_faults(text, mode, ids)
+    assert (verdict is None) == bool(found)
+    return [f.reason for f in found]
+
+
+def test_every_fault_behind_a_long_thesis_is_found():
+    text = answer(
+        thesis="One. Two. Three. Four.",
+        key_risks=["x"] * (MAX_RISKS + 1),
+        evidence_ids=["n1", "zz"],
+    )
+    assert faults(text) == [
+        FailureReason.THESIS_TOO_LONG,
+        FailureReason.TOO_MANY_ITEMS,
+        FailureReason.UNKNOWN_EVIDENCE_ID,
+    ]
+
+
+def test_the_first_fault_is_still_the_one_parse_answer_raises():
+    text = answer(thesis="One. Two. Three. Four.", evidence_ids=[])
+    assert faults(text)[0] is reason(text) is FailureReason.THESIS_TOO_LONG
+
+
+def test_a_valid_answer_has_no_faults():
+    assert faults(answer()) == []
+
+
+def test_a_structural_fault_stops_the_checks():
+    assert faults("not json") == [FailureReason.UNPARSEABLE]
+    assert faults(answer(stop_loss=1)) == [FailureReason.TRADE_FIELD]
+
+
+# huge numbers -----------------------------------------------------------------------------
+
+
+def guard_format(monkeypatch):
+    """Fail the test if the parser writes out a number with a huge exponent in full."""
+    from finaethrex.analyst import schema
+
+    def safe(value, spec):
+        if isinstance(value, Decimal) and abs(value.as_tuple().exponent) > 1000:
+            raise AssertionError(f"wrote out {value!r} in full")
+        return format(value, spec)
+
+    monkeypatch.setattr(schema, "format", safe, raising=False)
+
+
+@pytest.mark.parametrize("number", ["1E+999999999", "1E-999999999", "-1E+999999999"])
+def test_a_confidence_with_a_huge_exponent_is_a_fault_not_a_crash(monkeypatch, number):
+    guard_format(monkeypatch)
+    text = answer().replace('"confidence": 0.75', f'"confidence": {number}')
+    assert faults(text) == [FailureReason.CONFIDENCE_OUT_OF_RANGE]
+
+
+def test_a_confidence_with_thousands_of_digits_is_a_fault_not_a_crash():
+    text = answer().replace('"confidence": 0.75', '"confidence": ' + "9" * 5000)
+    assert faults(text) == [FailureReason.UNPARSEABLE]
+    assert reason(text) is FailureReason.UNPARSEABLE
+
+
+def test_an_ordinary_long_confidence_still_parses():
+    text = answer().replace('"confidence": 0.75', '"confidence": 0.3333333333333333')
+    assert str(parse_answer(text, Mode.NEW, IDS).confidence) == "0.3333333333333333"

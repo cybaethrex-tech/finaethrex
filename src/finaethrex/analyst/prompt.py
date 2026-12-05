@@ -126,6 +126,24 @@ def user_message(pack: EvidencePack, mode: Mode) -> str:
     )
 
 
+def _request(body: dict) -> Request:
+    text = json.dumps(body, sort_keys=True, indent=2, ensure_ascii=False)
+    return Request(body=body, text=text, sha256=hashlib.sha256(text.encode()).hexdigest())
+
+
+def retry_request(request: Request, detail: str) -> Request:
+    """``request`` again, with one line naming the limit the last answer broke. The
+    rejected answer is not sent back: the attempt is fresh, and independent of the
+    symbol's other call."""
+    body = json.loads(json.dumps(request.body))
+    message = body["messages"][-1]
+    message["content"] += (
+        f"\n\nA previous answer to this request was rejected: {detail}. "
+        "Answer again, keeping within every limit above."
+    )
+    return _request(body)
+
+
 def build_request(pack: EvidencePack, mode: Mode, config: AnalystConfig) -> Request:
     """The request for one call. Both calls for a symbol send this same request."""
     body = {
@@ -140,5 +158,4 @@ def build_request(pack: EvidencePack, mode: Mode, config: AnalystConfig) -> Requ
         "system": SYSTEM_PROMPT,
         "messages": [{"role": "user", "content": user_message(pack, mode)}],
     }
-    text = json.dumps(body, sort_keys=True, indent=2, ensure_ascii=False)
-    return Request(body=body, text=text, sha256=hashlib.sha256(text.encode()).hexdigest())
+    return _request(body)

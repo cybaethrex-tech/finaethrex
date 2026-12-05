@@ -47,7 +47,8 @@ class BudgetConfig:
 
 @dataclass(frozen=True)
 class RetryConfig:
-    transport_retries: int  # extra attempts after a transport error; never for an answer
+    transport_retries: int  # extra attempts after a transport error
+    validation_retries: int  # fresh attempts after an answer over a length or count limit
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,7 @@ class AnalystConfig:
         need_int(b, "budget", "max_symbols_per_run", 1)
         need_int(b, "budget", "max_tokens_per_run", 1)
         need_int(r, "retry", "transport_retries", 0)
+        need_int(r, "retry", "validation_retries", 0)
         if not isinstance(p.currency, str) or len(p.currency) != 3 or not p.currency.isupper():
             errors.append(f"pricing.currency must be a 3-letter code, got {p.currency!r}")
         for name in (

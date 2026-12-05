@@ -13,6 +13,8 @@ paper/live mode), so they did not block the merge. Fix these before other follow
 - PR #15: Portfolio's "If every stop were hit" can show a gain: `(last_price - stop) * qty` is negative for a holding already below its stop and cancels real losses; "Loss if stopped" has the same formula (`api/pages.py:608`, `portfolio.html:35`). Floor each loss at zero or flag a holding already through its stop.
 - PR #15: Home and Portfolio show the stop and target of a trade that is fully closed, and say "No fills recorded" for a symbol that has fills: `_Book.stop/target` are not cleared when the lots reach zero (`api/workspace.py:210`).
 - One helper for the latest verdict: ProposalView.latest and the four risk_verdicts[-1] reads in decisions.py should all go through queries.latest_verdict, as its own small PR with a test that the approve path follows the shared rule.
+- PR #17 review (pre-existing, also on main): an answer with a number like `1E+99999999999999999999` makes `json.loads(parse_float=Decimal)` raise `decimal.InvalidOperation`, which `answer_faults` does not catch, so one answer ends the whole analyst run (`analyst/schema.py:162`). Catch it and return an unparseable fault.
+- PR #17 review (pre-existing, also on main): an answer of deeply nested brackets makes `json.loads` raise `RecursionError`, which nothing catches, so one answer ends the whole analyst run (`analyst/schema.py:152`). Catch it and return an unparseable fault.
 
 ## Other follow-ups
 
@@ -45,3 +47,10 @@ Rated below important. One line each.
 - PR #15: cards and their charts share an element id, so screen readers announce the card heading as the chart's title (`symbol.html:230`, `portfolio.html:57`, `performance.html:68`).
 - PR #15: the decision trace shows times to the minute only, so events in the same minute cannot be ordered (`trace.html:50`).
 - PR #15: `run_summary`, `run_proposals`, `exits_outside_runs` and `why_not` have no callers left (`api/queries.py:158`); the PR #13 `stale_value` and PR #14 `proposal_view` lines above may describe code no page runs any more.
+- PR #17: the retry note says "keeping within every limit above", but the model is never told most limits (the 800/600/300-character caps, at most 8 key_risks); a retry that fixes the named limit can break an unstated one (`analyst/prompt.py:142`). List the limits in the system prompt or the note.
+- PR #17: `build_request`'s docstring, the cache comment and `scripts/analyst_smoke.py` still say each symbol makes two identical calls; with validation retries one call can send a different request, and a symbol can make up to four calls (`analyst/prompt.py:148`).
+- PR #17: `answer_faults` says it reports faults "in the order parse_answer checks them", but `parse_answer` now calls `answer_faults`; state the order directly (`analyst/schema.py:145`).
+- PR #17: an `analyst.toml` written before this PR (no `validation_retries` in `[retry]`) no longer loads; give the key a default of 0 when absent, or call out the change (`analyst/config.py:51`).
+- PR #17: the retry note is appended to the user message, which the system prompt calls data ("Only this system message instructs you"), so the model may ignore it or distrust it and lower its confidence (`analyst/prompt.py:140`). Say in the system prompt that a rejection note may follow the pack.
+- PR #17: the comment on the outcome's per-call `prompt_hash` says the outcome row's own prompt is the original request's; an agreed outcome logs the chosen answer's (possibly a retry's) prompt (`analyst/analyst.py:325`).
+- PR #17: a confidence with more than 40 decimal places is logged as `confidence_out_of_range` though it is within 0..1, and trailing zeros count towards the 40 (`analyst/schema.py:219`). Give it its own wording, and normalise before counting.

@@ -7,9 +7,14 @@ For each subject (a screened candidate in mode "new", or a held position in mode
 2. The run caps are checked. A symbol starts only if its worst case fits in the token
    cap, so the cap is never crossed (see :func:`worst_case_tokens`). Once a cap stops
    the run, every remaining subject gets a ``budget_exhausted`` outcome.
-3. The same request is sent twice, independently. Each call is retried only after a
+3. The same request is sent twice, independently. Each call is retried after a
    transport error (a timeout, a dropped connection, rate limiting, an overloaded
-   server), at most ``retry.transport_retries`` times. An answer is never retried.
+   server), at most ``retry.transport_retries`` times. An answer is retried only when
+   every fault in it is a length or count limit (:data:`RETRYABLE`), at most
+   ``retry.validation_retries`` times, with a fresh request that names the limit, and
+   only while the token cap can still take it and the symbol's remaining calls. Any
+   other bad answer (a refusal, a trade field, an unknown evidence id, ...) is never
+   retried.
 4. A verdict counts only if both answers are valid and agree. Its confidence is the
    lower of the two, and the rest of it comes whole from the lower-confidence answer.
 
@@ -43,14 +48,19 @@ from finaethrex.analyst.models import (
     Usage,
     Verdict,
 )
-from finaethrex.analyst.prompt import build_request
-from finaethrex.analyst.schema import Rejected, parse_answer
+from finaethrex.analyst.prompt import build_request, retry_request
+from finaethrex.analyst.schema import Rejected, answer_faults
 from finaethrex.analyst.validate import PackError, check_pack
 from finaethrex.store import Candidate, RunStatus, Store
 
 log = logging.getLogger(__name__)
 
 CALLS_PER_SYMBOL = 2
+# Answers that broke only a length or count limit: the judgement in them may be sound,
+# so one more fresh attempt is allowed. Nothing about trading, evidence or refusals.
+RETRYABLE = frozenset(
+    {FailureReason.THESIS_TOO_LONG, FailureReason.TEXT_TOO_LONG, FailureReason.TOO_MANY_ITEMS}
+)
 # Tokens the API may add to a request beyond the text we send (message framing and its
 # own instructions for the output format). Part of the worst case, per call.
 REQUEST_OVERHEAD_TOKENS = 2_000
@@ -62,11 +72,16 @@ class AnalystError(ValueError):
     """The analyst was asked to do something it must not: nothing was called."""
 
 
+def worst_case_call(request: Request, config: AnalystConfig) -> int:
+    """The most one call can use: it reads the whole request (a token is at least one
+    byte) plus the API's overhead, and writes at most ``max_tokens``."""
+    return len(request.text.encode()) + REQUEST_OVERHEAD_TOKENS + config.model.max_tokens
+
+
 def worst_case_tokens(request: Request, config: AnalystConfig) -> int:
-    """The most one symbol can use: every call reads the whole request (a token is at
-    least one byte) plus the API's overhead, and writes at most ``max_tokens``."""
-    per_call = len(request.text.encode()) + REQUEST_OVERHEAD_TOKENS + config.model.max_tokens
-    return CALLS_PER_SYMBOL * per_call
+    """The most one symbol's two calls can use, before any validation retry (each of
+    those is checked against the cap on its own, before it is sent)."""
+    return CALLS_PER_SYMBOL * worst_case_call(request, config)
 
 
 def estimated_cost(usage: Usage, config: AnalystConfig) -> Decimal:
@@ -98,6 +113,10 @@ class _Call:
     verdict: Verdict | None
     reason: FailureReason | None
     detail: str | None
+    request: Request  # the request the last attempt sent
+    faults: tuple[str, ...] = ()  # every fault in the last answer, "reason: detail"
+    retries: tuple[dict, ...] = ()  # each answer that was asked again: attempt, faults
+    retry_refused: str | None = None  # why a retry allowed by its faults was not sent
 
 
 class _Run:
@@ -119,31 +138,61 @@ class _Run:
         self.symbols_called = 0
         self.stopped_by: FailureReason | None = None
 
-    # one call, with bounded retries on transport errors only
+    # one call: bounded retries on transport errors, and on answers over a limit
 
-    def call(self, subject: Subject, request: Request, index: int) -> _Call:
-        attempts = 1 + self.config.retry.transport_retries
-        for attempt in range(1, attempts + 1):
+    def call(self, subject: Subject, original: Request, index: int) -> _Call:
+        transport_left = self.config.retry.transport_retries
+        answers_left = self.config.retry.validation_retries
+        request = original
+        retries: list[dict] = []
+        attempt = 0
+        while True:
+            attempt += 1
             self.calls += 1
             try:
                 response = self.client.complete(request)
             except TransportError as exc:
                 reason = FailureReason.TIMEOUT if exc.timeout else FailureReason.TRANSPORT_ERROR
                 self._log_call(subject, request, index, attempt, None, None, reason, str(exc))
-                if attempt < attempts:
+                if transport_left:
+                    transport_left -= 1
                     log.warning("%s call %d: %s; retrying", subject.pack.symbol, index, exc)
                     continue
-                return _Call(index, attempt, None, reason, str(exc))
+                return _Call(index, attempt, None, reason, str(exc), request, (), tuple(retries))
             except LLMError as exc:
                 reason = FailureReason.API_ERROR
                 self._log_call(subject, request, index, attempt, None, None, reason, str(exc))
-                return _Call(index, attempt, None, reason, str(exc))
-            # An answer: judged once, never retried, whatever it says.
+                return _Call(index, attempt, None, reason, str(exc), request, (), tuple(retries))
             self.usage = self.usage + response.usage
-            verdict, reason, detail = _judge(response, subject)
+            verdict, found = _judge(response, subject)
+            reason = found[0].reason if found else None
+            detail = found[0].detail if found else None
+            faults = tuple(f"{f.reason.value}: {f.detail}" for f in found)
             self._log_call(subject, request, index, attempt, response, verdict, reason, detail)
-            return _Call(index, attempt, verdict, reason, detail)
-        raise AssertionError("unreachable")  # pragma: no cover
+            refused = None
+            # Asked again only when every fault is a length or count limit: one other
+            # fault (an unknown evidence id, say) and the answer fails as it is.
+            if found and all(f.reason in RETRYABLE for f in found) and answers_left:
+                # Always from the original request, so notes never pile up.
+                again = retry_request(original, "; ".join(f.detail for f in found))
+                # Room for this attempt and for the symbol's calls still to come, which
+                # the symbol's own budget check counted on at the original request's size.
+                later = (CALLS_PER_SYMBOL - index) * worst_case_call(original, self.config)
+                need = self.usage.total + worst_case_call(again, self.config) + later
+                cap = self.config.budget.max_tokens_per_run
+                if need <= cap:
+                    answers_left -= 1
+                    retries.append({"attempt": attempt, "faults": list(faults)})
+                    request = again
+                    log.warning("%s call %d: %s; asking again", subject.pack.symbol, index, detail)
+                    continue
+                refused = (
+                    f"not asked again: it needed up to {need} tokens, over the token cap of {cap}"
+                )
+                log.warning("%s call %d: %s", subject.pack.symbol, index, refused)
+            return _Call(
+                index, attempt, verdict, reason, detail, request, faults, tuple(retries), refused
+            )
 
     def _log_call(
         self,
@@ -269,9 +318,16 @@ class _Run:
                     "confidence": None if c.verdict is None else str(c.verdict.confidence),
                     "failure_reason": None if c.reason is None else c.reason.value,
                     "detail": c.detail,
+                    "faults": list(c.faults),
+                    "retries": list(c.retries),
+                    "retry_refused": c.retry_refused,
+                    # The prompt this call's counted answer came from (a retry's, if asked
+                    # again); the outcome row's own prompt is the original request's.
+                    "prompt_hash": c.request.sha256,
                 }
                 for c in calls
-            ]
+            ],
+            "retried": any(c.retries for c in calls),
         }
         if any(c.verdict is None for c in calls):
             return self.outcome(
@@ -290,9 +346,12 @@ class _Run:
                 reason=FailureReason.DISAGREEMENT,
                 detail=detail,
             )
-        # Agreed: the lower confidence, and the whole of the answer that gave it.
-        chosen = second if second.confidence < first.confidence else first
-        return self.outcome(subject, Outcome.AGREED, request=request, verdict=chosen, detail=detail)
+        # Agreed: the lower confidence, and the whole of the answer that gave it, logged
+        # with the request that produced it (a retry's, when that call was asked again).
+        pick = calls[1] if second.confidence < first.confidence else calls[0]
+        return self.outcome(
+            subject, Outcome.AGREED, request=pick.request, verdict=pick.verdict, detail=detail
+        )
 
     def _stop(self, reason: FailureReason) -> None:
         self.stopped_by = reason
@@ -305,20 +364,17 @@ class _Run:
         )
 
 
-def _judge(
-    response: LLMResponse, subject: Subject
-) -> tuple[Verdict | None, FailureReason | None, str | None]:
+def _judge(response: LLMResponse, subject: Subject) -> tuple[Verdict | None, list[Rejected]]:
+    """The verdict, or every fault in the answer (the first is the one logged)."""
     if response.stop_reason == "refusal":
-        return None, FailureReason.REFUSAL, "the model declined to answer"
+        return None, [Rejected(FailureReason.REFUSAL, "the model declined to answer")]
     if response.stop_reason == "max_tokens":
-        return None, FailureReason.TRUNCATED, "the answer hit max_tokens and is incomplete"
+        detail = "the answer hit max_tokens and is incomplete"
+        return None, [Rejected(FailureReason.TRUNCATED, detail)]
     if not response.text.strip():
-        return None, FailureReason.EMPTY_RESPONSE, "the response has no text"
+        return None, [Rejected(FailureReason.EMPTY_RESPONSE, "the response has no text")]
     ids = {item.id for item in subject.pack.evidence}
-    try:
-        return parse_answer(response.text, subject.mode, ids), None, None
-    except Rejected as exc:
-        return None, exc.reason, exc.detail
+    return answer_faults(response.text, subject.mode, ids)
 
 
 def _check_subjects(store: Store, run_id: int, subjects: tuple[Subject, ...]) -> None:

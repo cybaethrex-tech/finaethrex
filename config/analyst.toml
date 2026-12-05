@@ -16,6 +16,9 @@ max_tokens_per_run = 3000000      # input, output and cache tokens across every 
 
 [retry]
 transport_retries = 1     # extra attempts after a timeout or connection error only
+# Fresh attempts after an answer that broke only a length or count limit (a thesis over
+# three sentences, say). The new attempt names the limit; 0 means never retry an answer.
+validation_retries = 1
 
 [pricing]
 # For the run's cost estimate only. Claude Opus 5.5 list prices per million tokens,
