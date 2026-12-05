@@ -224,6 +224,61 @@ def test_a_download_the_pipeline_would_refuse_leaves_the_old_directory(tmp_path)
     assert [p.name for p in tmp_path.iterdir()] == ["market_data"]
 
 
+def _fail_moving_into_place(monkeypatch, out: Path, exc: BaseException) -> None:
+    """Make the step that moves the new directory onto ``out`` raise ``exc``."""
+    real = Path.rename
+
+    def rename(self, target):
+        if Path(target) == out and self.name.startswith(f".{out.name}.new-"):
+            raise exc
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+
+
+@pytest.mark.parametrize("exc", [OSError("disk full"), KeyboardInterrupt()])
+def test_a_failure_while_swapping_puts_the_old_directory_back(monkeypatch, tmp_path, exc):
+    out = tmp_path / "market_data"
+    write_directory(downloads()[:1], out, replace=False)
+    before = sorted(p.name for p in (out / "bars").iterdir())
+    _fail_moving_into_place(monkeypatch, out, exc)
+    with pytest.raises(type(exc)):
+        write_directory(downloads(), out, replace=True)
+    assert sorted(p.name for p in (out / "bars").iterdir()) == before == ["VOD.csv"]
+    assert [p.name for p in tmp_path.iterdir()] == ["market_data"]  # nothing left beside it
+
+
+def test_a_failed_cleanup_is_a_warning_and_the_new_data_stays(monkeypatch, tmp_path):
+    from finaethrex.data.importer import writer
+
+    out = tmp_path / "market_data"
+    write_directory(downloads()[:1], out, replace=False)
+    real = writer.shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path).name.startswith(".market_data.old-"):
+            raise PermissionError("busy")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(writer.shutil, "rmtree", rmtree)
+    warnings: list[str] = []
+    assert write_directory(downloads(), out, replace=True, warn=warnings.append) == 2
+    assert sorted(load_directory(out)) == ["CPG", "VOD"]
+    (left,) = [p for p in tmp_path.iterdir() if p.name != "market_data"]
+    assert len(warnings) == 1 and str(left) in warnings[0] and "busy" in warnings[0]
+
+
+def test_an_earlier_runs_leftover_copy_is_never_deleted(tmp_path):
+    """A copy left beside the data by an interrupted run may be the only good one."""
+    out = tmp_path / "market_data"
+    write_directory(downloads(), out, replace=False)
+    leftover = tmp_path / ".market_data-old"
+    leftover.mkdir()
+    (leftover / "manifest.json").write_text("{}")
+    write_directory(downloads(), out, replace=True)
+    assert (leftover / "manifest.json").read_text() == "{}"
+
+
 # sources and the command -----------------------------------------------------------------
 
 

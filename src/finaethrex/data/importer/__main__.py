@@ -143,7 +143,13 @@ def main(
         "dropped_bars": {d.symbol: d.dropped_bars for d in written if d.dropped_bars},
     }
     try:
-        n = write_directory(downloads, args.out, replace=args.replace, report=report)
+        n = write_directory(
+            downloads,
+            args.out,
+            replace=args.replace,
+            report=report,
+            warn=lambda message: print(f"warning: {message}", file=err),
+        )
     except (DataError, OSError, ValueError) as exc:
         print(f"refused: the download did not pass the data checks: {exc}", file=err)
         return REFUSED

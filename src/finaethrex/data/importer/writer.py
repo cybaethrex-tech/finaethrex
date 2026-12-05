@@ -11,7 +11,7 @@ import csv
 import json
 import shutil
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from finaethrex.data.files import (
@@ -39,34 +39,51 @@ def check_download(download: Download) -> None:
 
 
 def write_directory(
-    downloads: Iterable[Download], out: Path, *, replace: bool, report: dict | None = None
+    downloads: Iterable[Download],
+    out: Path,
+    *,
+    replace: bool,
+    report: dict | None = None,
+    warn: Callable[[str], None] = lambda message: None,
 ) -> int:
     """Write ``downloads`` to ``out``, with ``report`` as import_report.json; returns
     the number of symbols. Raises DataError (and leaves ``out`` untouched) if the result
-    would not load, FileExistsError if ``out`` exists and ``replace`` is false."""
+    would not load, FileExistsError if ``out`` exists and ``replace`` is false.
+
+    The new directory is built beside ``out`` and swapped in. If anything fails or is
+    interrupted during the swap, the previous ``out`` is put back. Once the new data is
+    in place, a failure to delete the previous copy is passed to ``warn``, not raised:
+    the download succeeded. A copy left beside ``out`` by an earlier run is never
+    deleted, because it may be the only good one."""
     downloads = sorted(downloads, key=lambda d: d.symbol)
     if not downloads:
         raise ValueError("nothing to write: no symbol was downloaded")
     if out.exists() and not replace:
         raise FileExistsError(f"{out} exists: pass --replace to overwrite it")
     out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path(tempfile.mkdtemp(prefix=f".{out.name}-", dir=out.parent))
+    fresh = Path(tempfile.mkdtemp(prefix=f".{out.name}.new-", dir=out.parent))
+    old = None
     try:
-        _write(downloads, tmp)
-        load_directory(tmp)  # the pipeline's own checks, before anything is replaced
+        _write(downloads, fresh)
+        load_directory(fresh)  # the pipeline's own checks, before anything is replaced
         if report is not None:
-            _json(tmp / REPORT, report)
+            _json(fresh / REPORT, report)
         if out.exists():
-            old = out.with_name(f".{out.name}-old")
-            shutil.rmtree(old, ignore_errors=True)
+            old = Path(tempfile.mkdtemp(prefix=f".{out.name}.old-", dir=out.parent))
+            old.rmdir()  # only its unique name is wanted
             out.rename(old)
-            tmp.rename(out)
-            shutil.rmtree(old)
-        else:
-            tmp.rename(out)
+        fresh.rename(out)
     except BaseException:
-        shutil.rmtree(tmp, ignore_errors=True)
+        if old is not None and old.exists() and not out.exists():
+            old.rename(out)  # put the previous copy back
+        shutil.rmtree(fresh, ignore_errors=True)
         raise
+    if old is not None:
+        try:
+            shutil.rmtree(old)
+        except OSError as exc:
+            warn(f"the new data is in place, but the previous copy {old} could not be "
+                 f"deleted ({exc}); remove it yourself")  # fmt: skip
     return len(downloads)
 
 
