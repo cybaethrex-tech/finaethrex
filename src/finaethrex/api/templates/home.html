@@ -34,7 +34,7 @@
     {% endfor %}
   </ul>
   {% else %}
-  {{ empty("Nothing needs you right now.", "No proposal is waiting, no position needs attention and the latest run succeeded.") }}
+  {{ empty("Nothing needs you right now.", "No proposal is waiting, no position needs attention and no run needs looking at.") }}
   {% endif %}
   {% if h.expired %}
   <div class="muted small note-line">{{ h.expired }} undecided proposal{{ "" if h.expired == 1 else "s" }} from older runs {{ "has" if h.expired == 1 else "have" }} expired{{ help("expired") }}: {{ "it" if h.expired == 1 else "they" }} can be rejected, not approved, and {{ "is" if h.expired == 1 else "are" }} not counted as waiting.</div>

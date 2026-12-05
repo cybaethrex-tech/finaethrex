@@ -189,3 +189,32 @@ def test_stale_flags_come_from_the_newest_runs_snapshot_when_it_failed(client, s
     page = client.get("/attention").text
     assert "stale price" in page
     assert "is 9 trading days old" in page  # the reason built from run 2's snapshot
+
+
+def test_stale_flags_come_from_the_most_recent_snapshot_whichever_run_wrote_it(client, store):
+    """Run 2 snapshots HLDD as stale and fails; run 3 is open and has taken no snapshot.
+    The flags come from run 2's snapshot, the most recent one, and the page says so."""
+    from dataclasses import replace
+    from datetime import date
+
+    latest = store.latest_snapshot()
+    run2 = store.start_run(NOW - timedelta(minutes=20))
+    store.add_snapshot(
+        taken_at=NOW - timedelta(minutes=19),
+        currency=latest.currency,
+        cash=latest.cash,
+        equity=latest.equity,
+        positions=tuple(
+            replace(p, stale=True, price_date=date(2026, 11, 13), price_age=9)
+            if p.symbol == "HLDD"
+            else p
+            for p in latest.positions
+        ),
+        run_id=run2.id,
+    )
+    store.fail_run(run2.id, step="proposer", error="boom", at=NOW - timedelta(minutes=15))
+    store.start_run(NOW - timedelta(minutes=5))  # run 3: open, no snapshot yet
+
+    page = client.get("/attention").text
+    assert "is 9 trading days old" in page
+    assert f"Flagged in run #{run2.id}&#39;s snapshot" in page

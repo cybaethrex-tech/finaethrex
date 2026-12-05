@@ -473,21 +473,13 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
             )
         )
     listed = {item.symbol for item in items}
-    # Stale flags come from this run's own snapshot, unless a newer run (one that failed
-    # or is still open) took a snapshot after it: then that newer one's flags are shown,
-    # named as such. A run that failed before its snapshot step has none: then the
-    # latest snapshot's flags are shown, also named.
-    newest_id = store.conn.execute("SELECT max(id) FROM runs").fetchone()[0]
-    newer = None
-    if newest_id is not None and newest_id > run_id:
-        newer = store.snapshot_for_run(newest_id)
+    # Flags come from the most recent snapshot, whichever run (or none) wrote it, and
+    # the reason names it when it is not this run's own: a later run's, perhaps one that
+    # failed, or the latest one because this run took none.
     own = store.snapshot_for_run(run_id)
-    if newer is not None:
-        flagged, source = newer, newer
-    else:
-        flagged = own if own is not None else snap
-        source = None if own is not None else snap
-    is_newer = newer is not None
+    flagged = snap
+    source = None if own is not None and snap is not None and snap.id == own.id else snap
+    is_newer = own is not None and source is not None
     # Only what is still held (the latest snapshot) is listed, at the quantity held now:
     # a holding sold since that snapshot has nothing left to exit.
     for p in () if flagged is None else flagged.positions:
@@ -519,6 +511,7 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
     # The newest run of any status: when it failed or is still open (it may be newer
     # than ``run_id``, the latest successful run), every held position is offered here,
     # so each can be exited by hand whatever that run left behind.
+    newest_id = store.conn.execute("SELECT max(id) FROM runs").fetchone()[0]
     run = store.get_run(max(run_id, newest_id or run_id))
     if run.status is not RunStatus.SUCCEEDED:
         if run.status is RunStatus.RUNNING:

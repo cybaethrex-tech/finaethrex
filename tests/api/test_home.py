@@ -287,3 +287,21 @@ def test_a_zero_position_limit_shows_every_holding_over_it_and_home_still_render
         response = client.get("/")
     assert response.status_code == 200
     assert "over the limit" in response.text
+
+
+def test_home_does_not_say_the_latest_run_succeeded_when_the_only_run_failed():
+    store = empty_store()
+    run = store.start_run(NOW - timedelta(minutes=10))
+    store.add_snapshot(
+        taken_at=NOW - timedelta(minutes=9),
+        currency="GBP",
+        cash=Decimal("100000"),
+        equity=Decimal("100000"),
+        positions=(),
+        run_id=run.id,
+    )
+    store.fail_run(run.id, step="proposer", error="boom", at=NOW - timedelta(minutes=5))
+    with client_for(store) as client:
+        text = client.get("/").text
+    assert "latest run succeeded" not in text
+    assert f"Run #{run.id} failed at step proposer" in text

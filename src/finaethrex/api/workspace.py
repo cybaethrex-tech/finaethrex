@@ -376,7 +376,11 @@ def actions(
                     "/attention",
                 )
             )
-    for r in sh.newer:
+    # Runs after the latest successful one, and the latest itself when none succeeded.
+    unsettled = list(sh.newer)
+    if sh.latest is not None and sh.latest.status is not RunStatus.SUCCEEDED:
+        unsettled.insert(0, sh.latest)
+    for r in unsettled:
         if r.status is RunStatus.RUNNING:
             out.append(
                 Action(
@@ -395,7 +399,12 @@ def actions(
                     "run",
                     f"Run #{r.id} failed{where}",
                     (failure.error if failure else "No failure was recorded.")
-                    + " Nothing from it can be approved; the latest successful run is shown.",
+                    + " Nothing from it can be approved; "
+                    + (
+                        "the latest successful run is shown."
+                        if sh.latest is not None and sh.latest.status is RunStatus.SUCCEEDED
+                        else "no run has succeeded yet."
+                    ),
                     "/activity?type=run",
                 )
             )
