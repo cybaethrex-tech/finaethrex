@@ -16,7 +16,7 @@ from finaethrex.api.equity import EquityNote, equity_note
 from finaethrex.api.reasons import plain
 from finaethrex.data import DataError, DataProvider
 from finaethrex.risk import Decision
-from finaethrex.store import ApprovalDecision, Run, Store, StoreError
+from finaethrex.store import ApprovalDecision, Run, RunStatus, Store, StoreError
 
 logger = logging.getLogger(__name__)
 NO_DATA = "No price data: the dashboard was started without --data-dir."
@@ -689,7 +689,10 @@ def performance(store: Store, provider: DataProvider | None) -> Performance:
             fmt.signed_money(sum(losses) / len(losses), currency) if losses else fmt.MISSING,
         ),
     )
-    latest = workspace.shell(store).as_of
+    # 'Now' is the newest as_of of any run, not only the latest successful one: a failed
+    # run's buys may be newer than that, and must never be measured backwards.
+    as_ofs = [workspace.run_as_of(store, r.id) for r in queries.all_runs(store)]
+    latest = max((d for d in as_ofs if d is not None), default=None)
     buys = []
     rows = store.conn.execute(
         "SELECT id FROM analyses WHERE kind = 'outcome' AND outcome = 'agreed' AND verdict = 'buy'"
@@ -776,10 +779,10 @@ def activity(store: Store, kind: str = "") -> tuple[list[Event], str]:
                             r.finished_at,
                             "run",
                             f"Run #{r.id} {r.status.value}",
-                            "",
+                            "" if r.status is RunStatus.SUCCEEDED else "No failure was recorded.",
                             f"/research?run={r.id}",
                             "Its research",
-                            "ok",
+                            "ok" if r.status is RunStatus.SUCCEEDED else "block",
                         )
                     )
     if kind in ("", "decision"):

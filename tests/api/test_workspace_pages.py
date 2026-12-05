@@ -373,3 +373,70 @@ def test_a_sell_with_no_recorded_buy_is_not_a_closed_trade():
 
     closed = workspace.cost_basis(Store()).closed
     assert [(t.symbol, t.qty, t.pnl) for t in closed] == [("BOLT", 10, Decimal("10.00"))]
+
+
+def test_performance_never_measures_a_buy_backwards_in_time(store):
+    """Run 2 (as_of 4 Dec) recorded an agreed buy and then failed; the latest successful
+    run is 27 Nov. 'Close now' must not be earlier than the buy's own date."""
+    from datetime import date as day
+
+    from finaethrex.screener.models import Bar
+
+    class Rising:
+        def name(self, symbol):
+            return symbol
+
+        def currency(self, symbol):
+            return "GBP"
+
+        def bars(self, symbols, as_of):
+            out, d = [], day(2026, 11, 2)
+            while d <= as_of:
+                if d.weekday() < 5:
+                    p = Decimal(d.day)
+                    out.append(Bar(d, p, p, p, p, 1000))
+                d += timedelta(days=1)
+            return {s: tuple(out) for s in symbols}
+
+    run = store.start_run(NOW - timedelta(minutes=10))
+    store.add_pipeline_run(
+        run.id,
+        as_of=day(2026, 12, 4),
+        analyst="live",
+        data_dir="d",
+        rerun=False,
+        created_at=NOW - timedelta(minutes=10),
+    )
+    c = store.add_candidate(run.id, "BOLT", "GBP", {"combined": 0.7}, NOW - timedelta(minutes=9))
+    store.add_analysis(
+        c.id,
+        model="claude-opus-5-5",
+        prompt="{}",
+        response="{}",
+        verdict="buy",
+        confidence=Decimal("0.7"),
+        thesis="Up.",
+        invalidation="Down.",
+        created_at=NOW - timedelta(minutes=8),
+        mode="new",
+        kind="outcome",
+        prompt_hash="ab" * 32,
+        outcome="agreed",
+        key_risks=["Market"],
+        evidence_ids=["n1"],
+    )
+    store.fail_run(run.id, step="proposer", error="boom", at=NOW - timedelta(minutes=5))
+
+    perf = pages.performance(store, Rising())
+    row = next(b for b in perf.buys if b.run_id == run.id)
+    assert row.now_date >= row.as_of == day(2026, 12, 4)
+    assert perf.latest_as_of >= day(2026, 12, 4)
+
+
+def test_activity_never_shows_a_failed_run_with_an_ok_badge(client, store):
+    run = store.start_run(NOW - timedelta(minutes=10))
+    store.finish_run(run.id, "failed", NOW - timedelta(minutes=5))  # no failure row
+    events, _ = pages.activity(store, "run")
+    mine = [e for e in events if e.title.startswith(f"Run #{run.id} ")]
+    assert mine and all(e.status != "ok" for e in mine if "failed" in e.title)
+    assert any("failed" in e.title for e in mine)

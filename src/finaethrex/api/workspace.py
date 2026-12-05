@@ -632,8 +632,15 @@ def home(
         invested = snapshot.equity - snapshot.cash
         basis = cost_basis(store)
         unrealised = [r.pnl for r in rows if r.kind == "counted"]
+        left_out = [f"{r.symbol} ({r.kind})" for r in rows if r.kind != "counted"]
         total = total_reason = None
-        if not basis.has_fills:
+        if left_out:
+            total_reason = (
+                f"Left out: {', '.join(left_out)} "
+                f"{'has' if len(left_out) == 1 else 'have'} no profit or loss that can be counted, "
+                "so a total would be wrong by an unknown amount."
+            )
+        elif not basis.has_fills:
             total_reason = NO_FILLS
         elif any(p is None for p in unrealised):
             total_reason = "Not every counted holding has a cost from its fills."

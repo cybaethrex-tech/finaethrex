@@ -305,3 +305,11 @@ def test_home_does_not_say_the_latest_run_succeeded_when_the_only_run_failed():
         text = client.get("/").text
     assert "latest run succeeded" not in text
     assert f"Run #{run.id} failed at step proposer" in text
+
+
+def test_total_pnl_is_unknown_when_a_holding_is_left_out(uncounted_store):
+    """A stale, unpriced or foreign-currency holding has no P&L the tile can count, so the
+    total is not shown as a precise figure that silently leaves it out."""
+    with client_for(uncounted_store) as client:
+        text = client.get("/").text
+    assert "Left out: GONE (unpriced), STAL (stale), USDX (foreign) have no profit" in text
