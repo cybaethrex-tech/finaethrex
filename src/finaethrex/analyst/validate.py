@@ -116,6 +116,8 @@ def _check_fundamentals(items: Any, as_of: date) -> None:
         if f.published_on in seen:
             raise PackError(f"{where}: two snapshots share published_on {f.published_on}")
         seen.add(f.published_on)
+        if not isinstance(f.debt_assumed_zero, bool):
+            raise PackError(f"{where}.debt_assumed_zero must be True or False")
         values = _mapping(f.values, f"{where}.values")
         for key, value in values.items():
             if value is not None and not isinstance(value, Decimal):

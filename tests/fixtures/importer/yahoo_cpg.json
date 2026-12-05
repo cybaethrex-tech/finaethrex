@@ -247,6 +247,7 @@
  "info": {
   "currency": "USD",
   "longName": "Compass Group PLC",
+  "sector": "Consumer Cyclical",
   "shortName": "COMPASS GROUP PLC ORD 11 1/20P"
  },
  "news": [
@@ -272,5 +273,6 @@
    "title": "Invented headline 3 for the tests"
   }
  ],
+ "splits": {},
  "ticker": "CPG.L"
 }

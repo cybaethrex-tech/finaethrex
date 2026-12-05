@@ -7,6 +7,8 @@ Layout::
     fundamentals.json    {"QVRN": [{"published_on": "2026-03-12", "period_end": "2025-12-31",
                                     "roe": "0.15", "debt_to_equity": "0.40",
                                     "market_cap": "1250000000"}]}
+                         (optional per row: "debt_assumed_zero": true, with
+                          debt_to_equity "0": the filing had no debt row)
     evidence/QVRN.json   [{"id": "n1", "kind": "news", "source": "...",
                            "published_at": "2026-11-20T08:15:00+00:00", "text": "..."}]
 
@@ -55,6 +57,7 @@ BARS_DIR = "bars"
 EVIDENCE_DIR = "evidence"
 BARS_HEADER = ["date", "open", "high", "low", "close", "adj_close", "volume"]
 FUNDAMENTAL_KEYS = {"published_on", "period_end", "roe", "debt_to_equity", "market_cap"}
+OPTIONAL_FUNDAMENTAL_KEYS = {"debt_assumed_zero"}
 EVIDENCE_KEYS = {"id", "kind", "source", "published_at", "text"}
 
 PLAIN_DECIMAL = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?")
@@ -70,6 +73,7 @@ class _Fundamentals:
     roe: Decimal | None
     debt_to_equity: Decimal | None
     market_cap: Decimal | None
+    debt_assumed_zero: bool
 
 
 @dataclass(frozen=True)
@@ -204,18 +208,26 @@ def read_fundamentals(value: Any, where: str) -> tuple[_Fundamentals, ...]:
     out = []
     for i, item in enumerate(value):
         w = f"{where}[{i}]"
-        item = _exact_keys(item, FUNDAMENTAL_KEYS, w)
+        given = item.keys() & OPTIONAL_FUNDAMENTAL_KEYS if isinstance(item, dict) else set()
+        item = _exact_keys(item, FUNDAMENTAL_KEYS | given, w)
         published = _date(item["published_on"], f"{w}.published_on")
         period_end = _date(item["period_end"], f"{w}.period_end")
         if period_end > published:
             raise DataError(f"{w}: period_end {period_end} is after published_on {published}")
+        de = _optional_decimal(item["debt_to_equity"], f"{w}.debt_to_equity", negative=True)
+        assumed = item.get("debt_assumed_zero", False)
+        if not isinstance(assumed, bool):
+            raise DataError(f"{w}.debt_assumed_zero must be true or false")
+        if assumed and de != 0:
+            raise DataError(f"{w}.debt_assumed_zero needs debt_to_equity 0, not {de}")
         out.append(
             _Fundamentals(
                 published,
                 period_end,
                 _optional_decimal(item["roe"], f"{w}.roe", negative=True),
-                _optional_decimal(item["debt_to_equity"], f"{w}.debt_to_equity", negative=True),
+                de,
                 _optional_decimal(item["market_cap"], f"{w}.market_cap", negative=False),
+                assumed,
             )
         )
     _check_order([f.published_on for f in out], f"{where} published_on")
@@ -360,7 +372,9 @@ class FileDataProvider:
                 currency=s.currency,
                 bars=s.bars,
                 fundamentals=tuple(
-                    Fundamentals(f.published_on, f.roe, f.debt_to_equity, f.market_cap)
+                    Fundamentals(
+                        f.published_on, f.roe, f.debt_to_equity, f.market_cap, f.debt_assumed_zero
+                    )
                     for f in s.fundamentals
                 ),
             )
@@ -380,6 +394,7 @@ class FileDataProvider:
                     "debt_to_equity": f.debt_to_equity,
                     "market_cap": f.market_cap,
                 },
+                debt_assumed_zero=f.debt_assumed_zero,
             )
             for f in self._symbol(symbol, as_of).fundamentals
         )

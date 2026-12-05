@@ -167,3 +167,18 @@ def test_the_prompt_says_its_price_changes_exclude_dividends():
     assert '"price_change_1m_excluding_dividends": 0.042' in text
     assert '"price_change_12m_excluding_dividends"' in text
     assert '"change_1m"' not in text and '"change_12m"' not in text
+
+
+def test_the_prompt_says_when_no_debt_was_assumed():
+    from finaethrex.analyst.models import FundamentalsSnapshot
+
+    def fundamentals(text):
+        start = text.index("<pack_data>\n") + len("<pack_data>\n")
+        return json.loads(text[start : text.index("\n</pack_data>")])["fundamentals"]
+
+    assert all("debt_assumed_zero" not in f for f in fundamentals(user_message(P, Mode.NEW)))
+    f0 = P.fundamentals[0]
+    flagged = FundamentalsSnapshot(f0.published_on, f0.period_end, f0.values, True)
+    assumed = replace(P, fundamentals=(flagged, *P.fundamentals[1:]))
+    out = fundamentals(user_message(assumed, Mode.NEW))
+    assert [f.get("debt_assumed_zero") for f in out] == [True, None]

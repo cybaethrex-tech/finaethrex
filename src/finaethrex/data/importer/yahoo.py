@@ -25,10 +25,18 @@ What the conversion does, and why:
   than the fetch day, when they were certainly public. Yahoo gives none.
 * ``roe`` = net income to common holders / stockholders' equity, ``debt_to_equity`` =
   total debt / stockholders' equity, ``market_cap`` = shares x the close on the
-  publication date (left out when there is no close by then). Equity at or below zero
+  publication date (left out when there is no close by then). Yahoo's close is divided
+  by every later split but the share count is as reported, so the shares are scaled by
+  every split after the period end first; if any of those splits has no usable ratio,
+  or the split history is missing, the market cap is left out. Equity at or below zero
   never gives an ROE; debt-to-equity is then written only as its true negative value
   (positive debt over negative equity), which the screener reads as negative equity.
   Either way quality is missing, whatever the debt or earnings say.
+* No debt row. Yahoo usually leaves out "Total Debt" for a company with no debt. With
+  positive equity and a known sector, that counts as debt-to-equity 0 and the row is
+  flagged ``debt_assumed_zero``, except in :data:`FINANCIAL_SECTORS` (banks, insurers,
+  asset managers), whose balance sheets do not fit the ratio: there, and when the sector
+  is unknown, debt-to-equity stays missing. A debt row with no value is missing too.
 * News is Yahoo's handful of recent stories: title and summary, dated by Yahoo. A story
   that cannot be used is skipped, and the reason is kept in ``Download.skipped``.
 """
@@ -56,6 +64,7 @@ DEBT = "Total Debt"
 SHARES = "Ordinary Shares Number"
 NET_INCOME = "Net Income Common Stockholders"
 MAX_TEXT = 2000
+FINANCIAL_SECTORS = {"Financial Services"}  # Yahoo's sector for banks, insurers, asset managers
 
 
 def fetch_raw(ticker: str, start: date, end: date) -> dict[str, Any]:
@@ -71,7 +80,7 @@ def fetch_raw(ticker: str, start: date, end: date) -> dict[str, Any]:
         info = t.info or {}
         return {
             "ticker": ticker,
-            "info": {k: info.get(k) for k in ("longName", "shortName", "currency")},
+            "info": {k: info.get(k) for k in ("longName", "shortName", "currency", "sector")},
             "history": [
                 {
                     "date": idx.date().isoformat(),
@@ -83,6 +92,7 @@ def fetch_raw(ticker: str, start: date, end: date) -> dict[str, Any]:
             ],
             "balance_sheet": _statement(t.balance_sheet, (EQUITY, DEBT, SHARES)),
             "income_stmt": _statement(t.income_stmt, (NET_INCOME,)),
+            "splits": {idx.date().isoformat(): _num(v) for idx, v in t.splits.items()},
             "news": [_story(n) for n in (t.news or [])],
         }
     except Exception as exc:  # yfinance and its frames fail in many ways; one symbol only
@@ -103,7 +113,9 @@ def _statement(frame: Any, rows: tuple[str, ...]) -> dict[str, dict[str, float |
         return out
     for col in frame.columns:
         period = col.date().isoformat()
-        out[period] = {r: (_num(frame.at[r, col]) if r in frame.index else None) for r in rows}
+        # A row the statement does not have is left out, not set to None: "no debt row"
+        # and "a debt row with no value for this period" mean different things.
+        out[period] = {r: _num(frame.at[r, col]) for r in rows if r in frame.index}
     return out
 
 
@@ -244,34 +256,67 @@ def _fundamentals(raw, fetched_on: date, closes: Mapping[str, Decimal]):
         shares = _dec(b.get(SHARES))
         net = _dec((income.get(period) or {}).get(NET_INCOME))
         roe = de = cap = None
+        assumed = False
         if equity is not None and equity > 0:
             if net is not None:
                 roe = _plain(net / equity, RATIO_PLACES)
             if debt is not None:
                 de = _plain(debt / equity, RATIO_PLACES)
+            elif DEBT not in b and _debt_may_be_assumed(raw):
+                de, assumed = "0", True
         elif equity is not None and equity < 0 and debt is not None and debt > 0:
             # Negative equity: no ROE, and debt-to-equity only as its true negative value,
             # which the screener reads as negative equity. Quality is missing either way.
             de = _plain(debt / equity, RATIO_PLACES)
         known = [d for d in ordered if d <= published.isoformat()]
-        if shares is not None and shares > 0 and known:
-            cap = _plain(shares * closes[known[-1]], Decimal(1))
+        factor = _split_factor(raw.get("splits"), period_end)
+        if shares is not None and shares > 0 and known and factor is not None:
+            cap = _plain(shares * factor * closes[known[-1]], Decimal(1))
         if roe is None and de is None and cap is None:
             continue
-        rows.append(
-            {
-                "published_on": published.isoformat(),
-                "period_end": period_end.isoformat(),
-                "roe": roe,
-                "debt_to_equity": de,
-                "market_cap": cap,
-            }
-        )
+        row = {
+            "published_on": published.isoformat(),
+            "period_end": period_end.isoformat(),
+            "roe": roe,
+            "debt_to_equity": de,
+            "market_cap": cap,
+        }
+        if assumed:
+            row["debt_assumed_zero"] = True
+        rows.append(row)
     # Two periods can land on the same clamped publication day: keep the later period.
     by_day: dict[str, dict] = {}
     for r in rows:
         by_day[r["published_on"]] = r
     return [by_day[d] for d in sorted(by_day)]
+
+
+def _debt_may_be_assumed(raw: Mapping[str, Any]) -> bool:
+    """Whether a missing debt row may count as no debt: only for a known sector that is
+    not a financial one."""
+    sector = (raw.get("info") or {}).get("sector")
+    return isinstance(sector, str) and bool(sector.strip()) and sector not in FINANCIAL_SECTORS
+
+
+def _split_factor(splits: Any, period_end: date) -> Decimal | None:
+    """The product of every split ratio dated after ``period_end`` (2 for a 2-for-1, 0.1
+    for a 1-for-10), or None when the splits are unknown or one of those ratios is
+    unusable."""
+    if not isinstance(splits, Mapping):
+        return None
+    factor = Decimal(1)
+    for day, ratio in splits.items():
+        try:
+            after = date.fromisoformat(day) > period_end
+        except (TypeError, ValueError):
+            return None
+        if not after:
+            continue
+        r = _dec(ratio)
+        if r is None or r <= 0:
+            return None
+        factor *= r
+    return factor
 
 
 def _clean(value: Any) -> str:

@@ -57,6 +57,14 @@ data; nothing else goes to the network for it, and the tests use saved responses
   and never later than the download day.
 - **Negative equity.** Equity at or below zero never gives an ROE, and debt-to-equity is
   kept only as its true negative value, so quality is missing for that company.
+- **No debt row.** Yahoo usually omits the debt line for a company with no debt. With
+  positive equity and a known sector, that counts as debt-to-equity 0, flagged
+  `debt_assumed_zero` in the data, the screen's logged values, the analyst's pack and on
+  the Research page. Never for banks, insurers or asset managers (Yahoo's "Financial
+  Services"), whose balance sheets do not fit the ratio, or when the sector is unknown.
+- **Market cap after a split.** Yahoo's closes are rescaled by every later split, so the
+  reported share count is scaled by every split after the period end before it is
+  multiplied by the close. Without the split history, the market cap is left out.
 - **One bad item never fails the download.** A symbol that cannot be fetched, or whose
   data would not pass the pipeline's checks, is skipped; an unusable story or bar is left
   out. Every skip and its reason is printed and kept in `import_report.json` in the

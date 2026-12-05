@@ -51,6 +51,12 @@ GLOSSARY: dict[str, tuple[str, str]] = {
         "Where a stock ranks among all the eligible stocks this run, from 0 (worst) to 1 "
         "(best). It compares stocks with each other, not with a fixed standard.",
     ),
+    "debt_assumed_zero": (
+        "Debt assumed zero",
+        "The company's latest filing had no debt line, which usually means it has no "
+        "debt, so its debt to equity was counted as 0 in the quality score. Never done "
+        "for banks, insurers or asset managers, or when the sector is unknown.",
+    ),
     "combined_score": (
         "Combined score",
         "The weighted average of the momentum, trend, quality and volatility percentile "

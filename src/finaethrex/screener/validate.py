@@ -99,6 +99,10 @@ def _known_fundamentals(items: Any, as_of: date) -> Fundamentals | None:
     _check_optional_decimal(latest.roe, f"{where} roe")
     _check_optional_decimal(latest.debt_to_equity, f"{where} debt_to_equity")
     _check_optional_decimal(latest.market_cap, f"{where} market_cap")
+    if not isinstance(latest.debt_assumed_zero, bool):
+        raise BadData(f"{where} debt_assumed_zero must be True or False")
+    if latest.debt_assumed_zero and latest.debt_to_equity != 0:
+        raise BadData(f"{where} debt_assumed_zero needs debt_to_equity 0")
     if latest.market_cap is not None and latest.market_cap < 0:
         raise BadData(f"{where} market_cap is negative: {latest.market_cap}")
     return latest

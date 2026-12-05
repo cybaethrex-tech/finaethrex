@@ -384,3 +384,15 @@ def test_a_redownload_with_one_more_dividend_leaves_every_trend_value_unchanged(
     for name in TREND_FIELDS:
         assert getattr(after.raw, name) == getattr(before.raw, name), name
     assert after.raw.realised_volatility != before.raw.realised_volatility  # returns do
+
+
+def test_the_raw_values_say_when_no_debt_was_assumed():
+    f = Fundamentals(date(2026, 3, 1), Decimal("0.1"), Decimal(0), None, debt_assumed_zero=True)
+    insts = [
+        Instrument("A", "GBP", series([Decimal(10)] * 300), (f,)),
+        Instrument("B", "GBP", series([Decimal(10)] * 300), (replace(f, debt_assumed_zero=False),)),
+    ]
+    s = scored(screen(insts, AS_OF, config()))
+    assert s["A"].raw.debt_assumed_zero is True and s["B"].raw.debt_assumed_zero is False
+    assert s["A"].raw.to_dict()["debt_assumed_zero"] is True
+    assert s["A"].quality_missing is None  # a counted zero, not missing data

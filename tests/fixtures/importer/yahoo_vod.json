@@ -255,6 +255,7 @@
  "info": {
   "currency": "GBp",
   "longName": "Vodafone Group Public Limited Company",
+  "sector": "Communication Services",
   "shortName": "VODAFONE GROUP PLC ORD USD0.20 "
  },
  "news": [
@@ -280,5 +281,6 @@
    "title": "Invented headline 3 for the tests"
   }
  ],
+ "splits": {},
  "ticker": "VOD.L"
 }

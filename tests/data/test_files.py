@@ -153,6 +153,25 @@ def test_negative_market_cap_is_rejected_but_negative_ratios_are_allowed(tmp_pat
     refused(tmp_path / "x", "plain decimal text", fundamentals={"AAA": [fund(market_cap="-1")]})
 
 
+def test_debt_assumed_zero_is_an_optional_true_or_false(tmp_path):
+    ok = provider(
+        tmp_path, fundamentals={"AAA": [fund(debt_to_equity="0", debt_assumed_zero=True)]}
+    )
+    assert ok.fundamentals("AAA", AS_OF)[0].debt_assumed_zero is True
+    assert ok.universe(AS_OF)[0].fundamentals[0].debt_assumed_zero is True
+    plain = provider(tmp_path / "p", fundamentals={"AAA": [fund()]})
+    assert plain.fundamentals("AAA", AS_OF)[0].debt_assumed_zero is False
+    for bad in ("yes", 1, None):
+        row = fund(debt_to_equity="0", debt_assumed_zero=bad)
+        refused(tmp_path / f"x{bad}", "debt_assumed_zero must be true or false",
+                fundamentals={"AAA": [row]})  # fmt: skip
+
+
+def test_debt_assumed_zero_needs_a_zero_debt_to_equity(tmp_path):
+    refused(tmp_path, "debt_assumed_zero needs debt_to_equity 0",
+            fundamentals={"AAA": [fund(debt_assumed_zero=True)]})  # fmt: skip
+
+
 @pytest.mark.parametrize("price", ["1e1", "nan", "inf", "-10.00", "10.0.0", "ten"])
 def test_csv_price_must_be_plain_decimal_text(tmp_path, price):
     rows = bar_rows(date(2026, 11, 2), 3)

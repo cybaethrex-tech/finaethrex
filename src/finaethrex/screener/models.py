@@ -69,12 +69,16 @@ class Fundamentals:
     ``roe`` is return on equity as a fraction (0.15 is 15%). ``debt_to_equity`` is a
     ratio (0.5 means debt is half of equity); a negative value means negative equity.
     ``market_cap`` is in the instrument's currency. Any figure may be None if unknown.
+
+    ``debt_assumed_zero`` is True when ``debt_to_equity`` is 0 because the filing had no
+    debt row, not because it reported zero debt. The screen counts it, and says so.
     """
 
     published_on: date
     roe: Decimal | None
     debt_to_equity: Decimal | None
     market_cap: Decimal | None
+    debt_assumed_zero: bool = False
 
 
 @dataclass(frozen=True)
@@ -146,6 +150,7 @@ class RawValues:
     fundamentals_published_on: date | None
     roe_percentile: float | None
     debt_to_equity_percentile: float | None
+    debt_assumed_zero: bool = False  # debt_to_equity is 0 because no debt row was filed
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {}

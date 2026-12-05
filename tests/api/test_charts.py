@@ -153,6 +153,18 @@ def test_score_bars_show_each_raw_value():
     assert "ranked 3" in bars.summary
 
 
+def test_the_quality_text_says_when_no_debt_was_assumed():
+    scored = {
+        "components": {"quality": 0.9},
+        "raw": {"roe": "0.1", "debt_to_equity": "0", "debt_assumed_zero": True},
+        "quality_missing_reason": None,
+    }
+    texts = {r.label: r.sub_text for r in charts.score_bars("FIXT", scored).rows}
+    assert texts["Quality"] == (
+        "return on equity 10.00%, debt to equity 0.00 (assumed: no debt row in the filing)"
+    )
+
+
 def test_the_equity_curve_needs_two_snapshots_and_says_there_is_no_benchmark():
     one = [charts.Point(datetime(2026, 11, 27, tzinfo=UTC), Decimal(100000))]
     frame = charts.equity_curve(one)

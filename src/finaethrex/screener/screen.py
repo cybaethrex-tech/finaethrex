@@ -314,6 +314,7 @@ def _score(measured: dict[str, _Measured], config: ScreenerConfig) -> tuple[Scor
             fundamentals_published_on=None if f is None else f.published_on,
             roe_percentile=_maybe_round(roe_pct.get(symbol), places),
             debt_to_equity_percentile=_maybe_round(de_pct.get(symbol), places),
+            debt_assumed_zero=f is not None and f.debt_assumed_zero,
         )
         out.append(
             ScoredInstrument(

@@ -303,6 +303,8 @@ def _raw_text(name: str, raw: dict, quality_missing: str | None) -> str:
         roe, de = raw.get("roe"), raw.get("debt_to_equity")
         roe_text = "—" if roe is None else fmt.pct(Decimal(str(roe)) * 100)
         de_text = "—" if de is None else fmt.number(Decimal(str(de)), 2)
+        if de is not None and raw.get("debt_assumed_zero") is True:
+            de_text += " (assumed: no debt row in the filing)"
         return f"return on equity {roe_text}, debt to equity {de_text}"
     if name == "volatility":
         v = raw.get("realised_volatility")

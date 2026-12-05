@@ -401,6 +401,158 @@ def test_zero_equity_gives_no_ratios():
     assert not f or (f[0]["roe"] is None and f[0]["debt_to_equity"] is None)
 
 
+def _latest(r, period):
+    (f,) = [x for x in convert(VOD, r, FETCHED, CALENDAR).fundamentals if x["period_end"] == period]
+    return f
+
+
+def _close_on(r, day: str) -> Decimal:
+    bars = convert(VOD, r, FETCHED, CALENDAR).bars
+    return Decimal([b for b in bars if b["date"] <= day][-1]["close"])
+
+
+@pytest.mark.parametrize(
+    ("splits", "factor"),
+    [
+        ({}, "1"),
+        ({"2025-06-02": 2.0}, "1"),  # before the period end: already in the share count
+        ({"2026-05-01": 0.1}, "0.1"),  # 1-for-10 between period end and publication
+        ({"2026-10-20": 0.1}, "0.1"),  # after publication: Yahoo's close is rescaled by it
+        ({"2026-05-01": 0.1, "2026-10-01": 3.0}, "0.3"),
+    ],
+)
+def test_market_cap_puts_the_share_count_in_the_units_of_the_split_adjusted_close(splits, factor):
+    """Yahoo divides every close by each later split; the share count is as reported at
+    the period end. Scaling the shares by every split after the period end gives the true
+    value on the publication day, wherever the split falls."""
+    r = raw("vod")
+    period = "2026-03-31"
+    r["balance_sheet"][period]["Ordinary Shares Number"] = 1000.0
+    r["published"] = {period: "2026-10-05"}  # inside the saved bars
+    r["splits"] = splits
+    f = _latest(r, period)
+    assert f["published_on"] == "2026-10-05"
+    expected = (1000 * Decimal(factor) * _close_on(r, f["published_on"])).quantize(Decimal(1))
+    assert Decimal(f["market_cap"]) == expected
+
+
+@pytest.mark.parametrize("splits", [None, {"2026-05-01": 0.0}, {"2026-05-01": None}, "x"])
+def test_market_cap_is_left_out_when_the_splits_are_unknown(splits):
+    r = raw("vod")
+    r["published"] = {"2026-03-31": "2026-10-05"}
+    if splits is None:
+        del r["splits"]
+    else:
+        r["splits"] = splits
+    assert _latest(r, "2026-03-31")["market_cap"] is None
+
+
+def test_a_split_before_the_period_with_an_unusable_ratio_does_not_matter():
+    r = raw("vod")
+    r["published"] = {"2026-03-31": "2026-10-05"}
+    r["splits"] = {"2020-01-02": None}
+    assert _latest(r, "2026-03-31")["market_cap"] is not None
+
+
+def _no_debt_row(sector):
+    r = raw("vod")
+    period = "2026-03-31"
+    del r["balance_sheet"][period]["Total Debt"]
+    if sector is None:
+        r["info"].pop("sector", None)
+    else:
+        r["info"]["sector"] = sector
+    return r, period
+
+
+def test_no_debt_row_counts_as_no_debt_and_says_so():
+    r, period = _no_debt_row("Communication Services")
+    f = _latest(r, period)
+    assert f["debt_to_equity"] == "0" and f["debt_assumed_zero"] is True
+    assert f["roe"] is not None
+
+
+@pytest.mark.parametrize("sector", ["Financial Services", None, "", 7])
+def test_no_debt_row_is_missing_for_a_bank_or_an_unknown_sector(sector):
+    """Banks, insurers and asset managers: their balance sheets do not fit the ratio, so
+    a missing debt row stays missing. An unknown sector might be one of them."""
+    r, period = _no_debt_row(sector)
+    f = _latest(r, period)
+    assert f["debt_to_equity"] is None and "debt_assumed_zero" not in f
+
+
+def test_a_debt_row_with_no_value_is_missing_not_zero():
+    r = raw("vod")
+    r["info"]["sector"] = "Communication Services"
+    r["balance_sheet"]["2026-03-31"]["Total Debt"] = None
+    f = _latest(r, "2026-03-31")
+    assert f["debt_to_equity"] is None and "debt_assumed_zero" not in f
+
+
+@pytest.mark.parametrize("equity", [None, 0.0, -500.0])
+def test_no_debt_is_never_assumed_without_positive_equity(equity):
+    r, period = _no_debt_row("Communication Services")
+    r["balance_sheet"][period]["Stockholders Equity"] = equity
+    rows = [x for x in convert(VOD, r, FETCHED, CALENDAR).fundamentals
+            if x["period_end"] == period]  # fmt: skip
+    assert all(x["debt_to_equity"] is None and "debt_assumed_zero" not in x for x in rows)
+
+
+def test_the_assumption_is_written_and_read_back(tmp_path):
+    r, period = _no_debt_row("Communication Services")
+    d = convert(VOD, r, FETCHED, CALENDAR)
+    write_directory([d], tmp_path / "md", replace=False)
+    provider = FileDataProvider(tmp_path / "md")
+    as_of = date(2026, 10, 30)
+    snapshots = provider.fundamentals("VOD", as_of)
+    latest = next(f for f in snapshots if f.period_end.isoformat() == period)
+    assert latest.debt_assumed_zero is True and latest.values["debt_to_equity"] == Decimal(0)
+    assert provider.universe(as_of)[0].fundamentals[-1].debt_assumed_zero is True
+
+
+class _Frame:
+    """Just enough of a pandas DataFrame for fetch_raw's statements."""
+
+    def __init__(self, rows: dict[str, dict[datetime, float]]):
+        self.index = list(rows)
+        self.columns = sorted({c for v in rows.values() for c in v}, reverse=True)
+        self.at = {(r, c): v for r, cols in rows.items() for c, v in cols.items()}
+        self.empty = not rows
+
+
+def test_fetch_raw_keeps_a_missing_debt_row_missing_and_reads_sector_and_splits(monkeypatch):
+    import sys
+    import types
+
+    from finaethrex.data.importer.yahoo import fetch_raw
+
+    period = datetime(2026, 3, 31)
+
+    class History:
+        def iterrows(self):
+            row = {"Open": 1, "High": 2, "Low": 1, "Close": 2, "Adj Close": 2, "Volume": 5}
+            return iter([(datetime(2026, 4, 1), row)])
+
+    class T:
+        def __init__(self, ticker):
+            pass
+
+        def history(self, **kw):
+            return History()
+
+        info = {"currency": "GBp", "sector": "Industrials"}
+        balance_sheet = _Frame({"Stockholders Equity": {period: 10.0}})
+        income_stmt = _Frame({})
+        splits = {datetime(2026, 5, 1): 0.1}
+        news = []
+
+    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=T))
+    r = fetch_raw("X.L", date(2026, 1, 1), date(2026, 6, 1))
+    assert r["balance_sheet"] == {"2026-03-31": {"Stockholders Equity": 10.0}}
+    assert r["info"]["sector"] == "Industrials"
+    assert r["splits"] == {"2026-05-01": 0.1}
+
+
 # one bad item never fails the download -----------------------------------------------------
 
 
