@@ -313,3 +313,63 @@ def test_a_held_position_the_screen_excluded_shows_the_analyst_review():
     assert "Proposal #" in row
     assert "Too little of it trades each day." in row  # the exclusion is not lost
     assert text.count('href="/symbols/HLDA"') == 1  # one row, not two
+
+
+def test_the_symbol_chart_is_in_the_symbols_own_currency(store):
+    """A symbol the data source prices in USD is charted in USD, not the GBP default."""
+    from datetime import date as day
+    from datetime import timedelta as delta
+
+    from finaethrex.screener.models import Bar
+
+    class Dollars:
+        def name(self, symbol):
+            return "Acme Inc"
+
+        def currency(self, symbol):
+            return "USD"
+
+        def bars(self, symbols, as_of):
+            start = day(2026, 6, 1)
+            out = []
+            for i in range(120):
+                d = start + delta(days=i)
+                if d.weekday() < 5 and d <= as_of:
+                    p = Decimal("150.00")
+                    out.append(Bar(d, p, p, p, p, 100000))
+            return {s: tuple(out) for s in symbols}
+
+    with client_for(store, Dollars()) as client:
+        text = client.get("/symbols/ACME").text
+    assert "Price (USD)" in text
+    assert "Price (GBP)" not in text
+    assert "£150" not in text
+
+
+def test_a_sell_with_no_recorded_buy_is_not_a_closed_trade():
+    """Selling a starting holding (no buy fill in the store) closes nothing that can be
+    scored: it must not appear as a zero-share, zero-P&L trade counted as a loss."""
+    from datetime import datetime as dt
+    from types import SimpleNamespace as NS
+
+    from finaethrex.store.models import Fill, FillLeg, FillSide
+
+    def fill(i, side, qty, price):
+        at = dt(2026, 11, 20 + i, 15, 0, tzinfo=NOW.tzinfo)
+        return Fill(i, i, f"b{i}", qty, Decimal(price), Decimal(0), "GBP", side, FillLeg.EXIT, at)
+
+    traces = {
+        1: [fill(1, FillSide.SELL, 100, "12.00")],  # HLDA: no lots at all
+        2: [fill(2, FillSide.BUY, 10, "5.00"), fill(3, FillSide.SELL, 30, "6.00")],  # BOLT
+    }
+    symbols = {1: "HLDA", 2: "BOLT"}
+
+    class Store:
+        conn = NS(execute=lambda *_: NS(fetchall=lambda: [(1,), (2,)]))
+
+        def trace(self, pid):
+            order = NS(symbol=symbols[pid], stop=None, target=None)
+            return NS(fills=traces[pid], proposal=NS(order=order))
+
+    closed = workspace.cost_basis(Store()).closed
+    assert [(t.symbol, t.qty, t.pnl) for t in closed] == [("BOLT", 10, Decimal("10.00"))]

@@ -224,11 +224,13 @@ def create_app(
         message = MESSAGES.get(code) if code else None
         context.setdefault("flags", None)
         shell = None
-        try:
-            with lock:
-                shell = workspace.shell(deps.store)
-        except Exception as exc:  # the top bar must never stop a page, least an error page
-            logger.error("dashboard shell failed: %s", type(exc).__name__)
+        # The top bar shows the store's runs: only to a visitor who may read the dashboard.
+        if session is not None or not deps.sessions.enabled:
+            try:
+                with lock:
+                    shell = workspace.shell(deps.store)
+            except Exception as exc:  # the top bar must never stop a page, least an error page
+                logger.error("dashboard shell failed: %s", type(exc).__name__)
         html = env.get_template(name).render(
             shell=shell,
             mode=deps.mode,

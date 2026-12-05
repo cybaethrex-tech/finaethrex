@@ -122,7 +122,11 @@ def cost_basis(store: Store) -> CostBasis:
             if lot.qty == 0:
                 book.lots.pop(0)
         book.realised += pnl
-        closed.append(ClosedTrade(order.symbol, fill.qty - remaining, pnl, fill.filled_at))
+        # Shares no recorded buy opened (a starting holding) have no cost, so no result:
+        # only the matched part is a closed trade, and a sell that matched none is not one.
+        matched = fill.qty - remaining
+        if matched:
+            closed.append(ClosedTrade(order.symbol, matched, pnl, fill.filled_at))
     return CostBasis(bool(fills), dict(books), tuple(closed))
 
 

@@ -41,6 +41,21 @@ def _bars(provider: DataProvider | None, symbol: str, as_of: date | None):
         return None, f"The data source could not supply prices for {symbol}."
 
 
+def _currency(provider: DataProvider | None, symbol: str, position, proposals) -> str:
+    """The currency the chart's prices are in: the data source's own, else the position's
+    or a proposal's, else the base currency."""
+    if provider is not None:
+        try:
+            return provider.currency(symbol)
+        except Exception:  # an unknown symbol or a source without currencies
+            pass
+    if position is not None:
+        return position.currency
+    if proposals:
+        return proposals[0][0].proposal.order.currency
+    return "GBP"
+
+
 def _screen_entry(store: Store, run_id: int | None, symbol: str) -> dict | None:
     if run_id is None:
         return None
@@ -531,7 +546,8 @@ def symbol_view(store: Store, provider: DataProvider | None, symbol: str) -> Sym
     if not (scores or verdicts or proposals or position or name):
         return None
     bars, reason = _bars(provider, symbol, sh.as_of)
-    chart = None if bars is None else charts.price_chart(symbol, bars, sh.as_of)
+    currency = _currency(provider, symbol, position, proposals)
+    chart = None if bars is None else charts.price_chart(symbol, bars, sh.as_of, currency)
     note = equity_note(snapshot) if position is not None else None
     return SymbolView(
         symbol, name, sh.as_of, chart, reason, scores, verdicts, proposals, position, note

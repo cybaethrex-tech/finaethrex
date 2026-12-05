@@ -208,3 +208,12 @@ def test_a_server_error_shows_nothing_of_the_cause(client, store, monkeypatch, c
     assert "secret detail" not in response.text and TOKEN not in response.text
     assert "RuntimeError" in caplog.text
     assert "secret detail" not in caplog.text and TOKEN not in caplog.text
+
+
+def test_a_visitor_who_has_not_logged_in_sees_nothing_from_the_store(anon, store):
+    """The login page and refusals must not show the run, its date or its status."""
+    for page in ("/login", "/no-such-page"):
+        text = anon.get(page).text
+        assert "Data as of" not in text, page
+        assert "Run #" not in text and "/research?run=" not in text, page
+        assert "stub analyst" not in text, page
