@@ -396,3 +396,12 @@ def test_the_raw_values_say_when_no_debt_was_assumed():
     assert s["A"].raw.debt_assumed_zero is True and s["B"].raw.debt_assumed_zero is False
     assert s["A"].raw.to_dict()["debt_assumed_zero"] is True
     assert s["A"].quality_missing is None  # a counted zero, not missing data
+
+
+@pytest.mark.parametrize(("de", "flag"), [(Decimal("0.4"), True), (None, True), (Decimal(0), 1)])
+def test_a_debt_assumption_that_does_not_fit_is_bad_data(de, flag):
+    f = Fundamentals(date(2026, 3, 1), Decimal("0.1"), de, None, debt_assumed_zero=flag)
+    inst = Instrument("A", "GBP", series([Decimal(10)] * 300), (f,))
+    result = screen([inst], AS_OF, config(max_bad_data_pct=Decimal(100)))
+    (e,) = result.excluded
+    assert e.code.value == "bad_data" and "debt_assumed_zero" in e.detail
