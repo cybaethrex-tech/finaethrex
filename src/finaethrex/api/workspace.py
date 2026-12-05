@@ -569,7 +569,7 @@ def run_panel(store: Store, run: Run) -> RunPanel:
         passed = blocked = 0
         rechecked = False
         for p in proposals:
-            # One rule for the verdict that counts, shared with Recommendations.
+            # The verdict that counts comes from queries.latest_verdict, as in run_summary.
             latest = queries.latest_verdict(store, p.id)
             if latest is not None and latest.decision is Decision.PASS:
                 passed += 1
