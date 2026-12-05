@@ -321,6 +321,9 @@ class _Run:
                     "faults": list(c.faults),
                     "retries": list(c.retries),
                     "retry_refused": c.retry_refused,
+                    # The prompt this call's counted answer came from (a retry's, if asked
+                    # again); the outcome row's own prompt is the original request's.
+                    "prompt_hash": c.request.sha256,
                 }
                 for c in calls
             ],

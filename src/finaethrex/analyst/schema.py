@@ -27,6 +27,9 @@ MAX_THESIS_CHARS = 800
 MAX_INVALIDATION_CHARS = 600
 MAX_RISKS = 8
 MAX_RISK_CHARS = 300
+# A confidence is written out in plain notation, which costs memory in proportion to its
+# exponent: 1E-999999999 would be a billion characters. No real answer needs more.
+MAX_CONFIDENCE_PLACES = 40
 
 # Words that mean the answer is trying to size, price or time a trade. Keys are split
 # into words (snake_case, camelCase, kebab-case) and compared case-insensitively.
@@ -156,6 +159,8 @@ def answer_faults(
         return None, [Rejected(FailureReason.UNPARSEABLE, f"not JSON: {exc}")]
     except Rejected as exc:
         return None, [exc]
+    except ValueError as exc:  # an integer of more digits than Python will convert
+        return None, [Rejected(FailureReason.UNPARSEABLE, f"a number is too long: {exc}")]
     if not isinstance(data, dict):
         kind = type(data).__name__
         return None, [Rejected(FailureReason.UNPARSEABLE, f"expected an object, got {kind}")]
@@ -210,7 +215,17 @@ def answer_faults(
                     f"confidence {confidence} is not in 0..1",
                 )
             )
-        confidence = Decimal(format(confidence, "f"))  # plain notation: 5E-1 -> 0.5
+            confidence = None
+        elif confidence.as_tuple().exponent < -MAX_CONFIDENCE_PLACES:
+            found.append(
+                Rejected(
+                    FailureReason.CONFIDENCE_OUT_OF_RANGE,
+                    f"confidence has more than {MAX_CONFIDENCE_PLACES} decimal places",
+                )
+            )
+            confidence = None
+        else:
+            confidence = Decimal(format(confidence, "f"))  # plain notation: 5E-1 -> 0.5
 
     thesis = check(lambda: _text(data, "thesis", MAX_THESIS_CHARS))
     if thesis is not None:

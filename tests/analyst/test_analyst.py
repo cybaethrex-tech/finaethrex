@@ -642,3 +642,23 @@ def test_each_retry_is_built_from_the_original_request(store, run):
     _, client = analyse(store, run, [subject], *script, cfg=cfg)
     third = client.requests[2].body["messages"][-1]["content"]
     assert third.count("was rejected") == 1 and "9 key_risks" in third
+
+
+def test_a_disagreed_outcome_records_the_prompt_each_call_was_answered_from(store, run):
+    """Call 1 is asked again and its retry says buy; call 2 says avoid. The outcome row
+    records which prompt each counted answer came from."""
+    subject = screened(store, run.id, pack("xyz"))
+    _, client = analyse(store, run, [subject], long_thesis(), "buy_08", "avoid_07")
+    outcome = rows(store, run, "outcome")[0]
+    assert outcome.outcome == "disagreed"
+    calls = json.loads(outcome.response)["calls"]
+    assert calls[0]["prompt_hash"] == client.requests[1].sha256  # the retry
+    assert calls[1]["prompt_hash"] == client.requests[2].sha256  # the original
+    assert calls[0]["prompt_hash"] != calls[1]["prompt_hash"]
+
+
+def test_a_failed_outcome_records_the_prompt_each_call_was_answered_from(store, run):
+    subject = screened(store, run.id, pack("xyz"))
+    _, client = analyse(store, run, [subject], long_thesis(), "unparseable", "buy_08")
+    calls = json.loads(rows(store, run, "outcome")[0].response)["calls"]
+    assert calls[0]["prompt_hash"] == client.requests[1].sha256

@@ -45,3 +45,7 @@ Rated below important. One line each.
 - PR #15: cards and their charts share an element id, so screen readers announce the card heading as the chart's title (`symbol.html:230`, `portfolio.html:57`, `performance.html:68`).
 - PR #15: the decision trace shows times to the minute only, so events in the same minute cannot be ordered (`trace.html:50`).
 - PR #15: `run_summary`, `run_proposals`, `exits_outside_runs` and `why_not` have no callers left (`api/queries.py:158`); the PR #13 `stale_value` and PR #14 `proposal_view` lines above may describe code no page runs any more.
+- PR #17: the retry note says "keeping within every limit above", but the model is never told most limits (the 800/600/300-character caps, at most 8 key_risks); a retry that fixes the named limit can break an unstated one (`analyst/prompt.py:142`). List the limits in the system prompt or the note.
+- PR #17: `build_request`'s docstring, the cache comment and `scripts/analyst_smoke.py` still say each symbol makes two identical calls; with validation retries one call can send a different request, and a symbol can make up to four calls (`analyst/prompt.py:148`).
+- PR #17: `answer_faults` says it reports faults "in the order parse_answer checks them", but `parse_answer` now calls `answer_faults`; state the order directly (`analyst/schema.py:145`).
+- PR #17: an `analyst.toml` written before this PR (no `validation_retries` in `[retry]`) no longer loads; give the key a default of 0 when absent, or call out the change (`analyst/config.py:51`).
