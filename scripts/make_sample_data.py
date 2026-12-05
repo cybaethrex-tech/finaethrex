@@ -153,7 +153,10 @@ def bars_for(rng: random.Random, spec, days: list[date]) -> list[list[str]]:
         o, h, lo, c = money(open_), money(high), money(low), money(close)
         h, lo = max(h, o, c), min(lo, o, c)
         volume = int(target_value / float(c) * math.exp(rng.gauss(0, 0.35)))
-        rows.append([day.isoformat(), str(o), str(h), str(lo), str(c), str(max(volume, 100))])
+        # No dividends in invented data: the adjusted close is the traded close.
+        rows.append(
+            [day.isoformat(), str(o), str(h), str(lo), str(c), str(c), str(max(volume, 100))]
+        )
     return rows
 
 
@@ -241,7 +244,7 @@ def stub_verdict(rng: random.Random, spec, evidence: list[dict]) -> dict:
 def render_csv(rows: list[list[str]]) -> str:
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
-    writer.writerow(["date", "open", "high", "low", "close", "volume"])
+    writer.writerow(["date", "open", "high", "low", "close", "adj_close", "volume"])
     writer.writerows(rows)
     return buf.getvalue()
 
