@@ -143,7 +143,7 @@ def test_a_bad_answer_in_either_call_means_no_buy(store, run, bad, reason, bad_c
     (result,) = summary.results
     assert (result.outcome, result.reason) == (Outcome.FAILED, FailureReason.CALL_FAILED)
     assert result.verdict is None and summary.buys == ()
-    assert client.exhausted  # answered once each: an answer is never retried
+    assert client.exhausted  # answered once each: these answers are never retried
     failed = [c for c in rows(store, run, "call") if c.call_index == bad_call]
     assert [c.failure_reason for c in failed] == [reason.value]
 
@@ -467,3 +467,85 @@ def test_held_candidate_reuses_the_screeners_row(store, run):
     assert held_candidate(store, run.id, "XYZ", "GBP", T0) == screened_row
     new_row = held_candidate(store, run.id, "HELD", "GBP", T0)
     assert new_row.origin == "held" and new_row.scores == {}
+
+
+# retries: an answer over a length or count limit -------------------------------------
+
+
+def long_thesis():
+    """buy_08 with a four-sentence thesis: valid in every way but the sentence limit."""
+    good = saved("buy_08")
+    answer = json.loads(good.text)
+    answer["thesis"] = "One. Two. Three. Four."
+    return replace(good, text=json.dumps(answer), request_id="req_long")
+
+
+def test_an_answer_over_the_thesis_limit_is_asked_again_once(store, run):
+    subject = screened(store, run.id, pack("xyz"))
+    summary, client = analyse(store, run, [subject], long_thesis(), "buy_08", "buy_08")
+    assert summary.results[0].outcome is Outcome.AGREED
+    assert client.exhausted and summary.calls == 3
+    calls = rows(store, run, "call")
+    assert [(c.call_index, c.attempt, c.failure_reason) for c in calls] == [
+        (1, 1, "thesis_too_long"),
+        (1, 2, None),
+        (2, 1, None),
+    ]
+
+
+def test_the_new_attempt_names_the_limit_and_not_the_rejected_answer(store, run):
+    subject = screened(store, run.id, pack("xyz"))
+    _, client = analyse(store, run, [subject], long_thesis(), "buy_08", "buy_08")
+    first, again, other = client.requests
+    assert first.sha256 == other.sha256  # the symbol's other call is unchanged
+    prompt = again.body["messages"][-1]["content"]
+    assert prompt.startswith(first.body["messages"][-1]["content"])
+    assert "rejected: thesis has 4 sentences, max 3" in prompt
+    assert "One. Two. Three. Four." not in prompt
+    assert len(again.body["messages"]) == 1  # a fresh request, not a conversation
+    logged = [c for c in rows(store, run, "call") if c.attempt == 2]
+    assert logged[0].prompt_hash == again.sha256 and "was rejected" in logged[0].prompt
+
+
+def test_an_answer_over_the_limit_twice_fails_closed(store, run):
+    subject = screened(store, run.id, pack("xyz"))
+    script = [long_thesis(), long_thesis(), "buy_08"]
+    summary, client = analyse(store, run, [subject], *script)
+    (result,) = summary.results
+    assert (result.outcome, result.reason) == (Outcome.FAILED, FailureReason.CALL_FAILED)
+    assert client.exhausted and summary.buys == ()
+
+
+def test_zero_validation_retries_never_asks_again(store, run):
+    subject = screened(store, run.id, pack("xyz"))
+    cfg = config(retry={"transport_retries": 1, "validation_retries": 0})
+    summary, client = analyse(store, run, [subject], long_thesis(), "buy_08", cfg=cfg)
+    assert summary.results[0].outcome is Outcome.FAILED
+    assert client.exhausted and summary.calls == 2
+
+
+def test_no_new_attempt_when_the_token_cap_cannot_take_a_whole_call(store, run):
+    subject = screened(store, run.id, pack("xyz"))
+    request = build_request(pack("xyz"), Mode.NEW, CFG)
+    exactly_two_calls = worst_case_tokens(request, CFG)
+    cfg = config(budget={"max_symbols_per_run": 10, "max_tokens_per_run": exactly_two_calls})
+    summary, client = analyse(store, run, [subject], long_thesis(), "buy_08", cfg=cfg)
+    assert summary.results[0].outcome is Outcome.FAILED
+    assert client.exhausted and summary.calls == 2
+    assert summary.usage.total <= exactly_two_calls
+
+
+def test_the_second_call_can_be_asked_again_when_the_cap_allows(store, run):
+    subject = screened(store, run.id, pack("xyz"))
+    summary, client = analyse(store, run, [subject], "buy_08", long_thesis(), "buy_08")
+    assert summary.results[0].outcome is Outcome.AGREED and client.exhausted
+    calls = rows(store, run, "call")
+    assert [(c.call_index, c.attempt) for c in calls] == [(1, 1), (2, 1), (2, 2)]
+
+
+@pytest.mark.parametrize("bad", ["trade_field", "unknown_id", "refusal", "unparseable"])
+def test_other_bad_answers_are_still_never_asked_again(store, run, bad):
+    subject = screened(store, run.id, pack("xyz"))
+    summary, client = analyse(store, run, [subject], bad, "buy_08")
+    assert summary.results[0].outcome is Outcome.FAILED
+    assert client.exhausted and summary.calls == 2

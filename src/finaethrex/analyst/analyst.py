@@ -7,9 +7,14 @@ For each subject (a screened candidate in mode "new", or a held position in mode
 2. The run caps are checked. A symbol starts only if its worst case fits in the token
    cap, so the cap is never crossed (see :func:`worst_case_tokens`). Once a cap stops
    the run, every remaining subject gets a ``budget_exhausted`` outcome.
-3. The same request is sent twice, independently. Each call is retried only after a
+3. The same request is sent twice, independently. Each call is retried after a
    transport error (a timeout, a dropped connection, rate limiting, an overloaded
-   server), at most ``retry.transport_retries`` times. An answer is never retried.
+   server), at most ``retry.transport_retries`` times. An answer is retried only when
+   it broke a length or count limit and nothing else (:data:`RETRYABLE`), at most
+   ``retry.validation_retries`` times, with a fresh request that names the limit, and
+   only while the token cap can still take it and the symbol's remaining calls. Any
+   other bad answer (a refusal, a trade field, an unknown evidence id, ...) is never
+   retried.
 4. A verdict counts only if both answers are valid and agree. Its confidence is the
    lower of the two, and the rest of it comes whole from the lower-confidence answer.
 
@@ -43,7 +48,7 @@ from finaethrex.analyst.models import (
     Usage,
     Verdict,
 )
-from finaethrex.analyst.prompt import build_request
+from finaethrex.analyst.prompt import build_request, retry_request
 from finaethrex.analyst.schema import Rejected, parse_answer
 from finaethrex.analyst.validate import PackError, check_pack
 from finaethrex.store import Candidate, RunStatus, Store
@@ -51,6 +56,11 @@ from finaethrex.store import Candidate, RunStatus, Store
 log = logging.getLogger(__name__)
 
 CALLS_PER_SYMBOL = 2
+# Answers that broke only a length or count limit: the judgement in them may be sound,
+# so one more fresh attempt is allowed. Nothing about trading, evidence or refusals.
+RETRYABLE = frozenset(
+    {FailureReason.THESIS_TOO_LONG, FailureReason.TEXT_TOO_LONG, FailureReason.TOO_MANY_ITEMS}
+)
 # Tokens the API may add to a request beyond the text we send (message framing and its
 # own instructions for the output format). Part of the worst case, per call.
 REQUEST_OVERHEAD_TOKENS = 2_000
@@ -62,11 +72,16 @@ class AnalystError(ValueError):
     """The analyst was asked to do something it must not: nothing was called."""
 
 
+def worst_case_call(request: Request, config: AnalystConfig) -> int:
+    """The most one call can use: it reads the whole request (a token is at least one
+    byte) plus the API's overhead, and writes at most ``max_tokens``."""
+    return len(request.text.encode()) + REQUEST_OVERHEAD_TOKENS + config.model.max_tokens
+
+
 def worst_case_tokens(request: Request, config: AnalystConfig) -> int:
-    """The most one symbol can use: every call reads the whole request (a token is at
-    least one byte) plus the API's overhead, and writes at most ``max_tokens``."""
-    per_call = len(request.text.encode()) + REQUEST_OVERHEAD_TOKENS + config.model.max_tokens
-    return CALLS_PER_SYMBOL * per_call
+    """The most one symbol's two calls can use, before any validation retry (each of
+    those is checked against the cap on its own, before it is sent)."""
+    return CALLS_PER_SYMBOL * worst_case_call(request, config)
 
 
 def estimated_cost(usage: Usage, config: AnalystConfig) -> Decimal:
@@ -119,18 +134,22 @@ class _Run:
         self.symbols_called = 0
         self.stopped_by: FailureReason | None = None
 
-    # one call, with bounded retries on transport errors only
+    # one call: bounded retries on transport errors, and on answers over a limit
 
     def call(self, subject: Subject, request: Request, index: int) -> _Call:
-        attempts = 1 + self.config.retry.transport_retries
-        for attempt in range(1, attempts + 1):
+        transport_left = self.config.retry.transport_retries
+        answers_left = self.config.retry.validation_retries
+        attempt = 0
+        while True:
+            attempt += 1
             self.calls += 1
             try:
                 response = self.client.complete(request)
             except TransportError as exc:
                 reason = FailureReason.TIMEOUT if exc.timeout else FailureReason.TRANSPORT_ERROR
                 self._log_call(subject, request, index, attempt, None, None, reason, str(exc))
-                if attempt < attempts:
+                if transport_left:
+                    transport_left -= 1
                     log.warning("%s call %d: %s; retrying", subject.pack.symbol, index, exc)
                     continue
                 return _Call(index, attempt, None, reason, str(exc))
@@ -138,12 +157,21 @@ class _Run:
                 reason = FailureReason.API_ERROR
                 self._log_call(subject, request, index, attempt, None, None, reason, str(exc))
                 return _Call(index, attempt, None, reason, str(exc))
-            # An answer: judged once, never retried, whatever it says.
             self.usage = self.usage + response.usage
             verdict, reason, detail = _judge(response, subject)
             self._log_call(subject, request, index, attempt, response, verdict, reason, detail)
+            if reason in RETRYABLE and answers_left:
+                again = retry_request(request, detail)
+                # Room for this attempt and for the symbol's calls still to come, which
+                # the symbol's own budget check counted on.
+                later = (CALLS_PER_SYMBOL - index) * worst_case_call(request, self.config)
+                need = self.usage.total + worst_case_call(again, self.config) + later
+                if need <= self.config.budget.max_tokens_per_run:
+                    answers_left -= 1
+                    request = again
+                    log.warning("%s call %d: %s; asking again", subject.pack.symbol, index, detail)
+                    continue
             return _Call(index, attempt, verdict, reason, detail)
-        raise AssertionError("unreachable")  # pragma: no cover
 
     def _log_call(
         self,
