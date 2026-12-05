@@ -284,3 +284,41 @@ def test_the_api_schema_uses_only_supported_keywords():
     text = json.dumps([json_schema(m) for m in Mode])
     for unsupported in ("maxLength", "minLength", "maxItems", "minimum", "maximum"):
         assert unsupported not in text
+
+
+# every fault, not only the first -------------------------------------------------------
+
+
+def faults(text: str, mode: Mode = Mode.NEW, ids=IDS) -> list[FailureReason]:
+    from finaethrex.analyst.schema import answer_faults
+
+    verdict, found = answer_faults(text, mode, ids)
+    assert (verdict is None) == bool(found)
+    return [f.reason for f in found]
+
+
+def test_every_fault_behind_a_long_thesis_is_found():
+    text = answer(
+        thesis="One. Two. Three. Four.",
+        key_risks=["x"] * (MAX_RISKS + 1),
+        evidence_ids=["n1", "zz"],
+    )
+    assert faults(text) == [
+        FailureReason.THESIS_TOO_LONG,
+        FailureReason.TOO_MANY_ITEMS,
+        FailureReason.UNKNOWN_EVIDENCE_ID,
+    ]
+
+
+def test_the_first_fault_is_still_the_one_parse_answer_raises():
+    text = answer(thesis="One. Two. Three. Four.", evidence_ids=[])
+    assert faults(text)[0] is reason(text) is FailureReason.THESIS_TOO_LONG
+
+
+def test_a_valid_answer_has_no_faults():
+    assert faults(answer()) == []
+
+
+def test_a_structural_fault_stops_the_checks():
+    assert faults("not json") == [FailureReason.UNPARSEABLE]
+    assert faults(answer(stop_loss=1)) == [FailureReason.TRADE_FIELD]
