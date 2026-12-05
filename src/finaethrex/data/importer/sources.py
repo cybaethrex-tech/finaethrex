@@ -1,0 +1,79 @@
+"""Where real market data comes from: one small interface, one class per provider.
+
+A source turns a universe entry into a :class:`Download` in the data directory's own
+terms (pounds not pence, Decimal text, dated evidence). The writer then lays it out in
+the format :mod:`finaethrex.data.files` reads, so the pipeline never knows which provider
+supplied it.
+
+Adding a paid provider later means one new class with ``name``, ``needs`` (the
+environment variables it reads its API key from) and ``fetch``, and one line in
+:data:`SOURCES`. Keys come from the environment only: never from code, config or logs.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any, Protocol
+
+
+class SourceError(RuntimeError):
+    """The source could not supply usable data for one symbol."""
+
+
+@dataclass(frozen=True)
+class UniverseEntry:
+    symbol: str  # the platform's own symbol, e.g. "VOD" or "BT.A"
+    name: str
+    tickers: Mapping[str, str]  # provider name -> that provider's ticker, e.g. "VOD.L"
+
+
+@dataclass(frozen=True)
+class Download:
+    """One symbol's data, already in the data directory's terms."""
+
+    symbol: str
+    name: str
+    currency: str  # ISO code of the prices below; never GBX
+    bars: list[dict[str, str]]  # date, open, high, low, close, volume as plain text
+    fundamentals: list[dict[str, str | None]] = field(default_factory=list)
+    evidence: list[dict[str, str]] = field(default_factory=list)
+    dropped_bars: int = 0  # bars the source returned that could not be used
+    skipped: list[str] = field(default_factory=list)  # items left out, each with its reason
+
+
+class Source(Protocol):
+    name: str
+
+    def fetch(self, entry: UniverseEntry, start: date, end: date) -> Download:
+        """Daily bars dated start..end (end excluded), fundamentals and recent news.
+        Raises SourceError when the symbol cannot be supplied."""
+        ...
+
+
+SourceFactory = Callable[[Mapping[str, str], Any], Source]
+
+
+def _yahoo(environ: Mapping[str, str], calendar: Any) -> Source:
+    from finaethrex.data.importer.yahoo import YahooSource
+
+    return YahooSource(calendar)
+
+
+# name -> (factory, environment variables it needs). A paid provider adds a line here,
+# e.g. "eodhd": (_eodhd, ("EODHD_API_KEY",)).
+SOURCES: dict[str, tuple[SourceFactory, tuple[str, ...]]] = {
+    "yfinance": (_yahoo, ()),
+}
+
+
+def make_source(name: str, environ: Mapping[str, str], calendar: Any) -> Source:
+    """The named source. Raises SourceError naming any missing key variable."""
+    if name not in SOURCES:
+        raise SourceError(f"unknown provider {name!r}; available: {', '.join(sorted(SOURCES))}")
+    factory, needs = SOURCES[name]
+    missing = [v for v in needs if not environ.get(v)]
+    if missing:
+        raise SourceError(f"provider {name} needs {', '.join(missing)} set in the environment")
+    return factory(environ, calendar)

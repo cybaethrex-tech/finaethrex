@@ -160,3 +160,10 @@ def test_pack_data_is_valid_json_with_decimals_as_strings():
     assert data["as_of"] == "2026-11-27"
     assert [f["published_on"] for f in data["fundamentals"]] == ["2026-03-12", "2026-08-14"]
     assert data["screener_scores"]["combined"] == 0.79
+
+
+def test_the_prompt_says_its_price_changes_exclude_dividends():
+    text = user_message(pack("xyz"), Mode.NEW)
+    assert '"price_change_1m_excluding_dividends": 0.042' in text
+    assert '"price_change_12m_excluding_dividends"' in text
+    assert '"change_1m"' not in text and '"change_12m"' not in text

@@ -52,7 +52,7 @@ def _fundamentals(item: dict[str, Any]) -> Fundamentals:
 
 def _instrument(item: dict[str, Any]) -> Instrument:
     bars = tuple(
-        Bar(date.fromisoformat(d), Decimal(o), Decimal(h), Decimal(lo), Decimal(c), v)
+        Bar(date.fromisoformat(d), Decimal(o), Decimal(h), Decimal(lo), Decimal(c), Decimal(c), v)
         for d, o, h, lo, c, v in item["bars"]
     )
     return Instrument(
@@ -80,7 +80,7 @@ def calendar() -> TradingCalendar:
 
 def flat_bar(day: date, close: Decimal | str, volume: int = 1_000_000) -> Bar:
     c = Decimal(close)
-    return Bar(day, c, c, c, c, volume)
+    return Bar(day, c, c, c, c, c, volume)
 
 
 def trading_days_ending(end: date, count: int) -> list[date]:
@@ -109,6 +109,6 @@ def future_bars(after: date, count: int, start_price: str = "999.00") -> tuple[B
     while len(out) < count:
         day += timedelta(days=1)
         if cal.is_trading_day(day):
-            out.append(Bar(day, price, price * 2, price / 2, price, 1))
+            out.append(Bar(day, price, price * 2, price / 2, price, price, 1))
             price = price * Decimal("1.5")
     return tuple(out)

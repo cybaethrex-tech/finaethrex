@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-HEADER = "date,open,high,low,close,volume\n"
+HEADER = "date,open,high,low,close,adj_close,volume\n"
 
 
 def bar_rows(start: date, n: int, close: str = "10.00") -> list[str]:
@@ -15,7 +15,7 @@ def bar_rows(start: date, n: int, close: str = "10.00") -> list[str]:
     rows, day = [], start
     while len(rows) < n:
         if day.weekday() < 5:
-            rows.append(f"{day.isoformat()},{close},{close},{close},{close},100000")
+            rows.append(f"{day.isoformat()},{close},{close},{close},{close},{close},100000")
         day += timedelta(days=1)
     return rows
 

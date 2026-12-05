@@ -99,7 +99,7 @@ def test_a_weekend_bar_after_as_of_is_dropped_not_bad():
 
 
 def test_bad_data_after_as_of_is_ignored():
-    future = Bar(date(2026, 12, 1), Decimal(-5), Decimal(1), Decimal(9), Decimal(0), -3)
+    future = Bar(date(2026, 12, 1), Decimal(-5), Decimal(1), Decimal(9), Decimal(0), Decimal(0), -3)
     bad_future_fundamentals = Fundamentals(date(2027, 1, 5), Decimal("NaN"), None, None)
     inst = replace(
         MOMO, bars=(*MOMO.bars, future), fundamentals=(*MOMO.fundamentals, bad_future_fundamentals)

@@ -336,7 +336,7 @@ def test_the_symbol_chart_is_in_the_symbols_own_currency(store):
                 d = start + delta(days=i)
                 if d.weekday() < 5 and d <= as_of:
                     p = Decimal("150.00")
-                    out.append(Bar(d, p, p, p, p, 100000))
+                    out.append(Bar(d, p, p, p, p, p, 100000))
             return {s: tuple(out) for s in symbols}
 
     with client_for(store, Dollars()) as client:
@@ -394,7 +394,7 @@ def test_performance_never_measures_a_buy_backwards_in_time(store):
             while d <= as_of:
                 if d.weekday() < 5:
                     p = Decimal(d.day)
-                    out.append(Bar(d, p, p, p, p, 1000))
+                    out.append(Bar(d, p, p, p, p, p, 1000))
                 d += timedelta(days=1)
             return {s: tuple(out) for s in symbols}
 

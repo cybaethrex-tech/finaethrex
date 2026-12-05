@@ -66,7 +66,7 @@ def _check_bars(bars: list[Bar], calendar: TradingCalendar) -> None:
         where = f"bar {bar.date}"
         if not calendar.is_trading_day(bar.date):
             raise BadData(f"{where} falls on a non-trading day (weekend or listed holiday)")
-        for name in ("open", "high", "low", "close"):
+        for name in ("open", "high", "low", "close", "adj_close"):
             _check_price(getattr(bar, name), f"{where} {name}")
         if not isinstance(bar.volume, int) or isinstance(bar.volume, bool) or bar.volume < 0:
             raise BadData(f"{where} volume must be a non-negative int, got {bar.volume!r}")
