@@ -5,10 +5,11 @@ Inputs
 The data layer supplies a universe: a sequence of :class:`Instrument`. Each has a
 symbol, a currency, its daily bars and the history of its fundamentals.
 
-* **Bars** are daily, already adjusted for splits and dividends, with prices in the
-  main currency unit (pounds, never pence). Prices are ``Decimal``; volume is an
-  ``int`` (shares). Bars should be in date order, one per trading day; the screener
-  checks this and excludes an instrument whose bars are not (reason ``bad_data``).
+* **Bars** are daily, adjusted for splits, with a dividend-adjusted close beside the
+  traded one (see :class:`Bar`), and prices in the main currency unit (pounds, never
+  pence). Prices are ``Decimal``; volume is an ``int`` (shares). Bars should be in
+  date order, one per trading day; the screener checks this and excludes an
+  instrument whose bars are not (reason ``bad_data``).
 * **Fundamentals** are point-in-time snapshots, each stamped with ``published_on``:
   the date the figures became public, *not* the period they describe. A company's
   results for the year to 31 December that are published on 12 March are not known
@@ -40,12 +41,12 @@ class Bar:
 
     ``open``, ``high``, ``low`` and ``close`` are the prices that traded, adjusted for
     splits only: what an order could have been filled at. Entries, stops, targets, ATR,
-    position values, traded value and charts use them.
+    position values, traded value, charts and the screener's trend use them.
 
-    ``adj_close`` is the close adjusted for splits and dividends. Use it only for returns
-    and other ratios (the screener's momentum, trend and volatility): a later dividend
-    rescales every earlier adjusted price by the same factor, so a ratio between two days
-    on or before as_of never changes, but a level would.
+    ``adj_close`` is the close adjusted for splits and dividends. Use it only for the
+    screener's returns (momentum and volatility): a later dividend rescales every earlier
+    adjusted price by the same factor, so a return between two days on or before as_of
+    never changes, but a level, or an average of levels, would.
 
     ``volume`` is in shares, adjusted for splits."""
 

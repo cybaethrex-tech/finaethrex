@@ -325,10 +325,10 @@ def test_a_huge_traded_value_does_not_crash_the_screen():
     assert raw.median_traded_value.as_tuple().exponent == 0
 
 
-def test_returns_and_trend_use_the_dividend_adjusted_close_and_levels_the_traded_one():
+def test_returns_use_the_dividend_adjusted_close_and_trend_and_levels_the_traded_one():
     """The traded close is flat at 10 (dividends paid out drop it back each time); the
-    dividend-adjusted close rises steadily. Momentum, trend and volatility follow the
-    adjusted close; the last close and the traded value follow the traded one."""
+    dividend-adjusted close rises steadily. Momentum and volatility follow the adjusted
+    close; trend, the last close and the traded value follow the traded one."""
     from finaethrex.screener.models import Bar
     from tests.screener.helpers import trading_days_ending
 
@@ -343,7 +343,44 @@ def test_returns_and_trend_use_the_dividend_adjusted_close_and_levels_the_traded
                       AS_OF, config()))  # fmt: skip
     div, plain = s["DIV"].raw, s["FLAT"].raw
     assert div.momentum_return > 0 and plain.momentum_return == 0
-    assert div.trend_conditions_met == 2 and plain.trend_conditions_met == 0
+    assert div.trend_conditions_met == plain.trend_conditions_met == 0
+    assert div.sma_short == div.sma_long == Decimal(10)
+    assert div.close_vs_sma_long == div.sma_short_vs_sma_long == 0
     assert div.realised_volatility > 0 and plain.realised_volatility == 0
     assert div.last_close == Decimal(10)
     assert div.median_traded_value == plain.median_traded_value == Decimal(10_000_000)
+
+
+TREND_FIELDS = (
+    "last_close",
+    "sma_short",
+    "sma_long",
+    "close_vs_sma_long",
+    "sma_short_vs_sma_long",
+    "trend_conditions_met",
+)
+
+
+def test_a_redownload_with_one_more_dividend_leaves_every_trend_value_unchanged():
+    """A new dividend rescales every earlier adjusted close; the traded closes do not
+    move. Everything trend logs and shows (levels and ratios) must stay the same, so a
+    past decision's inputs can be reproduced from a later download."""
+    from finaethrex.screener.models import Bar
+    from tests.screener.helpers import trading_days_ending
+
+    days = trading_days_ending(AS_OF, 300)
+    closes = [Decimal(10) + Decimal(i) / 50 + (Decimal("0.3") if i % 3 else 0)
+              for i in range(300)]  # fmt: skip
+
+    def bars(adjust_before: int | None) -> tuple[Bar, ...]:
+        out = []
+        for i, (d, c) in enumerate(zip(days, closes, strict=True)):
+            adj = c * Decimal("0.97") if adjust_before is not None and i < adjust_before else c
+            out.append(Bar(d, c, c, c, c, adj, 1_000_000))
+        return tuple(out)
+
+    before = scored(screen([Instrument("X", "GBP", bars(None), ())], AS_OF, config()))["X"]
+    after = scored(screen([Instrument("X", "GBP", bars(280), ())], AS_OF, config()))["X"]
+    for name in TREND_FIELDS:
+        assert getattr(after.raw, name) == getattr(before.raw, name), name
+    assert after.raw.realised_volatility != before.raw.realised_volatility  # returns do

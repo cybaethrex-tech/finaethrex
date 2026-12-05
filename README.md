@@ -50,8 +50,8 @@ data; nothing else goes to the network for it, and the tests use saved responses
   currency, and the screener leaves them out because they are not in `base_currency`.
 - **Two price series.** Each bar has the prices that traded (adjusted for splits only)
   and `adj_close`, the close adjusted for dividends too. Entries, stops, targets, ATR,
-  position values, traded value and charts use the traded prices; the screener's
-  momentum, trend and volatility use `adj_close`.
+  position values, traded value, charts and the screener's trend use the traded prices;
+  only the screener's momentum and volatility returns use `adj_close`.
 - **No look-ahead.** A period's figures become known 4 calendar months plus 7 days after
   the period ends, unless the source gives a real publication date (Yahoo gives none),
   and never later than the download day.

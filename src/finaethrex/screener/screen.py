@@ -147,10 +147,13 @@ def _check_universe(universe: Any) -> list[Instrument]:
 
 def _measure(item: _Eligible, config: ScreenerConfig) -> _Measured:
     s, e = config.scoring, config.eligibility
-    # Returns and trend are ratios, so they use the dividend-adjusted close: a dividend
-    # paid out is not a fall in the stock. Levels (the last close, traded value) use the
-    # traded prices.
-    closes = [b.adj_close for b in item.bars]
+    # Momentum and volatility are returns, so they use the dividend-adjusted close: a
+    # dividend paid out is not a fall in the stock. Everything else uses the traded
+    # (split-adjusted only) close, trend included: its levels and ratios, the ones logged
+    # and the lines on the chart all come from one series, and a later download with a
+    # new dividend in it changes none of them.
+    returns = [b.adj_close for b in item.bars]
+    closes = [b.close for b in item.bars]
     sma_short = metrics.sma(closes, s.sma_short)
     sma_long = metrics.sma(closes, s.sma_long)
     last = closes[-1]
@@ -167,15 +170,15 @@ def _measure(item: _Eligible, config: ScreenerConfig) -> _Measured:
         missing = None
     return _Measured(
         eligible=item,
-        last_close=item.bars[-1].close,
+        last_close=last,
         median_traded_value=metrics.median_traded_value(item.bars, e.liquidity_window),
-        momentum_return=metrics.momentum_return(closes, s.momentum_lookback, s.momentum_skip),
+        momentum_return=metrics.momentum_return(returns, s.momentum_lookback, s.momentum_skip),
         sma_short=sma_short,
         sma_long=sma_long,
         close_vs_sma_long=metrics.ratio_minus_one(last, sma_long),
         sma_short_vs_sma_long=metrics.ratio_minus_one(sma_short, sma_long),
         trend_conditions_met=int(last > sma_long) + int(sma_short > sma_long),
-        realised_volatility=metrics.realised_volatility(closes, s.vol_window),
+        realised_volatility=metrics.realised_volatility(returns, s.vol_window),
         quality_missing=missing,
     )
 
