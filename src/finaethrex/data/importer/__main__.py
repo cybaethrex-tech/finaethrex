@@ -5,10 +5,12 @@
     python -m finaethrex.pipeline weekly --analyst live --data market_data --db finaethrex.db
 
 This is the only part of the platform that goes to the network for market data; the
-pipeline and the tests read files. A symbol the provider cannot supply is reported and
-left out. If fewer than ``--min-coverage`` percent of the universe arrive, nothing is
-written. The output is checked with the pipeline's own loader before it replaces
-anything.
+pipeline and the tests read files. One bad company or one bad news item never fails the
+download: a symbol that cannot be fetched, or whose data would not pass the pipeline's
+checks, is skipped; a story or bar that cannot be used is left out. Every skip and its
+reason is printed and kept in ``import_report.json`` in the output. Nothing is written
+only if more than ``--max-failed-pct`` percent of the universe failed. The output is
+checked with the pipeline's own loader before it replaces anything.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from finaethrex.data.importer.sources import SOURCES, SourceError, UniverseEntry, make_source
-from finaethrex.data.importer.writer import write_directory
+from finaethrex.data.importer.writer import check_download, write_directory
 from finaethrex.data.provider import DataError
 from finaethrex.screener import TradingCalendar
 from finaethrex.screener import load_config as load_screener_config
@@ -75,7 +77,13 @@ def main(
     parser.add_argument("--out", type=Path, required=True, help="the data directory to write")
     parser.add_argument("--years", type=int, default=2, help="years of daily prices (default 2)")
     parser.add_argument("--replace", action="store_true", help="overwrite --out if it exists")
-    parser.add_argument("--min-coverage", type=float, default=90.0, metavar="PCT")
+    parser.add_argument(
+        "--max-failed-pct",
+        type=float,
+        default=10.0,
+        metavar="PCT",
+        help="write nothing if more than this percent of the universe fails (default 10)",
+    )
     parser.add_argument("--delay", type=float, default=0.5, help="seconds between symbols")
     parser.add_argument("--config-dir", type=Path, default=ROOT / "config")
     args = parser.parse_args(argv)
@@ -93,38 +101,53 @@ def main(
 
     end = datetime.now(UTC).date()
     start = end - timedelta(days=366 * args.years)
-    downloads, failed = [], []
+    downloads, failed = [], {}
     for i, entry in enumerate(entries):
         if i:
             sleep(args.delay)
         try:
             d = source.fetch(entry, start, end)
+            check_download(d)  # the pipeline's own checks, on this symbol alone
         except SourceError as exc:
-            failed.append(entry.symbol)
-            print(f"{entry.symbol}: skipped: {exc}", file=err)
+            failed[entry.symbol] = str(exc)
+        except Exception as exc:  # anything at all for one symbol skips only that symbol
+            failed[entry.symbol] = f"{type(exc).__name__}: {exc}"
+        else:
+            downloads.append(d)
+            note = f", {d.dropped_bars} bad bars dropped" if d.dropped_bars else ""
+            print(
+                f"{entry.symbol}: {len(d.bars)} bars, {len(d.fundamentals)} fundamentals, "
+                f"{len(d.evidence)} news{note}",
+                file=out,
+            )
+            for item in d.skipped:
+                print(f"{entry.symbol}: left out {item}", file=err)
             continue
-        downloads.append(d)
-        note = f", {d.dropped_bars} bad bars dropped" if d.dropped_bars else ""
-        print(
-            f"{entry.symbol}: {len(d.bars)} bars, {len(d.fundamentals)} fundamentals, "
-            f"{len(d.evidence)} news{note}",
-            file=out,
-        )
+        print(f"{entry.symbol}: skipped: {failed[entry.symbol]}", file=err)
 
-    coverage = 100 * len(downloads) / len(entries)
-    if coverage < args.min_coverage:
+    failed_pct = 100 * len(failed) / len(entries)
+    if failed_pct > args.max_failed_pct:
         print(
-            f"refused: only {len(downloads)} of {len(entries)} symbols arrived "
-            f"({coverage:.0f}% < {args.min_coverage:g}%); nothing written",
+            f"refused: {len(failed)} of {len(entries)} symbols failed "
+            f"({failed_pct:.0f}% > {args.max_failed_pct:g}%); nothing written",
             file=err,
         )
         return REFUSED
+    written = sorted(downloads, key=lambda d: d.symbol)
+    report = {
+        "provider": args.provider,
+        "downloaded_on": end.isoformat(),
+        "written": [d.symbol for d in written],
+        "skipped_symbols": dict(sorted(failed.items())),
+        "skipped_items": {d.symbol: d.skipped for d in written if d.skipped},
+        "dropped_bars": {d.symbol: d.dropped_bars for d in written if d.dropped_bars},
+    }
     try:
-        n = write_directory(downloads, args.out, replace=args.replace)
+        n = write_directory(downloads, args.out, replace=args.replace, report=report)
     except (DataError, OSError, ValueError) as exc:
         print(f"refused: the download did not pass the data checks: {exc}", file=err)
         return REFUSED
-    skipped = f"; skipped {len(failed)}: {', '.join(failed)}" if failed else ""
+    skipped = f"; skipped {len(failed)}: {', '.join(sorted(failed))}" if failed else ""
     print(f"wrote {n} symbols to {args.out} from {args.provider}{skipped}", file=out)
     return 0
 

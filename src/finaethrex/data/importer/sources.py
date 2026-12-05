@@ -40,6 +40,7 @@ class Download:
     fundamentals: list[dict[str, str | None]] = field(default_factory=list)
     evidence: list[dict[str, str]] = field(default_factory=list)
     dropped_bars: int = 0  # bars the source returned that could not be used
+    skipped: list[str] = field(default_factory=list)  # items left out, each with its reason
 
 
 class Source(Protocol):

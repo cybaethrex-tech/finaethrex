@@ -147,7 +147,10 @@ def _check_universe(universe: Any) -> list[Instrument]:
 
 def _measure(item: _Eligible, config: ScreenerConfig) -> _Measured:
     s, e = config.scoring, config.eligibility
-    closes = [b.close for b in item.bars]
+    # Returns and trend are ratios, so they use the dividend-adjusted close: a dividend
+    # paid out is not a fall in the stock. Levels (the last close, traded value) use the
+    # traded prices.
+    closes = [b.adj_close for b in item.bars]
     sma_short = metrics.sma(closes, s.sma_short)
     sma_long = metrics.sma(closes, s.sma_long)
     last = closes[-1]
@@ -164,7 +167,7 @@ def _measure(item: _Eligible, config: ScreenerConfig) -> _Measured:
         missing = None
     return _Measured(
         eligible=item,
-        last_close=last,
+        last_close=item.bars[-1].close,
         median_traded_value=metrics.median_traded_value(item.bars, e.liquidity_window),
         momentum_return=metrics.momentum_return(closes, s.momentum_lookback, s.momentum_skip),
         sma_short=sma_short,

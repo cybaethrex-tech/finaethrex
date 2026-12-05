@@ -3,7 +3,7 @@
 Layout::
 
     manifest.json        {"symbols": {"QVRN": {"name": "Quarvenna Holdings", "currency": "GBP"}}}
-    bars/QVRN.csv        date,open,high,low,close,volume   (one row per trading day)
+    bars/QVRN.csv        date,open,high,low,close,adj_close,volume   (one row per day)
     fundamentals.json    {"QVRN": [{"published_on": "2026-03-12", "period_end": "2025-12-31",
                                     "roe": "0.15", "debt_to_equity": "0.40",
                                     "market_cap": "1250000000"}]}
@@ -53,7 +53,7 @@ MANIFEST = "manifest.json"
 FUNDAMENTALS = "fundamentals.json"
 BARS_DIR = "bars"
 EVIDENCE_DIR = "evidence"
-BARS_HEADER = ["date", "open", "high", "low", "close", "volume"]
+BARS_HEADER = ["date", "open", "high", "low", "close", "adj_close", "volume"]
 FUNDAMENTAL_KEYS = {"published_on", "period_end", "roe", "debt_to_equity", "market_cap"}
 EVIDENCE_KEYS = {"id", "kind", "source", "published_at", "text"}
 
@@ -186,9 +186,12 @@ def read_bars(path: Path) -> tuple[Bar, ...]:
                 raise DataError(f"{where}: prices must be positive")
             if not (low <= min(o, c) and h >= max(o, c)):
                 raise DataError(f"{where}: high and low must contain open and close")
-            if not PLAIN_INT.fullmatch(row[5]):
-                raise DataError(f"{where} volume must be a whole number, got {row[5]!r}")
-            bars.append(Bar(day, o, h, low, c, int(row[5])))
+            adj = _decimal_text(row[5], f"{where} adj_close")
+            if adj <= 0:
+                raise DataError(f"{where} adj_close must be positive")
+            if not PLAIN_INT.fullmatch(row[6]):
+                raise DataError(f"{where} volume must be a whole number, got {row[6]!r}")
+            bars.append(Bar(day, o, h, low, c, adj, int(row[6])))
     if not bars:
         raise DataError(f"{path}: no bars")
     _check_order([b.date for b in bars], str(path))

@@ -24,11 +24,26 @@ from finaethrex.data.files import (
 )
 from finaethrex.data.importer.sources import Download
 
+REPORT = "import_report.json"
 
-def write_directory(downloads: Iterable[Download], out: Path, *, replace: bool) -> int:
-    """Write ``downloads`` to ``out``; returns the number of symbols. Raises DataError
-    (and leaves ``out`` untouched) if the result would not load, FileExistsError if
-    ``out`` exists and ``replace`` is false."""
+
+def check_download(download: Download) -> None:
+    """Raise DataError if this one symbol's data would not load. Run on each download
+    before writing, so one bad symbol is skipped instead of failing the directory."""
+    tmp = Path(tempfile.mkdtemp(prefix=".check-"))
+    try:
+        _write([download], tmp)
+        load_directory(tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def write_directory(
+    downloads: Iterable[Download], out: Path, *, replace: bool, report: dict | None = None
+) -> int:
+    """Write ``downloads`` to ``out``, with ``report`` as import_report.json; returns
+    the number of symbols. Raises DataError (and leaves ``out`` untouched) if the result
+    would not load, FileExistsError if ``out`` exists and ``replace`` is false."""
     downloads = sorted(downloads, key=lambda d: d.symbol)
     if not downloads:
         raise ValueError("nothing to write: no symbol was downloaded")
@@ -39,6 +54,8 @@ def write_directory(downloads: Iterable[Download], out: Path, *, replace: bool) 
     try:
         _write(downloads, tmp)
         load_directory(tmp)  # the pipeline's own checks, before anything is replaced
+        if report is not None:
+            _json(tmp / REPORT, report)
         if out.exists():
             old = out.with_name(f".{out.name}-old")
             shutil.rmtree(old, ignore_errors=True)

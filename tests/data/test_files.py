@@ -156,23 +156,23 @@ def test_negative_market_cap_is_rejected_but_negative_ratios_are_allowed(tmp_pat
 @pytest.mark.parametrize("price", ["1e1", "nan", "inf", "-10.00", "10.0.0", "ten"])
 def test_csv_price_must_be_plain_decimal_text(tmp_path, price):
     rows = bar_rows(date(2026, 11, 2), 3)
-    rows[1] = f"2026-11-03,{price},10.00,10.00,10.00,100"
+    rows[1] = f"2026-11-03,{price},10.00,10.00,10.00,10.00,100"
     refused(tmp_path, "plain decimal text", bars={"AAA": bars_text(*rows), "BBB": bars_text(*rows)})
 
 
 @pytest.mark.parametrize("volume", ["1.5", "1e3", "-1", ""])
 def test_volume_must_be_a_whole_number(tmp_path, volume):
-    rows = [f"2026-11-02,10.00,10.00,10.00,10.00,{volume}"]
+    rows = [f"2026-11-02,10.00,10.00,10.00,10.00,10.00,{volume}"]
     refused(tmp_path, "volume must be a whole number", bars={"AAA": bars_text(*rows)})
 
 
 def test_zero_price_is_rejected(tmp_path):
-    rows = ["2026-11-02,0.00,0.00,0.00,0.00,100"]
+    rows = ["2026-11-02,0.00,0.00,0.00,0.00,0.00,100"]
     refused(tmp_path, "prices must be positive", bars={"AAA": bars_text(*rows)})
 
 
 def test_high_and_low_must_contain_open_and_close(tmp_path):
-    rows = ["2026-11-02,10.00,10.50,9.90,10.60,100"]
+    rows = ["2026-11-02,10.00,10.50,9.90,10.60,10.60,100"]
     refused(tmp_path, "high and low must contain", bars={"AAA": bars_text(*rows)})
 
 
@@ -206,7 +206,7 @@ def test_period_end_after_published_on_is_rejected(tmp_path):
 
 
 def test_bad_date_is_rejected(tmp_path):
-    rows = ["2026-02-30,10.00,10.00,10.00,10.00,100"]
+    rows = ["2026-02-30,10.00,10.00,10.00,10.00,10.00,100"]
     refused(tmp_path, "not a real date", bars={"AAA": bars_text(*rows)})
 
 
@@ -295,3 +295,26 @@ def test_invalid_symbol_in_manifest(tmp_path):
 
 def test_empty_bars_file_is_rejected(tmp_path):
     refused(tmp_path, "no bars", bars={"AAA": HEADER})
+
+
+# two price series: traded (split-adjusted) and dividend-adjusted -------------------------
+
+
+def test_bars_carry_the_dividend_adjusted_close_beside_the_traded_close(tmp_path):
+    text = HEADER + "2026-11-02,10.00,10.50,9.50,10.00,9.40,100\n"
+    root = write_dir(tmp_path / "data", bars={"AAA": text, "BBB": text})
+    (bar,) = FileDataProvider(root).bars(["AAA"], date(2026, 11, 30))["AAA"]
+    assert bar.close == Decimal("10.00") and bar.adj_close == Decimal("9.40")
+
+
+def test_a_bars_file_without_adj_close_is_refused(tmp_path):
+    text = "date,open,high,low,close,volume\n2026-11-02,10.00,10.00,10.00,10.00,100\n"
+    refused(
+        tmp_path, "the header must be date,open,high,low,close,adj_close,volume", bars={"AAA": text}
+    )
+
+
+@pytest.mark.parametrize("adj", ["0", "-1.00", "1e2", ""])
+def test_a_bad_adj_close_is_refused(tmp_path, adj):
+    text = HEADER + f"2026-11-02,10.00,10.00,10.00,10.00,{adj},100\n"
+    refused(tmp_path, "adj_close", bars={"AAA": text})

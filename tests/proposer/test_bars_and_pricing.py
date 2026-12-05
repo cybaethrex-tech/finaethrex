@@ -166,3 +166,11 @@ def test_precision_is_from_the_config():
 def test_values_are_plain_for_the_store():
     assert str(plain(D("1E+1"))) == "10"
     assert str(plain(D("0.5"))) == "0.5"
+
+
+def test_prices_and_stops_come_from_the_traded_prices_not_the_adjusted_close():
+    bars = hand_bars("atr14")
+    adjusted = tuple(replace(b, adj_close=b.close * D("0.9")) for b in bars)
+    assert price_entry(adjusted, CONFIG, CALENDAR, AS_OF) == price_entry(
+        bars, CONFIG, CALENDAR, AS_OF
+    )

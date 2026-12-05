@@ -86,8 +86,8 @@ def _pack_data(pack: EvidencePack) -> str:
             "last_close": pack.price.last_close,
             "high_52w": pack.price.high_52w,
             "low_52w": pack.price.low_52w,
-            "change_1m": pack.price.change_1m,
-            "change_12m": pack.price.change_12m,
+            "price_change_1m_excluding_dividends": pack.price.change_1m,
+            "price_change_12m_excluding_dividends": pack.price.change_12m,
         },
         "fundamentals": [
             {"published_on": f.published_on, "period_end": f.period_end, "values": f.values}

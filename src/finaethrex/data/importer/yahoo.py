@@ -5,28 +5,37 @@ break without notice, and Yahoo's terms restrict automated use, so it is a stopg
 until a paid provider is added (see :mod:`finaethrex.data.importer.sources`).
 
 Two halves. :func:`fetch_raw` is the only code that touches the network: it reduces
-what yfinance returns to plain JSON-ready values. :func:`convert` is pure, and is what
-the offline tests run on saved responses (``tests/fixtures/importer/``).
+what yfinance returns to plain JSON-ready values, and anything of an unexpected shape
+becomes a :class:`SourceError` for that symbol. :func:`convert` is pure, and is what the
+offline tests run on saved responses (``tests/fixtures/importer/``).
 
 What the conversion does, and why:
 
+* Two price series. ``open``/``high``/``low``/``close`` are what traded, adjusted for
+  splits only (yfinance with ``auto_adjust=False``); ``adj_close`` is Yahoo's close
+  adjusted for splits and dividends, for return calculations only.
 * Prices quoted in pence (GBp) are divided by 100: the data directory refuses pence.
   Every price is written as plain decimal text rounded to 4 places.
 * Bars dated on or after the fetch day are dropped (today's bar may be incomplete),
   as are bars on a weekend or a listed holiday, bars with a missing or non-positive
-  price, and bars whose high and low do not contain the open and close.
-* Fundamentals have no publication date in yfinance. Each period's figures are dated
-  ``period_end + 120 days`` (UK listed companies must publish annual results within four
-  months), and never later than the fetch day, when they were certainly public. The
-  pipeline then cannot see figures before they were published.
-  ``roe`` = net income to common holders / stockholders' equity, ``debt_to_equity`` =
+  price or adjusted close, and bars whose high and low do not contain the open and close.
+* A period's figures become known :data:`PUBLICATION_MONTHS` calendar months plus
+  :data:`PUBLICATION_DAYS` days after the period ends (the UK deadline for annual
+  results is four months), unless the source gives a real publication date; never later
+  than the fetch day, when they were certainly public. Yahoo gives none.
+* ``roe`` = net income to common holders / stockholders' equity, ``debt_to_equity`` =
   total debt / stockholders' equity, ``market_cap`` = shares x the close on the
-  publication date (left out when there is no close by then).
-* News is Yahoo's handful of recent stories: title and summary, dated by Yahoo.
+  publication date (left out when there is no close by then). Equity at or below zero
+  never gives an ROE; debt-to-equity is then written only as its true negative value
+  (positive debt over negative equity), which the screener reads as negative equity.
+  Either way quality is missing, whatever the debt or earnings say.
+* News is Yahoo's handful of recent stories: title and summary, dated by Yahoo. A story
+  that cannot be used is skipped, and the reason is kept in ``Download.skipped``.
 """
 
 from __future__ import annotations
 
+import calendar as _calendar
 import math
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
@@ -36,10 +45,12 @@ from typing import Any
 from finaethrex.data.importer.sources import Download, SourceError, UniverseEntry
 
 PROVIDER = "yfinance"
+SOURCE_NAME = "Yahoo Finance"
 PENCE = {"GBp", "GBX", "GBx"}
 PRICE_PLACES = Decimal("0.0001")
 RATIO_PLACES = Decimal("0.0001")
-PUBLICATION_LAG = timedelta(days=120)
+PUBLICATION_MONTHS = 4
+PUBLICATION_DAYS = 7
 EQUITY = "Stockholders Equity"
 DEBT = "Total Debt"
 SHARES = "Ordinary Shares Number"
@@ -48,35 +59,34 @@ MAX_TEXT = 2000
 
 
 def fetch_raw(ticker: str, start: date, end: date) -> dict[str, Any]:
-    """Everything :func:`convert` needs for ``ticker``, as JSON-ready values. Network."""
+    """Everything :func:`convert` needs for ``ticker``, as JSON-ready values. Network.
+    Raises SourceError for anything it cannot read, never another exception."""
     try:
         import yfinance as yf
     except ImportError:
         raise SourceError('yfinance is not installed: pip install -e ".[yfinance]"') from None
     try:
         t = yf.Ticker(ticker)
-        hist = t.history(start=start.isoformat(), end=end.isoformat(), auto_adjust=True)
+        hist = t.history(start=start.isoformat(), end=end.isoformat(), auto_adjust=False)
         info = t.info or {}
-        balance = t.balance_sheet
-        income = t.income_stmt
-        news = t.news or []
-    except Exception as exc:  # yfinance raises many types; the message is enough here
+        return {
+            "ticker": ticker,
+            "info": {k: info.get(k) for k in ("longName", "shortName", "currency")},
+            "history": [
+                {
+                    "date": idx.date().isoformat(),
+                    **{k.lower(): _num(row[k]) for k in ("Open", "High", "Low", "Close")},
+                    "adj_close": _num(row["Adj Close"]),
+                    "volume": _num(row["Volume"]),
+                }
+                for idx, row in hist.iterrows()
+            ],
+            "balance_sheet": _statement(t.balance_sheet, (EQUITY, DEBT, SHARES)),
+            "income_stmt": _statement(t.income_stmt, (NET_INCOME,)),
+            "news": [_story(n) for n in (t.news or [])],
+        }
+    except Exception as exc:  # yfinance and its frames fail in many ways; one symbol only
         raise SourceError(f"{ticker}: yfinance failed: {type(exc).__name__}: {exc}") from None
-    return {
-        "ticker": ticker,
-        "info": {k: info.get(k) for k in ("longName", "shortName", "currency")},
-        "history": [
-            {
-                "date": idx.date().isoformat(),
-                **{k.lower(): _num(row[k]) for k in ("Open", "High", "Low", "Close")},
-                "volume": _num(row["Volume"]),
-            }
-            for idx, row in hist.iterrows()
-        ],
-        "balance_sheet": _statement(balance, (EQUITY, DEBT, SHARES)),
-        "income_stmt": _statement(income, (NET_INCOME,)),
-        "news": [_story(n) for n in news],
-    }
 
 
 def _num(value: Any) -> float | None:
@@ -97,14 +107,21 @@ def _statement(frame: Any, rows: tuple[str, ...]) -> dict[str, dict[str, float |
     return out
 
 
-def _story(n: Mapping[str, Any]) -> dict[str, Any]:
+def _story(n: Any) -> Any:
+    """A story's fields, or the item as it came when it is not a mapping (it is then
+    skipped, with its reason, by :func:`convert`)."""
+    if not isinstance(n, Mapping):
+        return n
     c = n.get("content") or {}
+    if not isinstance(c, Mapping):
+        c = {}
+    provider = c.get("provider")
     return {
         "id": c.get("id") or n.get("id"),
         "title": c.get("title"),
         "summary": c.get("summary"),
         "published": c.get("pubDate"),
-        "source": (c.get("provider") or {}).get("displayName"),
+        "source": provider.get("displayName") if isinstance(provider, Mapping) else None,
     }
 
 
@@ -112,7 +129,8 @@ def _story(n: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def convert(entry: UniverseEntry, raw: Mapping[str, Any], fetched_on: date, calendar) -> Download:
-    """The data-directory form of one ticker's raw response. Raises SourceError."""
+    """The data-directory form of one ticker's raw response. Raises SourceError when the
+    symbol has no usable prices; a bad bar or story is dropped, not raised."""
     currency = (raw.get("info") or {}).get("currency")
     if not isinstance(currency, str) or not currency:
         raise SourceError(f"{raw.get('ticker')}: Yahoo gave no currency")
@@ -135,14 +153,16 @@ def convert(entry: UniverseEntry, raw: Mapping[str, Any], fetched_on: date, cale
         raise SourceError(f"{raw.get('ticker')}: no usable daily prices")
 
     closes = {b["date"]: Decimal(b["close"]) for b in deduped}
+    evidence, skipped = _evidence(entry.symbol, raw.get("news") or [], fetched_on)
     return Download(
         symbol=entry.symbol,
         name=entry.name,
         currency=currency,
         bars=deduped,
         fundamentals=_fundamentals(raw, fetched_on, closes),
-        evidence=_evidence(entry.symbol, raw.get("news") or [], fetched_on),
+        evidence=evidence,
         dropped_bars=dropped,
+        skipped=skipped,
     )
 
 
@@ -162,20 +182,22 @@ def _plain(d: Decimal, places: Decimal) -> str:
     return "0" if text in ("-0", "") else text
 
 
-def _bar(row: Mapping[str, Any], scale: Decimal, fetched_on: date, calendar):
+def _bar(row: Any, scale: Decimal, fetched_on: date, calendar):
+    if not isinstance(row, Mapping):
+        return None
     try:
         day = date.fromisoformat(row["date"])
     except (KeyError, TypeError, ValueError):
         return None
     if day >= fetched_on or not calendar.is_trading_day(day):
         return None
-    prices = [_dec(row.get(k)) for k in ("open", "high", "low", "close")]
+    prices = [_dec(row.get(k)) for k in ("open", "high", "low", "close", "adj_close")]
     volume = _dec(row.get("volume"))
     if any(p is None or p <= 0 for p in prices) or volume is None or volume < 0:
         return None
-    o, h, lo, c = (_plain(p / scale, PRICE_PLACES) for p in prices)
-    od, hd, ld, cd = (Decimal(x) for x in (o, h, lo, c))
-    if ld <= 0 or not (ld <= min(od, cd) and hd >= max(od, cd)):
+    o, h, lo, c, adj = (_plain(p / scale, PRICE_PLACES) for p in prices)
+    od, hd, ld, cd, ad = (Decimal(x) for x in (o, h, lo, c, adj))
+    if ld <= 0 or ad <= 0 or not (ld <= min(od, cd) and hd >= max(od, cd)):
         return None
     return {
         "date": day.isoformat(),
@@ -183,31 +205,54 @@ def _bar(row: Mapping[str, Any], scale: Decimal, fetched_on: date, calendar):
         "high": h,
         "low": lo,
         "close": c,
+        "adj_close": adj,
         "volume": str(int(volume)),
     }
+
+
+def known_from(period_end: date) -> date:
+    """When a period's figures are taken to be public: :data:`PUBLICATION_MONTHS`
+    calendar months after the period end (the last day of the month when it has no such
+    day), plus :data:`PUBLICATION_DAYS` days."""
+    month = period_end.month - 1 + PUBLICATION_MONTHS
+    year, month = period_end.year + month // 12, month % 12 + 1
+    day = min(period_end.day, _calendar.monthrange(year, month)[1])
+    return date(year, month, day) + timedelta(days=PUBLICATION_DAYS)
 
 
 def _fundamentals(raw, fetched_on: date, closes: Mapping[str, Decimal]):
     balance = raw.get("balance_sheet") or {}
     income = raw.get("income_stmt") or {}
+    published_dates = raw.get("published") or {}
     ordered = sorted(closes)
     rows = []
     for period in sorted(balance):
         try:
             period_end = date.fromisoformat(period)
-        except ValueError:
+        except (TypeError, ValueError):
             continue
-        published = min(period_end + PUBLICATION_LAG, fetched_on)
+        try:
+            given = date.fromisoformat(published_dates[period])
+        except (KeyError, TypeError, ValueError):
+            given = None
+        if given is not None and given >= period_end:
+            published = min(given, fetched_on)
+        else:
+            published = min(known_from(period_end), fetched_on)
         b = balance[period] or {}
         equity, debt = _dec(b.get(EQUITY)), _dec(b.get(DEBT))
         shares = _dec(b.get(SHARES))
         net = _dec((income.get(period) or {}).get(NET_INCOME))
         roe = de = cap = None
-        if equity is not None and equity != 0:
+        if equity is not None and equity > 0:
             if net is not None:
                 roe = _plain(net / equity, RATIO_PLACES)
             if debt is not None:
                 de = _plain(debt / equity, RATIO_PLACES)
+        elif equity is not None and equity < 0 and debt is not None and debt > 0:
+            # Negative equity: no ROE, and debt-to-equity only as its true negative value,
+            # which the screener reads as negative equity. Quality is missing either way.
+            de = _plain(debt / equity, RATIO_PLACES)
         known = [d for d in ordered if d <= published.isoformat()]
         if shares is not None and shares > 0 and known:
             cap = _plain(shares * closes[known[-1]], Decimal(1))
@@ -229,23 +274,36 @@ def _fundamentals(raw, fetched_on: date, closes: Mapping[str, Decimal]):
     return [by_day[d] for d in sorted(by_day)]
 
 
-def _evidence(symbol: str, news, fetched_on: date):
-    out, seen = [], set()
-    for n in news:
-        title = " ".join(str(n.get("title") or "").split())
-        summary = " ".join(str(n.get("summary") or "").split())
-        sid = str(n.get("id") or "")
+def _clean(value: Any) -> str:
+    return " ".join(str(value or "").split())
+
+
+def _evidence(symbol: str, news, fetched_on: date) -> tuple[list[dict], list[str]]:
+    out, skipped, seen = [], [], set()
+    for i, n in enumerate(news, start=1):
+        where = f"news item {i}"
+        if not isinstance(n, Mapping):
+            skipped.append(f"{where}: not a story ({type(n).__name__})")
+            continue
+        title, summary, sid = _clean(n.get("title")), _clean(n.get("summary")), _clean(n.get("id"))
+        if not title or not sid:
+            skipped.append(f"{where}: no {'title' if not title else 'id'}")
+            continue
         try:
             published = datetime.fromisoformat(str(n.get("published")).replace("Z", "+00:00"))
         except ValueError:
+            skipped.append(f"{where}: no usable publication time ({n.get('published')!r})")
             continue
-        if not title or not sid or published.tzinfo is None:
+        if published.tzinfo is None:
+            skipped.append(f"{where}: publication time has no time zone")
             continue
         published = published.astimezone(UTC)
         if published.date() > fetched_on:
+            skipped.append(f"{where}: dated after the download ({published.isoformat()})")
             continue
         ident = f"{symbol}-yf-{sid[:12]}"
         if ident in seen:
+            skipped.append(f"{where}: the same story twice ({ident})")
             continue
         seen.add(ident)
         text = title if not summary else f"{title}. {summary}"
@@ -253,12 +311,12 @@ def _evidence(symbol: str, news, fetched_on: date):
             {
                 "id": ident,
                 "kind": "news",
-                "source": " ".join(str(n.get("source") or "Yahoo Finance").split()),
+                "source": _clean(n.get("source")) or SOURCE_NAME,
                 "published_at": published.isoformat(),
                 "text": text[:MAX_TEXT],
             }
         )
-    return sorted(out, key=lambda e: (e["published_at"], e["id"]))
+    return sorted(out, key=lambda e: (e["published_at"], e["id"])), skipped
 
 
 class YahooSource:

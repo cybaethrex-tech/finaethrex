@@ -48,12 +48,21 @@ data; nothing else goes to the network for it, and the tests use saved responses
 - **Pence.** London prices quoted in pence are converted to pounds. Lines quoted in other
   currencies (on the FTSE 100: Compass and IHG in USD, Metlen in EUR) keep their
   currency, and the screener leaves them out because they are not in `base_currency`.
-- **No look-ahead.** Yahoo gives no publication dates for financial statements, so each
-  period is dated `period_end + 120 days` (the UK deadline for annual results), and never
-  later than the download day.
-- **All or nothing.** The output is checked with the pipeline's own loader before it
-  replaces anything; fewer than `--min-coverage` (90%) of the universe means nothing is
-  written. `--replace` overwrites an existing directory.
+- **Two price series.** Each bar has the prices that traded (adjusted for splits only)
+  and `adj_close`, the close adjusted for dividends too. Entries, stops, targets, ATR,
+  position values, traded value and charts use the traded prices; the screener's
+  momentum, trend and volatility use `adj_close`.
+- **No look-ahead.** A period's figures become known 4 calendar months plus 7 days after
+  the period ends, unless the source gives a real publication date (Yahoo gives none),
+  and never later than the download day.
+- **Negative equity.** Equity at or below zero never gives an ROE, and debt-to-equity is
+  kept only as its true negative value, so quality is missing for that company.
+- **One bad item never fails the download.** A symbol that cannot be fetched, or whose
+  data would not pass the pipeline's checks, is skipped; an unusable story or bar is left
+  out. Every skip and its reason is printed and kept in `import_report.json` in the
+  output. Nothing is written only if more than `--max-failed-pct` (10%) of the universe
+  failed. The output is checked with the pipeline's own loader before it replaces
+  anything; `--replace` overwrites an existing directory.
 - `market_data/` is git-ignored: downloaded data is not committed.
 
 ## Weekly run

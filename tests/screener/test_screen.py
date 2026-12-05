@@ -323,3 +323,27 @@ def test_a_huge_traded_value_does_not_crash_the_screen():
     raw = scored(screen([inst], AS_OF, config()))["BIG"].raw
     assert raw.median_traded_value == Decimal("1E+32")
     assert raw.median_traded_value.as_tuple().exponent == 0
+
+
+def test_returns_and_trend_use_the_dividend_adjusted_close_and_levels_the_traded_one():
+    """The traded close is flat at 10 (dividends paid out drop it back each time); the
+    dividend-adjusted close rises steadily. Momentum, trend and volatility follow the
+    adjusted close; the last close and the traded value follow the traded one."""
+    from finaethrex.screener.models import Bar
+    from tests.screener.helpers import trading_days_ending
+
+    days = trading_days_ending(AS_OF, 300)
+    bars = tuple(
+        Bar(d, Decimal(10), Decimal(10), Decimal(10), Decimal(10),
+            Decimal(8) + Decimal(2) * i / 299 + (Decimal("0.01") if i % 2 else 0), 1_000_000)
+        for i, d in enumerate(days)
+    )  # fmt: skip
+    flat = series([Decimal(10)] * 300)
+    s = scored(screen([Instrument("DIV", "GBP", bars, ()), Instrument("FLAT", "GBP", flat, ())],
+                      AS_OF, config()))  # fmt: skip
+    div, plain = s["DIV"].raw, s["FLAT"].raw
+    assert div.momentum_return > 0 and plain.momentum_return == 0
+    assert div.trend_conditions_met == 2 and plain.trend_conditions_met == 0
+    assert div.realised_volatility > 0 and plain.realised_volatility == 0
+    assert div.last_close == Decimal(10)
+    assert div.median_traded_value == plain.median_traded_value == Decimal(10_000_000)

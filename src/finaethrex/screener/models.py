@@ -36,13 +36,25 @@ from typing import Any
 
 @dataclass(frozen=True)
 class Bar:
-    """One daily bar. Prices adjusted, in the main currency unit, as Decimal."""
+    """One daily bar in the main currency unit, as Decimal.
+
+    ``open``, ``high``, ``low`` and ``close`` are the prices that traded, adjusted for
+    splits only: what an order could have been filled at. Entries, stops, targets, ATR,
+    position values, traded value and charts use them.
+
+    ``adj_close`` is the close adjusted for splits and dividends. Use it only for returns
+    and other ratios (the screener's momentum, trend and volatility): a later dividend
+    rescales every earlier adjusted price by the same factor, so a ratio between two days
+    on or before as_of never changes, but a level would.
+
+    ``volume`` is in shares, adjusted for splits."""
 
     date: date
     open: Decimal
     high: Decimal
     low: Decimal
     close: Decimal
+    adj_close: Decimal
     volume: int
 
 

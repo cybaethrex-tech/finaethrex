@@ -30,7 +30,7 @@ def bar(day: date, close: str | Decimal, spread: str = "0.25", high=None, low=No
     c = Decimal(close)
     h = Decimal(high) if high is not None else c + Decimal(spread)
     lo = Decimal(low) if low is not None else c - Decimal(spread)
-    return Bar(day, c, h, lo, c, 1_000_000)
+    return Bar(day, c, h, lo, c, c, 1_000_000)
 
 
 def trading_days(end: date, count: int) -> list[date]:
@@ -56,6 +56,7 @@ def hand_bars(case: str) -> tuple[Bar, ...]:
             Decimal(b["open"]),
             Decimal(b["high"]),
             Decimal(b["low"]),
+            Decimal(b["close"]),
             Decimal(b["close"]),
             1_000_000,
         )
