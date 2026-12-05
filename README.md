@@ -27,6 +27,35 @@ pip install -e ".[dev]"
 cp .env.example .env   # then fill in values
 ```
 
+## Real market data
+
+```bash
+pip install -e ".[yfinance]"
+python -m finaethrex.data.importer --universe ftse100 --out market_data      # about 2 minutes
+python -m finaethrex.pipeline weekly --analyst live --data market_data --db finaethrex.db
+```
+
+The importer downloads two years of daily prices, four years of annual statements and
+recent news for each symbol in `config/universes/<name>.csv`, and writes the data
+directory the pipeline reads. It is the only part of the platform that fetches market
+data; nothing else goes to the network for it, and the tests use saved responses.
+
+- **Provider.** Only `yfinance` (free) exists so far. It is an unofficial Yahoo scraper:
+  it can break without notice, its news is a handful of recent headlines, and Yahoo's
+  terms restrict automated use. A paid provider is one class in
+  `src/finaethrex/data/importer/` plus one line in `SOURCES`; its API key goes in `.env`
+  and is chosen with `--provider`.
+- **Pence.** London prices quoted in pence are converted to pounds. Lines quoted in other
+  currencies (on the FTSE 100: Compass and IHG in USD, Metlen in EUR) keep their
+  currency, and the screener leaves them out because they are not in `base_currency`.
+- **No look-ahead.** Yahoo gives no publication dates for financial statements, so each
+  period is dated `period_end + 120 days` (the UK deadline for annual results), and never
+  later than the download day.
+- **All or nothing.** The output is checked with the pipeline's own loader before it
+  replaces anything; fewer than `--min-coverage` (90%) of the universe means nothing is
+  written. `--replace` overwrites an existing directory.
+- `market_data/` is git-ignored: downloaded data is not committed.
+
 ## Weekly run
 
 ```bash
