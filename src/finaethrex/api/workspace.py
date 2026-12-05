@@ -567,15 +567,18 @@ def run_panel(store: Store, run: Run) -> RunPanel:
         result = proposer.result if isinstance(proposer.result, dict) else {}
         skipped = len(result.get("skipped", []))
         passed = blocked = 0
+        rechecked = False
         for p in proposals:
-            verdicts_ = store.trace(p.id).risk_verdicts
-            # The latest verdict, as Recommendations files it: a re-check replaces the first.
-            if verdicts_ and verdicts_[-1].decision is Decision.PASS:
+            # One rule for the verdict that counts, shared with Recommendations.
+            latest = queries.latest_verdict(store, p.id)
+            if latest is not None and latest.decision is Decision.PASS:
                 passed += 1
             else:
                 blocked += 1
+            rechecked = rechecked or len(store.trace(p.id).risk_verdicts) > 1
         summaries["Proposer"] = f"{len(proposals)} proposed, {skipped} skipped"
-        gate = f"{passed} PASS, {blocked} BLOCK"
+        # A re-check after the run (on approval, say) changes the count: say so.
+        gate = f"{passed} PASS, {blocked} BLOCK" + (" (after re-checks)" if rechecked else "")
     summaries["Risk gate"] = gate
     if run.status is RunStatus.SUCCEEDED:
         summaries["Finish"] = "succeeded"
@@ -616,10 +619,12 @@ def _left_out(row: PositionRow, base: str) -> str:
         return f"{row.symbol} has no price"
     if row.kind == "stale":
         return f"{row.symbol} is valued at a stale price"
-    return (
-        f"{row.symbol} is held in {row.currency}, which cannot be added to {base} "
-        "without exchange rates"
-    )
+    if row.kind == "foreign":
+        return (
+            f"{row.symbol} is held in {row.currency}, which cannot be added to {base} "
+            "without exchange rates"
+        )
+    return f"{row.symbol} is not counted in the equity used for risk"
 
 
 def home(
@@ -650,7 +655,8 @@ def home(
         if left_out:
             total_reason = (
                 f"Not added up: {'; '.join(left_out)}. "
-                "A total without them would be wrong by an unknown amount."
+                f"A total without {'it' if len(left_out) == 1 else 'them'} would be wrong "
+                "by an unknown amount."
             )
         elif not basis.has_fills:
             total_reason = NO_FILLS

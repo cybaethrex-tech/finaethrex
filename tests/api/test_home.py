@@ -315,30 +315,79 @@ def test_total_pnl_is_unknown_when_a_holding_is_left_out(uncounted_store):
     assert "Not added up: GONE has no price; STAL is valued at a stale price; USDX" in text
 
 
-def test_the_run_panel_counts_each_proposal_by_its_latest_verdict(store):
-    """ACME passed when proposed; a later re-check blocks it. Home counts it as BLOCK,
-    as Recommendations does, not by its first verdict."""
-    from dataclasses import replace as swap
+def gate_step(store, run_id: int = 1) -> str:
+    return {s.name: s.summary for s in workspace.run_panel(store, store.get_run(run_id)).steps}[
+        "Risk gate"
+    ]
 
-    from finaethrex.account import SnapshotAccountProvider
-    from finaethrex.api import workspace
+
+def counts(summary: str) -> tuple[int, int]:
+    passed, blocked = summary.split(" (")[0].split(", ")
+    return int(passed.split()[0]), int(blocked.split()[0])
+
+
+def recheck_acme_as_blocked(store) -> None:
+    """A later re-check of ACME, through the real gate with a stricter limit."""
     from finaethrex.risk import evaluate
-    from tests.api.helpers import LIMITS, ZONE, proposal_id
+    from tests.api.helpers import proposal_id
 
-    run = store.get_run(1)
-    before = {s.name: s.summary for s in workspace.run_panel(store, run).steps}["Risk gate"]
     pid = proposal_id(store, "ACME")
     order = store.trace(pid).proposal.order
     account = SnapshotAccountProvider(store, ZONE).account_state(NOW)
-    strict = swap(LIMITS, min_reward_risk=Decimal("100"))
+    strict = dataclasses.replace(LIMITS, min_reward_risk=Decimal("100"))
     (verdict,) = evaluate([order], account, strict, now=NOW)
     assert verdict.decision.value == "BLOCK"
     store.add_risk_verdict(pid, verdict)
 
-    after = {s.name: s.summary for s in workspace.run_panel(store, run).steps}["Risk gate"]
-    p0, b0 = (int(x.split()[0]) for x in before.split(", "))
-    p1, b1 = (int(x.split()[0]) for x in after.split(", "))
-    assert (p1, b1) == (p0 - 1, b0 + 1)
+
+def test_the_run_panel_counts_each_proposal_by_its_latest_verdict(store):
+    """ACME passed when proposed; a later re-check blocks it. Home counts it as BLOCK,
+    as Recommendations does, not by its first verdict."""
+    p0, b0 = counts(gate_step(store))
+    recheck_acme_as_blocked(store)
+    assert counts(gate_step(store)) == (p0 - 1, b0 + 1)
+
+
+def test_the_run_panel_and_recommendations_share_one_latest_verdict_rule(store, monkeypatch):
+    """Both count through queries.latest_verdict: change the rule there and both follow."""
+    from finaethrex.api import queries
+
+    monkeypatch.setattr(queries, "latest_verdict", lambda _store, _pid: None)
+    passed, blocked = counts(gate_step(store))
+    summary = queries.run_summary(store, store.get_run(1))
+    assert passed == 0 and blocked > 0
+    assert (summary.passed, summary.blocked) == (passed, blocked)
+
+
+def test_the_run_panel_says_when_its_count_includes_later_rechecks(store):
+    assert "re-check" not in gate_step(store)
+    recheck_acme_as_blocked(store)
+    assert gate_step(store).endswith("(after re-checks)")
+
+
+def test_a_holding_of_an_unknown_kind_gets_a_neutral_reason():
+    from types import SimpleNamespace
+
+    row = SimpleNamespace(symbol="XYZ", kind="halted", currency="GBP")
+    reason = workspace._left_out(row, "GBP")
+    assert "exchange rates" not in reason and "XYZ" in reason
+    foreign = SimpleNamespace(symbol="USDX", kind="foreign", currency="USD")
+    assert "held in USD" in workspace._left_out(foreign, "GBP")
+
+
+def test_one_holding_left_out_reads_as_one(store):
+    add_snapshot(
+        store,
+        "90000",
+        (
+            Position("HLDA", 300, Decimal("20.00"), "GBP"),
+            Position("GONE", 50, Decimal("4.00"), "GBP", True),
+        ),
+        NOW - timedelta(minutes=1),
+    )
+    with client_for(store) as client:
+        text = client.get("/").text
+    assert "GONE has no price. A total without it would be wrong" in text
 
 
 def test_total_pnl_reason_says_why_each_holding_is_left_out(uncounted_store):

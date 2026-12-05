@@ -165,7 +165,8 @@ def run_summary(store: Store, run: Run) -> RunSummary:
     passed = blocked = undecided = entries_passed = 0
     for p in proposals:
         t = store.trace(p.id)
-        if t.risk_verdicts and t.risk_verdicts[-1].decision is Decision.PASS:
+        latest = latest_verdict(store, p.id)
+        if latest is not None and latest.decision is Decision.PASS:
             passed += 1
             entries_passed += p.order.intent == "entry"
         else:
