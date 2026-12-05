@@ -1,6 +1,8 @@
 {% extends "base.html" %}
+{% from "_ui.html" import symbol %}
 {% block crumbs %}<p class="crumbs"><a href="/proposals/{{ t.proposal.id }}">Proposal #{{ t.proposal.id }}</a> / trace</p>{% endblock %}
 {% block heading %}Trace <span class="muted">· {{ t.proposal.order.symbol }}</span>{% endblock %}
+{% block actions %}{{ symbol(t.proposal.order.symbol) }}{% endblock %}
 {% block subtitle %}<p class="subtitle">The full decision chain behind proposal #{{ t.proposal.id }}, oldest link first.</p>{% endblock %}
 {% block content %}
 {% set p = t.proposal %}
@@ -11,7 +13,7 @@
     {% if t.candidate is none %}
     <p>None: a {{ p.source.value }} exit has no candidate.</p>
     {% else %}
-    <p>{{ t.candidate.symbol }} ({{ t.candidate.currency }}), origin {{ t.candidate.origin }}, run #{{ t.candidate.run_id }}, {{ t.candidate.created_at | ts }}</p>
+    <p>{{ t.candidate.symbol }} ({{ t.candidate.currency }}), origin {{ t.candidate.origin }}, run #{{ t.candidate.run_id }}, {{ t.candidate.created_at | stamp }}</p>
     <pre>{{ t.candidate.scores | tojson(indent=2) }}</pre>
     {% endif %}
   </li>
@@ -21,7 +23,7 @@
     <p>None. Reason given: {{ p.reason | opt }}</p>
     {% else %}
     {% set a = t.analysis %}
-    <p>{{ a.model }} · mode {{ a.mode | opt }} · outcome {{ a.outcome | opt }} · verdict {{ a.verdict | opt }} · confidence {{ a.confidence | opt }} · {{ a.created_at | ts }}</p>
+    <p>{{ a.model }} · mode {{ a.mode | opt }} · outcome {{ a.outcome | opt }} · verdict {{ a.verdict | opt }} · confidence {{ a.confidence | opt }} · {{ a.created_at | stamp }}</p>
     <p><span class="label">Thesis</span> {{ a.thesis | opt }}</p>
     <p><span class="label">Invalidation</span> {{ a.invalidation | opt }}</p>
     {% if a.key_risks %}<p><span class="label">Key risks</span> {{ a.key_risks | join("; ") }}</p>{% endif %}
@@ -45,7 +47,7 @@
     {% if not t.risk_verdicts %}<p>None.</p>{% endif %}
     <ol>
     {% for v in t.risk_verdicts %}
-      <li><span class="verdict {{ v.decision.value }}">{{ v.decision.value }}</span> at {{ v.created_at | ts }}{% for r in v.reasons %}<br><code>{{ r.code.value }}</code> {{ r.detail }}{% endfor %}
+      <li><span class="verdict {{ v.decision.value }}">{{ v.decision.value }}</span> at {{ v.created_at | stamp }}{% for r in v.reasons %}<br><code>{{ r.code.value }}</code> {{ r.detail }}{% endfor %}
       <br><span class="muted small">limits <code>{{ v.limits_hash[:12] }}</code> · account <code>{{ v.account_hash[:12] }}</code></span></li>
     {% endfor %}
     </ol>
@@ -53,21 +55,21 @@
   <li>
     <h2>Decision</h2>
     {% if t.approval is none %}<p>None yet.</p>{% else %}
-    <p>{{ t.approval.decision.value }} at {{ t.approval.created_at | ts }} against verdict #{{ t.approval.risk_verdict_id }}{% if t.approval.note %}: {{ t.approval.note }}{% endif %}</p>
+    <p>{{ t.approval.decision.value }} at {{ t.approval.created_at | stamp }} against verdict #{{ t.approval.risk_verdict_id }}{% if t.approval.note %}: {{ t.approval.note }}{% endif %}</p>
     {% endif %}
   </li>
   <li>
     <h2>Order</h2>
     {% if t.order is none %}<p>Not sent.</p>{% else %}
-    <p>{{ t.order.client_order_id }} via {{ t.order.broker }} ({{ t.order.mode.value }}) at {{ t.order.sent_at | ts }}</p>
+    <p>{{ t.order.client_order_id }} via {{ t.order.broker }} ({{ t.order.mode.value }}) at {{ t.order.sent_at | stamp }}</p>
     <pre>{{ t.order.payload | tojson(indent=2) }}</pre>
-    {% for e in t.order_events %}<p>{{ e.status.value }} at {{ e.occurred_at | ts }}</p>{% endfor %}
+    {% for e in t.order_events %}<p>{{ e.status.value }} at {{ e.occurred_at | stamp }}</p>{% endfor %}
     {% endif %}
   </li>
   <li>
     <h2>Fills</h2>
     {% if not t.fills %}<p>None.</p>{% endif %}
-    {% for f in t.fills %}<p>{{ f.leg.value }} {{ f.side.value }} {{ f.qty }} at {{ f.price | money(f.currency) }}, fee {{ f.fee | money(f.currency) }} · {{ f.filled_at | ts }}</p>{% endfor %}
+    {% for f in t.fills %}<p>{{ f.leg.value }} {{ f.side.value }} {{ f.qty }} at {{ f.price | money(f.currency) }}, fee {{ f.fee | money(f.currency) }} · {{ f.filled_at | stamp }}</p>{% endfor %}
   </li>
 </ol>
 {% endblock %}

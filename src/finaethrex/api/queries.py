@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from finaethrex.analyst.stub import STUB_MODEL
+from finaethrex.api.equity import EquityNote, equity_note
 from finaethrex.api.evidence import EvidenceView, cited_evidence
 from finaethrex.risk import Decision, Order, Position
 from finaethrex.store import (
@@ -41,14 +42,20 @@ HUNDRED = Decimal(100)
 
 
 def latest_run(store: Store) -> Run | None:
-    row = store.conn.execute(
-        "SELECT id FROM runs ORDER BY started_at DESC, id DESC LIMIT 1"
-    ).fetchone()
-    return None if row is None else store.get_run(row[0])
+    """The latest run: the highest-numbered one that succeeded, the same rule proposal
+    expiry uses (migration 0007). With no successful run, the highest-numbered run of
+    any status, so a store whose only runs failed still shows them. Ordered by id, not
+    by clock: runs start one at a time, so ids follow start order."""
+    succeeded = store.latest_succeeded_run_id()
+    if succeeded is not None:
+        return store.get_run(succeeded)
+    row = store.conn.execute("SELECT max(id) FROM runs").fetchone()
+    return None if row is None or row[0] is None else store.get_run(row[0])
 
 
 def all_runs(store: Store) -> list[Run]:
-    rows = store.conn.execute("SELECT id FROM runs ORDER BY started_at DESC, id DESC").fetchall()
+    """Every run, newest first by id."""
+    rows = store.conn.execute("SELECT id FROM runs ORDER BY id DESC").fetchall()
     return [store.get_run(r[0]) for r in rows]
 
 
@@ -158,7 +165,8 @@ def run_summary(store: Store, run: Run) -> RunSummary:
     passed = blocked = undecided = entries_passed = 0
     for p in proposals:
         t = store.trace(p.id)
-        if t.risk_verdicts and t.risk_verdicts[-1].decision is Decision.PASS:
+        latest = latest_verdict(store, p.id)
+        if latest is not None and latest.decision is Decision.PASS:
             passed += 1
             entries_passed += p.order.intent == "entry"
         else:
@@ -210,13 +218,8 @@ class ProposalView:
     # The most recent run that succeeded, when it is not this proposal's own run.
     superseded_by: int | None = None
     other_exits: tuple[int, ...] = ()  # other live exits of the same symbol
-    # Holdings the run's snapshot flagged stale: left out of ``equity``.
-    stale_positions: tuple[Position, ...] = ()
-
-    @property
-    def stale_value(self) -> Decimal:
-        """The stale holdings at their last known prices: what ``equity`` leaves out."""
-        return sum((p.last_price * p.qty for p in self.stale_positions), Decimal(0))
+    # The run's snapshot: its equity and every holding left out of it.
+    note: EquityNote | None = None
 
     @property
     def expired(self) -> bool:
@@ -322,13 +325,8 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
         run_status=run_status,
         superseded_by=superseded_by,
         other_exits=other_live_exits(store, o.symbol, p.id) if live else (),
-        stale_positions=_stale_in_run(store, p.run_id),
+        note=None if p.run_id is None else equity_note(store.snapshot_for_run(p.run_id)),
     )
-
-
-def _stale_in_run(store: Store, run_id: int | None) -> tuple[Position, ...]:
-    snap = None if run_id is None else store.snapshot_for_run(run_id)
-    return () if snap is None else tuple(p for p in snap.positions if p.stale)
 
 
 def run_proposals(store: Store, run_id: int) -> list[ProposalView]:
@@ -401,16 +399,18 @@ class AttentionItem:
     pending_exit: int | None
 
 
-def _flagged_in(source: AccountSnapshot | None) -> str:
-    """'' for the run's own snapshot; otherwise which snapshot the flag comes from."""
+def _flagged_in(source: AccountSnapshot | None, newer: bool = False) -> str:
+    """'' for the run's own snapshot; otherwise which snapshot the flag comes from, and
+    why: a newer run's (``newer``), or the latest one because this run took none."""
     if source is None:
         return ""
     taken = source.taken_at.strftime("%Y-%m-%d %H:%M UTC")
     whose = "the account snapshot" if source.run_id is None else f"run #{source.run_id}'s snapshot"
-    return f"Flagged in {whose}, taken {taken}: this run took no snapshot of its own. "
+    why = "the newest one" if newer else "this run took no snapshot of its own"
+    return f"Flagged in {whose}, taken {taken}: {why}. "
 
 
-def stale_reason(p: Position, source: AccountSnapshot | None = None) -> str:
+def stale_reason(p: Position, source: AccountSnapshot | None = None, newer: bool = False) -> str:
     """Why a stale or unpriced holding needs attention. ``source`` is the snapshot that
     flagged it when that is not the run's own (the run failed before its snapshot
     step): the reason then names it, and does not claim the run shown left it out."""
@@ -431,12 +431,14 @@ def stale_reason(p: Position, source: AccountSnapshot | None = None) -> str:
         if source is None
         else " It is counted as zero in the equity used for risk."
     )
-    return f"{_flagged_in(source)}{what}{tail}"
+    return f"{_flagged_in(source, newer)}{what}{tail}"
 
 
-def foreign_reason(p: Position, base: str, source: AccountSnapshot | None = None) -> str:
+def foreign_reason(
+    p: Position, base: str, source: AccountSnapshot | None = None, newer: bool = False
+) -> str:
     return (
-        f"{_flagged_in(source)}Held in {p.currency}, not {base}: it cannot be valued "
+        f"{_flagged_in(source, newer)}Held in {p.currency}, not {base}: it cannot be valued "
         f"without FX, so it is left out of the equity used for risk, and the risk gate "
         f"blocks every new entry while it is held. It can still be exited."
     )
@@ -444,9 +446,9 @@ def foreign_reason(p: Position, base: str, source: AccountSnapshot | None = None
 
 def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
     """The proposer's needs-attention list for the run, then every stale, unpriced or
-    foreign-currency holding in the run's snapshot that is still held. When the run did
-    not succeed, every other held position is listed too, so each one can be exited by
-    hand: nothing from that run can be approved."""
+    foreign-currency holding in the run's snapshot that is still held. When the newest
+    run (this one or a later one) did not succeed or is still open, every other held
+    position is listed too, so each one can be exited by hand."""
     pr = proposer_run(store, run_id)
     entries = pr.result.get("needs_attention", []) if pr and isinstance(pr.result, dict) else []
     snap = store.latest_snapshot()
@@ -472,11 +474,13 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
             )
         )
     listed = {item.symbol for item in items}
-    # Stale flags come from this run's own snapshot. A run that failed before its
-    # snapshot step has none: then the latest snapshot's flags are shown, named as such.
+    # Flags come from the most recent snapshot, whichever run (or none) wrote it, and
+    # the reason names it when it is not this run's own: a later run's, perhaps one that
+    # failed, or the latest one because this run took none.
     own = store.snapshot_for_run(run_id)
-    flagged = own if own is not None else snap
-    source = None if own is not None else snap
+    flagged = snap
+    source = None if own is not None and snap is not None and snap.id == own.id else snap
+    is_newer = own is not None and source is not None
     # Only what is still held (the latest snapshot) is listed, at the quantity held now:
     # a holding sold since that snapshot has nothing left to exit.
     for p in () if flagged is None else flagged.positions:
@@ -484,8 +488,8 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
             items.append(
                 AttentionItem(
                     symbol=p.symbol,
-                    outcome="stale price",
-                    failure_reason=stale_reason(p, source),
+                    outcome="no price" if p.price_date is None else "stale price",
+                    failure_reason=stale_reason(p, source, is_newer),
                     analysis=None,
                     held_qty=held[p.symbol],
                     pending_exit=pending_exit(store, p.symbol),
@@ -498,23 +502,27 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
                 AttentionItem(
                     symbol=p.symbol,
                     outcome="foreign currency",
-                    failure_reason=foreign_reason(p, flagged.currency, source),
+                    failure_reason=foreign_reason(p, flagged.currency, source, is_newer),
                     analysis=None,
                     held_qty=held[p.symbol],
                     pending_exit=pending_exit(store, p.symbol),
                 )
             )
             listed.add(p.symbol)
-    run = store.get_run(run_id)
+    # The newest run of any status: when it failed or is still open (it may be newer
+    # than ``run_id``, the latest successful run), every held position is offered here,
+    # so each can be exited by hand whatever that run left behind.
+    newest_id = store.conn.execute("SELECT max(id) FROM runs").fetchone()[0]
+    run = store.get_run(max(run_id, newest_id or run_id))
     if run.status is not RunStatus.SUCCEEDED:
         if run.status is RunStatus.RUNNING:
             reason = (
-                f"Run #{run_id} is still running, so nothing from it can be approved yet. "
+                f"Run #{run.id} is still running, so nothing from it can be approved yet. "
                 "Exit by hand here if this position should be closed now."
             )
         else:
             reason = (
-                f"Run #{run_id} did not succeed, so nothing from it can be approved. Exit "
+                f"Run #{run.id} did not succeed, so nothing from it can be approved. Exit "
                 "by hand here if this position should be closed."
             )
         for symbol in sorted(set(held) - listed):

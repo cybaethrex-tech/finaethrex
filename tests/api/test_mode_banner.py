@@ -23,7 +23,7 @@ def test_the_banner_for_each_combination(file_live, env_live, css, label, text):
     store = Store(store.conn, allow_live=mode.live)
     with make_client(store, FixedClock(NOW), mode=mode) as client:
         login(client)
-        for page in ["/", "/proposals", "/attention", "/why-not", "/history", "/login", "/nope"]:
+        for page in ["/", "/proposals", "/attention", "/research", "/activity", "/login", "/nope"]:
             body = client.get(page).text
             assert f'<div class="banner {css}" role="status" id="mode-banner">' in body, page
             assert f'<strong class="mode">{label}</strong>' in body

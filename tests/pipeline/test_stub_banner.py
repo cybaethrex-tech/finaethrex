@@ -38,7 +38,11 @@ def run_pages(store, run_id: int) -> list[str]:
         f"/proposals/{pid}",
         f"/proposals/{pid}/trace",
         "/attention",
-        f"/why-not?run={run_id}&symbol=QVRN",
+        f"/research?run={run_id}&q=QVRN",
+        "/symbols/QVRN",
+        "/portfolio",
+        "/performance",
+        "/activity",
     ]
 
 
@@ -57,8 +61,8 @@ def test_every_page_of_a_stub_run_shows_the_banner(stub_store):
             assert page.status_code == 200, path
             assert BANNER in page.text, path
             assert 'id="stub-banner"' in page.text, path
-        history = client.get("/history").text
-        assert 'class="pill stub"' in history
+        activity = client.get("/activity").text
+        assert "with the stub analyst" in activity
 
 
 def test_a_live_pipeline_run_has_no_banner():
@@ -66,17 +70,17 @@ def test_a_live_pipeline_run_has_no_banner():
     run(store, analyst="live", llm=FakeLive())
     assert store.get_pipeline_run(1).analyst == "live"
     with client_for(store, store.get_run(1).finished_at) as client:
-        for path in [*run_pages(store, 1), "/history"]:
+        for path in [*run_pages(store, 1), "/activity"]:
             page = client.get(path)
             assert page.status_code == 200, path
             assert BANNER not in page.text, path
-            assert 'class="pill stub"' not in page.text, path
+            assert "with the stub analyst" not in page.text, path
 
 
 def test_the_seeded_demo_run_has_no_banner():
     store = seeded_store()
     with client_for(store, store.get_run(1).finished_at) as client:
-        for path in ("/", "/proposals", "/attention", "/history"):
+        for path in ("/", "/proposals", "/attention", "/activity"):
             assert BANNER not in client.get(path).text, path
 
 

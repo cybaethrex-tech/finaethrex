@@ -40,3 +40,6 @@ htmlcov/
 .idea/
 .vscode/
 .DS_Store
+
+# Page screenshots for review: not committed
+screenshots/

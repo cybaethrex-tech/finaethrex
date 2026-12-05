@@ -1,0 +1,142 @@
+{#- The workspace's components, each built once. Every value they print is autoescaped;
+    none of them places text in a script, style or URL context except a validated
+    symbol, which is URL-encoded. Numbers use the format filters (api/format.py). -#}
+
+{% macro help(term) -%}
+{%- set entry = GLOSSARY[term] -%}
+<details class="help"><summary><span aria-hidden="true">?</span><span class="sr-only">What is "{{ entry[0] }}"?</span></summary><span class="help-body" role="note"><strong>{{ entry[0] }}.</strong> {{ entry[1] }}</span></details>
+{%- endmacro %}
+
+{% macro term(key, label=None) -%}
+<span class="term">{{ label or GLOSSARY[key][0] }}{{ help(key) }}</span>
+{%- endmacro %}
+
+{% macro missing(reason) -%}
+<span class="missing"><span class="missing-mark" aria-hidden="true">—</span><span class="missing-reason">{{ reason }}</span></span>
+{%- endmacro %}
+
+{% macro symbol(sym) -%}
+<a class="sym num" href="/symbols/{{ sym | urlencode }}">{{ sym }}</a>
+{%- endmacro %}
+
+{#- kind: pass, block, ok, warn, info, neutral, stub, live. The word is always shown:
+    colour never carries the meaning alone. -#}
+{% macro badge(kind, word, mark=None) -%}
+<span class="badge badge-{{ kind }}">{% if mark %}<span class="badge-mark" aria-hidden="true">{{ mark }}</span>{% endif %}{{ word }}</span>
+{%- endmacro %}
+
+{% macro verdict_badge(decision) -%}
+{%- if decision == "PASS" -%}{{ badge("pass", "PASS", "✓") }}{%- else -%}{{ badge("block", "BLOCK", "✕") }}{%- endif -%}
+{%- endmacro %}
+
+{#- A signed profit or loss: the sign is always in the text; green or red only beside it. -#}
+{% macro pnl(value, currency="GBP", kind="money") -%}
+{%- if kind == "pct" -%}
+<span class="num {{ value | tone }}">{{ value | signed_pct }}</span>
+{%- else -%}
+<span class="num {{ value | tone }}">{{ value | signed_money(currency) }}</span>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro card(title, help_term=None, span=12, id=None, aside=None) -%}
+<section class="card span-{{ span }}"{% if id %} id="{{ id }}"{% endif %} aria-labelledby="{{ id or title | lower | replace(' ', '-') }}-title">
+  <header class="card-head">
+    <h2 id="{{ id or title | lower | replace(' ', '-') }}-title">{{ title }}{% if help_term %}{{ help(help_term) }}{% endif %}</h2>
+    {% if aside %}<span class="card-aside">{{ aside }}</span>{% endif %}
+  </header>
+  {{ caller() }}
+</section>
+{%- endmacro %}
+
+{% macro empty(text, hint=None) -%}
+<div class="empty-state"><p>{{ text }}</p>{% if hint %}<p class="muted">{{ hint }}</p>{% endif %}</div>
+{%- endmacro %}
+
+{#- level: info, warn, error, ok. -#}
+{% macro alert(level, title, text=None, href=None, link=None) -%}
+<div class="alert alert-{{ level }}" role="{{ 'alert' if level == 'error' else 'status' }}">
+  <span class="alert-mark" aria-hidden="true">{{ {"info": "i", "warn": "!", "error": "✕", "ok": "✓"}[level] }}</span>
+  <div><strong>{{ title }}</strong>{% if text %} <span>{{ text }}</span>{% endif %}{% if href %} <a href="{{ href }}">{{ link or "Open" }}</a>{% endif %}</div>
+</div>
+{%- endmacro %}
+
+{% macro stat_tile(tile, currency="GBP", as_of=None) -%}
+<div class="tile">
+  <dt>{{ term(tile.term) }}</dt>
+  <dd>
+    {%- if tile.value is none -%}{{ missing(tile.reason) }}
+    {%- elif tile.kind == "signed_money" -%}<span class="tile-value">{{ pnl(tile.value, currency) }}</span>
+    {%- else -%}<span class="tile-value num">{{ tile.value | money(currency) }}</span>
+    {%- endif -%}
+  </dd>
+  {% if as_of %}<span class="tile-stamp">as of {{ as_of }}</span>{% endif %}
+</div>
+{%- endmacro %}
+
+{#- A meter of used against limit. The bar is SVG (inline style is blocked by the CSP);
+    both numbers are always written out. -#}
+{% macro meter(m) -%}
+<div class="meter{{ ' is-over' if m.over else '' }}">
+  <div class="meter-head">
+    <span>{{ term(m.term) }}</span>
+    <span class="num meter-figures">{{ m.used_text }} <span class="muted">{{ m.connector }}</span> {{ m.limit_text }}{% if m.over %} {{ badge("block", "over the limit", "✕") }}{% endif %}</span>
+  </div>
+  {% if m.ratio is none %}
+  <p class="meter-missing">{{ missing(m.reason) }}</p>
+  {% else %}
+  {% set w = [[(m.ratio * 100) | float, 0] | max, 100] | min %}
+  <svg class="meter-bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+    <rect class="meter-track" x="0" y="0" width="100" height="6"/>
+    <rect class="meter-fill" x="0" y="0" width="{{ '%.2f' | format(w) }}" height="6"/>
+  </svg>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{#- A sortable column header: a link that sorts on the server. -#}
+{#- ``extra``: the page's other query parameters, as plain "&name=value" text (it is
+    autoescaped here, so it is never written as markup). -#}
+{% macro sort_th(label, key, current, direction, numeric=False, help_term=None, extra="") -%}
+{%- set active = key == current -%}
+{%- set next_dir = "desc" if active and direction == "asc" else "asc" -%}
+<th scope="col" class="{{ 'num' if numeric else '' }}"{% if active %} aria-sort="{{ 'ascending' if direction == 'asc' else 'descending' }}"{% endif %}>
+  <a class="sort" href="?sort={{ key }}&amp;dir={{ next_dir }}{{ extra }}">{{ label }}<span class="sort-mark" aria-hidden="true">{{ ("▲" if direction == "asc" else "▼") if active else "↕" }}</span></a>{% if help_term %}{{ help(help_term) }}{% endif %}
+</th>
+{%- endmacro %}
+
+{#- Every holding left out of the equity used for risk, on every page that shows it. -#}
+{% macro equity_note(note) -%}
+{%- if note is not none and note.uncounted -%}
+<div class="equity-note" role="note">
+  {#- div, not p: a <details> (the help) cannot sit inside a <p> -#}
+  <div class="note-line"><strong>Equity used for risk: <span class="num">{{ note.equity | money(note.currency) }}</span></strong>{{ help("equity_used_for_risk") }}
+  Not counted: {% for cur, total in note.totals() %}<span class="num">{{ total | money(cur) }}</span>{% if not loop.last %} and {% endif %}{% endfor %} at the last price known or recorded for each:</div>
+  <ul>
+    {% for u in note.uncounted %}{% set p = u.position %}
+    <li>{{ symbol(p.symbol) }} {{ p.qty | number }} shares:
+      {% if u.kind == "stale" %}{{ badge("warn", "stale price") }} last price {{ p.last_price | money(p.currency) }} on {{ p.price_date | day }}{% if p.price_age is not none %}, {{ p.price_age }} trading days old{% endif %}
+      {%- elif u.kind == "unpriced" %}{{ badge("warn", "no price") }} the data source has no price for it; {{ p.last_price | money(p.currency) }} is only the last price recorded
+      {%- else %}{{ badge("warn", "in " ~ p.currency) }} worth {{ u.value | money(p.currency) }}; it cannot be valued in {{ note.currency }} without currency conversion, and the risk gate blocks new entries while it is held
+      {%- endif %}{{ help(u.term) }}</li>
+    {% endfor %}
+  </ul>
+  <p class="muted small">From the account snapshot taken {{ note.taken_at | stamp }}{% if note.run_id %} by run #{{ note.run_id }}{% endif %}.</p>
+</div>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro step_badge(status) -%}
+{%- if status == "done" -%}{{ badge("ok", "done", "✓") }}
+{%- elif status == "failed" -%}{{ badge("block", "failed", "✕") }}
+{%- else -%}{{ badge("neutral", status) }}{%- endif -%}
+{%- endmacro %}
+
+{% macro run_badge(run) -%}
+{%- if run.status.value == "succeeded" -%}{{ badge("ok", "succeeded", "✓") }}
+{%- elif run.status.value == "failed" -%}{{ badge("block", "failed", "✕") }}
+{%- else -%}{{ badge("info", "running", "…") }}{%- endif -%}
+{%- endmacro %}
+
+{% macro duration(td) -%}
+{%- if td is none -%}—{%- else -%}{%- set s = td.total_seconds() | int -%}{% if s >= 3600 %}{{ s // 3600 }}h {% endif %}{% if s >= 60 %}{{ (s % 3600) // 60 }}m {% endif %}{{ s % 60 }}s{%- endif -%}
+{%- endmacro %}

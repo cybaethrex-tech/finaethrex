@@ -303,10 +303,11 @@ class FileDataProvider:
     directory fails the pipeline's ``universe`` step and is recorded with the run.
     """
 
-    def __init__(self, root: str | Path) -> None:
+    def __init__(self, root: str | Path, *, max_cuts: int | None = None) -> None:
         self.root = Path(root)
         self._all: dict[str, SymbolData] | None = None
         self._cuts: dict[date, dict[str, SymbolData]] = {}
+        self._max_cuts = max_cuts  # None: keep every cut (one pipeline run asks for one)
 
     def _load(self) -> dict[str, SymbolData]:
         if self._all is None:
@@ -318,6 +319,8 @@ class FileDataProvider:
         if isinstance(as_of, datetime) or not isinstance(as_of, date):
             raise DataError("as_of must be a date")
         if as_of not in self._cuts:
+            if self._max_cuts is not None and len(self._cuts) >= self._max_cuts:
+                del self._cuts[next(iter(self._cuts))]  # drop the oldest
             cutoff = _cutoff(as_of)
             self._cuts[as_of] = {
                 symbol: SymbolData(

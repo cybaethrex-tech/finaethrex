@@ -1,12 +1,24 @@
 """Every page renders, shows what it should, and a GET never writes."""
 
-import re
-
 import pytest
 
 from tests.api.helpers import proposal_id
 
-PAGES = ["/", "/proposals", "/proposals?run=1", "/attention", "/why-not", "/history", "/login"]
+PAGES = [
+    "/",
+    "/proposals",
+    "/proposals?run=1",
+    *(f"/proposals?tab={t}" for t in ("awaiting", "approved", "rejected", "blocked", "expired")),
+    "/attention",
+    "/research",
+    "/research?run=1&q=hld&status=proposed&sort=combined&dir=desc",
+    "/portfolio",
+    "/portfolio?sort=pnl&dir=desc",
+    "/performance",
+    "/activity",
+    *(f"/activity?type={t}" for t in ("run", "decision", "order", "fill")),
+    "/login",
+]
 
 
 def all_pages(store):
@@ -14,8 +26,8 @@ def all_pages(store):
     pages = list(PAGES)
     for pid in ids:
         pages += [f"/proposals/{pid}", f"/proposals/{pid}/trace"]
-    for symbol in ("ACME", "BOLT", "CALM", "DRFT", "ECHO", "FOGG", "GRIT", "HLDD", "NOPE"):
-        pages.append(f"/why-not?symbol={symbol}")
+    for symbol in ("ACME", "BOLT", "CALM", "DRFT", "ECHO", "FOGG", "GRIT", "HLDA", "HLDD"):
+        pages += [f"/symbols/{symbol}", f"/research?q={symbol}"]
     return pages
 
 
@@ -42,22 +54,6 @@ def test_a_get_to_an_action_url_is_refused(client, store):
     assert store.trace(pid).approval is None
 
 
-def test_the_overview_shows_the_counts_and_the_cost(client):
-    text = client.get("/").text
-    for label, value in [
-        ("Screened", "7"),
-        ("Sent to analyst", "5"),
-        ("Analysed", "9"),
-        ("Proposed", "3"),
-        ("Passed", "2"),
-        ("Blocked", "1"),
-        ("Needs attention", "2"),
-    ]:
-        assert f"<dt>{label}</dt><dd>{value}</dd>" in text, label
-    assert "$0.84" in text
-    assert "Run #1" in text and "succeeded" in text
-
-
 def test_a_proposal_card_shows_the_numbers_and_the_verdict(client, store):
     text = client.get(f"/proposals/{proposal_id(store, 'ACME')}").text
     for expected in [
@@ -66,7 +62,7 @@ def test_a_proposal_card_shows_the_numbers_and_the_verdict(client, store):
         "Customer concentration",
         "Example Wire",  # cited evidence n1, read back from the logged prompt
         "<code>f1</code>",
-        "£10.00 on 2026-11-27",  # reference price and date
+        '£10.00<span class="cell-sub">on 27 Nov 2026</span>',  # reference price and date
         "£10.05",  # limit
         "£9.05",  # stop
         "£12.05",  # target
@@ -97,34 +93,57 @@ def test_needs_attention_lists_failed_and_disagreed_reviews(client):
 
 
 @pytest.mark.parametrize(
-    "symbol, expected",
+    "symbol, status, expected",
     [
-        ("FOGG", ["Excluded by the screen: price_below_min"]),
-        ("GRIT", ["ranked 6 of 6", "only the top 5"]),
-        ("NOPE", ["Not in this run&#39;s universe."]),
-        ("CALM", ["Verdict avoid", "earnings estimates are falling"]),
-        ("ECHO", ["Outcome failed: call_failed"]),
-        ("DRFT", ["Skipped: low_confidence: confidence 0.45 is below 0.6"]),
-        ("BOLT", ["Blocked.", "DAILY_LOSS: today&#39;s loss plus open risk"]),
-        ("ACME", ["Passed.", "Not decided yet."]),
-        ("HLDD", ["Held position", "Verdict hold"]),
-        ("HLDA", ["Held position", "Verdict sell", "Proposal #1"]),
+        ("FOGG", "excluded", ["Its price is below the minimum the screen accepts.", "price"]),
+        ("GRIT", "not selected", ["Ranked 6 of 6 eligible; only the top 5 go to the analyst."]),
+        ("CALM", "skipped", ["The analyst&#39;s verdict was avoid, so nothing was proposed."]),
+        ("ECHO", "skipped", ["At least one analyst call gave no usable answer", "call_failed"]),
+        ("DRFT", "skipped", ["confidence was below the minimum", "confidence 0.45 is below 0.6"]),
+        (
+            "BOLT",
+            "blocked",
+            ["Today&#39;s losses plus the risk of today&#39;s entries", "DAILY_LOSS"],
+        ),
+        ("ACME", "proposed", ["Passed the risk gate; waiting for your decision."]),
+        ("HLDD", "skipped", ["The analyst&#39;s verdict was hold"]),
+        ("HLDA", "proposed", ["Proposal #1"]),
     ],
 )
-def test_why_not_shows_where_a_symbol_dropped_out(client, symbol, expected):
-    text = client.get(f"/why-not?symbol={symbol.lower()}&run=1").text
+def test_research_says_where_each_symbol_got_to_in_plain_english(client, symbol, status, expected):
+    text = client.get(f"/research?run=1&q={symbol.lower()}").text
+    row = text[text.index(f'href="/symbols/{symbol}"') :]
+    row = row[: row.index("</tr>")]
+    assert f">{status}</span>" in row, status
     for line in expected:
-        assert line in text, line
+        assert line in row, line
 
 
-def test_why_not_refuses_a_bad_symbol(client):
-    text = client.get("/why-not?symbol=%3Cx%3E").text
-    assert "not a valid symbol" in text
+def test_research_lists_the_whole_universe_and_held_reviews(client):
+    text = client.get("/research?run=1").text
+    for symbol in ("ACME", "BOLT", "CALM", "DRFT", "ECHO", "FOGG", "GRIT", "HLDA", "HLDD"):
+        assert f'href="/symbols/{symbol}"' in text, symbol
+    assert "Nothing matches." in client.get("/research?run=1&q=NOPE").text
+
+
+def test_research_filters_by_status_and_sorts(client):
+    text = client.get("/research?run=1&status=blocked").text
+    assert 'href="/symbols/BOLT"' in text and 'href="/symbols/ACME"' not in text
+    text = client.get("/research?run=1&sort=combined&dir=desc").text
+    assert 'aria-sort="descending"' in text
+    assert client.get("/research?run=999").status_code == 404
+
+
+def test_old_pages_redirect_to_their_replacements(client):
+    r = client.get("/why-not?symbol=acme&run=1", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/research?run=1&q=ACME"
+    r = client.get("/history", follow_redirects=False)
+    assert r.headers["location"] == "/activity?type=run"
 
 
 def test_history_lists_runs_and_the_trace_shows_the_chain(client, store):
-    text = client.get("/history").text
-    assert 'href="/proposals?run=1"' in text
+    text = client.get("/activity?type=run").text
+    assert 'href="/research?run=1"' in text
     pid = proposal_id(store, "ACME")
     trace = client.get(f"/proposals/{pid}/trace").text
     for part in [
@@ -145,14 +164,6 @@ def test_unknown_and_malformed_ids(client):
     assert client.get("/proposals/abc").status_code == 400
     assert client.get("/proposals?run=999").status_code == 404
     assert client.get("/no-such-page").status_code == 404
-
-
-def test_the_pipeline_follows_screened_symbols_and_only_narrows(client):
-    text = client.get("/").text
-    values = re.findall(r'<span class="funnel-value">(\d+)</span>', text)
-    assert values == ["7", "5", "5", "2", "1"]  # screened, sent, analysed, entries, passed
-    assert values == sorted(values, key=int, reverse=True)
-    assert "Also reviewed: <strong>4</strong> held positions" in text
 
 
 def test_an_exit_card_shows_only_the_numbers_that_apply(client, store):

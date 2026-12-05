@@ -1,7 +1,22 @@
 # Follow-ups
 
-Review findings rated below important, recorded instead of fixed on the branch where
-they were found. One line each, with where it came from.
+Review findings recorded instead of fixed on the branch where they were found. One line
+each, with where it came from.
+
+## High priority
+
+Rated important by review, but outside the lines of the final fix round and outside the
+guarded areas (approve, reject, manual exit, login and sessions, the risk gate, sizing,
+paper/live mode), so they did not block the merge. Fix these before other follow-ups.
+
+- PR #15: Home's Total profit or loss and Performance's average win and loss add realised P&L across currencies: books are per symbol, not per currency, so a closed $50 gain counts as £50 (`api/workspace.py:654`, `api/pages.py:676-688`). Add only the base currency's realised P&L, otherwise withhold the figure with a reason.
+- PR #15: Portfolio's "If every stop were hit" can show a gain: `(last_price - stop) * qty` is negative for a holding already below its stop and cancels real losses; "Loss if stopped" has the same formula (`api/pages.py:608`, `portfolio.html:35`). Floor each loss at zero or flag a holding already through its stop.
+- PR #15: Home and Portfolio show the stop and target of a trade that is fully closed, and say "No fills recorded" for a symbol that has fills: `_Book.stop/target` are not cleared when the lots reach zero (`api/workspace.py:210`).
+- One helper for the latest verdict: ProposalView.latest and the four risk_verdicts[-1] reads in decisions.py should all go through queries.latest_verdict, as its own small PR with a test that the approve path follows the shared rule.
+
+## Other follow-ups
+
+Rated below important. One line each.
 
 - PR #13: the proposer sizes against `store.latest_snapshot()` (latest by time), not the snapshot its own run just wrote (`pipeline/weekly.py`, proposer step); they differ if a later snapshot exists.
 - PR #13: the proposer skips entries when cash < 0 or equity <= 0, but not when start-of-day equity <= 0, which the gate blocks (`proposer/proposer.py`); those entries show as blocked instead of skipped with a reason.
@@ -12,6 +27,21 @@ they were found. One line each, with where it came from.
 - PR #13: `abandon` crashes with a traceback (exit 1) on a database error in `migrate` or Store setup instead of "refused" with exit 2 (`pipeline/__main__.py` abandon_command).
 - PR #13: the card's stale value adds stale holdings of different currencies into one figure in the order's currency (`api/queries.py` `stale_value`, `_card.html`).
 - PR #13: `PipelineAccount.describe()` prints "starting cash None" when there is no snapshot and no starting cash (`pipeline/account.py`).
-- PR #14: Overview's "Undecided … waiting for you" tile and the History page count expired proposals as undecided (`api/queries.py` `run_summary`); count them apart.
-- PR #14: `latest_run` and `all_runs` order runs by `started_at`, while expiry takes the most recent successful run by id (`api/queries.py`); with a clock that steps back, the default run shown can be an expired one. Order both by id.
+- [x] Done in the dashboard redesign: Home's "waiting for your decision" leaves expired proposals out and counts them apart. PR #14: Overview's "Undecided … waiting for you" tile and the History page count expired proposals as undecided (`api/queries.py` `run_summary`); count them apart.
+- [x] Done in the dashboard redesign: `latest_run` is the highest run that succeeded (else the highest), `all_runs` is ordered by id. PR #14: `latest_run` and `all_runs` order runs by `started_at`, while expiry takes the most recent successful run by id (`api/queries.py`); with a clock that steps back, the default run shown can be an expired one. Order both by id.
 - PR #14: `proposal_view` queries the latest successful run id once per card (`api/queries.py`); fetch it once per page in `run_proposals` and `exits_outside_runs`.
+- Dashboard redesign: the proposer's `no_slots` skip detail names the binding limit as counted before the run (e.g. "0 of 5 entries placed this week") even when the run's own entries filled it (`proposer/proposer.py` `capacity`); say how many this run already proposed.
+- PR #15: the data source's cut cache evicts first-in-first-out, not least-recently-used, so Performance and Recommendations rebuild whole-universe cuts on every load once there are more than 4 run dates (`data/files.py:323`).
+- PR #15: a broken or missing data directory is re-read once per lookup and every chart says the symbol "is not listed"; cache the load failure until the files change and report it as a directory failure (`data/files.py:312`, `api/pages.py:37`).
+- PR #15: templates still use the old `money`/`pct` filters (hyphen for negatives) beside `fmt.money`/`signed_money` (U+2212), so one page can show both (`api/app.py:64`).
+- PR #15: Performance counts break-even trades as losses (`pnl <= 0`), and the card is titled "Equity against the benchmark" though no benchmark is drawn (`api/pages.py:678`, `performance.html:8`).
+- PR #15: closed trades are counted per sell fill, not per trade: a 60 + 40 partial exit counts as two trades (`api/workspace.py:129`).
+- PR #15: a sell is matched to bought lots before shares from a starting holding, not first-in-first-out (`api/workspace.py:114`).
+- PR #15: Recommendations with `?run=N` leaves out manual and rule exits that belong to no run (`run_id IS NULL`) (`api/pages.py:145`).
+- PR #15: Recommendations and Home build a full proposal view for every proposal ever recorded on each load, under the store lock (`api/pages.py:162`, `api/workspace.py:330`).
+- PR #15: Home's "N positions need attention … Each can be exited by hand there" counts symbols no longer held, which have no exit form (`api/workspace.py:366`).
+- PR #15: the top bar and Home's Action needed grow with every failed or open run since the last success; show the newest and a count (`api/workspace.py:52`).
+- PR #15: Research says a passing proposal's run "did not succeed" while the run is still running (`api/pages.py:274`).
+- PR #15: cards and their charts share an element id, so screen readers announce the card heading as the chart's title (`symbol.html:230`, `portfolio.html:57`, `performance.html:68`).
+- PR #15: the decision trace shows times to the minute only, so events in the same minute cannot be ordered (`trace.html:50`).
+- PR #15: `run_summary`, `run_proposals`, `exits_outside_runs` and `why_not` have no callers left (`api/queries.py:158`); the PR #13 `stale_value` and PR #14 `proposal_view` lines above may describe code no page runs any more.

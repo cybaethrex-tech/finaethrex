@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "_ui.html" import badge, empty, help, sort_th, symbol, term %}
+{% block heading %}Research{% if res.run %} <span class="muted">· run #{{ res.run.id }}</span>{% endif %}{% endblock %}
+{% block subtitle %}<p class="subtitle">Every stock in the run's universe: its scores, the analyst's verdict, and how far it got, with the reason in plain English.</p>{% endblock %}
+{% block content %}
+{% if res.run is none %}
+{{ empty("No run has been recorded yet.", "Research lists a run's whole universe once the weekly pipeline has run.") }}
+{% else %}
+<form method="get" action="/research" class="filters" role="search">
+  <div class="field">
+    <label for="q">Search symbol or name</label>
+    <input id="q" name="q" type="search" value="{{ res.q }}" maxlength="64" autocomplete="off">
+  </div>
+  <div class="field">
+    <label for="status">Status</label>
+    <select id="status" name="status">
+      <option value="">All ({{ res.total }})</option>
+      {% for s in statuses %}<option value="{{ s }}"{% if res.status == s %} selected{% endif %}>{{ s | capitalize }} ({{ res.counts[s] }})</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="run">Run</label>
+    <select id="run" name="run">
+      {% for r in res.runs %}<option value="{{ r.id }}"{% if r.id == res.run.id %} selected{% endif %}>#{{ r.id }} · {{ r.status.value }} · {{ r.started_at | day }}</option>{% endfor %}
+    </select>
+  </div>
+  <input type="hidden" name="sort" value="{{ res.sort }}"><input type="hidden" name="dir" value="{{ res.direction }}">
+  <button type="submit" class="btn">Apply</button>
+  {% if res.q or res.status %}<a class="btn btn-ghost" href="/research?run={{ res.run.id }}">Clear</a>{% endif %}
+</form>
+<div class="muted small note-line">Showing {{ res.rows | length }} of {{ res.total }} (the screened universe, plus held positions the analyst reviewed) · data as of {{ res.as_of | day }} · scores are {{ term("percentile_score", "percentile scores") }}</div>
+{% if res.rows %}
+{% set extra = "&run=" ~ res.run.id ~ ("&q=" ~ (res.q | urlencode) if res.q else "") ~ ("&status=" ~ (res.status | urlencode) if res.status else "") %}
+<div class="card">
+<div class="table-scroll">
+<table class="data research">
+  <caption class="sr-only">The universe of run #{{ res.run.id }}, sortable by the column headers</caption>
+  <thead><tr>
+    {% for label, key, numeric, help_term in [
+        ("Rank", "rank", True, none), ("Symbol", "symbol", False, none),
+    ] %}{{ sort_th(label, key, res.sort, res.direction, numeric, help_term, extra) }}{% endfor %}
+    <th scope="col">Name</th>
+    {{ sort_th("Combined", "combined", res.sort, res.direction, True, "combined_score", extra) }}
+    {% for c in ("momentum", "trend", "quality", "volatility") %}{{ sort_th(c | capitalize, c, res.sort, res.direction, True, none, extra) }}{% endfor %}
+    <th scope="col">Analyst's verdict</th>
+    {{ sort_th("Confidence", "confidence", res.sort, res.direction, True, none, extra) }}
+    {{ sort_th("Status", "status", res.sort, res.direction, False, none, extra) }}
+  </tr></thead>
+  <tbody>
+  {% for r in res.rows %}
+  <tr>
+    <td class="num">{{ r.rank if r.rank is not none else "—" }}</td>
+    <th scope="row">{{ symbol(r.symbol) }}{% if r.held %} {{ badge("neutral", "held") }}{% endif %}</th>
+    <td>{{ r.name or "—" }}</td>
+    <td class="num">{{ "%.2f" | format(r.combined) if r.combined is not none else "—" }}</td>
+    {% for c in ("momentum", "trend", "quality", "volatility") %}<td class="num">{{ "%.2f" | format(r.components[c]) if c in r.components else "—" }}</td>{% endfor %}
+    <td>{{ r.verdict or "—" }}</td>
+    <td class="num">{{ r.confidence if r.confidence is not none else "—" }}</td>
+    <td class="status-cell">
+      {{ badge({"proposed": "ok", "blocked": "block", "skipped": "neutral", "not selected": "neutral", "excluded": "neutral"}[r.status], r.status, {"proposed": "✓", "blocked": "✕"}.get(r.status)) }}
+      <span class="reason">{{ r.reason }}{% if r.proposal_id %} <a href="/proposals/{{ r.proposal_id }}">Proposal #{{ r.proposal_id }}</a>{% endif %}</span>
+      {% if r.detail %}<span class="cell-sub">{{ r.detail }}</span>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+</div>
+{% else %}
+{{ empty("Nothing matches.", "Try another search or status, or clear the filters.") }}
+{% endif %}
+{% endif %}
+{% endblock %}

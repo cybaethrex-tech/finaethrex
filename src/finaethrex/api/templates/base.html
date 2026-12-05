@@ -1,72 +1,98 @@
 {% from "_icons.html" import icon, logo %}
+{% from "_ui.html" import badge, help, run_badge %}
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ title }} · Finaethrex</title>
 <link rel="stylesheet" href="/static/app.css">
-<script src="/static/app.js" defer></script>
+{#- Not deferred: it sets the remembered theme before the first paint. #}
+<script src="/static/app.js"></script>
 </head>
 <body class="{{ 'is-live' if mode.live else 'is-paper' }}">
+<a class="skip-link" href="#main">Skip to content</a>
+{% if mode.live %}
+<div class="live-bar" role="alert"><strong>LIVE</strong><span>Real orders, real money. Every order still needs the risk gate and your approval.</span></div>
+{% endif %}
 {% set nav_on = session or read_only %}
+{% set run_flags = flags if flags else none %}
 <div class="shell{{ '' if nav_on else ' shell-bare' }}">
   {% if nav_on %}
-  <aside class="sidebar">
-    <a class="brand" href="/">{{ logo() }}<span><strong>Finaethrex</strong><small>Weekly review</small></span></a>
-    <nav class="nav" aria-label="Main">
-      <a href="/"{{ ' aria-current=page' if path == '/' else '' }}>{{ icon("overview") }}<span>Overview</span></a>
-      <a href="/proposals"{{ ' aria-current=page' if path.startswith('/proposals') else '' }}>{{ icon("proposals") }}<span>Proposals</span></a>
-      <a href="/attention"{{ ' aria-current=page' if path == '/attention' else '' }}>{{ icon("attention") }}<span>Needs attention</span></a>
-      <a href="/why-not"{{ ' aria-current=page' if path == '/why-not' else '' }}>{{ icon("search") }}<span>Why not</span></a>
-      <a href="/history"{{ ' aria-current=page' if path == '/history' else '' }}>{{ icon("history") }}<span>History</span></a>
-    </nav>
+  <nav class="sidebar" aria-label="Main">
+    <a class="brand" href="/">{{ logo() }}<span><strong>Finaethrex</strong><small>Research workspace</small></span></a>
+    <ul class="nav">
+      {% for href, label, match in [
+          ("/", "Home", path == "/"),
+          ("/proposals", "Recommendations", path.startswith("/proposals")),
+          ("/research", "Research", path == "/research" or path.startswith("/symbols/")),
+          ("/portfolio", "Portfolio", path == "/portfolio"),
+          ("/performance", "Performance", path == "/performance"),
+          ("/activity", "Activity", path == "/activity"),
+          ("/attention", "Needs attention", path == "/attention"),
+      ] %}
+      <li><a href="{{ href }}"{{ ' aria-current=page' if match else '' }}>{{ label }}</a></li>
+      {% endfor %}
+    </ul>
     <div class="sidebar-foot">
-      <div class="mode-chip {{ 'live' if mode.live else 'paper' }}">{{ icon("shield") }}<span>{{ mode.label }} mode</span></div>
       {% if session %}
       <form method="post" action="/logout">
         <input type="hidden" name="csrf_token" value="{{ csrf }}">
-        <button type="submit" class="nav-button">{{ icon("logout") }}<span>Log out</span></button>
+        <button type="submit" class="nav-button">Log out</button>
       </form>
       {% elif read_only %}
-      <p class="sidebar-note">{{ icon("eye") }}<span>Read-only</span></p>
+      <p class="sidebar-note">Read-only</p>
       {% endif %}
     </div>
-  </aside>
+  </nav>
   {% endif %}
   <div class="main-col">
-    <div class="banner {{ 'live' if mode.live else 'paper' }}{{ ' disagree' if mode.disagree else '' }}" role="status" id="mode-banner">
-      {{ icon("alert" if mode.disagree or mode.live else "shield") }}
-      <strong class="mode">{{ mode.label }}</strong>
-      <span>{{ mode.explanation }}</span>
-    </div>
-    {% if flags and flags.stub %}
+    <header class="topbar">
+      <div class="banner {{ 'live' if mode.live else 'paper' }}{{ ' disagree' if mode.disagree else '' }}" role="status" id="mode-banner">
+        <strong class="mode">{{ mode.label }}</strong>
+        <span class="banner-text">{{ mode.explanation }}</span>
+      </div>
+      <div class="topbar-facts">
+        {% if shell and shell.latest %}
+        <span class="fact">{{ help("as_of") }}<span>Data as of <strong class="num">{{ shell.as_of | day }}</strong></span></span>
+        <span class="fact"><span>Run <a href="/research?run={{ shell.latest.id }}">#{{ shell.latest.id }}</a></span> {{ run_badge(shell.latest) }}</span>
+        {% for r in shell.newer %}
+        <span class="fact"><span>Run <a href="/activity?type=run">#{{ r.id }}</a></span> {{ run_badge(r) }}</span>
+        {% endfor %}
+        {% elif shell %}
+        <span class="fact muted">No run yet</span>
+        {% endif %}
+        <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false" hidden>Light theme</button>
+      </div>
+    </header>
+    {% if (run_flags and run_flags.stub) or (not run_flags and shell and shell.stub) %}
+    {% set stub_run = run_flags.run.id if run_flags else shell.latest.id %}
     <div class="banner stub" role="alert" id="stub-banner">
-      {{ icon("alert") }}
       <strong class="mode">STUB ANALYST: not real AI output</strong>
-      <span>Run #{{ flags.run.id }} used the stub analyst: its verdicts were read from a file in the data directory, not produced by a model.</span>
+      <span>Run #{{ stub_run }} used the stub analyst: its verdicts were read from a file in the data directory, not produced by a model.{{ help("stub_analyst") }}</span>
     </div>
     {% endif %}
     {% if flags and flags.failure %}
-    <p class="notice run-failed" id="run-failed">{{ icon("alert") }}<span>Run #{{ flags.run.id }} failed at step <strong>{{ flags.failure.step }}</strong>: {{ flags.failure.error }}. Nothing from it can be approved.</span></p>
+    <p class="notice run-failed" id="run-failed">Run #{{ flags.run.id }} failed at step <strong>{{ flags.failure.step }}</strong>: {{ flags.failure.error }}. Nothing from it can be approved.</p>
     {% endif %}
     {% if read_only %}
-    <p class="notice">{{ icon("lock") }}<span>Read-only: {{ token_env }} is not set, so no decision can be recorded.</span></p>
+    <p class="notice">Read-only: {{ token_env }} is not set, so no decision can be recorded.</p>
     {% endif %}
-    <header class="topbar">
+    <div class="page-head">
       <div>
         {% block crumbs %}{% endblock %}
         <h1>{% block heading %}{{ title }}{% endblock %}</h1>
         {% block subtitle %}{% endblock %}
       </div>
       <div class="topbar-actions">{% block actions %}{% endblock %}</div>
-    </header>
-    <main class="content">
+    </div>
+    <main class="content" id="main" tabindex="-1">
       {% if message %}
       <div class="msg {{ message.level }}" role="alert">{{ icon("check" if message.level == "ok" else "alert") }}<p>{{ message.text }}</p></div>
       {% endif %}
       {% block content %}{% endblock %}
     </main>
+    <footer class="footer">Paper trading research tool. Past results do not predict future results. Not financial advice.</footer>
   </div>
 </div>
 </body>

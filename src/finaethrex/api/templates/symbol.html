@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% from "_ui.html" import badge, card, empty, equity_note, help, missing, pnl, symbol, term, verdict_badge %}
+{% from "_charts.html" import chart_frame, chart_missing %}
+{% block crumbs %}<p class="crumbs"><a href="/research">Research</a> / {{ sv.symbol }}</p>{% endblock %}
+{% block heading %}{{ sv.symbol }}{% if sv.name %} <span class="muted">· {{ sv.name }}</span>{% endif %}{% endblock %}
+{% block subtitle %}<p class="subtitle">Its prices, the screener's scores across runs, every verdict from the analyst, every proposal, and the position if held.</p>{% endblock %}
+{% block content %}
+<div class="grid">
+  {% call card("Price", span=12, id="price") %}
+  {% if sv.chart %}{{ chart_frame(sv.chart, "price") }}{% else %}{{ chart_missing(sv.symbol ~ ": daily close", sv.chart_reason) }}{% endif %}
+  {% endcall %}
+
+  {% call card("Position", span=12, id="position") %}
+  {% if sv.position %}{% set r = sv.position %}
+  <dl class="strip">
+    <div><dt>Quantity</dt><dd>{{ r.qty | number }}</dd></div>
+    <div><dt>{{ term("average_cost") }}</dt><dd>{% if r.avg_cost is none %}{{ missing(r.cost_reason) }}{% else %}{{ r.avg_cost | money(r.currency) }}{% endif %}</dd></div>
+    <div><dt>Last price</dt><dd>{% if r.kind == "unpriced" %}unknown{% else %}{{ r.last_price | money(r.currency) }}<span class="cell-sub">{{ r.price_date | day }}</span>{% endif %}</dd></div>
+    <div><dt>Profit or loss</dt><dd>{% if r.pnl is none %}{{ missing(r.cost_reason or "No price.") }}{% else %}{{ pnl(r.pnl, r.currency) }} {{ pnl(r.pnl_pct, kind="pct") }}{% endif %}</dd></div>
+    <div><dt>{{ term("distance_to_stop") }}</dt><dd>{% if r.to_stop_pct is none %}{{ missing(r.levels_reason or "No price.") }}{% else %}{{ r.to_stop_pct | signed_pct }}<span class="cell-sub">stop {{ r.stop | money(r.currency) }}</span>{% endif %}</dd></div>
+    <div><dt>{{ term("distance_to_target") }}</dt><dd>{% if r.to_target_pct is none %}{{ missing(r.levels_reason or "No target.") }}{% else %}{{ r.to_target_pct | signed_pct }}<span class="cell-sub">target {{ r.target | money(r.currency) }}</span>{% endif %}</dd></div>
+  </dl>
+  {% if r.kind != "counted" %}{{ equity_note(sv.note) }}{% endif %}
+  {% else %}
+  {{ empty("Not held.", "It is not in the latest account snapshot.") }}
+  {% endif %}
+  {% endcall %}
+
+  {% call card("Scores across runs", span=12, id="scores", aside="percentile scores, 0 to 1") %}
+  {% if sv.scores %}
+  <div class="table-scroll"><table class="data">
+    <caption class="sr-only">The screener's scores for {{ sv.symbol }} in each run</caption>
+    <thead><tr><th scope="col">Run</th><th scope="col">Data as of</th><th scope="col" class="num">Rank</th><th scope="col" class="num">Combined{{ help("combined_score") }}</th><th scope="col" class="num">Momentum</th><th scope="col" class="num">Trend</th><th scope="col" class="num">Quality</th><th scope="col" class="num">Volatility</th><th scope="col">Screen</th></tr></thead>
+    <tbody>{% for s in sv.scores | reverse %}
+    <tr><td><a href="/research?run={{ s.run_id }}&amp;q={{ sv.symbol | urlencode }}">#{{ s.run_id }}</a></td><td class="num">{{ s.as_of | day }}</td><td class="num">{{ s.rank if s.rank is not none else "—" }}</td><td class="num">{{ "%.2f" | format(s.combined) if s.combined is not none else "—" }}</td>
+    {% for c in ("momentum", "trend", "quality", "volatility") %}<td class="num">{{ "%.2f" | format(s.components[c]) if c in s.components else "—" }}</td>{% endfor %}
+    <td>{{ s.note }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ empty("No screen has scored it.", "It has not been in a run's universe.") }}{% endif %}
+  {% endcall %}
+
+  {% call card("The analyst's verdicts", span=12, id="verdicts") %}
+  {% if sv.verdicts %}
+  <ol class="timeline verdicts">
+    {% for x in sv.verdicts | reverse %}
+    <li>
+      <div class="tl-head"><strong>Run #{{ x.run_id }}</strong> <span class="muted num">{{ x.as_of | day }}</span>
+        {% if x.verdict %}{{ badge("neutral", x.verdict) }}{% endif %}
+        {% if x.confidence is not none %}<span class="fact">confidence <strong class="num">{{ x.confidence }}</strong></span>{% endif %}
+        {% if x.agreed is true %}{{ badge("ok", "both calls agreed", "✓") }}{% elif x.agreed is false %}{{ badge("neutral", "calls did not agree: " ~ (x.outcome or "no verdict")) }}{% endif %}
+        {% if x.mode %}<span class="muted small">{{ "held position review" if x.mode == "review" else "new candidate" }}</span>{% endif %}
+      </div>
+      <p class="muted small">{{ x.explanation }}</p>
+      {% if x.thesis %}<blockquote class="thesis">{{ x.thesis }}</blockquote>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}{{ empty("The analyst has not been asked about it.") }}{% endif %}
+  {% endcall %}
+
+  {% call card("Proposals", span=12, id="proposals") %}
+  {% if sv.proposals %}
+  <div class="table-scroll"><table class="data">
+    <caption class="sr-only">Every proposal for {{ sv.symbol }} and its outcome</caption>
+    <thead><tr><th scope="col">Proposal</th><th scope="col">Made</th><th scope="col">Order</th><th scope="col">Risk gate</th><th scope="col">Outcome</th></tr></thead>
+    <tbody>{% for v, tab in sv.proposals | reverse %}{% set o = v.proposal.order %}
+    <tr><td><a href="/proposals/{{ v.proposal.id }}">#{{ v.proposal.id }}</a></td><td class="num">{{ v.proposal.created_at | stamp }}</td>
+    <td>{{ o.side }} {{ o.qty | number }}{% if o.entry_price is not none %} at {{ o.entry_price | money(o.currency) }}{% endif %} ({{ v.proposal.source.value }})</td>
+    <td>{% if v.latest %}{{ verdict_badge(v.latest.decision.value) }}{% else %}—{% endif %}</td>
+    <td>{{ {"awaiting": "waiting for your decision", "approved": "approved", "rejected": "rejected", "blocked": "cannot be approved", "expired": "expired"}[tab] }}{% if v.order %}, sent {{ v.order.sent_at | stamp }}{% endif %} · <a href="/proposals/{{ v.proposal.id }}/trace">trace</a></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ empty("No proposal has been made for it.") }}{% endif %}
+  {% endcall %}
+</div>
+{% endblock %}

@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% from "_ui.html" import card, empty, missing, pnl, symbol, term %}
+{% from "_charts.html" import chart_frame %}
+{% block subtitle %}<p class="subtitle">How the account has done, and what happened to the price after every buy the analyst agreed on. Past results do not predict future results.</p>{% endblock %}
+{% block content %}
+{% set pf = perf %}
+<div class="grid">
+  {% call card("Equity against the benchmark", span=12, id="equity") %}{{ chart_frame(pf.curve, "equity") }}{% endcall %}
+  <dl class="tiles span-12 tiles-4" aria-label="Closed trades">
+    {% for s in pf.stats %}
+    <div class="tile"><dt>{{ s.label }}</dt><dd>{% if s.value is none %}{{ missing(s.reason) }}{% else %}<span class="tile-value num">{{ s.value }}</span>{% endif %}</dd></div>
+    {% endfor %}
+  </dl>
+  {% call card("After each agreed buy", span=12, id="buys", aside="price change from the run's as-of date to " ~ (pf.latest_as_of | day)) %}
+  {% if pf.buys %}
+  <div class="table-scroll"><table class="data">
+    <caption class="sr-only">Every buy verdict on which both analyst calls agreed, with the price change since</caption>
+    <thead><tr><th scope="col">Symbol</th><th scope="col">Name</th><th scope="col">Run</th><th scope="col">Data as of</th><th scope="col" class="num">Confidence</th><th scope="col" class="num">Close then</th><th scope="col" class="num">Close now</th><th scope="col" class="num">Change</th></tr></thead>
+    <tbody>{% for b in pf.buys %}
+    <tr><th scope="row">{{ symbol(b.symbol) }}</th><td>{{ b.name or "—" }}</td><td><a href="/research?run={{ b.run_id }}&amp;q={{ b.symbol | urlencode }}">#{{ b.run_id }}</a></td><td class="num">{{ b.as_of | day }}</td>
+    <td class="num">{{ b.confidence if b.confidence is not none else "—" }}</td>
+    <td class="num">{{ b.close_then | money(b.currency) if b.close_then is not none else "—" }}</td>
+    <td class="num">{% if b.close_now is not none %}{{ b.close_now | money(b.currency) }}<span class="cell-sub">{{ b.now_date | day }}</span>{% else %}—{% endif %}</td>
+    <td class="num">{% if b.change is not none %}{{ pnl(b.change, kind="pct") }}{% else %}<span class="muted" title="{{ b.reason }}">—</span>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% set reasons = pf.buys | map(attribute="reason") | reject("none") | unique | list %}
+  {% if reasons %}<p class="table-note">Shown as — : {{ reasons | join(" ") }}</p>{% endif %}
+  <p class="table-note">A buy verdict counts here whether or not it was proposed or approved: this measures the analyst's calls, not trades.</p>
+  {% else %}{{ empty("No buy verdict has been agreed yet.") }}{% endif %}
+  {% endcall %}
+</div>
+{% endblock %}

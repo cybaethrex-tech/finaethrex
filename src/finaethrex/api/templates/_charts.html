@@ -1,0 +1,67 @@
+{#- Server-rendered SVG charts (geometry in api/charts.py). No script; every label is
+    autoescaped text. Each has a title saying what it shows, a one-sentence summary for
+    screen readers, axis labels and a "data as of" note. -#}
+
+{% macro chart_frame(f, id) -%}
+<figure class="chart" aria-labelledby="{{ id }}-title">
+  <figcaption>
+    <span class="chart-title" id="{{ id }}-title">{{ f.title }}</span>
+    {% if f.as_of %}<span class="chart-asof">Data as of {{ f.as_of | day }}</span>{% endif %}
+  </figcaption>
+  <p class="sr-only" id="{{ id }}-summary">{{ f.summary }}</p>
+  {% if f.series %}
+  <svg class="chart-svg" viewBox="0 0 {{ f.width }} {{ f.height }}" role="img" aria-labelledby="{{ id }}-title {{ id }}-summary" focusable="false">
+    {% for t in f.y_ticks %}
+    <line class="grid-line" x1="{{ f.left }}" x2="{{ f.right }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
+    <text class="axis-label" x="{{ f.left - 6 }}" y="{{ t.pos }}" text-anchor="end" dominant-baseline="middle">{{ t.label }}</text>
+    {% endfor %}
+    {% for t in f.x_ticks %}
+    <line class="tick" x1="{{ t.pos }}" x2="{{ t.pos }}" y1="{{ f.bottom }}" y2="{{ f.bottom + 4 }}"/>
+    <text class="axis-label" x="{{ t.pos }}" y="{{ f.bottom + 16 }}" text-anchor="middle">{{ t.label }}</text>
+    {% endfor %}
+    <line class="axis" x1="{{ f.left }}" x2="{{ f.right }}" y1="{{ f.bottom }}" y2="{{ f.bottom }}"/>
+    <text class="axis-label axis-title" x="12" y="{{ (f.top + f.bottom) / 2 }}" transform="rotate(-90 12 {{ (f.top + f.bottom) / 2 }})" text-anchor="middle">{{ f.y_label }}</text>
+    {% for l in f.levels %}
+    <line class="level {{ l.cls }}" x1="{{ f.left }}" x2="{{ f.right }}" y1="{{ l.y }}" y2="{{ l.y }}"/>
+    <text class="level-label" x="{{ f.right + 6 }}" y="{{ l.label_y if l.label_y is not none else l.y }}" dominant-baseline="middle">{{ l.label }}</text>
+    {% endfor %}
+    {% for s in f.series %}
+    <polyline class="series {{ s.cls }}" points="{{ s.points }}"/>
+    {% if not f.levels %}<text class="series-label {{ s.cls }}-label" x="{{ f.right + 6 }}" y="{{ s.end_y }}" dominant-baseline="middle">{{ s.label }}</text>{% endif %}
+    {% endfor %}
+  </svg>
+  {% if f.levels %}
+  <ul class="legend" aria-hidden="true">{% for s in f.series %}<li><svg width="22" height="8"><line class="series {{ s.cls }}" x1="0" x2="22" y1="4" y2="4"/></svg>{{ s.label }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% else %}
+  <div class="empty-state chart-empty"><p>{{ f.summary }}</p></div>
+  {% endif %}
+  {% for n in f.notes %}<p class="chart-note">{{ n }}</p>{% endfor %}
+</figure>
+{%- endmacro %}
+
+{% macro bars_chart(b, id, as_of=None) -%}
+<figure class="chart" aria-labelledby="{{ id }}-title">
+  <figcaption>
+    <span class="chart-title" id="{{ id }}-title">{{ b.title }}</span>
+    {% if as_of %}<span class="chart-asof">Data as of {{ as_of | day }}</span>{% endif %}
+  </figcaption>
+  <p class="sr-only">{{ b.summary }}</p>
+  <table class="bar-rows" aria-hidden="true">
+    {% for r in b.rows %}
+    <tr class="{{ r.cls }}">
+      <th scope="row">{{ r.label }}</th>
+      <td class="bar-cell"><svg class="hbar" viewBox="0 0 100 8" preserveAspectRatio="none" focusable="false"><rect class="hbar-track" x="0" y="0" width="100" height="8"/><rect class="hbar-fill" x="0" y="0" width="{{ r.width }}" height="8"/></svg></td>
+      <td class="num">{{ r.value_text }}</td>
+      <td class="bar-sub">{{ r.sub_text }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% for n in b.notes %}<p class="chart-note">{{ n }}</p>{% endfor %}
+</figure>
+{%- endmacro %}
+
+{% macro chart_missing(title, reason) -%}
+<figure class="chart"><figcaption><span class="chart-title">{{ title }}</span></figcaption>
+<div class="empty-state chart-empty"><p>No chart.</p><p class="muted">{{ reason }}</p></div></figure>
+{%- endmacro %}

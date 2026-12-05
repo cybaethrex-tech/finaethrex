@@ -14,7 +14,8 @@ TEMPLATE_TAGS = {
     "header", "nav", "a", "form", "input", "button", "main", "p", "h1", "h2", "h3", "h4",
     "section", "ul", "ol", "li", "details", "summary", "code", "dl", "dt", "dd", "label",
     "textarea", "article", "pre", "br", "table", "thead", "tbody", "tr", "th", "td",
-    "select", "option", "aside", "footer", "blockquote", "small",
+    "select", "option", "aside", "footer", "blockquote", "small", "caption",
+    "figure", "figcaption", "polyline", "line", "text",
     "svg", "path", "rect", "circle", "ellipse",
 }  # fmt: skip
 
@@ -43,13 +44,14 @@ def assert_inert(text):
     c = parse(text)
     assert set(c.tags) <= TEMPLATE_TAGS, set(c.tags) - TEMPLATE_TAGS
     assert not [name for name, _ in c.attrs if name.startswith("on")]
-    assert c.scripts == [{"src": "/static/app.js", "defer": None}]
+    # Not deferred: it sets the remembered theme before the first paint.
+    assert c.scripts == [{"src": "/static/app.js"}]
     assert "<script>" not in text and "<img" not in text and "<b>" not in text
 
 
 def test_a_thesis_with_a_script_renders_inert(client, store):
     pid = proposal_id(store, "BOLT")
-    for page in [f"/proposals/{pid}", "/proposals", f"/proposals/{pid}/trace"]:
+    for page in [f"/proposals/{pid}", "/proposals?tab=blocked", f"/proposals/{pid}/trace"]:
         text = client.get(page).text
         assert_inert(text)
         assert "Momentum is strong. &lt;script&gt;alert(&#34;thesis&#34;)&lt;/script&gt;" in text
@@ -76,7 +78,13 @@ def test_a_hostile_note_and_reason_render_inert(client, store):
     reason = "<img src=x onerror=alert(1)> \"'"
     exit_ = post(client, "/attention/exit", {"symbol": "HLDB", "reason": reason}, follow=False)
     exit_page = exit_.headers["location"].split("?")[0]
-    for page in [f"/proposals/{pid}", exit_page, f"{exit_page}/trace", "/why-not?symbol=BOLT"]:
+    for page in [
+        f"/proposals/{pid}",
+        exit_page,
+        f"{exit_page}/trace",
+        "/research?q=BOLT",
+        "/symbols/BOLT",
+    ]:
         text = client.get(page).text
         assert_inert(text)
     assert (
@@ -90,3 +98,35 @@ def test_every_page_is_inert(client, store):
 
     for page in all_pages(store):
         assert_inert(client.get(page).text)
+
+
+class Nesting(HTMLParser):
+    """Finds a <details> (the help element) inside a <p>: browsers close the <p> there,
+    which breaks the line in the middle of a sentence."""
+
+    def __init__(self):
+        super().__init__()
+        self.open_p = 0
+        self.bad = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "p":
+            self.open_p += 1
+        elif tag in ("details", "div", "ul", "ol", "table", "figure") and self.open_p:
+            self.bad += 1
+
+    def handle_endtag(self, tag):
+        if tag == "p" and self.open_p:
+            self.open_p -= 1
+
+
+def test_no_block_element_sits_inside_a_paragraph(client, store):
+    from tests.api.test_pages import all_pages
+
+    for page in all_pages(store):
+        response = client.get(page)
+        if response.status_code != 200:
+            continue
+        n = Nesting()
+        n.feed(response.text)
+        assert n.bad == 0, page

@@ -61,6 +61,7 @@ def make_client(
     *,
     token: str | None = TOKEN,
     mode: TradingMode = PAPER,
+    data=None,
 ) -> TestClient:
     app = create_app(
         store,
@@ -69,6 +70,7 @@ def make_client(
         account=SnapshotAccountProvider(store, ZONE),
         clock=clock,
         token=token,
+        data=data,
     )
     return TestClient(app, base_url=BASE, headers={"Origin": BASE}, follow_redirects=False)
 
