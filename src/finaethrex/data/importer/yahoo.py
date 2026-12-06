@@ -84,9 +84,14 @@ def fetch_raw(ticker: str, start: date, end: date) -> dict[str, Any]:
     """Everything :func:`convert` needs for ``ticker``, as JSON-ready values. Network.
     Raises SourceError for anything it cannot read, never another exception."""
     try:
+        import scipy  # noqa: F401  (price repair needs both; fail before any request)
+        import sklearn  # noqa: F401
         import yfinance as yf
-    except ImportError:
-        raise SourceError('yfinance is not installed: pip install -e ".[yfinance]"') from None
+    except ImportError as exc:
+        raise SourceError(
+            f"{exc.name} is not installed (yfinance and its price repair need it): "
+            'pip install -e ".[yfinance]"'
+        ) from None
     try:
         t = yf.Ticker(ticker)
         balance = _statement(t.balance_sheet, (EQUITY, *DEBT_ROWS, SHARES))

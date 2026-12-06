@@ -7,7 +7,10 @@ new forms, and this report is where it shows up. The pipeline never reads it.
 Counts, for the download and for each symbol written:
 
 * ``symbols_downloaded`` / ``symbols_skipped``: written, and left out with a reason.
-* ``bars_repaired``: bars the provider changed with its own price repair.
+* ``bars_repaired``: bars the provider changed with its own price repair. With yfinance
+  this is mostly dividend adjustments: correcting one dividend in ``adj_close`` marks
+  every bar before it, so the count can be most of the history while the traded prices
+  are untouched.
 * ``bars_dropped``: bars the importer could not use (bad prices, holidays, duplicates).
 * ``splits_applied``: splits that scaled a share count for a market cap.
 * ``market_caps_left_out``: market caps that had a share count and a close, but were left

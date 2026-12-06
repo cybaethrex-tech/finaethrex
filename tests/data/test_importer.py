@@ -523,6 +523,29 @@ class _Frame:
         self.empty = not rows
 
 
+def _fake_modules(monkeypatch, yfinance) -> None:
+    """yfinance, and the two packages its price repair needs (not in the dev install)."""
+    import sys
+    import types
+
+    monkeypatch.setitem(sys.modules, "yfinance", yfinance)
+    monkeypatch.setitem(sys.modules, "scipy", types.SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "sklearn", types.SimpleNamespace())
+
+
+@pytest.mark.parametrize("missing", ["yfinance", "scipy", "sklearn"])
+def test_a_missing_package_is_named_before_any_request(monkeypatch, missing):
+    import sys
+    import types
+
+    from finaethrex.data.importer.yahoo import fetch_raw
+
+    _fake_modules(monkeypatch, types.SimpleNamespace(Ticker=None))
+    monkeypatch.setitem(sys.modules, missing, None)  # import raises ImportError
+    with pytest.raises(SourceError, match=rf"{missing} is not installed.*\[yfinance\]"):
+        fetch_raw("X.L", date(2026, 1, 1), date(2026, 6, 1))
+
+
 class _History:
     """Just enough of the frame ``Ticker.history`` returns."""
 
@@ -543,7 +566,6 @@ def _yf_row(close, *, split=0.0, repaired=False):
 
 def _fake_yfinance(monkeypatch, *, history=None, balance=None, fail=None):
     """A yfinance whose Ticker records each history call's arguments."""
-    import sys
     import types
 
     calls: list[dict] = []
@@ -568,7 +590,7 @@ def _fake_yfinance(monkeypatch, *, history=None, balance=None, fail=None):
         def splits(self):  # the second, quietly failing request the importer must not make
             raise AssertionError("splits come from the checked history request")
 
-    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=T))
+    _fake_modules(monkeypatch, types.SimpleNamespace(Ticker=T))
     return calls
 
 
@@ -664,7 +686,6 @@ def test_a_malformed_story_is_skipped_with_its_reason(bad):
 
 def test_a_yfinance_response_of_an_unexpected_shape_is_a_source_error(monkeypatch):
     """Anything odd in what yfinance returns becomes a SourceError for that symbol."""
-    import sys
     import types
 
     from finaethrex.data.importer.yahoo import fetch_raw
@@ -680,7 +701,7 @@ def test_a_yfinance_response_of_an_unexpected_shape_is_a_source_error(monkeypatc
         balance_sheet = income_stmt = None
         news = ["a string"]
 
-    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=Odd))
+    _fake_modules(monkeypatch, types.SimpleNamespace(Ticker=Odd))
     with pytest.raises(SourceError):
         fetch_raw("VOD.L", date(2026, 1, 1), date(2026, 2, 1))
 
