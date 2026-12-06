@@ -925,8 +925,9 @@ def test_the_summary_line():
         symbols={},
     )
     assert summary_line(report) == (
-        "yfinance, downloaded 2026-12-06: 97 of 100 symbols, 3 skipped; 12 bars repaired, "
-        "1 split applied, 4 market caps left out, 6 with debt assumed zero, "
+        "yfinance, downloaded 2026-12-06: 97 of 100 symbols, 3 skipped; "
+        "12 bars with any repair (mostly rebuilt dividend adjustments), 1 split applied, "
+        "4 market caps left out, 6 with debt assumed zero, "
         "2 news items skipped"
     )
 

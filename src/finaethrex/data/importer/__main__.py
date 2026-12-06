@@ -33,7 +33,7 @@ from finaethrex.data.importer.checks import DEFAULT_MAX_DAILY_MOVE_PCT, check_mo
 from finaethrex.data.importer.sources import SOURCES, SourceError, UniverseEntry, make_source
 from finaethrex.data.importer.writer import check_download, write_directory
 from finaethrex.data.provider import DataError
-from finaethrex.data.quality import build_report, summary_line
+from finaethrex.data.quality import REPAIRED, build_report, summary_line
 from finaethrex.screener import TradingCalendar
 from finaethrex.screener import load_config as load_screener_config
 
@@ -142,7 +142,7 @@ def main(
             downloads.append(d)
             note = f", {d.dropped_bars} bad bars dropped" if d.dropped_bars else ""
             if d.repaired_bars:
-                note += f", {d.repaired_bars} bars repaired by {args.provider}"
+                note += f", {d.repaired_bars} bars {REPAIRED}"
             print(
                 f"{entry.symbol}: {len(d.bars)} bars, {len(d.fundamentals)} fundamentals, "
                 f"{len(d.evidence)} news{note}",

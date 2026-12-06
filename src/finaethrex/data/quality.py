@@ -31,6 +31,9 @@ from typing import Any
 from finaethrex.data.provider import DataError
 
 QUALITY = "quality.json"
+REPAIRED = (
+    "with any repair (mostly rebuilt dividend adjustments)"  # what bars_repaired counts, in words
+)
 
 
 @dataclass(frozen=True)
@@ -137,7 +140,7 @@ def summary_line(r: QualityReport) -> str:
     return (
         f"{r.provider}, downloaded {r.downloaded_on.isoformat()}: "
         f"{t.symbols_downloaded} of {r.universe} symbols, {t.symbols_skipped} skipped; "
-        f"{_n(t.bars_repaired, 'bar', 'bars')} repaired, "
+        f"{_n(t.bars_repaired, 'bar', 'bars')} {REPAIRED}, "
         f"{_n(t.splits_applied, 'split', 'splits')} applied, "
         f"{_n(t.market_caps_left_out, 'market cap', 'market caps')} left out, "
         f"{t.debt_assumed_zero} with debt assumed zero, "

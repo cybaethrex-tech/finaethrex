@@ -14,7 +14,7 @@
   <div><dt>Provider</dt><dd>{{ r.provider }}</dd></div>
   <div><dt>Downloaded</dt><dd class="num">{{ r.downloaded_on | day }}</dd></div>
   <div><dt>Symbols</dt><dd class="num">{{ t.symbols_downloaded }} of {{ r.universe }} written, {{ t.symbols_skipped }} skipped</dd></div>
-  <div><dt>Bars repaired by the provider</dt><dd class="num">{{ t.bars_repaired }} <span class="muted">(mostly dividend adjustments: one corrected dividend marks every bar before it)</span></dd></div>
+  <div><dt>Bars with any repair (mostly rebuilt dividend adjustments)</dt><dd class="num">{{ t.bars_repaired }} <span class="muted">yfinance marks every bar before a dividend it corrects</span></dd></div>
   <div><dt>Bars dropped as unusable</dt><dd class="num">{{ t.bars_dropped }}</dd></div>
   <div><dt>Splits applied to market caps</dt><dd class="num">{{ t.splits_applied }}</dd></div>
   <div><dt>Market caps left out (split history unknown)</dt><dd class="num">{{ t.market_caps_left_out }}</dd></div>
@@ -39,7 +39,7 @@
 {% if rows %}
 <div class="table-wrap"><table>
   <thead><tr>
-    <th scope="col">Symbol</th><th scope="col" class="num">Bars repaired</th><th scope="col" class="num">Bars dropped</th>
+    <th scope="col">Symbol</th><th scope="col" class="num">Bars with any repair (mostly rebuilt dividend adjustments)</th><th scope="col" class="num">Bars dropped</th>
     <th scope="col" class="num">Splits applied</th><th scope="col" class="num">Market caps left out</th>
     <th scope="col" class="num">Debt assumed zero</th><th scope="col">News skipped</th>
   </tr></thead>

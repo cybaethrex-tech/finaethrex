@@ -15,6 +15,7 @@ paper/live mode), so they did not block the merge. Fix these before other follow
 - One helper for the latest verdict: ProposalView.latest and the four risk_verdicts[-1] reads in decisions.py should all go through queries.latest_verdict, as its own small PR with a test that the approve path follows the shared rule.
 - PR #17 review (pre-existing, also on main): an answer with a number like `1E+99999999999999999999` makes `json.loads(parse_float=Decimal)` raise `decimal.InvalidOperation`, which `answer_faults` does not catch, so one answer ends the whole analyst run (`analyst/schema.py:162`). Catch it and return an unparseable fault.
 - PR #17 review (pre-existing, also on main): an answer of deeply nested brackets makes `json.loads` raise `RecursionError`, which nothing catches, so one answer ends the whole analyst run (`analyst/schema.py:152`). Catch it and return an unparseable fault.
+- PR #16: the quality report's repair count is blunt: yfinance marks every bar before a dividend it corrects, so a real price repair is hidden among rebuilt dividend adjustments (`data/importer/yahoo.py`, `data/quality.py`). Count price repairs and dividend repairs separately, or compute the dividend-adjusted series ourselves from traded prices and dividends so repair is only needed for prices. One history request per symbol is kept on purpose: a second one raises the chance of throttling, and a throttled symbol is skipped.
 
 ## Other follow-ups
 
