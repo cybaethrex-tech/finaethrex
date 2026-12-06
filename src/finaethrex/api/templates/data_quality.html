@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% from "_ui.html" import card, empty, symbol %}
+{% block heading %}Data quality{% endblock %}
+{% block subtitle %}<p class="subtitle">What the latest market data download found wrong, from <code>quality.json</code> in the data directory. A skipped symbol is left out of the data until a download succeeds for it; everything else is counted here, so new kinds of bad data show up.</p>{% endblock %}
+{% block content %}
+{% if quality is none %}
+{{ empty("No data directory.", "Start the dashboard with --data-dir to see the data quality report.") }}
+{% elif quality.report is none %}
+{{ empty(quality.problem) }}
+{% else %}{% set r = quality.report %}{% set t = r.totals %}
+{% call card("Summary", help_term="data_quality", span=12, id="dq-summary") %}
+<p>{{ quality.summary }}.</p>
+<dl class="run-facts">
+  <div><dt>Provider</dt><dd>{{ r.provider }}</dd></div>
+  <div><dt>Downloaded</dt><dd class="num">{{ r.downloaded_on | day }}</dd></div>
+  <div><dt>Symbols</dt><dd class="num">{{ t.symbols_downloaded }} of {{ r.universe }} written, {{ t.symbols_skipped }} skipped</dd></div>
+  <div><dt>Bars repaired by the provider</dt><dd class="num">{{ t.bars_repaired }}</dd></div>
+  <div><dt>Bars dropped as unusable</dt><dd class="num">{{ t.bars_dropped }}</dd></div>
+  <div><dt>Splits applied to market caps</dt><dd class="num">{{ t.splits_applied }}</dd></div>
+  <div><dt>Market caps left out (split history unknown)</dt><dd class="num">{{ t.market_caps_left_out }}</dd></div>
+  <div><dt>Fundamentals with debt assumed zero</dt><dd class="num">{{ t.debt_assumed_zero }}</dd></div>
+  <div><dt>News items skipped</dt><dd class="num">{{ t.news_skipped }}</dd></div>
+</dl>
+{% endcall %}
+
+{% call card("Skipped symbols", span=12, id="dq-skipped") %}
+{% if r.skipped_symbols %}
+<div class="table-wrap"><table>
+  <thead><tr><th scope="col">Symbol</th><th scope="col">Reason</th></tr></thead>
+  <tbody>
+  {% for s, reason in r.skipped_symbols | dictsort %}<tr><th scope="row">{{ s }}</th><td>{{ reason }}</td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% else %}{{ empty("No symbol was skipped.") }}{% endif %}
+{% endcall %}
+
+{% call card("Symbols with something to note", span=12, id="dq-symbols") %}
+{% set rows = [] %}{% for s, q in r.symbols | dictsort %}{% if q.problems() or q.skipped_items %}{% set _ = rows.append((s, q)) %}{% endif %}{% endfor %}
+{% if rows %}
+<div class="table-wrap"><table>
+  <thead><tr>
+    <th scope="col">Symbol</th><th scope="col" class="num">Bars repaired</th><th scope="col" class="num">Bars dropped</th>
+    <th scope="col" class="num">Splits applied</th><th scope="col" class="num">Market caps left out</th>
+    <th scope="col" class="num">Debt assumed zero</th><th scope="col">News skipped</th>
+  </tr></thead>
+  <tbody>
+  {% for s, q in rows %}<tr>
+    <th scope="row">{{ symbol(s) }}</th>
+    <td class="num">{{ q.bars_repaired }}</td><td class="num">{{ q.bars_dropped }}</td>
+    <td class="num">{{ q.splits_applied }}</td><td class="num">{{ q.market_caps_left_out }}</td>
+    <td class="num">{{ q.debt_assumed_zero }}</td>
+    <td>{% if q.skipped_items %}<ul>{% for item in q.skipped_items %}<li>{{ item }}</li>{% endfor %}</ul>{% else %}0{% endif %}</td>
+  </tr>{% endfor %}
+  </tbody>
+</table></div>
+{% else %}{{ empty("Nothing to note for any symbol written.") }}{% endif %}
+{% endcall %}
+{% endif %}
+{% endblock %}

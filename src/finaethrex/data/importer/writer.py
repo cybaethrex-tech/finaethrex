@@ -23,8 +23,7 @@ from finaethrex.data.files import (
     load_directory,
 )
 from finaethrex.data.importer.sources import Download
-
-REPORT = "import_report.json"
+from finaethrex.data.quality import QUALITY
 
 
 def check_download(download: Download) -> None:
@@ -46,7 +45,7 @@ def write_directory(
     report: dict | None = None,
     warn: Callable[[str], None] = lambda message: None,
 ) -> int:
-    """Write ``downloads`` to ``out``, with ``report`` as import_report.json; returns
+    """Write ``downloads`` to ``out``, with ``report`` as quality.json; returns
     the number of symbols. Raises DataError (and leaves ``out`` untouched) if the result
     would not load, FileExistsError if ``out`` exists and ``replace`` is false.
 
@@ -67,7 +66,7 @@ def write_directory(
         _write(downloads, fresh)
         load_directory(fresh)  # the pipeline's own checks, before anything is replaced
         if report is not None:
-            _json(fresh / REPORT, report)
+            _json(fresh / QUALITY, report)
         if out.exists():
             old = Path(tempfile.mkdtemp(prefix=f".{out.name}.old-", dir=out.parent))
             old.rmdir()  # only its unique name is wanted

@@ -59,3 +59,9 @@ Rated below important. One line each.
 - PR #16: `--delay` and `--years` are not validated; a negative delay crashes `sleep` and `--years 0` asks for no prices (`data/importer/__main__.py:107`).
 - PR #16: when every symbol fails under a `--max-failed-pct` of 100, the message is "did not pass the data checks: nothing to write", not that nothing was downloaded (`data/importer/__main__.py:154`).
 - PR #16: news evidence ids are cut to 12 characters of Yahoo's id, so two stories can collide; one is then refused as a duplicate id (`data/importer/yahoo.py:349`).
+- PR #16: the Research page shows "no debt row: counted as 0" under a quality score that fell back to the neutral 0.5 (ROE missing); set the row flag only when `quality_missing` is None (`api/pages.py:340`).
+- PR #16: a data directory written before `adj_close` was added is refused as a whole; the README now says to download again with `--replace`, but the error itself does not say so (`data/files.py:180`).
+- PR #16: a failed rename during the swap (permission denied, full disk) is reported as "the download did not pass the data checks"; word an OSError as a filesystem failure (`data/importer/__main__.py:153`).
+- PR #16: a symlinked `--out` has the link itself swapped, not its target, and the cleanup warning names the link as a leftover copy; and an interrupt between `mkdtemp` and `rmdir` leaves an empty `.out.old-*` behind (`data/importer/writer.py:74`).
+- PR #16: `RawValues.momentum_return`'s comment still says `close[...]`; momentum now uses `adj_close` (`screener/models.py:140`).
+- PR #16: `check_pack` accepts `debt_assumed_zero` with a non-zero debt-to-equity, though the loader and the screener refuse it (`analyst/validate.py:119`).

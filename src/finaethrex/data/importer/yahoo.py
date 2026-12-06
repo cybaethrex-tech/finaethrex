@@ -14,6 +14,7 @@ What the conversion does, and why:
 * Two price series. ``open``/``high``/``low``/``close`` are what traded, adjusted for
   splits only (yfinance with ``auto_adjust=False``); ``adj_close`` is Yahoo's close
   adjusted for splits and dividends, for return calculations only.
+* yfinance's price repair is on; the bars it changed are counted in the quality report.
 * Prices quoted in pence (GBp) are divided by 100: the data directory refuses pence.
   Every price is written as plain decimal text rounded to 4 places.
 * Bars dated on or after the fetch day are dropped (today's bar may be incomplete),
@@ -33,7 +34,8 @@ What the conversion does, and why:
   (positive debt over negative equity), which the screener reads as negative equity.
   Either way quality is missing, whatever the debt or earnings say.
 * No debt row. Yahoo usually leaves out "Total Debt" for a company with no debt. With
-  positive equity and a known sector, that counts as debt-to-equity 0 and the row is
+  positive equity, a known sector and none of the other debt rows in :data:`DEBT_ROWS`
+  filed either, that counts as debt-to-equity 0 and the row is
   flagged ``debt_assumed_zero``, except in :data:`FINANCIAL_SECTORS` (banks, insurers,
   asset managers), whose balance sheets do not fit the ratio: there, and when the sector
   is unknown, debt-to-equity stays missing. A debt row with no value is missing too.
@@ -50,6 +52,8 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from typing import Any
 
+from finaethrex.analyst.models import EvidenceItem, EvidenceKind
+from finaethrex.analyst.validate import MAX_EVIDENCE_ITEMS, evidence_item_fault
 from finaethrex.data.importer.sources import Download, SourceError, UniverseEntry
 
 PROVIDER = "yfinance"
@@ -61,6 +65,15 @@ PUBLICATION_MONTHS = 4
 PUBLICATION_DAYS = 7
 EQUITY = "Stockholders Equity"
 DEBT = "Total Debt"
+# Any of these filed means the company may have debt, so no debt is never assumed.
+DEBT_ROWS = (
+    DEBT,
+    "Long Term Debt",
+    "Current Debt",
+    "Long Term Debt And Capital Lease Obligation",
+    "Current Debt And Capital Lease Obligation",
+    "Capital Lease Obligations",
+)
 SHARES = "Ordinary Shares Number"
 NET_INCOME = "Net Income Common Stockholders"
 MAX_TEXT = 2000
@@ -76,7 +89,21 @@ def fetch_raw(ticker: str, start: date, end: date) -> dict[str, Any]:
         raise SourceError('yfinance is not installed: pip install -e ".[yfinance]"') from None
     try:
         t = yf.Ticker(ticker)
-        hist = t.history(start=start.isoformat(), end=end.isoformat(), auto_adjust=False)
+        balance = _statement(t.balance_sheet, (EQUITY, *DEBT_ROWS, SHARES))
+        # One request, back to the earliest balance sheet, so its splits cover every period
+        # end. raise_errors: a throttled or failed request must fail the symbol, never
+        # come back empty and read as "no splits". repair: yfinance fixes the price errors
+        # it knows (100x unit mix-ups, bad dividend adjustments) and marks each bar.
+        first = min([start, *(date.fromisoformat(p) for p in balance)])
+        hist = t.history(
+            start=first.isoformat(),
+            end=end.isoformat(),
+            auto_adjust=False,
+            actions=True,
+            repair=True,
+            raise_errors=True,
+        )
+        rows = list(hist.iterrows())
         info = t.info or {}
         return {
             "ticker": ticker,
@@ -87,16 +114,28 @@ def fetch_raw(ticker: str, start: date, end: date) -> dict[str, Any]:
                     **{k.lower(): _num(row[k]) for k in ("Open", "High", "Low", "Close")},
                     "adj_close": _num(row["Adj Close"]),
                     "volume": _num(row["Volume"]),
+                    "repaired": bool(row["Repaired?"]) if "Repaired?" in row else False,
                 }
-                for idx, row in hist.iterrows()
+                for idx, row in rows
+                if idx.date() >= start
             ],
-            "balance_sheet": _statement(t.balance_sheet, (EQUITY, DEBT, SHARES)),
+            "balance_sheet": balance,
             "income_stmt": _statement(t.income_stmt, (NET_INCOME,)),
-            "splits": {idx.date().isoformat(): _num(v) for idx, v in t.splits.items()},
+            "splits": _splits(hist),
             "news": [_story(n) for n in (t.news or [])],
         }
     except Exception as exc:  # yfinance and its frames fail in many ways; one symbol only
         raise SourceError(f"{ticker}: yfinance failed: {type(exc).__name__}: {exc}") from None
+
+
+def _splits(hist: Any) -> dict[str, float | None] | None:
+    """Each split in the history as {day: ratio}; None when the history has no split
+    column, so the market caps are left out rather than taken to have no splits."""
+    try:
+        column = hist["Stock Splits"]
+    except KeyError:
+        return None
+    return {idx.date().isoformat(): _num(v) for idx, v in column.items() if _num(v) != 0}
 
 
 def _num(value: Any) -> float | None:
@@ -166,15 +205,24 @@ def convert(entry: UniverseEntry, raw: Mapping[str, Any], fetched_on: date, cale
 
     closes = {b["date"]: Decimal(b["close"]) for b in deduped}
     evidence, skipped = _evidence(entry.symbol, raw.get("news") or [], fetched_on)
+    fundamentals, splits_applied, caps_left_out = _fundamentals(raw, fetched_on, closes)
+    splits = raw.get("splits")
+    history = raw.get("history") or []
     return Download(
         symbol=entry.symbol,
         name=entry.name,
         currency=currency,
         bars=deduped,
-        fundamentals=_fundamentals(raw, fetched_on, closes),
+        fundamentals=fundamentals,
         evidence=evidence,
         dropped_bars=dropped,
         skipped=skipped,
+        repaired_bars=sum(
+            1 for row in history if isinstance(row, Mapping) and row.get("repaired") is True
+        ),
+        split_dates=sorted(str(d) for d in splits) if isinstance(splits, Mapping) else [],
+        splits_applied=splits_applied,
+        market_caps_left_out=caps_left_out,
     )
 
 
@@ -233,6 +281,10 @@ def known_from(period_end: date) -> date:
 
 
 def _fundamentals(raw, fetched_on: date, closes: Mapping[str, Decimal]):
+    """(rows, the number of splits that scaled a market cap, the number of market caps
+    left out because the splits were unknown)."""
+    used_splits: set[str] = set()
+    caps_left_out = 0
     balance = raw.get("balance_sheet") or {}
     income = raw.get("income_stmt") or {}
     published_dates = raw.get("published") or {}
@@ -262,16 +314,23 @@ def _fundamentals(raw, fetched_on: date, closes: Mapping[str, Decimal]):
                 roe = _plain(net / equity, RATIO_PLACES)
             if debt is not None:
                 de = _plain(debt / equity, RATIO_PLACES)
-            elif DEBT not in b and _debt_may_be_assumed(raw):
+            elif not any(r in b for r in DEBT_ROWS) and _debt_may_be_assumed(raw):
                 de, assumed = "0", True
         elif equity is not None and equity < 0 and debt is not None and debt > 0:
             # Negative equity: no ROE, and debt-to-equity only as its true negative value,
             # which the screener reads as negative equity. Quality is missing either way.
             de = _plain(debt / equity, RATIO_PLACES)
         known = [d for d in ordered if d <= published.isoformat()]
-        factor = _split_factor(raw.get("splits"), period_end)
-        if shares is not None and shares > 0 and known and factor is not None:
-            cap = _plain(shares * factor * closes[known[-1]], Decimal(1))
+        if shares is not None and shares > 0 and known:
+            later = _later_splits(raw.get("splits"), period_end)
+            if later is None:
+                caps_left_out += 1
+            else:
+                factor = Decimal(1)
+                for day, ratio in later:
+                    factor *= ratio
+                    used_splits.add(day)
+                cap = _plain(shares * factor * closes[known[-1]], Decimal(1))
         if roe is None and de is None and cap is None:
             continue
         row = {
@@ -288,7 +347,7 @@ def _fundamentals(raw, fetched_on: date, closes: Mapping[str, Decimal]):
     by_day: dict[str, dict] = {}
     for r in rows:
         by_day[r["published_on"]] = r
-    return [by_day[d] for d in sorted(by_day)]
+    return [by_day[d] for d in sorted(by_day)], len(used_splits), caps_left_out
 
 
 def _debt_may_be_assumed(raw: Mapping[str, Any]) -> bool:
@@ -298,13 +357,12 @@ def _debt_may_be_assumed(raw: Mapping[str, Any]) -> bool:
     return isinstance(sector, str) and bool(sector.strip()) and sector not in FINANCIAL_SECTORS
 
 
-def _split_factor(splits: Any, period_end: date) -> Decimal | None:
-    """The product of every split ratio dated after ``period_end`` (2 for a 2-for-1, 0.1
-    for a 1-for-10), or None when the splits are unknown or one of those ratios is
-    unusable."""
+def _later_splits(splits: Any, period_end: date) -> list[tuple[str, Decimal]] | None:
+    """Every split dated after ``period_end`` as (day, ratio): 2 for a 2-for-1, 0.1 for a
+    1-for-10. None when the splits are unknown or one of those ratios is unusable."""
     if not isinstance(splits, Mapping):
         return None
-    factor = Decimal(1)
+    out = []
     for day, ratio in splits.items():
         try:
             after = date.fromisoformat(day) > period_end
@@ -315,8 +373,8 @@ def _split_factor(splits: Any, period_end: date) -> Decimal | None:
         r = _dec(ratio)
         if r is None or r <= 0:
             return None
-        factor *= r
-    return factor
+        out.append((day, r))
+    return out
 
 
 def _clean(value: Any) -> str:
@@ -324,6 +382,9 @@ def _clean(value: Any) -> str:
 
 
 def _evidence(symbol: str, news, fetched_on: date) -> tuple[list[dict], list[str]]:
+    """The stories the analyst would accept, newest :data:`MAX_EVIDENCE_ITEMS` at most,
+    and why each other one was left out. Each story is checked with the analyst's own
+    per-item rules here, so one it would refuse never stops it for the whole symbol."""
     out, skipped, seen = [], [], set()
     for i, n in enumerate(news, start=1):
         where = f"news item {i}"
@@ -350,18 +411,28 @@ def _evidence(symbol: str, news, fetched_on: date) -> tuple[list[dict], list[str
         if ident in seen:
             skipped.append(f"{where}: the same story twice ({ident})")
             continue
-        seen.add(ident)
-        text = title if not summary else f"{title}. {summary}"
-        out.append(
-            {
-                "id": ident,
-                "kind": "news",
-                "source": _clean(n.get("source")) or SOURCE_NAME,
-                "published_at": published.isoformat(),
-                "text": text[:MAX_TEXT],
-            }
+        text = (title if not summary else f"{title}. {summary}")[:MAX_TEXT]
+        source = _clean(n.get("source")) or SOURCE_NAME
+        fault = evidence_item_fault(
+            EvidenceItem(ident, EvidenceKind.NEWS, source, published, text), "the story"
         )
-    return sorted(out, key=lambda e: (e["published_at"], e["id"])), skipped
+        if fault is not None:
+            skipped.append(f"{where}: the analyst would refuse it: {fault}")
+            continue
+        seen.add(ident)
+        story = {
+            "id": ident,
+            "kind": "news",
+            "source": source,
+            "published_at": published.isoformat(),
+            "text": text,
+        }
+        out.append((where, story))
+    out.sort(key=lambda w: (w[1]["published_at"], w[1]["id"]))
+    extra = max(0, len(out) - MAX_EVIDENCE_ITEMS)
+    for where, _ in out[:extra]:
+        skipped.append(f"{where}: more than {MAX_EVIDENCE_ITEMS} stories; only the newest are kept")
+    return [story for _, story in out[extra:]], skipped
 
 
 class YahooSource:

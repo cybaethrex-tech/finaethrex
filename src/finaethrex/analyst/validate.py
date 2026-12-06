@@ -124,6 +124,34 @@ def _check_fundamentals(items: Any, as_of: date) -> None:
                 raise PackError(f"{where}.values.{key} must be a Decimal or None")
 
 
+def evidence_item_fault(item: Any, where: str = "evidence item") -> str | None:
+    """Why one evidence item would be refused on its own, or None. Duplicate ids and the
+    as_of cut depend on the whole pack and are checked by :func:`check_pack`. The
+    importer runs this on every story, so a story the analyst would refuse is skipped at
+    import instead of stopping the analyst for the whole symbol."""
+    if not isinstance(item, EvidenceItem):
+        return f"{where} is a {type(item).__name__}, not an EvidenceItem"
+    if not isinstance(item.id, str) or not EVIDENCE_ID_RE.fullmatch(item.id):
+        return (
+            f"{where}.id must be 1-64 characters of letters, digits and ._:- "
+            f"(starting with a letter or digit), got {item.id!r}"
+        )
+    where = f"evidence {item.id!r}"
+    if not isinstance(item.kind, EvidenceKind):
+        return f"{where} kind must be an EvidenceKind, got {item.kind!r}"
+    if not isinstance(item.source, str) or not item.source.strip():
+        return f"{where} needs a source"
+    if len(item.source) > MAX_SOURCE_CHARS:
+        return f"{where} source is longer than {MAX_SOURCE_CHARS} characters"
+    if not _is_aware(item.published_at):
+        return f"{where} published_at must be a timezone-aware datetime"
+    if not isinstance(item.text, str) or not item.text.strip():
+        return f"{where} has no text"
+    if len(item.text) > MAX_EVIDENCE_CHARS:
+        return f"{where} text is {len(item.text)} characters, more than {MAX_EVIDENCE_CHARS}"
+    return None
+
+
 def _check_evidence(items: Any, as_of: date) -> None:
     if not isinstance(items, tuple):
         raise PackError("evidence must be a tuple of EvidenceItem")
@@ -132,35 +160,16 @@ def _check_evidence(items: Any, as_of: date) -> None:
     cutoff = datetime(as_of.year, as_of.month, as_of.day, tzinfo=UTC) + timedelta(days=1)
     seen: set[str] = set()
     for i, item in enumerate(items):
-        where = f"evidence[{i}]"
-        if not isinstance(item, EvidenceItem):
-            raise PackError(f"{where} is a {type(item).__name__}, not an EvidenceItem")
-        if not isinstance(item.id, str) or not EVIDENCE_ID_RE.fullmatch(item.id):
-            raise PackError(
-                f"{where}.id must be 1-64 characters of letters, digits and ._:- "
-                f"(starting with a letter or digit), got {item.id!r}"
-            )
+        fault = evidence_item_fault(item, f"evidence[{i}]")
+        if fault is not None:
+            raise PackError(fault)
         if item.id in seen:
             raise PackError(f"evidence id {item.id!r} appears more than once")
         seen.add(item.id)
-        where = f"evidence {item.id!r}"
-        if not isinstance(item.kind, EvidenceKind):
-            raise PackError(f"{where} kind must be an EvidenceKind, got {item.kind!r}")
-        if not isinstance(item.source, str) or not item.source.strip():
-            raise PackError(f"{where} needs a source")
-        if len(item.source) > MAX_SOURCE_CHARS:
-            raise PackError(f"{where} source is longer than {MAX_SOURCE_CHARS} characters")
-        if not _is_aware(item.published_at):
-            raise PackError(f"{where} published_at must be a timezone-aware datetime")
         if item.published_at >= cutoff:
             raise PackError(
-                f"{where} was published at {item.published_at.isoformat()}, after as_of {as_of}"
-            )
-        if not isinstance(item.text, str) or not item.text.strip():
-            raise PackError(f"{where} has no text")
-        if len(item.text) > MAX_EVIDENCE_CHARS:
-            raise PackError(
-                f"{where} text is {len(item.text)} characters, more than {MAX_EVIDENCE_CHARS}"
+                f"evidence {item.id!r} was published at {item.published_at.isoformat()}, "
+                f"after as_of {as_of}"
             )
 
 

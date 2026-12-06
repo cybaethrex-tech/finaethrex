@@ -58,19 +58,36 @@ data; nothing else goes to the network for it, and the tests use saved responses
 - **Negative equity.** Equity at or below zero never gives an ROE, and debt-to-equity is
   kept only as its true negative value, so quality is missing for that company.
 - **No debt row.** Yahoo usually omits the debt line for a company with no debt. With
-  positive equity and a known sector, that counts as debt-to-equity 0, flagged
+  positive equity, a known sector and no other debt line (long-term, current or lease
+  debt) filed either, that counts as debt-to-equity 0, flagged
   `debt_assumed_zero` in the data, the screen's logged values, the analyst's pack and on
   the Research page. Never for banks, insurers or asset managers (Yahoo's "Financial
   Services"), whose balance sheets do not fit the ratio, or when the sector is unknown.
 - **Market cap after a split.** Yahoo's closes are rescaled by every later split, so the
   reported share count is scaled by every split after the period end before it is
-  multiplied by the close. Without the split history, the market cap is left out.
+  multiplied by the close. Without the split history, the market cap is left out. The
+  splits come from the same history request as the prices, which fails the symbol
+  rather than come back empty when Yahoo throttles it.
+- **Price repair and big moves.** yfinance's price repair is on (it fixes Yahoo's known
+  100x pence/pound mix-ups and bad dividend adjustments, and needs `scipy`, which the
+  `yfinance` extra installs). After repair, a symbol whose close moves more than
+  `--max-daily-move-pct` (60%) in one day, with no split that day, is skipped whole: a
+  dropped bar would leave a quiet gap, a skipped symbol is visible.
+- **News the analyst would refuse.** Each story is checked with the analyst's own rules
+  (id characters, source length, text) at import, and at most the newest 40 are kept, so
+  one bad story never stops the analyst for the whole company.
 - **One bad item never fails the download.** A symbol that cannot be fetched, or whose
   data would not pass the pipeline's checks, is skipped; an unusable story or bar is left
-  out. Every skip and its reason is printed and kept in `import_report.json` in the
-  output. Nothing is written only if more than `--max-failed-pct` (10%) of the universe
-  failed. The output is checked with the pipeline's own loader before it replaces
-  anything; `--replace` overwrites an existing directory.
+  out. Every skip and its reason is printed. Nothing is written only if more than
+  `--max-failed-pct` (10%) of the universe failed. The output is checked with the
+  pipeline's own loader before it replaces anything; `--replace` overwrites an existing
+  directory, and puts the old one back if the swap fails.
+- **Data quality report.** Every download writes `quality.json` into the data directory
+  and prints its summary: symbols downloaded and skipped (with reasons), bars repaired,
+  splits applied, market caps left out, debt assumed zero and news items skipped. The
+  dashboard shows the summary on Home beside the data date, and the detail at
+  `/data-quality`. Data written before this change (no `adj_close` column) is refused:
+  download it again with `--replace`.
 - `market_data/` is git-ignored: downloaded data is not committed.
 
 ## Weekly run

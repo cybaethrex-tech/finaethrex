@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -14,6 +15,7 @@ import pytest
 
 from finaethrex.data.files import FileDataProvider, load_directory
 from finaethrex.data.importer import __main__ as cli
+from finaethrex.data.importer.checks import check_moves
 from finaethrex.data.importer.sources import (
     SOURCES,
     Download,
@@ -24,6 +26,7 @@ from finaethrex.data.importer.sources import (
 from finaethrex.data.importer.writer import write_directory
 from finaethrex.data.importer.yahoo import convert
 from finaethrex.data.provider import DataError
+from finaethrex.data.quality import QualityCounts, QualityReport, read_quality, summary_line
 from finaethrex.screener import TradingCalendar
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "importer"
@@ -520,37 +523,122 @@ class _Frame:
         self.empty = not rows
 
 
-def test_fetch_raw_keeps_a_missing_debt_row_missing_and_reads_sector_and_splits(monkeypatch):
+class _History:
+    """Just enough of the frame ``Ticker.history`` returns."""
+
+    def __init__(self, rows: list[tuple[datetime, dict]]):
+        self.rows = rows
+
+    def iterrows(self):
+        return iter(self.rows)
+
+    def __getitem__(self, column):
+        return {day: row[column] for day, row in self.rows}
+
+
+def _yf_row(close, *, split=0.0, repaired=False):
+    return {"Open": close, "High": close, "Low": close, "Close": close, "Adj Close": close,
+            "Volume": 5, "Stock Splits": split, "Repaired?": repaired}  # fmt: skip
+
+
+def _fake_yfinance(monkeypatch, *, history=None, balance=None, fail=None):
+    """A yfinance whose Ticker records each history call's arguments."""
     import sys
     import types
 
-    from finaethrex.data.importer.yahoo import fetch_raw
-
-    period = datetime(2026, 3, 31)
-
-    class History:
-        def iterrows(self):
-            row = {"Open": 1, "High": 2, "Low": 1, "Close": 2, "Adj Close": 2, "Volume": 5}
-            return iter([(datetime(2026, 4, 1), row)])
+    calls: list[dict] = []
+    period = datetime(2024, 3, 31)
 
     class T:
         def __init__(self, ticker):
             pass
 
         def history(self, **kw):
-            return History()
+            calls.append(kw)
+            if fail is not None:
+                raise fail
+            return _History(history or [])
 
         info = {"currency": "GBp", "sector": "Industrials"}
-        balance_sheet = _Frame({"Stockholders Equity": {period: 10.0}})
+        balance_sheet = _Frame(balance or {"Stockholders Equity": {period: 10.0}})
         income_stmt = _Frame({})
-        splits = {datetime(2026, 5, 1): 0.1}
         news = []
 
+        @property
+        def splits(self):  # the second, quietly failing request the importer must not make
+            raise AssertionError("splits come from the checked history request")
+
     monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=T))
+    return calls
+
+
+def test_fetch_raw_keeps_a_missing_debt_row_missing_and_reads_the_sector(monkeypatch):
+    from finaethrex.data.importer.yahoo import fetch_raw
+
+    _fake_yfinance(monkeypatch, balance={
+        "Stockholders Equity": {datetime(2026, 3, 31): 10.0},
+        "Long Term Debt": {datetime(2026, 3, 31): 3.0},
+    })  # fmt: skip
     r = fetch_raw("X.L", date(2026, 1, 1), date(2026, 6, 1))
-    assert r["balance_sheet"] == {"2026-03-31": {"Stockholders Equity": 10.0}}
+    assert r["balance_sheet"] == {
+        "2026-03-31": {"Stockholders Equity": 10.0, "Long Term Debt": 3.0}
+    }
     assert r["info"]["sector"] == "Industrials"
-    assert r["splits"] == {"2026-05-01": 0.1}
+
+
+def test_splits_and_repairs_come_from_one_checked_history_request(monkeypatch):
+    """One request, with errors raised (a throttled request must not read as "no
+    splits"), repair on, and back to the earliest balance sheet, so every split after a
+    period end is in it. Only the requested window becomes bars."""
+    from finaethrex.data.importer.yahoo import fetch_raw
+
+    calls = _fake_yfinance(monkeypatch, history=[
+        (datetime(2024, 6, 3), _yf_row(5.0, split=0.1)),
+        (datetime(2026, 1, 5), _yf_row(1.0)),
+        (datetime(2026, 1, 6), _yf_row(1.0, repaired=True)),
+    ])  # fmt: skip
+    r = fetch_raw("X.L", date(2026, 1, 1), date(2026, 6, 1))
+    (kw,) = calls
+    assert kw["raise_errors"] is True and kw["repair"] is True and kw["actions"] is True
+    assert kw["auto_adjust"] is False and kw["start"] <= "2024-03-31"
+    assert r["splits"] == {"2024-06-03": 0.1}
+    assert [(h["date"], h["repaired"]) for h in r["history"]] == [
+        ("2026-01-05", False), ("2026-01-06", True)
+    ]  # fmt: skip
+
+
+def test_a_failed_history_request_is_a_source_error(monkeypatch):
+    from finaethrex.data.importer.yahoo import fetch_raw
+
+    _fake_yfinance(monkeypatch, fail=RuntimeError("Too Many Requests"))
+    with pytest.raises(SourceError, match="Too Many Requests"):
+        fetch_raw("X.L", date(2026, 1, 1), date(2026, 6, 1))
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "Long Term Debt",
+        "Current Debt",
+        "Long Term Debt And Capital Lease Obligation",
+        "Current Debt And Capital Lease Obligation",
+        "Capital Lease Obligations",
+    ],
+)
+@pytest.mark.parametrize("value", [3e9, 0.0, None])
+def test_no_debt_is_assumed_when_any_other_debt_row_is_filed(row, value):
+    r, period = _no_debt_row("Communication Services")
+    r["balance_sheet"][period][row] = value
+    f = _latest(r, period)
+    assert f["debt_to_equity"] is None and "debt_assumed_zero" not in f
+
+
+def test_repaired_bars_are_counted():
+    r = raw("vod")
+    r["history"][3]["repaired"] = True
+    r["history"][5]["repaired"] = True
+    assert convert(VOD, r, FETCHED, CALENDAR).repaired_bars == 2
+    assert convert(VOD, raw("vod"), FETCHED, CALENDAR).repaired_bars == 0
 
 
 # one bad item never fails the download -----------------------------------------------------
@@ -646,11 +734,11 @@ def test_the_report_records_every_skipped_symbol_and_item(monkeypatch, tmp_path)
     code = cli.main([*args, "--max-failed-pct", "50"], {}, out=io.StringIO(), err=io.StringIO(),
                     sleep=lambda s: None)  # fmt: skip
     assert code == 0
-    report = json.loads((tmp_path / "md" / "import_report.json").read_text())
+    report = json.loads((tmp_path / "md" / "quality.json").read_text())
     assert report["provider"] == "fake" and report["written"] == ["CPG", "VOD"]
     assert report["skipped_symbols"] == {"XXX": "XXX.L: no data"}
-    assert set(report["skipped_items"]) == {"CPG", "VOD"}
-    assert report["skipped_items"]["VOD"][0].startswith("news item 4:")
+    assert report["symbols"]["VOD"]["skipped_items"][0].startswith("news item 4:")
+    assert report["totals"]["news_skipped"] == 2
     assert sorted(load_directory(tmp_path / "md")) == ["CPG", "VOD"]
 
 
@@ -658,3 +746,179 @@ def test_the_failure_share_is_strictly_more_than_the_limit(monkeypatch, tmp_path
     """1 of 2 failed is 50%: allowed at --max-failed-pct 50, refused at 49."""
     code, _, _ = run_cli(monkeypatch, tmp_path, Fake(fail={"CPG"}), "--max-failed-pct", "49")
     assert code == cli.REFUSED
+
+
+# one-day moves -----------------------------------------------------------------------------
+
+
+def _move(d: Download, i: int, factor: str) -> Download:
+    """``d`` with bar i and every later bar scaled by ``factor``: one jump at bar i."""
+    bars = copy.deepcopy(d.bars)
+    for b in bars[i:]:
+        for k in ("open", "high", "low", "close", "adj_close"):
+            b[k] = str(Decimal(b[k]) * Decimal(factor))
+    return replace(d, bars=bars)
+
+
+@pytest.mark.parametrize(
+    ("factor", "ok"),
+    [("1.5", True), ("1.7", False), ("0.45", True), ("0.35", False), ("0.01", False)],
+)
+def test_a_one_day_move_over_the_limit_fails_the_symbol(factor, ok):
+    """Bar 10 jumps by ``factor`` on top of its own day's move (about 1-2%)."""
+    d = _move(convert(VOD, raw("vod"), FETCHED, CALENDAR), 10, factor)
+    if ok:
+        check_moves(d, Decimal(60))
+    else:
+        with pytest.raises(SourceError, match=rf"one day on {d.bars[10]['date']}"):
+            check_moves(d, Decimal(60))
+
+
+def test_a_move_on_a_split_date_is_allowed():
+    d = _move(convert(VOD, raw("vod"), FETCHED, CALENDAR), 10, "0.1")
+    check_moves(replace(d, split_dates=[d.bars[10]["date"]]), Decimal(60))
+    with pytest.raises(SourceError):
+        check_moves(replace(d, split_dates=[d.bars[11]["date"]]), Decimal(60))
+
+
+class Jumpy(Fake):
+    def __init__(self, factor):
+        super().__init__()
+        self.factor = factor
+
+    def fetch(self, entry, start, end):
+        d = super().fetch(entry, start, end)
+        return _move(d, 10, self.factor) if entry.symbol == "VOD" else d
+
+
+def test_the_command_skips_a_symbol_with_a_bad_jump_and_says_why(monkeypatch, tmp_path):
+    """The whole symbol is skipped, not the bar: a dropped bar is a quiet gap."""
+    code, _, err = run_cli(monkeypatch, tmp_path, Jumpy("0.01"), "--max-failed-pct", "50")
+    assert code == 0 and "VOD: skipped" in err and "one day" in err
+    assert sorted(load_directory(tmp_path / "md")) == ["CPG"]
+    report = json.loads((tmp_path / "md" / "quality.json").read_text())
+    assert "one day" in report["skipped_symbols"]["VOD"]
+
+
+def test_the_move_limit_is_configurable(monkeypatch, tmp_path):
+    code, _, _ = run_cli(monkeypatch, tmp_path, Jumpy("1.65"), "--max-daily-move-pct", "75")
+    assert code == 0 and sorted(load_directory(tmp_path / "md")) == ["CPG", "VOD"]
+    (tmp_path / "b").mkdir()
+    code, _, err = run_cli(monkeypatch, tmp_path / "b", Jumpy("1.65"))
+    assert code == cli.REFUSED and "VOD: skipped" in err  # 1 of 2 is over the default 10%
+
+
+@pytest.mark.parametrize("bad", ["-1", "0", "nan", "x"])
+def test_a_bad_move_limit_is_refused(monkeypatch, tmp_path, bad):
+    with pytest.raises(SystemExit):
+        run_cli(monkeypatch, tmp_path, Fake(), "--max-daily-move-pct", bad)
+
+
+# news the analyst would refuse ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"id": "abc/def=ghi"}, "id"),
+        ({"id": "résumé-story"}, "id"),
+        ({"source": "S" * 201}, "source"),
+    ],
+)
+def test_a_story_the_analyst_would_refuse_is_skipped_at_import(change, reason):
+    r = raw("vod")
+    r["news"][0].update(change)
+    d = convert(VOD, r, FETCHED, CALENDAR)
+    assert len(d.evidence) == 2
+    (skip,) = d.skipped
+    assert skip.startswith("news item 1:") and reason in skip
+
+
+def test_only_the_newest_stories_the_analyst_accepts_are_kept():
+    from finaethrex.analyst.validate import MAX_EVIDENCE_ITEMS
+
+    r = raw("vod")
+    template = r["news"][0]
+    r["news"] = [
+        dict(template, id=f"story{i:03d}", published=f"2026-10-{1 + i // 2:02d}T0{i % 2}:00:00Z")
+        for i in range(MAX_EVIDENCE_ITEMS + 5)
+    ]
+    d = convert(VOD, r, FETCHED, CALENDAR)
+    assert len(d.evidence) == MAX_EVIDENCE_ITEMS
+    assert min(e["published_at"] for e in d.evidence) > "2026-10-03"
+    assert len(d.skipped) == 5 and all("more than" in x for x in d.skipped)
+
+
+def test_every_story_written_passes_the_analysts_pack_check(tmp_path):
+    from finaethrex.analyst.validate import evidence_item_fault
+
+    write_directory(downloads(), tmp_path / "md", replace=False)
+    provider = FileDataProvider(tmp_path / "md")
+    items = provider.evidence("VOD", date(2026, 11, 2))
+    assert items and all(evidence_item_fault(e) is None for e in items)
+
+
+# the quality report --------------------------------------------------------------------------
+
+
+def test_the_quality_report_counts_every_kind_of_problem(monkeypatch, tmp_path):
+    class Busy(Fake):
+        def fetch(self, entry, start, end):
+            r = raw(entry.symbol.lower())
+            if entry.symbol == "VOD":
+                r["history"][2]["repaired"] = True
+                r["news"].append("not a story")
+                r["splits"] = {"2026-05-01": 0.5}
+                r["published"] = {"2026-03-31": "2026-10-05"}
+                del r["balance_sheet"]["2025-03-31"]["Total Debt"]
+                r["balance_sheet"]["2025-03-31"]["Stockholders Equity"] = 1.0e10
+            else:
+                r["splits"] = None  # unknown: a market cap that had a close is left out
+                r["published"] = {"2025-09-30": "2026-10-05"}
+            return convert(entry, r, FETCHED, CALENDAR)
+
+    code, out, _ = run_cli(monkeypatch, tmp_path, Busy())
+    assert code == 0
+    report = read_quality(tmp_path / "md")
+    t = report.totals
+    assert (t.symbols_downloaded, t.symbols_skipped, t.bars_repaired, t.news_skipped) == (
+        2,
+        0,
+        1,
+        1,
+    )
+    assert t.splits_applied == 1 and t.debt_assumed_zero == 1 and t.market_caps_left_out == 1
+    assert report.symbols["CPG"].market_caps_left_out == 1
+    assert report.symbols["VOD"].splits_applied == 1
+    assert summary_line(report) in out
+
+
+def test_the_summary_line():
+    report = QualityReport(
+        provider="yfinance",
+        downloaded_on=date(2026, 12, 6),
+        universe=100,
+        written=("A",) * 97,
+        skipped_symbols={"X": "x", "Y": "y", "Z": "z"},
+        totals=QualityCounts(97, 3, 12, 0, 1, 4, 6, 2),
+        symbols={},
+    )
+    assert summary_line(report) == (
+        "yfinance, downloaded 2026-12-06: 97 of 100 symbols, 3 skipped; 12 bars repaired, "
+        "1 split applied, 4 market caps left out, 6 with debt assumed zero, "
+        "2 news items skipped"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["[]", "{}", '{"provider": "x"}', "not json"],
+)
+def test_an_unreadable_quality_report_is_a_data_error(tmp_path, text):
+    (tmp_path / "quality.json").write_text(text)
+    with pytest.raises(DataError, match="quality.json"):
+        read_quality(tmp_path)
+
+
+def test_no_quality_report_reads_as_none(tmp_path):
+    assert read_quality(tmp_path) is None

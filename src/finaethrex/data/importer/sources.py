@@ -36,11 +36,15 @@ class Download:
     symbol: str
     name: str
     currency: str  # ISO code of the prices below; never GBX
-    bars: list[dict[str, str]]  # date, open, high, low, close, volume as plain text
+    bars: list[dict[str, str]]  # date, open, high, low, close, adj_close, volume as text
     fundamentals: list[dict[str, str | None]] = field(default_factory=list)
     evidence: list[dict[str, str]] = field(default_factory=list)
     dropped_bars: int = 0  # bars the source returned that could not be used
     skipped: list[str] = field(default_factory=list)  # items left out, each with its reason
+    repaired_bars: int = 0  # bars the provider changed with its own price repair
+    split_dates: list[str] = field(default_factory=list)  # days with a split (a big move is ok)
+    splits_applied: int = 0  # splits that scaled a share count for a market cap
+    market_caps_left_out: int = 0  # had shares and a close, but the splits were unknown
 
 
 class Source(Protocol):

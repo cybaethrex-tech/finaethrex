@@ -8,9 +8,13 @@ This is the only part of the platform that goes to the network for market data; 
 pipeline and the tests read files. One bad company or one bad news item never fails the
 download: a symbol that cannot be fetched, or whose data would not pass the pipeline's
 checks, is skipped; a story or bar that cannot be used is left out. Every skip and its
-reason is printed and kept in ``import_report.json`` in the output. Nothing is written
+reason is printed. A symbol whose close moves more than ``--max-daily-move-pct`` percent
+in one day, with no split that day, is skipped whole as bad data. Nothing is written
 only if more than ``--max-failed-pct`` percent of the universe failed. The output is
 checked with the pipeline's own loader before it replaces anything.
+
+Every download writes ``quality.json`` (see :mod:`finaethrex.data.quality`) into the
+output and prints its summary line; the dashboard shows it on Home.
 """
 
 from __future__ import annotations
@@ -22,11 +26,14 @@ import sys
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from finaethrex.data.importer.checks import DEFAULT_MAX_DAILY_MOVE_PCT, check_moves
 from finaethrex.data.importer.sources import SOURCES, SourceError, UniverseEntry, make_source
 from finaethrex.data.importer.writer import check_download, write_directory
 from finaethrex.data.provider import DataError
+from finaethrex.data.quality import build_report, summary_line
 from finaethrex.screener import TradingCalendar
 from finaethrex.screener import load_config as load_screener_config
 
@@ -62,6 +69,16 @@ def universe_path(value: str, config_dir: Path) -> Path:
     return p if p.suffix == ".csv" or p.exists() else config_dir / "universes" / f"{value}.csv"
 
 
+def _positive_pct(text: str) -> Decimal:
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not value.is_finite() or value <= 0:
+        raise argparse.ArgumentTypeError(f"must be a percentage above 0, not {text!r}")
+    return value
+
+
 def main(
     argv: list[str] | None = None,
     environ: Mapping[str, str] | None = None,
@@ -83,6 +100,14 @@ def main(
         default=10.0,
         metavar="PCT",
         help="write nothing if more than this percent of the universe fails (default 10)",
+    )
+    parser.add_argument(
+        "--max-daily-move-pct",
+        type=_positive_pct,
+        default=DEFAULT_MAX_DAILY_MOVE_PCT,
+        metavar="PCT",
+        help="skip a symbol whose close moves more than this in one day without a split "
+        f"(default {DEFAULT_MAX_DAILY_MOVE_PCT})",
     )
     parser.add_argument("--delay", type=float, default=0.5, help="seconds between symbols")
     parser.add_argument("--config-dir", type=Path, default=ROOT / "config")
@@ -107,6 +132,7 @@ def main(
             sleep(args.delay)
         try:
             d = source.fetch(entry, start, end)
+            check_moves(d, args.max_daily_move_pct)
             check_download(d)  # the pipeline's own checks, on this symbol alone
         except SourceError as exc:
             failed[entry.symbol] = str(exc)
@@ -115,6 +141,8 @@ def main(
         else:
             downloads.append(d)
             note = f", {d.dropped_bars} bad bars dropped" if d.dropped_bars else ""
+            if d.repaired_bars:
+                note += f", {d.repaired_bars} bars repaired by {args.provider}"
             print(
                 f"{entry.symbol}: {len(d.bars)} bars, {len(d.fundamentals)} fundamentals, "
                 f"{len(d.evidence)} news{note}",
@@ -133,21 +161,13 @@ def main(
             file=err,
         )
         return REFUSED
-    written = sorted(downloads, key=lambda d: d.symbol)
-    report = {
-        "provider": args.provider,
-        "downloaded_on": end.isoformat(),
-        "written": [d.symbol for d in written],
-        "skipped_symbols": dict(sorted(failed.items())),
-        "skipped_items": {d.symbol: d.skipped for d in written if d.skipped},
-        "dropped_bars": {d.symbol: d.dropped_bars for d in written if d.dropped_bars},
-    }
+    report = build_report(args.provider, end, len(entries), downloads, failed)
     try:
         n = write_directory(
             downloads,
             args.out,
             replace=args.replace,
-            report=report,
+            report=report.to_dict(),
             warn=lambda message: print(f"warning: {message}", file=err),
         )
     except (DataError, OSError, ValueError) as exc:
@@ -155,6 +175,7 @@ def main(
         return REFUSED
     skipped = f"; skipped {len(failed)}: {', '.join(sorted(failed))}" if failed else ""
     print(f"wrote {n} symbols to {args.out} from {args.provider}{skipped}", file=out)
+    print(f"data quality: {summary_line(report)} (details in {args.out}/quality.json)", file=out)
     return 0
 
 

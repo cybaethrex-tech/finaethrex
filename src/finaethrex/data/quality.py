@@ -1,0 +1,222 @@
+"""The data quality report: what one download found wrong, written as ``quality.json``.
+
+The importer writes it into the data directory; the dashboard shows its summary line
+on Home and the whole report on /data-quality. The data source keeps sending bad data in
+new forms, and this report is where it shows up. The pipeline never reads it.
+
+Counts, for the download and for each symbol written:
+
+* ``symbols_downloaded`` / ``symbols_skipped``: written, and left out with a reason.
+* ``bars_repaired``: bars the provider changed with its own price repair.
+* ``bars_dropped``: bars the importer could not use (bad prices, holidays, duplicates).
+* ``splits_applied``: splits that scaled a share count for a market cap.
+* ``market_caps_left_out``: market caps that had a share count and a close, but were left
+  out because the split history was missing or unusable.
+* ``debt_assumed_zero``: fundamentals rows where a missing debt row counted as no debt.
+* ``news_skipped``: stories left out, each with its reason.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict, dataclass, fields
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from finaethrex.data.provider import DataError
+
+QUALITY = "quality.json"
+
+
+@dataclass(frozen=True)
+class QualityCounts:
+    symbols_downloaded: int
+    symbols_skipped: int
+    bars_repaired: int
+    bars_dropped: int
+    splits_applied: int
+    market_caps_left_out: int
+    debt_assumed_zero: int
+    news_skipped: int
+
+
+@dataclass(frozen=True)
+class SymbolQuality:
+    bars_repaired: int
+    bars_dropped: int
+    splits_applied: int
+    market_caps_left_out: int
+    debt_assumed_zero: int
+    news_skipped: int
+    skipped_items: tuple[str, ...]
+
+    def problems(self) -> int:
+        return sum(getattr(self, f.name) for f in fields(self) if f.name != "skipped_items")
+
+
+@dataclass(frozen=True)
+class QualityReport:
+    provider: str
+    downloaded_on: date
+    universe: int
+    written: tuple[str, ...]
+    skipped_symbols: Mapping[str, str]
+    totals: QualityCounts
+    symbols: Mapping[str, SymbolQuality]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "provider": self.provider,
+            "downloaded_on": self.downloaded_on.isoformat(),
+            "universe": self.universe,
+            "written": list(self.written),
+            "skipped_symbols": dict(sorted(self.skipped_symbols.items())),
+            "totals": asdict(self.totals),
+            "symbols": {
+                s: asdict(q) | {"skipped_items": list(q.skipped_items)}
+                for s, q in sorted(self.symbols.items())
+            },
+        }
+
+
+def build_report(
+    provider: str,
+    downloaded_on: date,
+    universe: int,
+    downloads: Iterable[Any],
+    skipped_symbols: Mapping[str, str],
+) -> QualityReport:
+    """The report for ``downloads`` (the written symbols, as importer Downloads)."""
+    symbols = {
+        d.symbol: SymbolQuality(
+            bars_repaired=d.repaired_bars,
+            bars_dropped=d.dropped_bars,
+            splits_applied=d.splits_applied,
+            market_caps_left_out=d.market_caps_left_out,
+            debt_assumed_zero=sum(1 for f in d.fundamentals if f.get("debt_assumed_zero")),
+            news_skipped=len(d.skipped),
+            skipped_items=tuple(d.skipped),
+        )
+        for d in downloads
+    }
+
+    def total(name: str) -> int:
+        return sum(getattr(q, name) for q in symbols.values())
+
+    return QualityReport(
+        provider=provider,
+        downloaded_on=downloaded_on,
+        universe=universe,
+        written=tuple(sorted(symbols)),
+        skipped_symbols=dict(sorted(skipped_symbols.items())),
+        totals=QualityCounts(
+            symbols_downloaded=len(symbols),
+            symbols_skipped=len(skipped_symbols),
+            bars_repaired=total("bars_repaired"),
+            bars_dropped=total("bars_dropped"),
+            splits_applied=total("splits_applied"),
+            market_caps_left_out=total("market_caps_left_out"),
+            debt_assumed_zero=total("debt_assumed_zero"),
+            news_skipped=total("news_skipped"),
+        ),
+        symbols=symbols,
+    )
+
+
+def _n(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+def summary_line(r: QualityReport) -> str:
+    t = r.totals
+    return (
+        f"{r.provider}, downloaded {r.downloaded_on.isoformat()}: "
+        f"{t.symbols_downloaded} of {r.universe} symbols, {t.symbols_skipped} skipped; "
+        f"{_n(t.bars_repaired, 'bar', 'bars')} repaired, "
+        f"{_n(t.splits_applied, 'split', 'splits')} applied, "
+        f"{_n(t.market_caps_left_out, 'market cap', 'market caps')} left out, "
+        f"{t.debt_assumed_zero} with debt assumed zero, "
+        f"{_n(t.news_skipped, 'news item', 'news items')} skipped"
+    )
+
+
+# reading -------------------------------------------------------------------------------------
+
+
+def read_quality(root: Path) -> QualityReport | None:
+    """The report in ``root``, None when there is none. Raises DataError naming the file
+    when it cannot be read or does not have the expected shape."""
+    path = Path(root) / QUALITY
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise DataError(f"{path}: {exc}") from None
+    try:
+        data = json.loads(text)
+        return _report(data)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise DataError(f"{path}: not a quality report ({type(exc).__name__}: {exc})") from None
+
+
+def _obj(value: Any, keys: Iterable[str], where: str) -> Mapping[str, Any]:
+    if not isinstance(value, dict):
+        raise TypeError(f"{where} must be an object")
+    missing = set(keys) - value.keys()
+    if missing:
+        raise KeyError(f"{where} is missing {', '.join(sorted(missing))}")
+    return value
+
+
+def _int(value: Any, where: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise TypeError(f"{where} must be a whole number")
+    return value
+
+
+def _str(value: Any, where: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{where} must be text")
+    return value
+
+
+def _counts(cls, value: Any, where: str, skip: tuple[str, ...] = ()):
+    names = [f.name for f in fields(cls) if f.name not in skip]
+    obj = _obj(value, names, where)
+    return {n: _int(obj[n], f"{where}.{n}") for n in names}
+
+
+def _report(data: Any) -> QualityReport:
+    top = _obj(
+        data,
+        ("provider", "downloaded_on", "universe", "written", "skipped_symbols", "totals",
+         "symbols"),
+        "the report",
+    )  # fmt: skip
+    written = top["written"]
+    if not isinstance(written, list):
+        raise TypeError("written must be a list")
+    skipped = _obj(top["skipped_symbols"], (), "skipped_symbols")
+    symbols = {}
+    for s, q in _obj(top["symbols"], (), "symbols").items():
+        items = _obj(q, ("skipped_items",), f"symbols.{s}")["skipped_items"]
+        if not isinstance(items, list):
+            raise TypeError(f"symbols.{s}.skipped_items must be a list")
+        symbols[_str(s, "a symbol")] = SymbolQuality(
+            **_counts(SymbolQuality, q, f"symbols.{s}", skip=("skipped_items",)),
+            skipped_items=tuple(_str(x, f"symbols.{s}.skipped_items") for x in items),
+        )
+    return QualityReport(
+        provider=_str(top["provider"], "provider"),
+        downloaded_on=date.fromisoformat(_str(top["downloaded_on"], "downloaded_on")),
+        universe=_int(top["universe"], "universe"),
+        written=tuple(_str(x, "written") for x in written),
+        skipped_symbols={
+            _str(k, "a symbol"): _str(v, f"skipped_symbols.{k}") for k, v in skipped.items()
+        },  # fmt: skip
+        totals=QualityCounts(**_counts(QualityCounts, top["totals"], "totals")),
+        symbols=symbols,
+    )

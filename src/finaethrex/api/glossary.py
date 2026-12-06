@@ -51,6 +51,12 @@ GLOSSARY: dict[str, tuple[str, str]] = {
         "Where a stock ranks among all the eligible stocks this run, from 0 (worst) to 1 "
         "(best). It compares stocks with each other, not with a fixed standard.",
     ),
+    "data_quality": (
+        "Data quality",
+        "What the latest market data download found wrong: symbols skipped and why, bars "
+        "the provider repaired, splits applied, market caps left out, debt assumed zero and "
+        "news items skipped. Written by the importer; the pipeline does not read it.",
+    ),
     "debt_assumed_zero": (
         "Debt assumed zero",
         "The company's latest filing had no debt line, which usually means it has no "
