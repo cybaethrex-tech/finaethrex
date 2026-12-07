@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -147,6 +147,7 @@ class PositionRow:
     stop: Decimal | None
     target: Decimal | None
     levels_reason: str | None
+    trend: charts.Trend | None = None  # the last 3 months of closes, when the source has them
 
     @property
     def value(self) -> Decimal | None:
@@ -283,6 +284,28 @@ def position_rows(
             )
         )
     return rows
+
+
+def with_trends(
+    rows: list[PositionRow], provider: DataProvider | None, as_of: date
+) -> list[PositionRow]:
+    """Each holding with its 3-month close trend from the data source (63 closes up to
+    ``as_of``). A symbol the source does not list gets none; after any other failure
+    the source is not asked again for this page."""
+    if provider is None:
+        return rows
+    out = []
+    for i, r in enumerate(rows):
+        try:
+            bars = provider.bars([r.symbol], as_of)[r.symbol]
+        except DataError:
+            out.append(r)
+            continue
+        except Exception as exc:  # a display aid: never stop the page
+            logger.error("data source failed for a position trend: %s", type(exc).__name__)
+            return out + rows[i:]
+        out.append(replace(r, trend=charts.close_trend(bars, as_of)))
+    return out
 
 
 SORT_KEYS = {
@@ -727,7 +750,7 @@ def home(
     if sh.latest is None and snapshot is None:
         return Home(True, None, (), (), (), [], "symbol", "asc", None, 0)
     note = equity_note(snapshot)
-    rows = position_rows(store, snapshot, provider)
+    rows = with_trends(position_rows(store, snapshot, provider), provider, today)
     rows, sort, direction = sort_rows(rows, SORT_KEYS, sort, direction)
     tiles: list[Tile] = []
     if snapshot is not None:

@@ -303,7 +303,22 @@ def sparkline(points: Sequence[Point]) -> Spark | None:
 
 TREND_BARS = 63  # about three months of trading days: a table row's trend window
 TREND_LATE_WEEKDAYS = 5  # the newest close may be this many weekdays before the run's as_of
-TREND_SPAN_DAYS = 100  # and the oldest of the window this many calendar days before it
+MONTH_BARS = 21  # trading days in a month, for a window's words
+
+
+def trend_span_days(window: int) -> int:
+    """How many calendar days before as_of the oldest of ``window`` closes may be: five
+    weekdays in seven, and 12 days for holidays and a late last close (63 closes: 100,
+    as before; 21 closes: 41)."""
+    return window * 7 // 5 + 12
+
+
+def window_text(window: int) -> str:
+    """ "3 months (63 trading days)", "1 month (21 trading days)", "10 trading days"."""
+    if window % MONTH_BARS:
+        return f"{window} trading days"
+    months = window // MONTH_BARS
+    return f"{months} month{'' if months == 1 else 's'} ({window} trading days)"
 
 
 def _weekdays_between(start: date, end: date) -> int:
@@ -319,11 +334,12 @@ class Trend:
     spark: Spark
     change_pct: Decimal  # rounded to one place
     direction: str  # "up", "down" or "flat", from the rounded change
+    window: int = TREND_BARS  # the closes it joins
 
     @property
     def text(self) -> str:
         """The words for the line: "up 4.2% over 3 months (63 trading days)"."""
-        span = f"over 3 months ({TREND_BARS} trading days)"
+        span = f"over {window_text(self.window)}"
         if self.direction == "flat":
             return f"flat {span}"
         return f"{self.direction} {fmt.pct(abs(self.change_pct), 1)} {span}"
@@ -331,17 +347,17 @@ class Trend:
 
 def close_trend(bars: Sequence[Bar], as_of: date | None, window: int = TREND_BARS) -> Trend | None:
     """The trend of the newest ``window`` closes (bars oldest first, already cut at the
-    run's as_of by the provider). Nothing is drawn, so the words "over 3 months" up to the
-    run are never wrong, when: there are fewer closes; the last is more than
-    ``TREND_LATE_WEEKDAYS`` weekdays before as_of; the first is more than
-    ``TREND_SPAN_DAYS`` days before it (closes missing in between); or the first close is
-    not above zero."""
+    run's as_of by the provider). Nothing is drawn, so the words "over 3 months" (for 63
+    closes; 21 read "over 1 month") up to the run are never wrong, when: there are fewer
+    closes; the last is more than ``TREND_LATE_WEEKDAYS`` weekdays before as_of; the first
+    is more than :func:`trend_span_days` days before it (closes missing in between); or
+    the first close is not above zero."""
     recent = list(bars)[-window:]
     if as_of is None or window < 2 or len(recent) < window or recent[0].close <= 0:
         return None
     if _weekdays_between(recent[-1].date, as_of) > TREND_LATE_WEEKDAYS:
         return None
-    if (as_of - recent[0].date).days > TREND_SPAN_DAYS:
+    if (as_of - recent[0].date).days > trend_span_days(window):
         return None
     points = [Point(datetime.combine(b.date, datetime.min.time()), b.close) for b in recent]
     spark = sparkline(points)
@@ -350,7 +366,7 @@ def close_trend(bars: Sequence[Bar], as_of: date | None, window: int = TREND_BAR
     first, last = recent[0].close, recent[-1].close
     change = ((last / first - 1) * 100).quantize(Decimal("0.1"))
     direction = "up" if change > 0 else "down" if change < 0 else "flat"
-    return Trend(spark, change, direction)
+    return Trend(spark, change, direction, window)
 
 
 @dataclass(frozen=True)

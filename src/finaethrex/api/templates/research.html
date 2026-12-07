@@ -3,7 +3,7 @@
 {% block heading %}Research{% if res.run %} <span class="muted">· run #{{ res.run.id }}</span>{% endif %}{% endblock %}
 {% block subtitle %}<p class="subtitle">Every stock in the run's universe: its scores, the analyst's verdict, and how far it got, with the reason in plain English.</p>{% endblock %}
 {% block content %}
-{% from "_charts.html" import heatmap, sparkline %}{% from "_flags.html" import flag %}
+{% from "_charts.html" import heatmap, trend_cell %}{% from "_flags.html" import flag %}
 {% if res.run is none %}
 {{ empty("No run has been recorded yet.", "Research lists a run's whole universe once the weekly pipeline has run.") }}
 {% else %}
@@ -86,7 +86,7 @@
   <tr>
     <td class="num">{{ r.rank if r.rank is not none else "—" }}</td>
     <th scope="row">{{ symbol(r.symbol) }}{% if r.held %} {{ badge("neutral", "held") }}{% endif %}</th>
-    <td class="trend-cell">{% if r.trend %}<span class="row-trend trend-{{ r.trend.direction }}">{{ sparkline(r.trend.spark) }}<span class="trend-mark" aria-hidden="true">{{ {"up": "▲", "down": "▼"}.get(r.trend.direction, "■") }}</span><span class="sr-only">{{ r.trend.text }}</span></span>{% else %}<span aria-hidden="true">—</span><span class="sr-only">No price trend available</span>{% endif %}</td>
+    <td class="trend-cell">{{ trend_cell(r.trend) }}</td>
     <td>{{ r.name or "—" }}</td>
     <td class="num">{{ "%.2f" | format(r.combined) if r.combined is not none else "—" }}</td>
     {% for c in ("momentum", "trend", "quality", "volatility") %}<td class="num">{{ "%.2f" | format(r.components[c]) if c in r.components else "—" }}{% if c == "quality" and r.debt_assumed_zero %}<span class="cell-sub">no debt row: counted as 0{{ help("debt_assumed_zero") }}</span>{% endif %}</td>{% endfor %}

@@ -241,3 +241,18 @@ def test_the_sign_in_page_ui_parts_meet_3_to_1():
     failures = [(what, fg, bg, round(ratio(fg, bg), 2)) for what, fg, bg in LOGIN_UI
                 if ratio(fg, bg) < 3]  # fmt: skip
     assert not failures, failures
+
+
+def test_home_world_strip_and_movers_use_only_contrast_tested_colours():
+    """Home's world-markets strip and top movers (both themes): every colour is a token
+    whose pairs are checked above, never a literal."""
+    rules = re.findall(r"(\.(?:world|movers|mover)[^{]*)\{([^}]*)\}", CSS)
+    assert rules
+    tested = {"text", "text-muted", "teal", "coral", "border", "border-strong", "surface"}
+    tested |= set(WASHES) | {"violet", "accent"}
+    for _selector, body in rules:
+        for prop, value in re.findall(
+            r"(color|background|border(?:-color)?|box-shadow)\s*:\s*([^;]+)", body
+        ):
+            assert "#" not in value and "rgb" not in value, (prop, value)
+            assert set(re.findall(r"var\(--([\w-]+)\)", value)) <= tested, (prop, value)

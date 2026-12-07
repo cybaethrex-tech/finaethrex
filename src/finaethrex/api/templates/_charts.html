@@ -40,6 +40,13 @@
 </figure>
 {%- endmacro %}
 
+{#- A table row's price trend (charts.Trend): the line, an up or down mark and its words
+    for screen readers; a dash when there is none. -#}
+{% macro trend_cell(t) -%}
+{%- if t -%}<span class="row-trend trend-{{ t.direction }}">{{ sparkline(t.spark) }}<span class="trend-mark" aria-hidden="true">{{ {"up": "▲", "down": "▼"}.get(t.direction, "■") }}</span><span class="sr-only">{{ t.text }}</span></span>
+{%- else -%}<span aria-hidden="true">—</span><span class="sr-only">No price trend available</span>{%- endif -%}
+{%- endmacro %}
+
 {% macro bars_chart(b, id, as_of=None) -%}
 <figure class="chart" aria-labelledby="{{ id }}-title">
   <figcaption>
