@@ -48,6 +48,10 @@
 </svg>
 {%- endmacro %}
 
+{% macro _legend(f) -%}
+{% if f.legend %}<ul class="legend" aria-hidden="true">{% for k in f.legend %}<li>{{ _key(k) }}{{ k.label }}</li>{% endfor %}</ul>{% endif %}
+{%- endmacro %}
+
 {% macro chart_frame(f, id) -%}
 <figure class="chart{{ ' chart-price' if f.candles }}" aria-labelledby="{{ id }}-title">
   <figcaption>
@@ -57,10 +61,9 @@
   <p class="sr-only" id="{{ id }}-summary">{{ f.summary }}</p>
   {% if f.series or f.candles %}
   {% if f.narrow %}
-  <div class="chart-wide">{{ _drawing(f, id, id) }}</div>
-  <div class="chart-narrow">{{ _drawing(f.narrow, id, id ~ "-n") }}{% if f.narrow_note %}<p class="chart-note">{{ f.narrow_note }}</p>{% endif %}</div>
-  {% else %}{{ _drawing(f, id, id) }}{% endif %}
-  {% if f.legend %}<ul class="legend" aria-hidden="true">{% for k in f.legend %}<li>{{ _key(k) }}{{ k.label }}</li>{% endfor %}</ul>{% endif %}
+  <div class="chart-wide">{{ _drawing(f, id, id) }}{{ _legend(f) }}</div>
+  <div class="chart-narrow">{{ _drawing(f.narrow, id, id ~ "-n") }}{% if f.narrow_note %}<p class="chart-note">{{ f.narrow_note }}</p>{% endif %}{{ _legend(f.narrow) }}</div>
+  {% else %}{{ _drawing(f, id, id) }}{{ _legend(f) }}{% endif %}
   {% else %}
   <div class="empty-state chart-empty"><p>{{ f.summary }}</p></div>
   {% endif %}

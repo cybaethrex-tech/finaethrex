@@ -310,3 +310,66 @@ def test_level_labels_stay_above_the_volume_band():
         for a, b in zip(placed, placed[1:], strict=False):
             gap = charts.TAG_GAP if a.tag_w or b.tag_w else charts.LABEL_GAP
             assert round(b.label_y - a.label_y, 2) >= gap
+
+
+def scaled(k: str, n: int = 300) -> list[Bar]:
+    f = Decimal(k)
+    return [replace(b, open=b.open * f, high=b.high * f, low=b.low * f, close=b.close * f,
+                    adj_close=b.adj_close * f) for b in wavy_bars(n)]  # fmt: skip
+
+
+SPANS = [300, 120, 70, 40]  # a year and more, a few months, about three months, two months
+PRICES = ["1", "0.05", "70", "800"]  # ~£15, fractional ticks, ~£1,010, ~£12,345
+
+
+@pytest.mark.parametrize("n", SPANS)
+@pytest.mark.parametrize("width", [charts.PRICE_W, charts.CARD_W])
+def test_time_axis_labels_never_overlap_or_leave_the_drawing(n, width):
+    bars = scaled("70", n)  # four-figure prices: long level labels, a wide right margin
+    last = bars[-1].close
+    levels = [("Limit", last), ("Stop", last * Decimal("0.97")), ("Target", last * Decimal("1.05"))]
+    frame = charts.price_chart("FIXT", bars, AS_OF, "GBP", levels, width)
+    for drawing in (frame, frame.narrow):
+        half = [(t.pos, len(t.label) * charts.MONO_W / 2) for t in drawing.x_ticks]
+        spans = sorted((pos - h, pos + h) for pos, h in half)
+        assert spans, (n, drawing.width)
+        assert spans[0][0] >= drawing.left and spans[-1][1] <= drawing.width
+        for (_, end), (start, _) in zip(spans, spans[1:], strict=False):
+            assert end < start
+
+
+def test_the_phone_time_axis_writes_the_year_once_or_when_it_changes():
+    frame = charts.price_chart("FIXT", scaled("1"), AS_OF)
+    labels = [t.label for t in frame.narrow.x_ticks]
+    assert " " in labels[0]  # 'Sep 2026'
+    years = [label.split()[1] for label in labels if " " in label]
+    assert len(years) == len(set(years))
+
+
+@pytest.mark.parametrize("k", PRICES)
+@pytest.mark.parametrize("width", [charts.PRICE_W, charts.CARD_W])
+def test_price_labels_clear_the_axis_title_and_the_left_edge(k, width):
+    frame = charts.price_chart("FIXT", scaled(k), AS_OF, width=width)
+    for drawing in (frame, frame.narrow):
+        for t in drawing.y_ticks:
+            start = drawing.left - 6 - len(t.label) * charts.MONO_W
+            assert start >= 12 + 6 >= 0, (t.label, drawing.left)  # the title is 11px tall at x=12
+
+
+def test_crowded_level_labels_stay_inside_the_price_area():
+    levels = [charts.Level(30.0 + i, "level-x", f"L{i}") for i in range(12)]
+    levels.append(charts.Level(31.5, "level-last", "£1.00", tag_w=40))
+    placed = charts.spread_labels(levels, lowest=120.0, highest=22.0)
+    ys = [lv.label_y for lv in placed]
+    assert ys == sorted(ys) and min(ys) >= 22.0 and max(ys) <= 120.0
+    many = [charts.Level(float(i), "level-x", f"L{i}") for i in range(30)]  # cannot all fit
+    ys = [lv.label_y for lv in charts.spread_labels(many, lowest=100.0, highest=22.0)]
+    assert ys == sorted(ys) and min(ys) >= 22.0 and max(ys) <= 100.0
+
+
+def test_each_drawing_has_its_own_legend_below_it():
+    frame = charts.price_chart("FIXT", scaled("1"), AS_OF)
+    html = str(render("chart_frame", frame, "x"))
+    wide = re.search(r'<div class="chart-wide">.*?</div>', html, re.S).group(0)
+    narrow = re.search(r'<div class="chart-narrow">.*?</div>', html, re.S).group(0)
+    assert 'class="legend"' in wide and 'class="legend"' in narrow

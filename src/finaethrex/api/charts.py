@@ -32,6 +32,7 @@ NARROW_W, NARROW_H, NARROW_LEFT, NARROW_RIGHT, NARROW_BARS = 330, 290, 58, 82, 6
 VOLUME_SHARE = 0.18  # the volume histogram: the bottom 18% of the plot
 VOLUME_GAP = 6  # px between the lowest price and the volume band
 BODY_SHARE = 0.7  # how much of each day's slot a candle's body fills
+LABEL_SPACE = 6  # px between two time-axis labels
 MONO_W = 6.7  # the width of one character of the 11px axis font, in viewBox units
 
 
@@ -68,10 +69,13 @@ def _gap(a: Level, b: Level) -> float:
     return TAG_GAP if a.tag_w or b.tag_w else LABEL_GAP
 
 
-def spread_labels(levels: Sequence[Level], lowest: float | None = None) -> tuple[Level, ...]:
+def spread_labels(
+    levels: Sequence[Level], lowest: float | None = None, highest: float | None = None
+) -> tuple[Level, ...]:
     """Each level's line stays at its price; its label moves just enough that no two
     labels overlap. With ``lowest``, no label sits below it (the top of the volume
-    band): the bottom labels are pushed back up, keeping their gaps."""
+    band): the bottom labels are pushed back up, keeping their gaps. With ``highest``,
+    none sits above it either; when they cannot all fit, the gaps shrink evenly."""
     placed: list[Level] = []
     for lv in sorted(levels, key=lambda lv: lv.y):
         y = lv.y if not placed else max(lv.y, placed[-1].label_y + _gap(placed[-1], lv))
@@ -83,6 +87,15 @@ def spread_labels(levels: Sequence[Level], lowest: float | None = None) -> tuple
                 cap = placed[i + 1].label_y - _gap(placed[i], placed[i + 1])
             if placed[i].label_y > cap:
                 placed[i] = replace(placed[i], label_y=round(cap, 2))
+    if highest is not None and placed and placed[0].label_y < highest:
+        need = sum(_gap(a, b) for a, b in zip(placed, placed[1:], strict=False))
+        room = (lowest if lowest is not None else math.inf) - highest
+        scale = min(1.0, room / need) if need else 1.0
+        prev = None
+        for i, lv in enumerate(placed):
+            y = highest if prev is None else prev.label_y + _gap(prev, lv) * scale
+            y = min(max(lv.label_y, y), room + highest)  # rounding never pushes past lowest
+            prev = placed[i] = replace(lv, label_y=round(y, 2))
     return tuple(placed)
 
 
@@ -191,16 +204,28 @@ def moving_average(closes: Sequence[Decimal], n: int) -> list[Decimal | None]:
     return out
 
 
-def _month_ticks(days: Sequence[date], x, every: int = 3) -> tuple[Tick, ...]:
+def _month_ticks(
+    days: Sequence[date], x, every: int, short: bool, left: float, edge: float
+) -> tuple[Tick, ...]:
     """A tick at each month's first day shown; with ``every=3`` only Jan, Apr, Jul and
-    Oct, so a year's labels have room."""
-    ticks, seen = [], None
+    Oct. ``short`` writes the year only on the first label and where it changes. A
+    label that would touch the one before it, or reach past the plot's left edge or
+    ``edge`` on the right, is left out."""
+    ticks: list[Tick] = []
+    seen, year, end = None, None, left
     for i, d in enumerate(days):
         key = (d.year, d.month)
-        if key != seen:
-            seen = key
-            if i > 0 and (d.month - 1) % every == 0:
-                ticks.append(Tick(x(i), f"{d:%b %Y}"))
+        if key == seen:
+            continue
+        seen = key
+        if i == 0 or (d.month - 1) % every:
+            continue
+        label = f"{d:%b}" if short and d.year == year else f"{d:%b %Y}"
+        half = len(label) * MONO_W / 2
+        pos = x(i)
+        if pos - half >= end + LABEL_SPACE and pos + half <= edge:
+            ticks.append(Tick(pos, label))
+            end, year = pos + half, d.year
     return tuple(ticks)
 
 
@@ -261,6 +286,9 @@ def _price_frame(
     lo, hi, y_vals = _axis(min(values), max(values), 6)
     step = y_vals[1] - y_vals[0] if len(y_vals) > 1 else 1
     y = _scale(lo, hi, top, price_bottom)
+    y_ticks = tuple(Tick(y(v), _money_tick(v, step, currency)) for v in y_vals)
+    # room for the longest price label beside the rotated axis title
+    left = max(left, math.ceil(26 + MONO_W * max(len(t.label) for t in y_ticks)))
     n = len(shown)
     slot = (right - left) / n
     body = max(1.0, round(slot * BODY_SHARE, 2))
@@ -338,10 +366,10 @@ def _price_frame(
         right=right,
         top=top,
         bottom=bottom,
-        y_ticks=tuple(Tick(y(v), _money_tick(v, step, currency)) for v in y_vals),
-        x_ticks=_month_ticks([b.date for b in shown], x, every),
+        y_ticks=y_ticks,
+        x_ticks=_month_ticks([b.date for b in shown], x, every, every == 1, left, width),
         series=tuple(series),
-        levels=spread_labels(lvl, price_bottom - 8),
+        levels=spread_labels(lvl, price_bottom - 8, top + 8),
         y_label=f"Price ({currency})",
         candles=tuple(candles),
         volume=tuple(volume),
@@ -374,7 +402,8 @@ def price_chart(
         return _price_frame(bars[k:], short[k:], long[k:], level_values, currency,
                             width, height, left, margin, every)  # fmt: skip
 
-    wide = drawing(YEAR_BARS, width, round(width * PRICE_ASPECT), PRICE_LEFT, RIGHT, 3)
+    every = 3 if len(bars) > 130 else 1  # quarters for a year; months for a short history
+    wide = drawing(YEAR_BARS, width, round(width * PRICE_ASPECT), PRICE_LEFT, RIGHT, every)
     narrow = drawing(NARROW_BARS, NARROW_W, NARROW_H, NARROW_LEFT, NARROW_RIGHT, 1)
     shown = bars[max(0, len(bars) - YEAR_BARS) :]
     ss, ls = short[-1], long[-1]

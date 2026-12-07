@@ -506,6 +506,7 @@ pre.command { white-space: pre-wrap; }
 .grid-v { stroke-dasharray: 2 4; }
 .axis, .tick { stroke: var(--border-strong); stroke-width: 1; }
 .chart-price .chart-svg, .chart-narrow .chart-svg { max-width: none; } /* fill the card */
+.chart-wide { display: grid; gap: var(--s2); }
 .chart-narrow { display: none; }
 @media (max-width: 640px) {
   .chart-wide { display: none; }
