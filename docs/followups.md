@@ -9,8 +9,6 @@ Rated important by review, but outside the lines of the final fix round and outs
 guarded areas (approve, reject, manual exit, login and sessions, the risk gate, sizing,
 paper/live mode), so they did not block the merge. Fix these before other follow-ups.
 
-- PR #15: Portfolio's "If every stop were hit" can show a gain: `(last_price - stop) * qty` is negative for a holding already below its stop and cancels real losses; "Loss if stopped" has the same formula (`api/pages.py:608`, `portfolio.html:35`). Floor each loss at zero or flag a holding already through its stop.
-- PR #15: Home and Portfolio show the stop and target of a trade that is fully closed, and say "No fills recorded" for a symbol that has fills: `_Book.stop/target` are not cleared when the lots reach zero (`api/workspace.py:210`).
 - One helper for the latest verdict: ProposalView.latest and the four risk_verdicts[-1] reads in decisions.py should all go through queries.latest_verdict, as its own small PR with a test that the approve path follows the shared rule.
 - PR #17 review (pre-existing, also on main): an answer with a number like `1E+99999999999999999999` makes `json.loads(parse_float=Decimal)` raise `decimal.InvalidOperation`, which `answer_faults` does not catch, so one answer ends the whole analyst run (`analyst/schema.py:162`). Catch it and return an unparseable fault.
 - PR #17 review (pre-existing, also on main): an answer of deeply nested brackets makes `json.loads` raise `RecursionError`, which nothing catches, so one answer ends the whole analyst run (`analyst/schema.py:152`). Catch it and return an unparseable fault.
@@ -90,3 +88,10 @@ Rated below important. One line each.
 
 - A proposal whose run has a proposer record but no saved snapshot now shows its loss at the stop with no "% of equity" and no reason: `equity_currency` comes from the snapshot only (`api/queries.py:291`). Take the currency from the proposer record too, or say why the share is missing.
 - The largest-position meter leaves out holdings counted at an exchange rate, so it can understate the largest position; and `api/demo.py:244` adds the demo holdings whatever their currency (all pounds today). Both wait for the conversion PR.
+
+## From the review of PR #28 (stops and closed books)
+
+- "If every stop were hit" disappears for the whole account when one symbol's recorded lots are all sold while shares of it are still held (e.g. a starting holding): its stop is cleared, and `portfolio()` withholds the total if any counted row has no stop (`api/pages.py:615`). Count such a holding as unknown in the reason and keep the others' figure.
+- "Every recorded trade in X is closed" also shows when the platform only ever sold X (a starting holding, no recorded buy): `cost_basis` makes a book for any sell. Use the "closed" wording only when a buy was matched (`api/workspace.py:255`).
+- `PositionRow.through_stop` is true for stale and foreign rows, but `loss_if_stopped` covers counted rows only; the template filters, but give both the same condition (`api/workspace.py:176`).
+- Pre-existing: `to_stop_pct` and `to_target_pct` divide by `last_price` with no zero guard, so a priced holding at 0 with a stop returns a 500 on Home and Portfolio (`api/workspace.py:171`).
