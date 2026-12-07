@@ -42,7 +42,7 @@ class Download:
     dropped_bars: int = 0  # bars the source returned that could not be used
     skipped: list[str] = field(default_factory=list)  # items left out, each with its reason
     repaired_bars: int = 0  # bars the provider changed with its own price repair
-    split_dates: list[str] = field(default_factory=list)  # days with a split (a big move is ok)
+    split_dates: list[str] = field(default_factory=list)  # split days: a jump there = no adjustment
     splits_applied: int = 0  # splits that scaled a share count for a market cap
     market_caps_left_out: int = 0  # had shares and a close, but the splits were unknown
 

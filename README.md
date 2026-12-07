@@ -71,8 +71,9 @@ data; nothing else goes to the network for it, and the tests use saved responses
 - **Price repair and big moves.** yfinance's price repair is on (it fixes Yahoo's known
   100x pence/pound mix-ups and bad dividend adjustments, and needs `scipy`, which the
   `yfinance` extra installs). After repair, a symbol whose close moves more than
-  `--max-daily-move-pct` (60%) in one day, with no split that day, is skipped whole: a
-  dropped bar would leave a quiet gap, a skipped symbol is visible.
+  `--max-daily-move-pct` (60%) in one day is skipped whole: a dropped bar would leave a
+  quiet gap, a skipped symbol is visible. A split date is no exception: Yahoo's history is
+  already split-adjusted, so a jump on a split date means the adjustment is missing.
 - **News the analyst would refuse.** Each story is checked with the analyst's own rules
   (id characters, source length, text) at import, and at most the newest 40 are kept, so
   one bad story never stops the analyst for the whole company.

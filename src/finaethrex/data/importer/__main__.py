@@ -9,7 +9,8 @@ pipeline and the tests read files. One bad company or one bad news item never fa
 download: a symbol that cannot be fetched, or whose data would not pass the pipeline's
 checks, is skipped; a story or bar that cannot be used is left out. Every skip and its
 reason is printed. A symbol whose close moves more than ``--max-daily-move-pct`` percent
-in one day, with no split that day, is skipped whole as bad data. Nothing is written
+in one day is skipped whole as bad data, on a split date too: the history is already
+split-adjusted, so a jump there means the adjustment is missing. Nothing is written
 only if more than ``--max-failed-pct`` percent of the universe failed. The output is
 checked with the pipeline's own loader before it replaces anything.
 
@@ -79,6 +80,16 @@ def _positive_pct(text: str) -> Decimal:
     return value
 
 
+def _failed_pct(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not 0 <= value <= 100:  # also refuses nan, which would turn the guard off
+        raise argparse.ArgumentTypeError(f"must be a percentage from 0 to 100, not {text!r}")
+    return value
+
+
 def main(
     argv: list[str] | None = None,
     environ: Mapping[str, str] | None = None,
@@ -96,7 +107,7 @@ def main(
     parser.add_argument("--replace", action="store_true", help="overwrite --out if it exists")
     parser.add_argument(
         "--max-failed-pct",
-        type=float,
+        type=_failed_pct,
         default=10.0,
         metavar="PCT",
         help="write nothing if more than this percent of the universe fails (default 10)",
@@ -106,8 +117,8 @@ def main(
         type=_positive_pct,
         default=DEFAULT_MAX_DAILY_MOVE_PCT,
         metavar="PCT",
-        help="skip a symbol whose close moves more than this in one day without a split "
-        f"(default {DEFAULT_MAX_DAILY_MOVE_PCT})",
+        help="skip a symbol whose close moves more than this in one day, split dates "
+        f"included (default {DEFAULT_MAX_DAILY_MOVE_PCT})",
     )
     parser.add_argument("--delay", type=float, default=0.5, help="seconds between symbols")
     parser.add_argument("--config-dir", type=Path, default=ROOT / "config")

@@ -16,17 +16,26 @@ DEFAULT_MAX_DAILY_MOVE_PCT = Decimal(60)
 
 def check_moves(download: Download, max_move_pct: Decimal) -> None:
     """Raise SourceError if the traded close moves more than ``max_move_pct`` percent
-    between two bars in a row, except on a date with a split."""
+    between two bars in a row.
+
+    A split date is no exception. The provider's history is already split-adjusted, so a
+    correct split leaves no jump on its date; a jump there means the adjustment is missing
+    and every earlier bar is in the wrong units.
+    """
     splits = set(download.split_dates)
     limit = max_move_pct / 100
     bars = download.bars
     for prev, bar in zip(bars, bars[1:], strict=False):
-        if bar["date"] in splits:
-            continue
         move = Decimal(bar["close"]) / Decimal(prev["close"]) - 1
-        if abs(move) > limit:
-            raise SourceError(
-                f"{download.symbol}: the close moved {move * 100:+.1f}% in one day on "
-                f"{bar['date']} ({prev['close']} to {bar['close']}), more than "
-                f"{max_move_pct:g}%, with no split that day; skipped as bad data"
-            )
+        if abs(move) <= limit:
+            continue
+        where = (
+            "on a split date: the split adjustment is missing"
+            if bar["date"] in splits
+            else "with no split that day"
+        )
+        raise SourceError(
+            f"{download.symbol}: the close moved {move * 100:+.1f}% in one day on "
+            f"{bar['date']} ({prev['close']} to {bar['close']}), more than "
+            f"{max_move_pct:g}%, {where}; skipped as bad data"
+        )

@@ -795,11 +795,21 @@ def test_a_one_day_move_over_the_limit_fails_the_symbol(factor, ok):
             check_moves(d, Decimal(60))
 
 
-def test_a_move_on_a_split_date_is_allowed():
+def test_a_jump_on_a_split_date_means_the_split_adjustment_is_missing():
+    """Yahoo's history is already split-adjusted, so a correct split leaves no jump on its
+    date. A jump over the limit there means every earlier bar is in the wrong units."""
     d = _move(convert(VOD, raw("vod"), FETCHED, CALENDAR), 10, "0.1")
-    check_moves(replace(d, split_dates=[d.bars[10]["date"]]), Decimal(60))
-    with pytest.raises(SourceError):
+    on_split = replace(d, split_dates=[d.bars[10]["date"]])
+    with pytest.raises(SourceError, match=r"on a split date: the split adjustment is missing"):
+        check_moves(on_split, Decimal(60))
+    with pytest.raises(SourceError, match=r"with no split that day"):
         check_moves(replace(d, split_dates=[d.bars[11]["date"]]), Decimal(60))
+
+
+def test_an_adjusted_split_passes():
+    """A split Yahoo adjusted for: no jump in the bars, so nothing to refuse."""
+    d = convert(VOD, raw("vod"), FETCHED, CALENDAR)
+    check_moves(replace(d, split_dates=[d.bars[10]["date"]]), Decimal(60))
 
 
 class Jumpy(Fake):
@@ -833,6 +843,19 @@ def test_the_move_limit_is_configurable(monkeypatch, tmp_path):
 def test_a_bad_move_limit_is_refused(monkeypatch, tmp_path, bad):
     with pytest.raises(SystemExit):
         run_cli(monkeypatch, tmp_path, Fake(), "--max-daily-move-pct", bad)
+
+
+@pytest.mark.parametrize("bad", ["-1", "101", "nan", "inf", "x"])
+def test_a_bad_failed_pct_is_refused(monkeypatch, tmp_path, bad):
+    """nan would turn the failure guard off without a word: failed_pct > nan is never true."""
+    with pytest.raises(SystemExit):
+        run_cli(monkeypatch, tmp_path, Fake(), "--max-failed-pct", bad)
+
+
+@pytest.mark.parametrize("ok", ["0", "100"])
+def test_the_failed_pct_bounds_are_accepted(monkeypatch, tmp_path, ok):
+    code, _, _ = run_cli(monkeypatch, tmp_path, Fake(), "--max-failed-pct", ok)
+    assert code == 0
 
 
 # news the analyst would refuse ---------------------------------------------------------------
