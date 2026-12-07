@@ -1,9 +1,13 @@
 """The Tradaethrex name, and the sign-in page.
 
-The page is the first screen of a trading terminal: a brand panel (wordmark, one-line
-statement, three proof points, one quiet line chart) beside the sign-in form. The page
-is public, so it shows only facts the server knows without a login: the trading mode
-and today's date. No index names, tickers or prices, real or invented."""
+The page is a dark trading scene (wordmark and tagline, a candlestick chart with coins
+and small glass cards, a world-markets strip, three feature points) beside a frosted
+sign-in card. The page is public, so it shows only facts the server knows without a
+login: the trading mode, today's date, and each exchange's local time and usual hours
+(OPEN or CLOSED for London and New York when the holiday lists back it). The chart,
+coins and cards are decoration with no values. No index names, tickers or prices, real
+or invented. Its styles live in login.css, so app.css keeps its plain-design guard
+(tests/api/test_contrast.py); login.css has its own guards here."""
 
 import re
 from html.parser import HTMLParser
@@ -12,11 +16,13 @@ from pathlib import Path
 import pytest
 
 import finaethrex.api as api
+from finaethrex.api import login_art
 from finaethrex.api.login_art import market_art
 from tests.api.helpers import login, make_client
 from tests.api.test_account_login import make
 
-CSS = (Path(api.__file__).parent / "static" / "app.css").read_text()
+STATIC = Path(api.__file__).parent / "static"
+LOGIN_CSS = (STATIC / "login.css").read_text()
 
 
 def visible(html: str) -> str:
@@ -101,40 +107,105 @@ def test_the_sign_in_page_says_tradaethrex(anon):
 def test_the_brand_panel_says_what_the_product_is(anon):
     text = readable(anon.get("/login").text)
     assert "AI research, rule-based risk control" in text
-    for proof in ("Every order risk-checked", "Every decision logged", "Paper trading by default"):
+    for proof in (
+        "Every order risk-checked",
+        "Every decision logged",
+        "AI research with human approval",
+    ):
         assert proof in text
+
+
+STRIP = re.compile(r'<ul class="lg-market-list">.*?</ul>', re.S)
+CLOCK = re.compile(r'<time class="lg-market-time num" datetime="[^"]*">([^<]*)</time>')
+HOURS = re.compile(r'<span class="lg-hours">((?:<span>[^<]*</span>)*)</span>')
+HHMM = re.compile(r"[0-2]\d:[0-5]\d")
+SESSION = re.compile(r"[0-2]\d:[0-5]\d to [0-2]\d:[0-5]\d")
+
+
+def figures(page: str) -> list[str]:
+    """Every figure on the page that is not allowed. In the world-markets strip the only
+    numbers allowed are an HH:MM clock time inside a card's <time> element and the
+    "HH:MM to HH:MM" sessions inside its hours element; nothing else in the strip may
+    hold a digit. The rest of the page may hold no quote, market name or currency sign."""
+    found = []
+    strip = STRIP.search(page)
+    rest = page
+    if strip:
+        rest = page.replace(strip.group(0), "")
+        cards = strip.group(0)
+        for clock in CLOCK.findall(cards):
+            if not HHMM.fullmatch(clock):
+                found.append(f"clock {clock!r}")
+        cards = CLOCK.sub("", cards)
+        for hours in HOURS.findall(cards):
+            for session in re.findall(r"<span>([^<]*)</span>", hours):
+                if not SESSION.fullmatch(session.rstrip(",")):
+                    found.append(f"hours {session!r}")
+        cards = HOURS.sub("", cards)
+        text = readable(cards)
+        found += [f"strip {m!r}" for m in re.findall(r"\S*\d\S*", text)]
+        found += [f"strip {m!r}" for m in MARKET_NAMES.findall(text) + CURRENCY.findall(text)]
+    text = readable(rest)
+    for pattern in (MARKET_NAMES, PRICE_LIKE, CURRENCY):
+        found += [m.group(0) for m in pattern.finditer(text)]
+    return found
 
 
 def test_the_page_shows_no_figures_beside_a_market_or_index_name(store, clock):
     for page in login_pages(store, clock):
-        text = readable(page)
-        assert not MARKET_NAMES.search(text), MARKET_NAMES.search(text)
-        assert not PRICE_LIKE.search(text), PRICE_LIKE.search(text)
-        assert not CURRENCY.search(text), CURRENCY.search(text)
+        assert STRIP.search(page), "the page has its world-markets strip"
+        assert not figures(page), figures(page)
 
 
-def test_the_figure_checks_would_catch_a_ticker():
-    # The patterns above are what keep quotes off the page: prove they bite, and that
-    # they leave the page's real facts alone.
+def test_the_strip_s_only_numbers_are_clock_times_and_hours(anon):
+    page = anon.get("/login").text
+    cards = STRIP.search(page).group(0)
+    assert len(CLOCK.findall(cards)) == 6
+    for city in ("London", "New York", "Frankfurt", "Tokyo", "Hong Kong", "Mumbai"):
+        assert f'<span class="lg-market-city">{city}</span>' in cards
+    # The fixed clock: Friday 27 Nov 2026, 17:30 UTC.
+    assert '<time class="lg-market-time num" datetime="2026-11-27T17:30+00:00">17:30</time>' in page
+    assert "<span>09:00 to 11:30,</span><span>12:30 to 15:30</span>" in cards  # Tokyo
+
+
+def test_the_figure_checks_would_catch_a_ticker(anon):
+    # The checks are what keep quotes off the page: prove they bite, and that they
+    # leave the page's real facts alone.
     for quote in ("FTSE 100 8,312.4 +0.42%", "GBP/USD 1.2703", "S&P 500 ▲", "Gold 2412"):
         assert MARKET_NAMES.search(quote) or PRICE_LIKE.search(quote), quote
     for fact in ("PAPER", "27 Nov 2026", "6-digit code", "Wait 10 seconds and try again."):
         assert not (MARKET_NAMES.search(fact) or PRICE_LIKE.search(fact)), fact
-
-
-def test_the_chart_is_one_quiet_line_with_no_labels(anon):
     page = anon.get("/login").text
-    svg = re.search(r'<svg class="lg-chart".*?</svg>', page, flags=re.S)
-    assert svg, "the brand panel has its chart"
-    svg = svg.group(0)
-    assert 'aria-hidden="true"' in svg.split(">", 1)[0]
-    assert svg.count('class="lg-line"') == 1
-    assert svg.count('class="lg-grid"') >= 3
-    assert "<text" not in svg  # no axis numbers, no labels
-    assert "<rect" not in svg and "<circle" not in svg  # no candles, no markers
+    assert not figures(page)
+    london = '<span class="lg-market-name">LSE</span>'
+    tampered = [
+        page.replace(london, '<span class="lg-market-name">LSE 7412</span>'),  # a level
+        page.replace(london, london + "<span>+0.4%</span>"),  # a change
+        page.replace(">17:30</time>", ">8,312.4</time>"),  # a price in the clock
+        page.replace("<span>08:00 to 16:30</span>", "<span>08:00 to 16:30 up 2</span>"),
+        page.replace("<span>08:00 to 16:30</span>", "<span>7412.30</span>"),
+        page.replace(london, london + "<span>12:30</span>"),  # a time outside <time>
+    ]
+    for bad in tampered:
+        assert bad != page
+        assert figures(bad), bad[bad.index("lg-market-list") :][:400]
 
 
-def test_the_strip_shows_the_mode_and_the_servers_date(anon):
+def test_the_scene_is_decoration_with_no_labels(anon):
+    page = anon.get("/login").text
+    stage = re.search(r'<div class="lg-stage" aria-hidden="true">.*?<main', page, flags=re.S)
+    assert stage, "the scene is hidden from screen readers"
+    stage = stage.group(0)
+    svg = re.search(r'<svg class="lg-chart".*?</svg>', stage, flags=re.S).group(0)
+    assert svg.count('<g class="lg-candle') == len(market_art().candles) >= 30
+    assert svg.count("lg-tick lg-tick-") == 3  # the last three candles tick
+    assert 'class="lg-ma"' in svg and 'class="lg-ma-glow"' in svg
+    assert stage.count('class="lg-coin"') == 4 and stage.count('class="lg-mini ') == 3
+    assert "<text" not in page  # no axis numbers, no labels: symbols are drawn
+    assert not readable(stage).strip()  # no words or numbers anywhere in the scene
+
+
+def test_the_card_shows_the_mode_and_the_servers_date(anon):
     page = anon.get("/login").text
     assert '<div class="banner paper" role="status" id="mode-banner">' in page
     assert '<strong class="mode">PAPER</strong>' in page
@@ -197,32 +268,164 @@ def test_no_inline_styles_which_the_content_security_policy_would_block(anon, cl
         assert "<style" not in page
 
 
-def sign_in_css() -> str:
-    return CSS[CSS.index("/* Sign-in page") :]
+# login.css ------------------------------------------------------------------------------
+
+REDUCED = "@media (prefers-reduced-motion: reduce)"
 
 
-@pytest.mark.parametrize("word", ["infinite", "alternate", "ticker", "drift", "pulse", "glyph"])
-def test_nothing_on_the_page_moves_without_end(word):
-    assert word not in sign_in_css()
+def css_rules(css: str) -> list[tuple[str, str]]:
+    """(selector, body) for every plain rule outside @keyframes and the reduced-motion
+    block. Comments dropped."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    css = re.sub(r"@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", css)
+    css = css[: css.index(REDUCED)] if REDUCED in css else css
+    css = re.sub(r"@media[^{]*\{", "", css)  # flatten the layout media blocks
+    return [(sel.strip(), body) for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)]
 
 
-def test_the_draw_in_animation_runs_once_and_respects_reduced_motion():
-    css = sign_in_css()
-    assert re.search(r"animation: lg-draw [^;]*forwards", css)
-    reduced = css[css.index("@media (prefers-reduced-motion: reduce)") :]
-    assert ".lg-line" in reduced and "animation: none" in reduced
+def keyframes(css: str) -> dict[str, str]:
+    return dict(re.findall(r"@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*[^{}]*)\}", css))
 
 
-def test_the_art_is_fixed_and_inside_its_frame():
+def animated() -> dict[str, str]:
+    """Selector -> its animation shorthand, for every rule that starts an animation."""
+    out = {}
+    for selector, body in css_rules(LOGIN_CSS):
+        m = re.search(r"(?<![-\w])animation:\s*([^;]+)", body)
+        if m and m.group(1).strip() != "none":
+            out[selector] = m.group(1).strip()
+    return out
+
+
+def test_login_css_is_linked_from_the_sign_in_page_only(anon, client):
+    assert '<link rel="stylesheet" href="/static/login.css">' in anon.get("/login").text
+    assert "login.css" not in client.get("/").text
+    assert anon.get("/static/login.css").status_code == 200
+
+
+def test_login_css_uses_no_outside_assets():
+    for banned in ("@import", "@font-face"):
+        assert banned not in LOGIN_CSS, banned
+    assert all(arg.strip() == "none" for arg in re.findall(r"url\(([^)]*)\)", LOGIN_CSS))
+
+
+def test_animations_move_only_transform_and_opacity():
+    frames = keyframes(LOGIN_CSS)
+    assert len(frames) >= 8
+    for name, body in frames.items():
+        props = set(re.findall(r"([\w-]+)\s*:", body))
+        assert props and props <= {"transform", "opacity"}, (name, props)
+    for selector, body in css_rules(LOGIN_CSS):
+        for value in re.findall(r"(?<![-\w])transition:\s*([^;]+)", body):
+            props = {part.split()[0] for part in value.split(",")}
+            assert props <= {"transform", "opacity"}, (selector, value)
+    # No animation is started by a longhand that would escape the shorthand check.
+    assert not re.search(r"animation-name", LOGIN_CSS)
+
+
+def test_every_animation_stops_under_reduced_motion():
+    reduced = LOGIN_CSS[LOGIN_CSS.index(REDUCED) :]
+    block = re.search(r"\{\s*([^{}]*?)\s*\{([^{}]*)\}", reduced)
+    selectors = {s.strip() for s in block.group(1).split(",")}
+    assert "animation: none" in block.group(2)
+    moving = animated()
+    assert len(moving) >= 10
+    missing = [s for s in moving if not set(s.split(", ")) <= selectors]
+    assert not missing, missing
+
+
+def test_the_draw_in_runs_once_and_the_rest_moves_slowly():
+    moving = animated()
+    assert "infinite" not in moving[".lg-wipe"] and "lg-wipe" in moving[".lg-wipe"]
+    assert "infinite" not in moving[".lg-marker"]
+    for glow in (".lg-glow-1", ".lg-glow-2", ".lg-glow-3"):
+        seconds = float(re.search(r"(\d+(?:\.\d+)?)s", moving[glow]).group(1))
+        assert 40 <= seconds <= 90, (glow, seconds)
+    for selector, value in moving.items():
+        seconds = float(re.search(r"(\d+(?:\.\d+)?)s", value).group(1))
+        assert seconds >= 0.6, (selector, value)
+        if "infinite" in value:
+            assert seconds >= 2, (selector, value)
+
+
+def test_the_form_never_waits_for_an_animation():
+    # Nothing in the card is animated, and every one-off animation ends where the page
+    # would be without it, so with animation off (reduced motion, or a browser without
+    # CSS animation) the page is complete and the form usable from the first paint.
+    for selector in animated():
+        assert not re.search(r"lg-(card|form|field|submit|main|msg|note|title)", selector)
+    frames = keyframes(LOGIN_CSS)
+    assert "scaleX(1)" in frames["lg-wipe"].split("to", 1)[1]
+    assert "opacity: 1" in frames["lg-fade"].split("to", 1)[1]
+
+
+def test_the_page_renders_with_animation_disabled(store, clock):
+    # The served page is the same whatever the visitor's motion setting: the form is in
+    # the HTML, and login.css's reduced-motion block (checked above) turns every
+    # animation off. Without login.css at all the form is still a plain working form.
+    with make(store, clock) as client:
+        page = client.get("/login").text
+    no_css = re.sub(r'<link rel="stylesheet"[^>]*>', "", page)
+    for name in ("username", "password", "code", "login_nonce"):
+        assert f'name="{name}"' in no_css
+    assert '<form method="post" action="/login" class="lg-form">' in no_css
+    assert no_css.index("<main") < no_css.index('<section class="lg-markets"')
+
+
+def test_the_page_weighs_under_300_kb(store, clock):
+    with make(store, clock) as client:
+        page = client.get("/login")
+        linked = re.findall(r'(?:href|src)="(/static/[^"]+)"', page.text)
+        assert set(linked) == {"/static/app.css", "/static/login.css", "/static/app.js"}
+        total = len(page.content) + sum(len(client.get(u).content) for u in linked)
+    # No images or outside files; url() in the page only points at the page's own #ids.
+    assert re.search(r'<img|src="http|href="http|url\((?!#)', page.text) is None
+    assert total < 300_000, total
+
+
+def test_the_art_is_fixed_crisp_and_inside_its_frame():
     first, second = market_art(), market_art()
     assert first == second  # the same picture every time
-    assert first.line_path.startswith("M")
-    numbers = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", first.line_path)]
-    xs, ys = numbers[0::2], numbers[1::2]
-    assert len(xs) >= 30
-    assert all(0 <= x <= first.width for x in xs)
-    assert all(0 <= y <= first.height for y in ys)
-    assert all(0 < g < first.height for g in first.gridlines)
+    assert 70 <= len(first.candles) <= 90
+    for c in first.candles:
+        assert 0 <= c.x and c.x + login_art.BODY <= first.width
+        assert c.wick_x == c.x + login_art.BODY // 2  # a 1px wick centred on a 7px body
+        assert c.height >= 1
+        assert login_art.TOP <= c.high <= c.top < c.top + c.height <= c.low + 1
+        assert c.low <= login_art.PRICE_BOTTOM < login_art.VOLUME_TOP <= c.volume_top
+    xs = [c.x for c in first.candles]
+    assert {b - a for a, b in zip(xs, xs[1:], strict=False)} == {login_art.STEP}
+    assert 0.6 <= login_art.BODY / login_art.STEP <= 0.7
+    assert login_art.HEIGHT - login_art.VOLUME_TOP <= 0.15 * login_art.HEIGHT + 1
+    assert [c.tick for c in first.candles[-3:]] == [1, 2, 3]
+    assert first.ma_path.startswith("M") and "C" in first.ma_path  # a smooth curve
+    assert set(first.symbols) == {"dollar", "pound", "euro", "yen"}
+
+
+def test_the_chart_data_tells_a_market_story():
+    """A range, a breakout, a pullback that holds above the range, then higher highs;
+    55-60% up bars, small gaps, no bar that dwarfs the rest, no two alike in a row."""
+    rows = login_art.series()
+    opens, highs, lows, closes = ([r[k] for r in rows] for k in range(4))
+    ranges = sorted(h - lo for h, lo in zip(highs, lows, strict=True))
+    median = ranges[len(ranges) // 2]
+    assert 0.55 <= sum(c >= o for o, c in zip(opens, closes, strict=True)) / len(rows) <= 0.60
+    assert ranges[-1] <= 3.2 * median
+    gaps = [abs(o - c) for o, c in zip(opens[1:], closes, strict=False)]
+    assert max(gaps) < 0.5 * median
+    breakout, pullback, rally = (
+        login_art.RANGE_END,
+        login_art.BREAKOUT_END,
+        login_art.PULLBACK_END,
+    )
+    range_high = max(highs[:breakout])
+    assert max(highs[breakout:pullback]) > range_high + 2 * median  # the breakout
+    assert min(lows[pullback:rally]) > range_high  # the pullback holds above the range
+    assert max(highs[-8:]) == max(highs) > max(highs[breakout:pullback]) + 2 * median
+    dojis = sum(abs(close - o) < 0.05 * median for o, close in zip(opens, closes, strict=True))
+    assert 3 <= dojis <= 7  # a few doji, not many
+    drawn = [(k.top, k.height, k.high, k.low, k.up) for k in market_art().candles]
+    assert all(x != y for x, y in zip(drawn, drawn[1:], strict=False))
 
 
 def test_the_read_only_and_demo_label_still_reach_the_login_page(store, clock):

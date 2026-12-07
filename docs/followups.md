@@ -19,6 +19,7 @@ paper/live mode), so they did not block the merge. Fix these before other follow
 
 Rated below important. One line each.
 
+- Sign-in world markets strip: London and New York show OPEN until the normal close on early-close days (Christmas Eve, the day after Thanksgiving, etc.): the holiday lists hold full-day closures only. Add early closes (date, closing time) to the calendar config and use them in the strip.
 - PR #13: the proposer sizes against `store.latest_snapshot()` (latest by time), not the snapshot its own run just wrote (`pipeline/weekly.py`, proposer step); they differ if a later snapshot exists.
 - PR #13: the proposer skips entries when cash < 0 or equity <= 0, but not when start-of-day equity <= 0, which the gate blocks (`proposer/proposer.py`); those entries show as blocked instead of skipped with a reason.
 - PR #13: the proposal card's "Equity used for risk" note shows the latest verdict's equity beside the run snapshot's stale list (`api/queries.py` `_stale_in_run`); after a re-check against a newer snapshot they disagree. It also leaves out foreign-currency holdings.
@@ -95,3 +96,10 @@ Rated below important. One line each.
 - "Every recorded trade in X is closed" also shows when the platform only ever sold X (a starting holding, no recorded buy): `cost_basis` makes a book for any sell. Use the "closed" wording only when a buy was matched (`api/workspace.py:255`).
 - `PositionRow.through_stop` is true for stale and foreign rows, but `loss_if_stopped` covers counted rows only; the template filters, but give both the same condition (`api/workspace.py:176`).
 - Pre-existing: `to_stop_pct` and `to_target_pct` divide by `last_price` with no zero guard, so a priced holding at 0 with a stop returns a 500 on Home and Portfolio (`api/workspace.py:171`).
+
+## From the review of the rich sign-in page
+
+- The chart SVG uses `preserveAspectRatio="none"`, so at window heights other than about 900 the last-close dot is drawn slightly oval and the crisp pixel snapping is lost (on phones too). Draw the dot outside the stretched SVG, or keep the aspect ratio and size the box to it.
+- The area fill under the average line ends in a hard vertical edge at the last bar; fade it out horizontally.
+- In LIVE mode the live bar adds about 57px, so at 1440×900 the feature row scrolls slightly.
+- The 2024 London holiday list holds only 25 and 26 December, yet counts as covering 2024; it matters only for past dates.

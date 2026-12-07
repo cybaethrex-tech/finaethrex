@@ -13,6 +13,7 @@ import logging
 import re
 import secrets
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -53,9 +54,11 @@ from finaethrex.api.security import (
     same,
     same_origin,
 )
+from finaethrex.api.world_markets import world_markets
 from finaethrex.data import DataProvider
 from finaethrex.risk import RiskLimits
 from finaethrex.risk.gate import SYMBOL_RE
+from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.store import Store, StoreError
 from finaethrex.trading_mode import TradingMode
 
@@ -218,6 +221,7 @@ def create_app(
     public_url: str | None = None,
     read_only: bool = False,
     login_account: Account | None = None,
+    market_calendars: Mapping[str, TradingCalendar] | None = None,
 ) -> FastAPI:
     """Build the app around an open store. The caller owns the connection.
 
@@ -226,7 +230,11 @@ def create_app(
     origin, and cookies set on it are marked Secure. It needs the token.
 
     ``read_only`` (a demo): every state-changing request but logging in and out is
-    refused, and the controls that make them are not shown."""
+    refused, and the controls that make them are not shown.
+
+    ``market_calendars`` ("LSE", "US": the screener's holiday lists) back the sign-in
+    page's OPEN or CLOSED for London and New York; display only. Without them those
+    cards show their usual hours, as the others do."""
     if public_url is not None and token is None and login_account is None:
         raise DashboardConfigError(
             f"--public-url needs an account or {TOKEN_ENV} set: the portal must not be "
@@ -420,6 +428,7 @@ def create_app(
             login_nonce=nonce,
             market_art=market_art(),
             today=deps.clock.now(),
+            markets=world_markets(deps.clock.now(), market_calendars),
         )
         if nonce:
             response.set_cookie(
