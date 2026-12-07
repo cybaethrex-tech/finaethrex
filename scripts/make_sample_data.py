@@ -17,8 +17,8 @@ holidays in HOLIDAYS), half-yearly fundamentals and two or three evidence items 
 plus ``stub_verdicts.json`` for the stub analyst. A few are built to be excluded by the
 screener, so the dashboard has something to show for each reason:
 
-* QXDL is quoted in USD (not the base currency); fx/GBPUSD.csv has a rate for every
-  weekday, UK holidays included;
+* QXDL.US is a US share quoted in USD (not the base currency), trading on US days;
+  fx/GBPUSD.csv has a rate for every weekday, UK holidays included;
 * ZOMB has thin volume (illiquid);
 * VELK stopped trading ten days before the end (stale);
 * NEWQ listed seven months ago (not enough history);
@@ -77,13 +77,13 @@ COMPANIES = [
     ("BRKZ", "Brakza Housebuilders", 4.95, 0.03, 0.27),
     ("GRVN", "Gravenor Shipping", 7.80, 0.13, 0.29),
     # built to be excluded or flagged
-    ("QXDL", "Quixdale Instruments", 21.00, 0.12, 0.25),  # USD
+    ("QXDL.US", "Quixdale Instruments", 21.00, 0.12, 0.25),  # US, in USD
     ("ZOMB", "Zombra Textiles", 2.10, 0.01, 0.30),  # illiquid
     ("VELK", "Velkora Metals", 5.40, 0.05, 0.28),  # stale
     ("NEWQ", "Newquell Labs", 9.00, 0.10, 0.30),  # short history
     ("FYRN", "Fyrnace Industries", 6.60, 0.16, 0.24),  # no fundamentals
 ]
-USD = {"QXDL"}
+US = {"QXDL.US"}
 ILLIQUID = {"ZOMB"}
 STALE_DAYS = {"VELK": 10}
 LISTED_BARS = {"NEWQ": 150}
@@ -119,8 +119,30 @@ HOLIDAYS = (
 )  # fmt: skip
 
 
+# NYSE and Nasdaq closures over START..END, for the US share.
+US_HOLIDAYS = (
+    date(2024, 11, 28), date(2024, 12, 25),
+    date(2025, 1, 1), date(2025, 1, 9), date(2025, 1, 20), date(2025, 2, 17),
+    date(2025, 4, 18), date(2025, 5, 26), date(2025, 6, 19), date(2025, 7, 4),
+    date(2025, 9, 1), date(2025, 11, 27), date(2025, 12, 25),
+    date(2026, 1, 1), date(2026, 1, 19), date(2026, 2, 16), date(2026, 4, 3),
+    date(2026, 5, 25), date(2026, 6, 19), date(2026, 7, 3), date(2026, 9, 7),
+    date(2026, 11, 26),
+)  # fmt: skip
+
+
 def holidays() -> set[date]:
     return set(HOLIDAYS)
+
+
+def us_dated(rows: list[list[str]]) -> list[list[str]]:
+    """The rows moved onto US trading days, ending on the same day. The US share's
+    prices are drawn on the London days like every other company's, so adding it did
+    not change anyone else's random draws; only the dates move."""
+    end = date.fromisoformat(rows[-1][0])
+    days = [d for d in trading_days(set(US_HOLIDAYS)) if d <= end]
+    n = min(len(rows), len(days))
+    return [[d.isoformat(), *row[1:]] for d, row in zip(days[-n:], rows[-n:], strict=True)]
 
 
 def trading_days(closed: set[date]) -> list[date]:
@@ -274,8 +296,12 @@ def build() -> dict[str, str]:
     manifest, fundamentals, stub = {}, {}, {}
     for spec in COMPANIES:
         symbol, name = spec[0], spec[1]
-        manifest[symbol] = {"name": name, "currency": "USD" if symbol in USD else "GBP"}
+        market = "US" if symbol in US else "LSE"
+        currency = "USD" if symbol in US else "GBP"
+        manifest[symbol] = {"name": name, "currency": currency, "market": market}
         rows = bars_for(rng, spec, days)
+        if symbol in US:
+            rows = us_dated(rows)
         files[f"bars/{symbol}.csv"] = render_csv(rows)
         funds = fundamentals_for(rng, symbol, Decimal(rows[-1][4]))
         if funds:

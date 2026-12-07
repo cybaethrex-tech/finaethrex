@@ -22,7 +22,6 @@ from finaethrex.api.demo import seed_run
 from finaethrex.api.main import main as serve
 from finaethrex.proposer import load_config as load_proposer_config
 from finaethrex.risk import load_limits
-from finaethrex.screener import TradingCalendar
 from finaethrex.screener import load_config as load_screener_config
 from finaethrex.store import Store, connect, migrate
 
@@ -42,7 +41,7 @@ def seed(db: Path, config_dir: Path) -> None:
             limits=limits,
             proposer_config=load_proposer_config(config_dir / "proposer.toml", limits),
             analyst_config=load_analyst_config(config_dir / "analyst.toml"),
-            calendar=TradingCalendar(load_screener_config(config_dir / "screener.toml").holidays),
+            calendar=load_screener_config(config_dir / "screener.toml").calendar_for("LSE"),
         )
     finally:
         conn.close()

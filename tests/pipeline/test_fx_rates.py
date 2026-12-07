@@ -45,8 +45,10 @@ def test_the_run_marks_the_rate_for_the_usd_company():
 
 
 def _provider(tmp_path, rates):
-    manifest = {"symbols": {"AAA": {"name": "Alpha", "currency": "USD"}}}
-    return FileDataProvider(write_dir(tmp_path / "d", manifest=manifest, rates=rates))
+    manifest = {"symbols": {"AAA.US": {"name": "Alpha", "currency": "USD", "market": "US"}}}
+    return FileDataProvider(
+        write_dir(tmp_path / "d", manifest=manifest, rates=rates, fundamentals={})
+    )
 
 
 def test_a_missing_rate_is_marked_missing_with_the_reason(tmp_path):

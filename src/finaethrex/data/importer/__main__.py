@@ -1,7 +1,7 @@
 """Download real market data into a data directory the pipeline reads.
 
     pip install -e ".[yfinance]"
-    python -m finaethrex.data.importer --universe ftse100 --out market_data
+    python -m finaethrex.data.importer --universe ftse100 --universe us --out market_data
     python -m finaethrex.pipeline weekly --analyst live --data market_data --db finaethrex.db
 
 This is the only part of the platform that goes to the network for market data; the
@@ -18,6 +18,10 @@ moves more than 10% in a day, skips every symbol priced in that currency with th
 A rate that ends more than one weekday before the newest price in its currency is a
 warning in the quality report. The output is checked with the pipeline's own loader before
 it replaces anything.
+
+``--universe`` may be given more than once: every universe goes into one directory, each
+symbol with the market its universe file names. At the end the command prints how long
+the download took and how many symbols the provider throttled.
 
 Every download writes ``quality.json`` (see :mod:`finaethrex.data.quality`) into the
 output and prints its summary line; the dashboard shows it on Home.
@@ -40,35 +44,55 @@ from finaethrex.data.importer.checks import (
     check_moves,
     check_rate_moves,
 )
-from finaethrex.data.importer.sources import SOURCES, SourceError, UniverseEntry, make_source
+from finaethrex.data.importer.sources import (
+    SOURCES,
+    SourceError,
+    Throttled,
+    UniverseEntry,
+    make_source,
+)
 from finaethrex.data.importer.writer import check_download, write_directory
 from finaethrex.data.provider import DataError
 from finaethrex.data.quality import REPAIRED, build_report, summary_line
+from finaethrex.markets import MARKETS, US_SUFFIX
 from finaethrex.risk.config import load_limits
-from finaethrex.screener import TradingCalendar
 from finaethrex.screener import load_config as load_screener_config
 
 ROOT = Path(__file__).resolve().parents[4]
 REFUSED = 2
 
 
+def _check_market(symbol: str, market: str, where: str) -> None:
+    if market not in MARKETS:
+        raise ValueError(f"{where}: market {market!r} must be one of {', '.join(MARKETS)}")
+    if market == "US" and not symbol.endswith(US_SUFFIX):
+        raise ValueError(f"{where}: {symbol} is a US symbol, so it must end in {US_SUFFIX}")
+    if market != "US" and symbol.endswith(US_SUFFIX):
+        raise ValueError(
+            f"{where}: {symbol} ends in {US_SUFFIX}, so its market must be US, not {market}"
+        )
+
+
 def load_universe(path: Path) -> list[UniverseEntry]:
-    """symbol,name and one ticker column per provider. Raises ValueError."""
+    """symbol,name,market and one ticker column per provider; lines starting with # are
+    comments. Raises ValueError."""
     with open(path, newline="") as fh:
-        reader = csv.DictReader(fh)
-        fields = reader.fieldnames or []
-        if fields[:2] != ["symbol", "name"]:
-            raise ValueError(f"{path}: the first columns must be symbol,name")
-        entries, seen = [], set()
-        for i, row in enumerate(reader, start=2):
-            symbol, name = (row.get("symbol") or "").strip(), (row.get("name") or "").strip()
-            if not symbol or not name:
-                raise ValueError(f"{path}:{i}: symbol and name are required")
-            if symbol in seen:
-                raise ValueError(f"{path}:{i}: {symbol} appears twice")
-            seen.add(symbol)
-            tickers = {k: v.strip() for k, v in row.items() if k in fields[2:] and v and v.strip()}
-            entries.append(UniverseEntry(symbol, name, tickers))
+        numbered = [(n, line) for n, line in enumerate(fh, start=1) if not line.startswith("#")]
+    reader = csv.DictReader(line for _, line in numbered)
+    fields = reader.fieldnames or []
+    if fields[:3] != ["symbol", "name", "market"]:
+        raise ValueError(f"{path}: the first columns must be symbol,name,market")
+    entries, seen = [], set()
+    for (n, _), row in zip(numbered[1:], reader, strict=False):
+        symbol, name, market = ((row.get(k) or "").strip() for k in ("symbol", "name", "market"))
+        if not symbol or not name or not market:
+            raise ValueError(f"{path}:{n}: symbol, name and market are required")
+        if symbol in seen:
+            raise ValueError(f"{path}:{n}: {symbol} appears twice")
+        _check_market(symbol, market, f"{path}:{n}")
+        seen.add(symbol)
+        tickers = {k: v.strip() for k, v in row.items() if k in fields[3:] and v and v.strip()}
+        entries.append(UniverseEntry(symbol, name, market, tickers))
     if not entries:
         raise ValueError(f"{path}: no symbols")
     return entries
@@ -78,6 +102,29 @@ def universe_path(value: str, config_dir: Path) -> Path:
     """A path, or the name of a file in config/universes/."""
     p = Path(value)
     return p if p.suffix == ".csv" or p.exists() else config_dir / "universes" / f"{value}.csv"
+
+
+def load_universes(values: list[str], config_dir: Path) -> list[UniverseEntry]:
+    """Every universe named, in order. Raises ValueError for a symbol in two of them."""
+    entries: list[UniverseEntry] = []
+    seen: set[str] = set()
+    for value in values:
+        for entry in load_universe(universe_path(value, config_dir)):
+            if entry.symbol in seen:
+                raise ValueError(f"{entry.symbol} appears in more than one universe")
+            seen.add(entry.symbol)
+            entries.append(entry)
+    return entries
+
+
+def duration(seconds: float) -> str:
+    """42s, 3m 05s, 1h 02m."""
+    s = round(seconds)
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m {s % 60:02d}s"
+    return f"{s // 3600}h {s % 3600 // 60:02d}m"
 
 
 def _positive_pct(text: str) -> Decimal:
@@ -107,11 +154,17 @@ def main(
     out=sys.stdout,
     err=sys.stderr,
     sleep=time.sleep,
+    clock=time.monotonic,
 ) -> int:
     environ = os.environ if environ is None else environ
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--provider", default="yfinance", choices=sorted(SOURCES))
-    parser.add_argument("--universe", required=True, help="ftse100, or a CSV path")
+    parser.add_argument(
+        "--universe",
+        action="append",
+        required=True,
+        help="ftse100, us, or a CSV path; give it again for another universe",
+    )
     parser.add_argument("--out", type=Path, required=True, help="the data directory to write")
     parser.add_argument("--years", type=int, default=2, help="years of daily prices (default 2)")
     parser.add_argument("--replace", action="store_true", help="overwrite --out if it exists")
@@ -138,17 +191,19 @@ def main(
         print(f"refused: {args.out} exists: pass --replace to overwrite it", file=err)
         return REFUSED
     try:
-        entries = load_universe(universe_path(args.universe, args.config_dir))
-        calendar = TradingCalendar(load_screener_config(args.config_dir / "screener.toml").holidays)
+        entries = load_universes(args.universe, args.config_dir)
+        screener = load_screener_config(args.config_dir / "screener.toml")
+        calendars = {market: screener.calendar_for(market) for market in MARKETS}
         base = load_limits(args.config_dir / "risk_limits.toml").base_currency
-        source = make_source(args.provider, environ, calendar)
+        source = make_source(args.provider, environ, calendars)
     except (OSError, ValueError, SourceError) as exc:
         print(f"refused: {exc}", file=err)
         return REFUSED
 
     end = datetime.now(UTC).date()
     start = end - timedelta(days=366 * args.years)
-    downloads, failed = [], {}
+    started = clock()
+    downloads, failed, throttled = [], {}, []
     for i, entry in enumerate(entries):
         if i:
             sleep(args.delay)
@@ -158,6 +213,8 @@ def main(
             check_download(d)  # the pipeline's own checks, on this symbol alone
         except SourceError as exc:
             failed[entry.symbol] = str(exc)
+            if isinstance(exc, Throttled):
+                throttled.append(entry.symbol)
         except Exception as exc:  # anything at all for one symbol skips only that symbol
             failed[entry.symbol] = f"{type(exc).__name__}: {exc}"
         else:
@@ -194,6 +251,16 @@ def main(
         rates.append(r)
         dropped = f", {r.dropped} dropped" if r.dropped else ""
         print(f"{pair}: {len(r.rows)} daily rates to {r.rows[-1]['date']}{dropped}", file=out)
+
+    # Three separate counts that add up to the universe: a throttled symbol is not counted
+    # as failed, and a symbol dropped for want of its rate is failed, never downloaded.
+    names = f" ({', '.join(throttled)})" if throttled else ""
+    print(
+        f"{len(entries)} symbols in {duration(clock() - started)}: "
+        f"{len(downloads)} downloaded, {len(failed) - len(throttled)} failed, "
+        f"{len(throttled)} throttled by {args.provider}{names}",
+        file=out,
+    )
 
     failed_pct = 100 * len(failed) / len(entries)
     if failed_pct > args.max_failed_pct:

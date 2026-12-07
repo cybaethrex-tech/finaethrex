@@ -50,8 +50,14 @@ def test_no_sample_bar_falls_on_a_weekend_or_a_listed_holiday():
 
     g = generator()
     config = tomllib.loads((ROOT / "config" / "screener.toml").read_text())
-    closed = set(g.HOLIDAYS) | set(config["calendar"]["holidays"])
+    lse = set(g.HOLIDAYS) | set(config["calendar"]["lse_holidays"])
+    us = set(g.US_HOLIDAYS) | set(config["calendar"]["us_holidays"])
+    markets = {
+        s: e["market"]
+        for s, e in json.loads((SAMPLE / "manifest.json").read_text())["symbols"].items()
+    }
     for path in sorted((SAMPLE / "bars").glob("*.csv")):
+        closed = us if markets[path.name.removesuffix(".csv")] == "US" else lse
         for line in path.read_text().splitlines()[1:]:
             day = date.fromisoformat(line.split(",", 1)[0])
             assert day.weekday() < 5, f"{path.name}: {day} is a weekend"
@@ -65,5 +71,6 @@ def test_the_generator_has_its_own_holidays_for_every_year_it_covers():
     assert set(range(g.START.year, g.END.year + 1)) <= years
     source = (ROOT / "scripts" / "make_sample_data.py").read_text()
     assert "screener.toml" not in source
+    assert set(range(g.START.year, g.END.year + 1)) <= {d.year for d in g.US_HOLIDAYS}
     in_range = {d for d in g.HOLIDAYS if g.START <= d <= g.END}
     assert date(2024, 12, 25) in in_range and date(2024, 12, 26) in in_range

@@ -67,7 +67,7 @@ def test_today_before_its_prices_are_in_the_data_is_refused(store):
     evening = Ticker(datetime(2026, 11, 30, 19, 0, tzinfo=UTC))
     with pytest.raises(
         PipelineRefused,
-        match=r"prices for 30 Nov 2026 are not in the data yet: 0 of 30 symbols have a bar "
+        match=r"prices for 30 Nov 2026 are not in the data yet: 0 of 29 symbols have a bar "
         r"for that date \(at least 80% needed\)",
     ):
         run(store, as_of=date(2026, 11, 30), clock=evening)
@@ -118,7 +118,9 @@ def universe(with_bar: int, total: int, as_of: date = date(2026, 11, 27)):
         return (Bar(day, Decimal(1), Decimal(1), Decimal(1), Decimal(1), Decimal(1), 1),)
 
     return tuple(
-        Instrument(f"S{i:02d}", "GBP", bars(as_of if i < with_bar else date(2026, 11, 26)))
+        Instrument(
+            f"S{i:02d}", "GBP", bars(as_of if i < with_bar else date(2026, 11, 26)), market="LSE"
+        )
         for i in range(total)
     )
 

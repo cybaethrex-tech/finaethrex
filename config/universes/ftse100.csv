@@ -1,101 +1,101 @@
-symbol,name,yfinance
-AAF,Airtel Africa,AAF.L
-AAL,Anglo American plc,AAL.L
-ABDN,Aberdeen Group,ABDN.L
-ABF,Associated British Foods,ABF.L
-ADM,Admiral Group,ADM.L
-ALW,Alliance Witan,ALW.L
-ANTO,Antofagasta plc,ANTO.L
-AUTO,Autotrader Group,AUTO.L
-AV,Aviva,AV.L
-AZN,AstraZeneca,AZN.L
-BA,BAE Systems,BA.L
-BAB,Babcock International,BAB.L
-BARC,Barclays,BARC.L
-BATS,British American Tobacco,BATS.L
-BBOX,Tritax Big Box REIT,BBOX.L
-BBY,Balfour Beatty,BBY.L
-BGEO,Lion Finance Group,BGEO.L
-BLND,British Land,BLND.L
-BNZL,Bunzl,BNZL.L
-BP,BP,BP.L
-BRBY,Burberry Group,BRBY.L
-BT.A,BT Group,BT-A.L
-BTRW,Barratt Redrow,BTRW.L
-CCC,Computacenter,CCC.L
-CCEP,Coca-Cola Europacific Partners,CCEP.L
-CCH,Coca-Cola HBC,CCH.L
-CNA,Centrica,CNA.L
-CPG,Compass Group,CPG.L
-CRDA,Croda International,CRDA.L
-CTEC,Convatec,CTEC.L
-DCC,DCC Energy,DCC.L
-DGE,Diageo,DGE.L
-DPLM,Diploma,DPLM.L
-EDV,Endeavour Mining,EDV.L
-EXPN,Experian,EXPN.L
-EZJ,EasyJet,EZJ.L
-FCIT,F & C Investment Trust,FCIT.L
-FRES,Fresnillo plc,FRES.L
-GAW,Games Workshop,GAW.L
-GLEN,Glencore,GLEN.L
-GSK,GSK plc,GSK.L
-HLMA,Halma plc,HLMA.L
-HLN,Haleon,HLN.L
-HSBA,HSBC,HSBA.L
-HSX,Hiscox,HSX.L
-HWDN,Howdens Joinery,HWDN.L
-IAG,International Airlines Group,IAG.L
-ICG,ICG,ICG.L
-IGG,IG Group,IGG.L
-IHG,IHG Hotels & Resorts,IHG.L
-III,3i,III.L
-IMB,Imperial Brands,IMB.L
-IMI,IMI,IMI.L
-INF,Informa,INF.L
-INVP,Investec,INVP.L
-ITH,Ithaca Energy,ITH.L
-ITRK,Intertek,ITRK.L
-JD,JD Sports,JD.L
-KGF,Kingfisher plc,KGF.L
-LAND,Land Securities,LAND.L
-LGEN,Legal & General,LGEN.L
-LLOY,Lloyds Banking Group,LLOY.L
-LMP,LondonMetric Property,LMP.L
-LSEG,London Stock Exchange Group,LSEG.L
-MKS,Marks & Spencer,MKS.L
-MNG,M&G,MNG.L
-MRO,Melrose Industries,MRO.L
-MTLN,Metlen Energy & Metals,MTLN.L
-NG,National Grid plc,NG.L
-NWG,NatWest Group,NWG.L
-NXT,Next plc,NXT.L
-PCT,Polar Capital Technology Trust,PCT.L
-PRU,Prudential plc,PRU.L
-PSH,Pershing Square Holdings,PSH.L
-PSON,Pearson plc,PSON.L
-REL,RELX,REL.L
-RIO,Rio Tinto,RIO.L
-RKT,Reckitt,RKT.L
-RR,Rolls-Royce Holdings,RR.L
-RTO,Rentokil Initial,RTO.L
-SBRY,Sainsbury's,SBRY.L
-SDLF,Standard Life,SDLF.L
-SGE,Sage Group,SGE.L
-SGRO,Segro,SGRO.L
-SHEL,Shell plc,SHEL.L
-SMIN,Smiths Group,SMIN.L
-SMT,Scottish Mortgage Investment Trust,SMT.L
-SN,Smith & Nephew,SN.L
-SPX,Spirax Group,SPX.L
-SSE,SSE plc,SSE.L
-STAN,Standard Chartered,STAN.L
-STJ,St. James's Place,STJ.L
-SVT,Severn Trent,SVT.L
-TSCO,Tesco,TSCO.L
-ULVR,Unilever,ULVR.L
-UU,United Utilities,UU.L
-VOD,Vodafone Group,VOD.L
-WEIR,Weir,WEIR.L
-WPP,WPP,WPP.L
-WTB,Whitbread,WTB.L
+symbol,name,market,yfinance
+AAF,Airtel Africa,LSE,AAF.L
+AAL,Anglo American plc,LSE,AAL.L
+ABDN,Aberdeen Group,LSE,ABDN.L
+ABF,Associated British Foods,LSE,ABF.L
+ADM,Admiral Group,LSE,ADM.L
+ALW,Alliance Witan,LSE,ALW.L
+ANTO,Antofagasta plc,LSE,ANTO.L
+AUTO,Autotrader Group,LSE,AUTO.L
+AV,Aviva,LSE,AV.L
+AZN,AstraZeneca,LSE,AZN.L
+BA,BAE Systems,LSE,BA.L
+BAB,Babcock International,LSE,BAB.L
+BARC,Barclays,LSE,BARC.L
+BATS,British American Tobacco,LSE,BATS.L
+BBOX,Tritax Big Box REIT,LSE,BBOX.L
+BBY,Balfour Beatty,LSE,BBY.L
+BGEO,Lion Finance Group,LSE,BGEO.L
+BLND,British Land,LSE,BLND.L
+BNZL,Bunzl,LSE,BNZL.L
+BP,BP,LSE,BP.L
+BRBY,Burberry Group,LSE,BRBY.L
+BT.A,BT Group,LSE,BT-A.L
+BTRW,Barratt Redrow,LSE,BTRW.L
+CCC,Computacenter,LSE,CCC.L
+CCEP,Coca-Cola Europacific Partners,LSE,CCEP.L
+CCH,Coca-Cola HBC,LSE,CCH.L
+CNA,Centrica,LSE,CNA.L
+CPG,Compass Group,LSE,CPG.L
+CRDA,Croda International,LSE,CRDA.L
+CTEC,Convatec,LSE,CTEC.L
+DCC,DCC Energy,LSE,DCC.L
+DGE,Diageo,LSE,DGE.L
+DPLM,Diploma,LSE,DPLM.L
+EDV,Endeavour Mining,LSE,EDV.L
+EXPN,Experian,LSE,EXPN.L
+EZJ,EasyJet,LSE,EZJ.L
+FCIT,F & C Investment Trust,LSE,FCIT.L
+FRES,Fresnillo plc,LSE,FRES.L
+GAW,Games Workshop,LSE,GAW.L
+GLEN,Glencore,LSE,GLEN.L
+GSK,GSK plc,LSE,GSK.L
+HLMA,Halma plc,LSE,HLMA.L
+HLN,Haleon,LSE,HLN.L
+HSBA,HSBC,LSE,HSBA.L
+HSX,Hiscox,LSE,HSX.L
+HWDN,Howdens Joinery,LSE,HWDN.L
+IAG,International Airlines Group,LSE,IAG.L
+ICG,ICG,LSE,ICG.L
+IGG,IG Group,LSE,IGG.L
+IHG,IHG Hotels & Resorts,LSE,IHG.L
+III,3i,LSE,III.L
+IMB,Imperial Brands,LSE,IMB.L
+IMI,IMI,LSE,IMI.L
+INF,Informa,LSE,INF.L
+INVP,Investec,LSE,INVP.L
+ITH,Ithaca Energy,LSE,ITH.L
+ITRK,Intertek,LSE,ITRK.L
+JD,JD Sports,LSE,JD.L
+KGF,Kingfisher plc,LSE,KGF.L
+LAND,Land Securities,LSE,LAND.L
+LGEN,Legal & General,LSE,LGEN.L
+LLOY,Lloyds Banking Group,LSE,LLOY.L
+LMP,LondonMetric Property,LSE,LMP.L
+LSEG,London Stock Exchange Group,LSE,LSEG.L
+MKS,Marks & Spencer,LSE,MKS.L
+MNG,M&G,LSE,MNG.L
+MRO,Melrose Industries,LSE,MRO.L
+MTLN,Metlen Energy & Metals,LSE,MTLN.L
+NG,National Grid plc,LSE,NG.L
+NWG,NatWest Group,LSE,NWG.L
+NXT,Next plc,LSE,NXT.L
+PCT,Polar Capital Technology Trust,LSE,PCT.L
+PRU,Prudential plc,LSE,PRU.L
+PSH,Pershing Square Holdings,LSE,PSH.L
+PSON,Pearson plc,LSE,PSON.L
+REL,RELX,LSE,REL.L
+RIO,Rio Tinto,LSE,RIO.L
+RKT,Reckitt,LSE,RKT.L
+RR,Rolls-Royce Holdings,LSE,RR.L
+RTO,Rentokil Initial,LSE,RTO.L
+SBRY,Sainsbury's,LSE,SBRY.L
+SDLF,Standard Life,LSE,SDLF.L
+SGE,Sage Group,LSE,SGE.L
+SGRO,Segro,LSE,SGRO.L
+SHEL,Shell plc,LSE,SHEL.L
+SMIN,Smiths Group,LSE,SMIN.L
+SMT,Scottish Mortgage Investment Trust,LSE,SMT.L
+SN,Smith & Nephew,LSE,SN.L
+SPX,Spirax Group,LSE,SPX.L
+SSE,SSE plc,LSE,SSE.L
+STAN,Standard Chartered,LSE,STAN.L
+STJ,St. James's Place,LSE,STJ.L
+SVT,Severn Trent,LSE,SVT.L
+TSCO,Tesco,LSE,TSCO.L
+ULVR,Unilever,LSE,ULVR.L
+UU,United Utilities,LSE,UU.L
+VOD,Vodafone Group,LSE,VOD.L
+WEIR,Weir,LSE,WEIR.L
+WPP,WPP,LSE,WPP.L
+WTB,Whitbread,LSE,WTB.L

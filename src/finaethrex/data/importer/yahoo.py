@@ -21,9 +21,13 @@ What the conversion does, and why:
   as are bars on a weekend or a listed holiday, bars with a missing or non-positive
   price or adjusted close, and bars whose high and low do not contain the open and close.
 * A period's figures become known :data:`PUBLICATION_MONTHS` calendar months plus
-  :data:`PUBLICATION_DAYS` days after the period ends (the UK deadline for annual
-  results is four months), unless the source gives a real publication date; never later
-  than the fetch day, when they were certainly public. Yahoo gives none.
+  :data:`PUBLICATION_DAYS` days after the period ends for a London share (the UK
+  deadline for annual results is four months), and :data:`US_PUBLICATION_DAYS` days
+  after for a US share (the slowest 10-K deadline, taken for every company: late beats
+  look-ahead), unless the source gives a real publication date; never later than the
+  fetch day, when they were certainly public. Yahoo gives none.
+* Bars are kept on the trading days of the share's own market: a US share trades on a
+  UK bank holiday, and not on Thanksgiving.
 * ``roe`` = net income to common holders / stockholders' equity, ``debt_to_equity`` =
   total debt / stockholders' equity, ``market_cap`` = shares x the close on the
   publication date (left out when there is no close by then). Yahoo's close is divided
@@ -54,7 +58,13 @@ from typing import Any
 
 from finaethrex.analyst.models import EvidenceItem, EvidenceKind
 from finaethrex.analyst.validate import MAX_EVIDENCE_ITEMS, evidence_item_fault
-from finaethrex.data.importer.sources import Download, RateDownload, SourceError, UniverseEntry
+from finaethrex.data.importer.sources import (
+    Download,
+    RateDownload,
+    SourceError,
+    Throttled,
+    UniverseEntry,
+)
 
 PROVIDER = "yfinance"
 SOURCE_NAME = "Yahoo Finance"
@@ -64,6 +74,7 @@ RATE_PLACES = Decimal("0.000001")
 RATIO_PLACES = Decimal("0.0001")
 PUBLICATION_MONTHS = 4
 PUBLICATION_DAYS = 7
+US_PUBLICATION_DAYS = 90
 EQUITY = "Stockholders Equity"
 DEBT = "Total Debt"
 # Any of these filed means the company may have debt, so no debt is never assumed.
@@ -131,7 +142,8 @@ def fetch_raw(ticker: str, start: date, end: date) -> dict[str, Any]:
             "news": [_story(n) for n in (t.news or [])],
         }
     except Exception as exc:  # yfinance and its frames fail in many ways; one symbol only
-        raise SourceError(f"{ticker}: yfinance failed: {type(exc).__name__}: {exc}") from None
+        error = Throttled if type(exc).__name__ == "YFRateLimitError" else SourceError
+        raise error(f"{ticker}: yfinance failed: {type(exc).__name__}: {exc}") from None
 
 
 def fetch_raw_rates(pair: str, start: date, end: date) -> dict[str, Any]:
@@ -208,9 +220,16 @@ def _story(n: Any) -> Any:
 # conversion (pure) -----------------------------------------------------------------------
 
 
-def convert(entry: UniverseEntry, raw: Mapping[str, Any], fetched_on: date, calendar) -> Download:
-    """The data-directory form of one ticker's raw response. Raises SourceError when the
-    symbol has no usable prices; a bad bar or story is dropped, not raised."""
+def convert(entry: UniverseEntry, raw: Mapping[str, Any], fetched_on: date, calendars) -> Download:
+    """The data-directory form of one ticker's raw response; ``calendars`` maps each
+    market to its trading calendar. Raises SourceError when the symbol has no usable
+    prices; a bad bar or story is dropped, not raised."""
+    try:
+        calendar = calendars[entry.market]
+    except KeyError:
+        raise SourceError(
+            f"{entry.symbol}: no trading calendar for market {entry.market!r}"
+        ) from None
     currency = (raw.get("info") or {}).get("currency")
     if not isinstance(currency, str) or not currency:
         raise SourceError(f"{raw.get('ticker')}: Yahoo gave no currency")
@@ -234,12 +253,15 @@ def convert(entry: UniverseEntry, raw: Mapping[str, Any], fetched_on: date, cale
 
     closes = {b["date"]: Decimal(b["close"]) for b in deduped}
     evidence, skipped = _evidence(entry.symbol, raw.get("news") or [], fetched_on)
-    fundamentals, splits_applied, caps_left_out = _fundamentals(raw, fetched_on, closes)
+    fundamentals, splits_applied, caps_left_out = _fundamentals(
+        raw, fetched_on, closes, entry.market
+    )
     splits = raw.get("splits")
     history = raw.get("history") or []
     return Download(
         symbol=entry.symbol,
         name=entry.name,
+        market=entry.market,
         currency=currency,
         bars=deduped,
         fundamentals=fundamentals,
@@ -299,17 +321,20 @@ def _bar(row: Any, scale: Decimal, fetched_on: date, calendar):
     }
 
 
-def known_from(period_end: date) -> date:
-    """When a period's figures are taken to be public: :data:`PUBLICATION_MONTHS`
-    calendar months after the period end (the last day of the month when it has no such
-    day), plus :data:`PUBLICATION_DAYS` days."""
+def known_from(period_end: date, market: str) -> date:
+    """When a period's figures are taken to be public. US: :data:`US_PUBLICATION_DAYS`
+    days after the period end. London: :data:`PUBLICATION_MONTHS` calendar months after
+    it (the last day of the month when it has no such day), plus
+    :data:`PUBLICATION_DAYS` days."""
+    if market == "US":
+        return period_end + timedelta(days=US_PUBLICATION_DAYS)
     month = period_end.month - 1 + PUBLICATION_MONTHS
     year, month = period_end.year + month // 12, month % 12 + 1
     day = min(period_end.day, _calendar.monthrange(year, month)[1])
     return date(year, month, day) + timedelta(days=PUBLICATION_DAYS)
 
 
-def _fundamentals(raw, fetched_on: date, closes: Mapping[str, Decimal]):
+def _fundamentals(raw, fetched_on: date, closes: Mapping[str, Decimal], market: str):
     """(rows, the number of splits that scaled a market cap, the number of market caps
     left out because the splits were unknown)."""
     used_splits: set[str] = set()
@@ -331,7 +356,7 @@ def _fundamentals(raw, fetched_on: date, closes: Mapping[str, Decimal]):
         if given is not None and given >= period_end:
             published = min(given, fetched_on)
         else:
-            published = min(known_from(period_end), fetched_on)
+            published = min(known_from(period_end, market), fetched_on)
         b = balance[period] or {}
         equity, debt = _dec(b.get(EQUITY)), _dec(b.get(DEBT))
         shares = _dec(b.get(SHARES))
@@ -493,15 +518,15 @@ def convert_rates(pair: str, raw: Mapping[str, Any], fetched_on: date) -> RateDo
 class YahooSource:
     name = PROVIDER
 
-    def __init__(self, calendar, today: date | None = None) -> None:
-        self.calendar = calendar
+    def __init__(self, calendars, today: date | None = None) -> None:
+        self.calendars = calendars
         self.today = today or datetime.now(UTC).date()
 
     def fetch(self, entry: UniverseEntry, start: date, end: date) -> Download:
         ticker = entry.tickers.get(PROVIDER)
         if not ticker:
             raise SourceError(f"{entry.symbol}: no {PROVIDER} ticker in the universe file")
-        return convert(entry, fetch_raw(ticker, start, end), self.today, self.calendar)
+        return convert(entry, fetch_raw(ticker, start, end), self.today, self.calendars)
 
     def fetch_rates(self, pair: str, start: date, end: date) -> RateDownload:
         return convert_rates(pair, fetch_raw_rates(pair, start, end), self.today)

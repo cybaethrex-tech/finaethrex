@@ -85,3 +85,8 @@ Rated below important. One line each.
 - The ticker jumps by about half a gap each loop: the track's `gap` is missing after the last item. Use padding on each `.quote`.
 - In one column the market panel comes before the form. Consider `.login-side { order: -1 }` below 1024px.
 - `login_art.y()` divides by `hi - lo` without a guard. That is safe with the current seed; use `(hi - lo) or 1.0`.
+
+## From the review of PR #24 (US market data)
+
+- `DashboardDataSource.universe` (`api/data_source.py`) doesn't take the `market_dates` keyword that the `DataProvider` contract now has. Nothing calls it that way yet; add it, passing it through to `self.current.universe`, before anything does.
+- `load_universe` numbers its errors from the file's lines, but the CSV reader skips blank lines (and joins quoted multi-line fields), so after a blank line the line numbers in error messages are off. Number from `reader.line_num`, or drop blank lines from the count too.

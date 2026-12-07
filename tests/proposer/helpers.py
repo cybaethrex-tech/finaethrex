@@ -18,7 +18,9 @@ from finaethrex.store import Run, Store
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 LIMITS = load_limits(FIXTURES / "risk" / "limits_default.toml")
 CONFIG = load_config(FIXTURES / "proposer" / "proposer.toml", LIMITS)
-CALENDAR = TradingCalendar(load_screener_config(FIXTURES / "screener" / "screener.toml").holidays)
+CALENDAR = TradingCalendar(
+    load_screener_config(FIXTURES / "screener" / "screener.toml").lse_holidays
+)
 ATR_BY_HAND = json.loads((FIXTURES / "proposer" / "atr_by_hand.json").read_text())
 
 AS_OF = date(2026, 11, 27)  # a Friday

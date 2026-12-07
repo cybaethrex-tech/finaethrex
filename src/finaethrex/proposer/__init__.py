@@ -6,7 +6,7 @@ Typical use::
 
     limits = load_limits("config/risk_limits.toml")
     config = load_config("config/proposer.toml", limits)
-    calendar = TradingCalendar(screener_config.holidays)
+    calendar = TradingCalendar(screener_config.lse_holidays)
     summary = propose(store, run.id, bars, account, limits, config, calendar, as_of, now=now)
 
 See ``proposer`` for the method, ``bars`` for the exact ATR, and ``pricing`` for the

@@ -34,7 +34,7 @@ Steps:
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, localcontext
@@ -113,20 +113,64 @@ def lookback_start(calendar: TradingCalendar, as_of: date, config: ScreenerConfi
     return calendar.window_start(as_of, max(e.min_history_bars, e.gap_lookback_trading_days))
 
 
-def _check_holiday_coverage(calendar: TradingCalendar, as_of: date, start: date) -> None:
-    """Every year from ``start`` to ``as_of`` must list at least one holiday."""
-    stale = "the holiday list in the config is stale; add that year's closures"
+def _check_holiday_coverage(
+    calendar: TradingCalendar, as_of: date, start: date, market: str = "LSE"
+) -> None:
+    """Every year from ``start`` to ``as_of`` must list at least one of ``market``'s
+    holidays."""
+    stale = f"the {market} holiday list in the config is stale; add that year's closures"
     for what, day in (("as_of", as_of), ("the start of the lookback window", start)):
         if day.year not in calendar.years_covered:
             raise ScreenerInputError(
-                f"no holidays are listed for {day.year}, the year of {what} ({day}): {stale}"
+                f"no {market} holidays are listed for {day.year}, the year of {what} "
+                f"({day}): {stale}"
             )
     for year in range(start.year + 1, as_of.year):
         if year not in calendar.years_covered:
             raise ScreenerInputError(
-                f"no holidays are listed for {year}, a year inside the lookback window "
-                f"({start} to {as_of}): {stale}"
+                f"no {market} holidays are listed for {year}, a year inside the lookback "
+                f"window ({start} to {as_of}): {stale}"
             )
+
+
+@dataclass(frozen=True)
+class _MarketView:
+    """One market as the screen reads it: its calendar, data date and window."""
+
+    calendar: TradingCalendar
+    as_of: date
+    start: date
+
+
+def _market_views(
+    instruments: list[Instrument],
+    as_of: date,
+    config: ScreenerConfig,
+    market_dates: Mapping[str, date] | None,
+) -> dict[str, _MarketView]:
+    """A view for London and for each other known market in the universe. A market's
+    date defaults to the run's; none may be after it."""
+    dates = dict(market_dates or {})
+    for market, day in dates.items():
+        if isinstance(day, datetime) or not isinstance(day, date):
+            raise ScreenerInputError(f"the {market} date must be a date")
+        if day > as_of:
+            raise ScreenerInputError(
+                f"the {market} date {day} is after the run's as_of {as_of}: no market is "
+                "read past it"
+            )
+    markets = {"LSE"} | {i.market for i in instruments if isinstance(i.market, str)}
+    views = {}
+    for market in sorted(markets):
+        try:
+            calendar = config.calendar_for(market)
+        except KeyError:
+            continue  # its instruments are bad data
+        day = as_of if market == "LSE" else dates.get(market, as_of)
+        start = lookback_start(calendar, day, config)
+        _check_holiday_coverage(calendar, day, start, market)
+        views[market] = _MarketView(calendar, day, start)
+    return views
 
 
 def _check_universe(universe: Any) -> list[Instrument]:
@@ -183,16 +227,24 @@ def _measure(item: _Eligible, config: ScreenerConfig) -> _Measured:
     )
 
 
-def screen(universe: Iterable[Instrument], as_of: date, config: ScreenerConfig) -> ScreenResult:
-    """Screen ``universe`` as it was knowable on ``as_of``. Same input, same output."""
+def screen(
+    universe: Iterable[Instrument],
+    as_of: date,
+    config: ScreenerConfig,
+    *,
+    market_dates: Mapping[str, date] | None = None,
+) -> ScreenResult:
+    """Screen ``universe`` as it was knowable on ``as_of``. Same input, same output.
+
+    Each instrument is read on its own market's calendar, as of its market's date in
+    ``market_dates`` (the run's ``as_of`` for London, and for any market not given)."""
     if isinstance(as_of, datetime) or not isinstance(as_of, date):
         raise ScreenerInputError("as_of must be a date")
     if not isinstance(config, ScreenerConfig):
         raise ScreenerInputError("config must be a ScreenerConfig")
-    calendar = TradingCalendar(config.holidays)
-    start = lookback_start(calendar, as_of, config)
-    _check_holiday_coverage(calendar, as_of, start)
+    _market_views([], as_of, config, market_dates)  # London's holidays, before the universe
     instruments = _check_universe(universe)
+    views = _market_views(instruments, as_of, config, market_dates)
 
     excluded: list[Exclusion] = []
     eligible: list[_Eligible] = []
@@ -200,12 +252,18 @@ def screen(universe: Iterable[Instrument], as_of: date, config: ScreenerConfig) 
     for instrument in instruments:
         symbol = instrument.symbol
         currency = instrument.currency if isinstance(instrument.currency, str) else ""
+        view = views.get(instrument.market) if isinstance(instrument.market, str) else None
+        if view is None:
+            bad += 1
+            detail = f"market {instrument.market!r} is not LSE or US"
+            excluded.append(Exclusion(symbol, currency, ExclusionCode.BAD_DATA, detail))
+            continue
         try:
             data = known_data(
                 instrument,
-                as_of,
-                calendar,
-                window_start=start,
+                view.as_of,
+                view.calendar,
+                window_start=view.start,
                 min_bars=config.eligibility.min_history_bars,
             )
         except BadData as exc:
@@ -220,7 +278,7 @@ def screen(universe: Iterable[Instrument], as_of: date, config: ScreenerConfig) 
             )
         else:
             failure = first_failure(
-                FilterInput(instrument.currency, data.bars, as_of, config, calendar)
+                FilterInput(instrument.currency, data.bars, view.as_of, config, view.calendar)
             )
         if failure is not None:
             code, detail, value = failure

@@ -33,8 +33,8 @@ def write_dir(
     """A valid two-symbol directory unless something is overridden."""
     manifest = manifest or {
         "symbols": {
-            "AAA": {"name": "Alpha Example", "currency": "GBP"},
-            "BBB": {"name": "Beta Example", "currency": "GBP"},
+            "AAA": {"name": "Alpha Example", "currency": "GBP", "market": "LSE"},
+            "BBB": {"name": "Beta Example", "currency": "GBP", "market": "LSE"},
         }
     }
     default_bars = HEADER + "\n".join(bar_rows(date(2026, 11, 2), 20)) + "\n"

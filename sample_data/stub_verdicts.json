@@ -559,12 +559,12 @@
       "verdict": "hold"
     }
   },
-  "QXDL": {
+  "QXDL.US": {
     "new": {
       "confidence": 0.8,
       "evidence_ids": [
-        "QXDL-n1",
-        "QXDL-f2"
+        "QXDL.US-n1",
+        "QXDL.US-f2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [
@@ -576,8 +576,8 @@
     "review": {
       "confidence": 0.8,
       "evidence_ids": [
-        "QXDL-n1",
-        "QXDL-f2"
+        "QXDL.US-n1",
+        "QXDL.US-f2"
       ],
       "invalidation": "Stub text: a real analyst would say what would prove this wrong.",
       "key_risks": [

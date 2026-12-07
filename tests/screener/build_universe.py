@@ -152,7 +152,7 @@ def build_bars(spec: dict[str, Any], calendar: TradingCalendar) -> list[list[Any
 
 
 def build() -> dict[str, Any]:
-    calendar = TradingCalendar(load_config(CONFIG).holidays)
+    calendar = TradingCalendar(load_config(CONFIG).lse_holidays)
     instruments = []
     for symbol, changes in SPECS.items():
         spec = dict(DEFAULT, **changes)
