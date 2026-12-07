@@ -379,6 +379,17 @@ table.data th.num .sort { justify-content: flex-end; }
 .table-note { margin-top: var(--s2); font-size: var(--fs-1); color: var(--text-muted); }
 .sym { font-weight: 600; }
 
+/* where a symbol is listed (_flags.html): a small flag and the country, never alone */
+.listed { display: inline-flex; align-items: center; gap: 4px; margin-left: 3px; vertical-align: middle; font-size: var(--fs-1); font-weight: 400; color: var(--text-muted); white-space: nowrap; }
+.flag { flex: none; width: 18px; height: 12px; border-radius: 2px; box-shadow: 0 0 0 1px var(--border-strong); }
+.flag-unknown { box-shadow: none; color: var(--text-muted); }
+.listed-full { margin-left: 0; font-size: var(--fs-2); gap: var(--s2); white-space: normal; }
+.listed-full .flag { width: 21px; height: 14px; }
+.listed-label { color: var(--text-muted); }
+.listed-full:not(.is-unknown) { color: var(--text); }
+.page-listed { margin-top: var(--s1); }
+.rec-listed { margin-top: var(--s1); }
+
 /* latest run */
 .run-facts { display: grid; grid-template-columns: repeat(5, minmax(0, auto)); gap: var(--s2) var(--s5); margin: 0 0 var(--s4); justify-content: start; }
 .run-facts dt { font-size: var(--fs-1); color: var(--text-muted); }
