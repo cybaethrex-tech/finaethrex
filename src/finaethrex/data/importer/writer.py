@@ -19,10 +19,14 @@ from finaethrex.data.files import (
     BARS_HEADER,
     EVIDENCE_DIR,
     FUNDAMENTALS,
+    FX_DIR,
     MANIFEST,
+    RATES_HEADER,
     load_directory,
+    load_rates,
 )
-from finaethrex.data.importer.sources import Download
+from finaethrex.data.importer.sources import Download, RateDownload
+from finaethrex.data.provider import DataError
 from finaethrex.data.quality import QUALITY
 
 
@@ -44,8 +48,9 @@ def write_directory(
     replace: bool,
     report: dict | None = None,
     warn: Callable[[str], None] = lambda message: None,
+    rates: Iterable[RateDownload] = (),
 ) -> int:
-    """Write ``downloads`` to ``out``, with ``report`` as quality.json; returns
+    """Write ``downloads`` and ``rates`` to ``out``, with ``report`` as quality.json; returns
     the number of symbols. Raises DataError (and leaves ``out`` untouched) if the result
     would not load, FileExistsError if ``out`` exists and ``replace`` is false.
 
@@ -64,7 +69,11 @@ def write_directory(
     old = None
     try:
         _write(downloads, fresh)
+        _write_rates(list(rates), fresh)
         load_directory(fresh)  # the pipeline's own checks, before anything is replaced
+        _, rate_errors = load_rates(fresh)
+        if rate_errors:
+            raise DataError("; ".join(rate_errors.values()))
         if report is not None:
             _json(fresh / QUALITY, report)
         if out.exists():
@@ -98,6 +107,17 @@ def _write(downloads: list[Download], root: Path) -> None:
             w.writeheader()
             w.writerows(d.bars)
         _json(root / EVIDENCE_DIR / f"{d.symbol}.json", d.evidence)
+
+
+def _write_rates(rates: list[RateDownload], root: Path) -> None:
+    if not rates:
+        return
+    (root / FX_DIR).mkdir()
+    for r in rates:
+        with open(root / FX_DIR / f"{r.pair}.csv", "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=RATES_HEADER, lineterminator="\n")
+            w.writeheader()
+            w.writerows(r.rows)
 
 
 def _json(path: Path, value) -> None:

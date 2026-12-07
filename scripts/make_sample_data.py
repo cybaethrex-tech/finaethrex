@@ -17,7 +17,8 @@ holidays in HOLIDAYS), half-yearly fundamentals and two or three evidence items 
 plus ``stub_verdicts.json`` for the stub analyst. A few are built to be excluded by the
 screener, so the dashboard has something to show for each reason:
 
-* QXDL is quoted in USD (not the base currency);
+* QXDL is quoted in USD (not the base currency); fx/GBPUSD.csv has a rate for every
+  weekday, UK holidays included;
 * ZOMB has thin volume (illiquid);
 * VELK stopped trading ten days before the end (stale);
 * NEWQ listed seven months ago (not enough history);
@@ -160,6 +161,18 @@ def bars_for(rng: random.Random, spec, days: list[date]) -> list[list[str]]:
     return rows
 
 
+def rates_for(rng: random.Random) -> str:
+    """GBPUSD on every weekday START..END, UK holidays included: currencies trade on
+    them. A random walk from 1.27 with about 8% a year of volatility."""
+    rows, rate, day = [], 1.27, START
+    while day <= END:
+        if day.weekday() < 5:
+            rate *= math.exp(rng.gauss(0, 0.08 / math.sqrt(252)))
+            rows.append(f"{day.isoformat()},{Decimal(repr(round(rate, 4))):.4f}")
+        day += timedelta(days=1)
+    return "date,rate\n" + "\n".join(rows) + "\n"
+
+
 def fundamentals_for(rng: random.Random, symbol: str, last_close: Decimal) -> list[dict]:
     if symbol in NO_FUNDAMENTALS:
         return []
@@ -272,6 +285,8 @@ def build() -> dict[str, str]:
         verdict = stub_verdict(rng, spec, evidence)
         if symbol not in NO_STUB_VERDICT:
             stub[symbol] = verdict
+    # Its own generator, so adding the rates left every other file unchanged.
+    files["fx/GBPUSD.csv"] = rates_for(random.Random(SEED + 1))
     files["manifest.json"] = dump({"symbols": manifest})
     files["fundamentals.json"] = dump(fundamentals)
     files["stub_verdicts.json"] = dump(stub)

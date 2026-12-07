@@ -11,7 +11,9 @@ Steps, in order (``STEPS``):
 2. **universe**: load every instrument from the data provider, cut at as_of.
 3. **screen**: screen it and record the result and the selected candidates.
 4. **packs**: mark each held position at its last close on or before as_of, flagging
-   it stale when that close is older than the screener's staleness limit. Build an
+   it stale when that close is older than the screener's staleness limit. Mark the
+   exchange rate for each currency other than the base that the universe or a holding
+   uses, flagging it stale when it is older than ``max_rate_age_weekdays``. Build an
    evidence pack for each selected candidate and each held position that is not stale.
 5. **analyst**: run the analyst over them (two agreeing calls per symbol).
 6. **snapshot**: record the account for this run: cash, and the positions as marked in
@@ -47,6 +49,7 @@ from finaethrex.analyst import AnalystConfig, LLMClient, RunSummary, Subject, ru
 from finaethrex.analyst import load_config as load_analyst_config
 from finaethrex.analyst.stub import STUB_MODEL, StubClient, stub_config
 from finaethrex.data import DataProvider, build_subjects, mark_to_market
+from finaethrex.data.fx import FxRate, MissingRate, mark_rates
 from finaethrex.pipeline.config import PipelineConfig, load_pipeline_config
 from finaethrex.proposer import ProposerConfig, ProposerSummary, propose
 from finaethrex.proposer import load_config as load_proposer_config
@@ -131,6 +134,7 @@ class WeeklyResult:
     screen: ScreenResult | None = None
     subjects: tuple[Subject, ...] = ()
     held: tuple[Position, ...] = ()  # held positions marked at as_of, stale ones flagged
+    rates: dict[str, FxRate | MissingRate] = field(default_factory=dict)  # by currency
     analyst: RunSummary | None = None
     snapshot: AccountSnapshot | None = None
     proposer: ProposerSummary | None = None
@@ -261,6 +265,13 @@ class WeeklyRun:
             max_stale=self.configs.screener.eligibility.max_stale_trading_days,
         )
         self.result.held = held
+        self.result.rates = mark_rates(
+            self.provider,
+            self.configs.limits.base_currency,
+            [i.currency for i in self.result.universe] + [p.currency for p in held],
+            self.as_of,
+            max_age=self.configs.pipeline.max_rate_age_weekdays,
+        )
         # A stale holding is not sent to the analyst: its view would rest on old
         # prices. It is listed under Needs attention from the snapshot instead.
         self.result.subjects = build_subjects(

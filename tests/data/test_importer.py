@@ -24,7 +24,7 @@ from finaethrex.data.importer.sources import (
     make_source,
 )
 from finaethrex.data.importer.writer import write_directory
-from finaethrex.data.importer.yahoo import convert
+from finaethrex.data.importer.yahoo import convert, convert_rates
 from finaethrex.data.provider import DataError
 from finaethrex.data.quality import QualityCounts, QualityReport, read_quality, summary_line
 from finaethrex.screener import TradingCalendar
@@ -309,6 +309,9 @@ class Fake:
         if entry.symbol in self.fail:
             raise SourceError(f"{entry.symbol}: not today")
         return convert(entry, raw(entry.symbol.lower()), FETCHED, CALENDAR)
+
+    def fetch_rates(self, pair, start, end):  # the CPG fixture is priced in USD
+        return convert_rates(pair, raw("gbpusd"), FETCHED)
 
 
 def run_cli(monkeypatch, tmp_path, fake, *extra):

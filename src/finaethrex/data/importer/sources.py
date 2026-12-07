@@ -47,12 +47,26 @@ class Download:
     market_caps_left_out: int = 0  # had shares and a close, but the splits were unknown
 
 
+@dataclass(frozen=True)
+class RateDownload:
+    """One currency pair's daily rates, already in the data directory's terms."""
+
+    pair: str  # e.g. "GBPUSD": dollars per pound (see data.fx)
+    rows: list[dict[str, str]]  # date, rate as text; weekdays, in date order
+    dropped: int = 0  # rates the source returned that could not be used
+
+
 class Source(Protocol):
     name: str
 
     def fetch(self, entry: UniverseEntry, start: date, end: date) -> Download:
         """Daily bars dated start..end (end excluded), fundamentals and recent news.
         Raises SourceError when the symbol cannot be supplied."""
+        ...
+
+    def fetch_rates(self, pair: str, start: date, end: date) -> RateDownload:
+        """Daily rates for ``pair`` dated start..end (end excluded). Raises
+        SourceError when they cannot be supplied."""
         ...
 
 

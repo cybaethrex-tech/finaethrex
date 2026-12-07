@@ -3,3 +3,8 @@
 # A run is refused unless at least this share of the universe has a bar dated exactly
 # its as_of: below it, that day's prices are not in the data yet.
 min_as_of_coverage_pct = 80
+
+# An exchange rate (data/fx) older than this many weekdays is stale: a holding or entry
+# that needs it cannot be valued. Weekdays, not trading days: currencies trade on UK and
+# US exchange holidays. 1 to 10.
+max_rate_age_weekdays = 3

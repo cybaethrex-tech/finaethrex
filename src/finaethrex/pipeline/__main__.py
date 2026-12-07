@@ -30,6 +30,7 @@ from finaethrex.analyst.llm import LLMClient
 from finaethrex.analyst.stub import STUB_FILE, StubClient, StubError
 from finaethrex.data import FileDataProvider
 from finaethrex.data.files import PLAIN_DECIMAL
+from finaethrex.data.fx import MissingRate
 from finaethrex.pipeline.account import PipelineAccount
 from finaethrex.pipeline.weekly import (
     Configs,
@@ -38,6 +39,7 @@ from finaethrex.pipeline.weekly import (
     StepFailed,
     WeeklyResult,
     abandon,
+    day_text,
     default_as_of,
     run_weekly,
 )
@@ -103,6 +105,15 @@ def _client(args: argparse.Namespace, configs: Configs, environ: Mapping[str, st
     return AnthropicClient(configs.analyst.model)
 
 
+def _report_rates(result: WeeklyResult, out) -> None:
+    for rate in result.rates.values():
+        if isinstance(rate, MissingRate):
+            print(f"  rate {rate.pair}: missing ({rate.reason})", file=out)
+            continue
+        stale = f" (stale: {rate.age} weekdays old)" if rate.stale else ""
+        print(f"  rate {rate.pair} {rate.rate} on {day_text(rate.date)}{stale}", file=out)
+
+
 def _report(result: WeeklyResult, analyst: str, out) -> None:
     run = result.run
     summary = result.proposer
@@ -115,6 +126,7 @@ def _report(result: WeeklyResult, analyst: str, out) -> None:
             f"excluded {len(result.screen.excluded)}",
             file=out,
         )
+    _report_rates(result, out)
     if result.analyst is not None:
         a = result.analyst
         print(

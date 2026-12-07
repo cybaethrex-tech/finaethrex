@@ -28,6 +28,7 @@ def write_dir(
     fundamentals: Any = None,
     evidence: dict[str, Any] | None = None,
     raw_fundamentals: str | None = None,
+    rates: dict[str, str] | None = None,
 ) -> Path:
     """A valid two-symbol directory unless something is overridden."""
     manifest = manifest or {
@@ -88,4 +89,21 @@ def write_dir(
     for symbol, items in evidence.items():
         text = items if isinstance(items, str) else json.dumps(items)
         (root / "evidence" / f"{symbol}.json").write_text(text)
+    if rates is not None:  # pair -> the CSV text of fx/<pair>.csv
+        (root / "fx").mkdir(exist_ok=True)
+        for pair, text in rates.items():
+            (root / "fx" / f"{pair}.csv").write_text(text)
     return root
+
+
+RATES_HEADER = "date,rate\n"
+
+
+def rate_rows(start: date, n: int, rate: str = "1.2700") -> list[str]:
+    """``n`` weekday rates from ``start``, flat at ``rate``."""
+    rows, day = [], start
+    while len(rows) < n:
+        if day.weekday() < 5:
+            rows.append(f"{day.isoformat()},{rate}")
+        day += timedelta(days=1)
+    return rows
