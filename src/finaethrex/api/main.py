@@ -27,6 +27,7 @@ from finaethrex.api.security import (
     allowed_hosts,
     check_bind,
     check_public_url,
+    is_loopback,
     token_from_env,
 )
 from finaethrex.proposer import load_config as load_proposer_config
@@ -50,6 +51,11 @@ def build(
     check_bind(host, token)
     if public_url is not None:
         check_public_url(public_url)
+        if not is_loopback(host):
+            raise DashboardConfigError(
+                f"--public-url needs the dashboard on 127.0.0.1, behind the proxy, not on "
+                f"{host}: otherwise it is reachable over plain http, skipping the proxy"
+            )
         if token is None:
             raise DashboardConfigError(
                 f"--public-url needs {TOKEN_ENV} set: the portal must not be readable by "

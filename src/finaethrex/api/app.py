@@ -42,6 +42,8 @@ from finaethrex.api.security import (
     TOKEN_ENV,
     BadForm,
     Sessions,
+    check_public_url,
+    is_loopback,
     parse_form,
     same,
     same_origin,
@@ -204,7 +206,7 @@ def create_app(
     ``public_url`` (``https://host``) is the address an HTTPS reverse proxy serves the app
     at: that host is allowed, a form post addressed to it must come from exactly that
     origin, and cookies are marked Secure."""
-    proxy = None if public_url is None else urlsplit(public_url)
+    proxy = None if public_url is None else urlsplit(check_public_url(public_url))
     if proxy is not None:
         allowed_hosts = [*allowed_hosts, proxy.hostname]
     if store.allow_live != mode.live:
@@ -214,6 +216,17 @@ def create_app(
     # One request at a time touches the store. Re-entrant: render() reads the store for
     # the top bar, and is also called from inside a handler's ``with lock``.
     lock = threading.RLock()
+
+    cookie_flags = {"secure": proxy is not None, "httponly": True, "samesite": "strict"}
+
+    def visitor(request: Request) -> str:
+        """Who is logging in, for counting failures: the address the proxy forwards when
+        the request comes from the proxy on this machine, else the direct peer."""
+        peer = request.client.host if request.client else ""
+        forwarded = request.headers.get("x-forwarded-for")
+        if proxy is not None and forwarded and is_loopback(peer):
+            return forwarded.split(",")[-1].strip()  # the entry the proxy appended
+        return peer
 
     def data_source() -> DataProvider | None:
         """The data source, re-read first if its files changed since the last request."""
@@ -379,7 +392,7 @@ def create_app(
         if not same(form.get("login_nonce"), request.cookies.get(LOGIN_COOKIE)):
             return page_error(request, 403, "Refused: the login form is stale. Reload it.")
         with lock:
-            session = deps.sessions.login(form.get("token"))
+            session = deps.sessions.login(form.get("token"), visitor(request))
         if session is None:
             return redirect("/login", result="login_failed")
         response = redirect("/")
@@ -392,7 +405,7 @@ def create_app(
             path="/",
             secure=proxy is not None,
         )
-        response.delete_cookie(LOGIN_COOKIE, path="/login")
+        response.delete_cookie(LOGIN_COOKIE, path="/login", **cookie_flags)
         return response
 
     @app.post("/logout")
@@ -402,7 +415,7 @@ def create_app(
             return form
         deps.sessions.logout(request.state.session.id)
         response = redirect("/login", result="logged_out")
-        response.delete_cookie(SESSION_COOKIE, path="/")
+        response.delete_cookie(SESSION_COOKIE, path="/", **cookie_flags)
         return response
 
     # pages ----------------------------------------------------------------------------

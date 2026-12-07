@@ -32,6 +32,7 @@ SESSION_TTL = timedelta(hours=12)
 MAX_FAILURES = 5
 FAILURE_WINDOW = timedelta(minutes=5)
 LOCKOUT = timedelta(minutes=5)
+MAX_TRACKED_VISITORS = 10_000  # failure counts kept at once; the oldest go first
 MAX_FORM_BYTES = 16_384
 MAX_FORM_FIELDS = 10
 
@@ -104,9 +105,13 @@ def check_public_url(url: str) -> str:
         or parts.fragment
         or url.endswith(("?", "#"))
         or not port_ok
+        # As the browser sends it (lowercase, no :443), or the Host check never matches.
+        or url != f"https://{parts.hostname}" + ("" if parts.port is None else f":{parts.port}")
+        or parts.port == 443
     ):
         raise DashboardConfigError(
-            f"--public-url must be just https://host or https://host:port, got {url!r}"
+            "--public-url must be just https://host or https://host:port, in lowercase and "
+            f"without :443, got {url!r}"
         )
     return url
 
@@ -142,37 +147,53 @@ class Session:
 
 
 class Sessions:
-    """Server-side sessions. They live in memory: a restart logs everyone out."""
+    """Server-side sessions. They live in memory: a restart logs everyone out.
+
+    Failed logins are counted per visitor, so one visitor guessing cannot lock out
+    another. On loopback every visitor is the same address, as before."""
 
     def __init__(self, token: str | None, clock: Clock) -> None:
         self._token = token
         self._clock = clock
         self._sessions: dict[str, Session] = {}
-        self._failures: deque[datetime] = deque()
-        self._locked_until: datetime | None = None
+        self._failures: dict[str, deque[datetime]] = {}
+        self._locked_until: dict[str, datetime] = {}
 
     @property
     def enabled(self) -> bool:
         return self._token is not None
 
-    def locked(self) -> bool:
-        now = self._clock.now()
-        return self._locked_until is not None and now < self._locked_until
+    def locked(self, visitor: str = "") -> bool:
+        until = self._locked_until.get(visitor)
+        return until is not None and self._clock.now() < until
 
-    def login(self, presented: str | None) -> Session | None:
-        """A new session if ``presented`` is the token; None otherwise or while locked."""
-        if self._token is None or self.locked():
-            return None
+    def _forget_old(self, now: datetime) -> None:
+        for v, until in list(self._locked_until.items()):
+            if now >= until:
+                del self._locked_until[v]
+        for v, times in list(self._failures.items()):
+            while times and now - times[0] > FAILURE_WINDOW:
+                times.popleft()
+            if not times:
+                del self._failures[v]
+        while len(self._failures) > MAX_TRACKED_VISITORS:
+            del self._failures[next(iter(self._failures))]
+
+    def login(self, presented: str | None, visitor: str = "") -> Session | None:
+        """A new session if ``presented`` is the token; None otherwise or while this
+        visitor is locked out."""
         now = self._clock.now()
-        if not same(presented, self._token):
-            self._failures.append(now)
-            while self._failures and now - self._failures[0] > FAILURE_WINDOW:
-                self._failures.popleft()
-            if len(self._failures) >= MAX_FAILURES:
-                self._locked_until = now + LOCKOUT
-                self._failures.clear()
+        self._forget_old(now)
+        if self._token is None or self.locked(visitor):
             return None
-        self._failures.clear()
+        if not same(presented, self._token):
+            times = self._failures.setdefault(visitor, deque())
+            times.append(now)
+            if len(times) >= MAX_FAILURES:
+                self._locked_until[visitor] = now + LOCKOUT
+                del self._failures[visitor]
+            return None
+        self._failures.pop(visitor, None)
         session = Session(
             id=secrets.token_urlsafe(32),
             csrf=secrets.token_urlsafe(32),

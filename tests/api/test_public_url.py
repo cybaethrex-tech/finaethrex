@@ -27,7 +27,9 @@ from tests.api.test_main import CONFIG
 PUBLIC = "https://finaethrex.example.com"
 
 
-def proxied(store, clock, *, origin=PUBLIC, host="finaethrex.example.com", public=PUBLIC):
+def proxied(
+    store, clock, *, origin=PUBLIC, host="finaethrex.example.com", public=PUBLIC, peer="127.0.0.1"
+):
     """A client as the app sees it behind the proxy: plain http to it, the browser's
     Host and Origin passed through."""
     app = create_app(
@@ -40,7 +42,11 @@ def proxied(store, clock, *, origin=PUBLIC, host="finaethrex.example.com", publi
         public_url=public,
     )
     return TestClient(
-        app, base_url=f"http://{host}", headers={"Origin": origin}, follow_redirects=False
+        app,
+        base_url=f"http://{host}",
+        headers={"Origin": origin},
+        follow_redirects=False,
+        client=(peer, 50000),
     )
 
 
@@ -51,15 +57,21 @@ def cookie(response, name):
     return match.group(1)
 
 
-def log_in(client):
-    page = client.get("/login")
+def log_in(client, token=TOKEN, visitor=None):
+    """Log in as the browser would; ``visitor`` is the address Caddy forwards."""
+    forwarded = {} if visitor is None else {"X-Forwarded-For": visitor}
+    page = client.get("/login", headers=forwarded)
     assert page.status_code == 200, page.status_code
     nonce = cookie(page, LOGIN_COOKIE)
     return client.post(
         "/login",
-        data={"login_nonce": nonce, "token": TOKEN},
-        headers={"Cookie": f"{LOGIN_COOKIE}={nonce}"},
+        data={"login_nonce": nonce, "token": token},
+        headers={"Cookie": f"{LOGIN_COOKIE}={nonce}", **forwarded},
     )
+
+
+def failed(response) -> bool:
+    return response.headers["location"] == "/login?result=login_failed"
 
 
 @pytest.mark.parametrize(
@@ -73,6 +85,9 @@ def test_a_plain_https_origin_is_accepted(url):
 @pytest.mark.parametrize(
     "url",
     [
+        "https://finaethrex.example.com:443",  # the browser sends no port: never matches
+        "https://finaethrex.example.com:",
+        "https://Finaethrex.Example.com",  # the browser sends lowercase: never matches
         "http://finaethrex.example.com",
         "https://finaethrex.example.com/",
         "https://finaethrex.example.com/app",
@@ -147,3 +162,65 @@ def test_on_loopback_the_cookie_is_not_marked_secure(client):
     from tests.api.helpers import login
 
     assert "Secure" not in login(client).headers["set-cookie"]
+
+
+def test_a_public_url_needs_the_app_on_loopback(monkeypatch, tmp_path, capsys):
+    """Otherwise the app is reachable directly over plain http, skipping the proxy."""
+    monkeypatch.setenv("FINAETHREX_DASHBOARD_TOKEN", TOKEN)
+    monkeypatch.setattr("uvicorn.run", lambda *a, **k: pytest.fail("started"))
+    db = tmp_path / "x.db"
+    argv = ["--db", str(db), "--config-dir", str(CONFIG), "--public-url", PUBLIC]
+    assert main([*argv, "--host", "0.0.0.0"]) == 2
+    assert "127.0.0.1" in capsys.readouterr().err
+
+
+def test_create_app_checks_the_public_url_itself(store, clock):
+    with pytest.raises(DashboardConfigError, match="--public-url"):
+        proxied(store, clock, public="https://")
+
+
+def test_one_visitor_failing_does_not_lock_out_another(store, clock):
+    """Behind the proxy, failures are counted per visitor (the address Caddy forwards)."""
+    with proxied(store, clock) as client:
+        for _ in range(6):
+            assert failed(log_in(client, "wrong-token-wrong-token", visitor="203.0.113.9"))
+        assert failed(log_in(client, visitor="203.0.113.9"))  # locked, even with the token
+        assert log_in(client, visitor="198.51.100.7").headers["location"] == "/"
+
+
+def test_the_locked_visitor_gets_in_again_after_the_lockout(store, clock):
+    from datetime import timedelta
+
+    with proxied(store, clock) as client:
+        for _ in range(5):
+            log_in(client, "wrong-token-wrong-token", visitor="203.0.113.9")
+        assert failed(log_in(client, visitor="203.0.113.9"))
+        clock.set(clock.now() + timedelta(minutes=6))
+        assert log_in(client, visitor="203.0.113.9").headers["location"] == "/"
+
+
+def test_a_forwarded_address_is_ignored_unless_it_comes_from_the_proxy(store, clock):
+    """A visitor reaching the app directly cannot pick its own address to dodge the count."""
+    with proxied(store, clock, peer="192.0.2.50") as client:
+        for i in range(5):
+            log_in(client, "wrong-token-wrong-token", visitor=f"203.0.113.{i}")
+        assert failed(log_in(client, visitor="198.51.100.7"))
+
+
+def test_the_proxy_s_own_entry_is_the_one_counted(store, clock):
+    """Caddy appends the real address last; anything a visitor wrote before it is ignored."""
+    with proxied(store, clock) as client:
+        for i in range(5):
+            log_in(client, "wrong-token-wrong-token", visitor=f"10.0.0.{i}, 203.0.113.9")
+        assert failed(log_in(client, visitor="10.9.9.9, 203.0.113.9"))
+
+
+def test_logout_clears_the_secure_cookie_with_matching_attributes(store, clock):
+    with proxied(store, clock) as client:
+        session = cookie(log_in(client), SESSION_COOKIE)
+        headers = {"Cookie": f"{SESSION_COOKIE}={session}"}
+        page = client.get("/proposals", headers=headers)
+        csrf = re.search(r'name="csrf_token" value="([^"]+)"', page.text).group(1)
+        out = client.post("/logout", data={"csrf_token": csrf}, headers=headers)
+        cleared = out.headers["set-cookie"]
+        assert SESSION_COOKIE in cleared and "Secure" in cleared and "HttpOnly" in cleared
