@@ -12,7 +12,7 @@ Wijk), computed here; ``_charts.html`` draws it.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -21,12 +21,13 @@ from finaethrex.analyst.models import FundamentalsSnapshot
 from finaethrex.api import format as fmt
 from finaethrex.api.charts import _weekdays_between
 from finaethrex.api.listing import LISTINGS, Listing
+from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.screener.models import Bar
 
 PERIODS = ("day", "week")
 BARS_BACK = {"day": 1, "week": 5}  # the close the change is measured from
-SPAN_DAYS = {"day": 5, "week": 10}  # at most this many calendar days back (gaps: none)
-CAP_PCT = {"day": Decimal(5), "week": Decimal(10)}  # the strongest colour from here on
+CAP_PCT = {"day": Decimal(5), "week": Decimal(10)}  # the darkest colour from here on, only
+MIN_SIDE = 3  # a tile narrower or shorter than this (2px once its gap is taken) is not drawn
 LATE_WEEKDAYS = 3  # a map's last close may be this many weekdays before the run's date
 BANDS = 4  # colour steps each way from flat
 WIDE, NARROW = 1100, 360  # the two drawings' widths: a wide screen's and a phone's
@@ -117,25 +118,41 @@ def latest_cap(snapshots: Sequence[FundamentalsSnapshot] | None) -> tuple[Decima
     return None
 
 
-def change(bars: Sequence[Bar], end: date, period: str) -> tuple[Decimal, date] | None:
-    """(% change to the close on ``end``, the close it is measured from's date), or None
-    when the last close is not on ``end``, there are too few closes, the earlier close
-    is more than ``SPAN_DAYS`` before (closes missing between), or it is not above zero."""
+def change(
+    bars: Sequence[Bar], end: date, period: str, calendar: TradingCalendar | None = None
+) -> tuple[Decimal, date] | str:
+    """(% change to the close on ``end``, the date of the close it is measured from), or
+    why there is none. That close must be exactly 1 (a day) or 5 (a week) trading days
+    before ``end`` on the market's ``calendar`` (weekdays less its listed holidays; with
+    none, every weekday), so a missing close never stretches the period."""
     back = BARS_BACK[period]
-    if len(bars) <= back or bars[-1].date != end:
-        return None
+    if not bars or bars[-1].date != end:
+        return f"no close on {fmt.day(end)}"
+    if len(bars) <= back:
+        return "too few closes"
     base = bars[-1 - back]
-    if (end - base.date).days > SPAN_DAYS[period] or base.close <= 0:
-        return None
+    if (calendar or TradingCalendar()).count_after(base.date, end) != back:
+        return "a close is missing in the period"
+    if base.close <= 0:
+        return "no usable close to measure from"
     return ((bars[-1].close / base.close - 1) * 100).quantize(Decimal("0.1")), base.date
 
 
 def band(pct: Decimal, period: str) -> str:
-    """The tile's colour class: heat-flat, or heat-up-1..4 / heat-down-1..4 by size."""
+    """The tile's colour class: heat-flat, or heat-up-1..4 / heat-down-1..4. Steps 1-3
+    split the first half, the next quarter and the last quarter below the cap; step 4
+    starts at the cap, so the legend's "5% or more" (a week: 10%) is true."""
     if pct == 0:
         return "heat-flat"
-    step = min(
-        BANDS, max(1, int((abs(pct) / CAP_PCT[period] * BANDS).to_integral_value("ROUND_CEILING")))
+    share = abs(pct) / CAP_PCT[period]
+    step = (
+        BANDS
+        if share >= 1
+        else 1
+        if share < Decimal("0.25")
+        else 2
+        if share < Decimal("0.5")
+        else 3
     )
     return f"heat-{'up' if pct > 0 else 'down'}-{step}"
 
@@ -176,6 +193,7 @@ class Layout:
     width: int
     height: int
     tiles: tuple[Tile, ...]
+    too_small: tuple[str, ...] = ()  # symbols with no room at this size, named under it
 
 
 @dataclass(frozen=True)
@@ -185,10 +203,7 @@ class Group:
     end: date
     wide: Layout
     narrow: Layout
-
-    @property
-    def count(self) -> int:
-        return len(self.wide.tiles)
+    count: int  # the companies with a market value and a change
 
 
 @dataclass(frozen=True)
@@ -224,8 +239,22 @@ def _label(w: float, h: float, symbol: str, pct: str, sizes: Sequence[int]) -> t
     return (fits[0], False) if fits else (0, False)
 
 
+def _fit(group: list, width: int, height: int) -> tuple[list, list, list[str]]:
+    """(the companies drawn, their rectangles, the symbols too small to draw): the
+    smallest tile is dropped, and the rest laid out again, until every side is at least
+    ``MIN_SIDE``. The rest stay in proportion to each other."""
+    dropped: list[str] = []
+    while group:
+        rects = squarify([float(e.cap[0]) for e, _ in group], width, height)
+        if all(min(r.w, r.h) >= MIN_SIDE for r in rects):
+            return group, rects, dropped
+        dropped.append(group[-1][0].symbol)  # sorted biggest first: the smallest goes
+        group = group[:-1]
+    return group, [], dropped
+
+
 def _layout(group: list, width: int, height: int, sizes: Sequence[int], cur: str, period: str):
-    rects = squarify([float(e.cap[0]) for e, _ in group], width, height)
+    group, rects, dropped = _fit(group, width, height)
     tiles = []
     for (e, (pct, base)), r in zip(group, rects, strict=True):
         text = pct_text(pct)
@@ -240,7 +269,7 @@ def _layout(group: list, width: int, height: int, sizes: Sequence[int], cur: str
         tiles.append(Tile(e.symbol, round(r.x + 0.5, 2), round(r.y + 0.5, 2),
                           round(max(r.w - 1, 0), 2), round(max(r.h - 1, 0), 2),
                           band(pct, period), text, label, size, both))  # fmt: skip
-    return Layout(width, height, tuple(tiles))
+    return Layout(width, height, tuple(tiles), tuple(sorted(dropped)))
 
 
 def _heights(n: int) -> tuple[int, int]:
@@ -248,7 +277,14 @@ def _heights(n: int) -> tuple[int, int]:
     return (460, 560) if n >= 12 else (260, 320) if n >= 4 else (100, 120)
 
 
-def build(entries: Sequence[Entry], as_of: date | None, period: str) -> Heatmap:
+def build(
+    entries: Sequence[Entry],
+    as_of: date | None,
+    period: str,
+    calendars: Mapping[str, TradingCalendar] | None = None,
+) -> Heatmap:
+    """The maps. ``calendars`` ("LSE", "US": the screener's holiday lists) let a period
+    span a market holiday; without one, a holiday reads as a missing close."""
     period = period if period in PERIODS else "day"
     out: dict[str, list[str]] = {}
 
@@ -277,14 +313,9 @@ def build(entries: Sequence[Entry], as_of: date | None, period: str) -> Heatmap:
             continue
         drawn = []
         for e in members:
-            moved = change(e.bars, end, period)
-            if moved is None:
-                missing = (
-                    f"no close on {fmt.day(end)} or the one before it"
-                    if period == "day"
-                    else f"no closes for the 5 trading days to {fmt.day(end)}"
-                )
-                leave(missing, e.symbol)
+            moved = change(e.bars, end, period, (calendars or {}).get(key[0]))
+            if isinstance(moved, str):
+                leave(moved, e.symbol)
             else:
                 drawn.append((e, moved))
         if not drawn:
@@ -299,6 +330,7 @@ def build(entries: Sequence[Entry], as_of: date | None, period: str) -> Heatmap:
                 end,
                 _layout(drawn, WIDE, wide_h, (30, 22, 16, 12), cur, period),
                 _layout(drawn, NARROW, narrow_h, (18, 14, 11), cur, period),
+                len(drawn),
             )
         )
     left = tuple((reason, tuple(sorted(syms))) for reason, syms in out.items())

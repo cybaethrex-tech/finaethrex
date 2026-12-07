@@ -17,6 +17,7 @@ from finaethrex.analyst.models import FundamentalsSnapshot
 from finaethrex.api import FixedClock, heatmap
 from finaethrex.api.data_source import DashboardDataSource
 from finaethrex.api.listing import LISTINGS, UNKNOWN
+from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.screener.models import Bar
 from tests.api import helpers
 from tests.api.helpers import NOW, login, make_client
@@ -94,17 +95,54 @@ def test_a_week_is_the_last_close_against_the_one_five_trading_days_before():
     assert pct == D("10.0") and base == AS_OF - timedelta(days=7)
 
 
-def test_no_change_when_the_last_close_is_not_the_maps_day_or_closes_are_missing():
+MISSING = "a close is missing in the period"
+
+
+def test_no_change_when_the_last_close_is_not_the_maps_day_or_closes_are_too_few():
     late = bars(CLOSES, AS_OF - timedelta(days=1))
-    assert heatmap.change(late, AS_OF, "day") is None  # its last close is a day early
-    assert heatmap.change(bars([100]), AS_OF, "day") is None
-    assert heatmap.change(bars([100] * 5), AS_OF, "week") is None
-    gap = bars(CLOSES)
-    gap = [*gap[:-2], gap[-1]]  # the close before the last is missing: still within a week
-    assert heatmap.change(gap, AS_OF, "day") is not None
-    far = [Bar(AS_OF - timedelta(days=20), *[D(100)] * 5, 1), gap[-1]]
-    assert heatmap.change(far, AS_OF, "day") is None
-    assert heatmap.change(bars([0, 1]), AS_OF, "day") is None
+    assert heatmap.change(late, AS_OF, "day") == "no close on 27 Nov 2026"
+    assert heatmap.change(bars([100]), AS_OF, "day") == "too few closes"
+    assert heatmap.change(bars([100] * 5), AS_OF, "week") == "too few closes"
+    assert heatmap.change(bars([0, 1]), AS_OF, "day") == "no usable close to measure from"
+
+
+def without(series, back):
+    """The bars with the one ``back`` places before the last taken out."""
+    return [*series[: -1 - back], *series[len(series) - back :]]
+
+
+def test_a_day_with_the_close_before_missing_is_not_drawn():
+    # Wed 100, no close on Thu, Fri 110: not "+10.0% over the last trading day"
+    gap = without(bars([100] * 10 + [100, 105, 110]), 1)
+    assert gap[-2].date == AS_OF - timedelta(days=2)
+    assert heatmap.change(gap, AS_OF, "day") == MISSING
+
+
+def test_a_week_with_a_close_missing_in_it_is_not_drawn():
+    gap = without(bars(CLOSES), 3)  # six trading days back would be measured
+    assert heatmap.change(gap, AS_OF, "week") == MISSING
+
+
+def test_a_span_across_a_listed_holiday_is_drawn():
+    thanksgiving = date(2026, 11, 26)
+    calendar = TradingCalendar([thanksgiving])
+    gap = without(bars([100] * 10 + [100, 105, 110]), 1)  # no close on the holiday
+    assert heatmap.change(gap, AS_OF, "day", calendar) == (D("10.0"), date(2026, 11, 25))
+    week = without(bars(CLOSES + [111]), 1)  # 6 weekdays of closes, less the holiday
+    assert heatmap.change(week, AS_OF, "week", calendar)[1] == date(2026, 11, 19)
+    # without the calendar the holiday cannot be told from a missing close
+    assert heatmap.change(gap, AS_OF, "day") == MISSING
+
+
+def test_the_holiday_calendar_is_the_maps_own_market():
+    gap = without(bars([100] * 10 + [100, 105, 110]), 1)
+    us = company("G.US", US, "USD")
+    us = heatmap.Entry(us.symbol, us.name, US, "USD", gap, us.cap)
+    uk = heatmap.Entry("G", "G plc", UK, "GBP", gap, us.cap)
+    calendars = {"US": TradingCalendar([date(2026, 11, 26)]), "LSE": TradingCalendar()}
+    h = heatmap.build([us, uk], AS_OF, "day", calendars)
+    assert [t.symbol for g in h.groups for t in g.wide.tiles] == ["G.US"]
+    assert dict(h.left_out) == {MISSING: ("G",)}
 
 
 @pytest.mark.parametrize(
@@ -114,15 +152,19 @@ def test_no_change_when_the_last_close_is_not_the_maps_day_or_closes_are_missing
         ("0.1", "day", "heat-up-1"),
         ("1.3", "day", "heat-up-2"),
         ("3.0", "day", "heat-up-3"),
+        ("4.9", "day", "heat-up-3"),  # the darkest only from the legend's "5% or more"
         ("5.0", "day", "heat-up-4"),
         ("12.0", "day", "heat-up-4"),
         ("-0.2", "day", "heat-down-1"),
-        ("-4.9", "day", "heat-down-4"),
-        ("-5.0", "week", "heat-down-2"),
+        ("-4.9", "day", "heat-down-3"),
+        ("-5.0", "day", "heat-down-4"),
+        ("-5.0", "week", "heat-down-3"),
+        ("-9.9", "week", "heat-down-3"),
+        ("-10.0", "week", "heat-down-4"),
         ("-30", "week", "heat-down-4"),
     ],
 )
-def test_the_colour_band_is_capped_at_5_percent_a_day_and_10_a_week(pct, period, cls):
+def test_the_colour_band_is_darkest_only_from_5_percent_a_day_and_10_a_week(pct, period, cls):
     assert heatmap.band(D(pct), period) == cls
 
 
@@ -199,7 +241,7 @@ def test_companies_without_a_market_value_or_a_change_are_left_out_and_named():
     assert [t.symbol for g in h.groups for t in g.wide.tiles] == ["A"]
     assert dict(h.left_out) == {
         "no market value": ("NOCAP",),
-        f"no close on {AS_OF.day} Nov 2026 or the one before it": ("LATE",),
+        "no close on 27 Nov 2026": ("LATE",),
         "not listed by the data source": ("GONE",),
         "no recent closes": ("OLD.US",),  # its whole market's closes are stale
     }
@@ -210,7 +252,7 @@ def test_companies_without_a_market_value_or_a_change_are_left_out_and_named():
 def test_tiles_carry_the_period_colour_and_an_accessible_name():
     h = heatmap.build([company("A"), company("B", closes=[50, 49])], AS_OF, "day")
     a, b = h.groups[0].wide.tiles
-    assert (a.band, a.pct) == ("heat-up-4", "+5.8%")
+    assert (a.band, a.pct) == ("heat-up-4", "+5.8%")  # past the 5% cap
     assert (b.band, b.pct) == ("heat-down-2", "−2.0%")
     assert a.label == (
         "A, A plc: market value £1.00bn (published 1 Aug 2026), up 5.8% since the close of "
@@ -219,6 +261,18 @@ def test_tiles_carry_the_period_colour_and_an_accessible_name():
     assert h.period_text(h.groups[0].end) == "Change over the last trading day to 27 Nov 2026"
     assert heatmap.build([company("A")], AS_OF, "week").groups[0].wide.tiles[0].pct == "+10.0%"
     assert heatmap.build([company("A")], AS_OF, "fortnight").period == "day"
+
+
+def test_tiles_too_small_to_draw_are_named_for_that_drawing():
+    big = [company(f"B{i}", cap="1000000000000") for i in range(3)]
+    tiny = company("TINY", cap="1000")
+    h = heatmap.build([*big, tiny], AS_OF, "day")
+    g = h.groups[0]
+    for layout in (g.wide, g.narrow):
+        assert "TINY" not in [t.symbol for t in layout.tiles]
+        assert layout.too_small == ("TINY",)
+        assert all(t.w >= 2 and t.h >= 2 for t in layout.tiles)
+    assert h.left_out == ()  # named under the drawing, which is all that left it out
 
 
 def test_without_a_data_date_there_is_no_map():
@@ -383,6 +437,24 @@ def test_the_filters_apply_to_the_map(page):
     assert list(maps(page("&q=acme")).values()) == [["ACME"]]
     assert list(maps(page("&currency=USD")).values()) == [["CALM"], ["GRIT.US"]]
     assert "heat-card" not in page("&q=nothing-matches")
+
+
+@pytest.mark.parametrize("calendars, drawn", [(None, False), ("holiday", True)])
+def test_the_dashboards_holiday_lists_reach_the_map(store, tmp_path, calendars, drawn):
+    days = weekdays_to(AS_OF, 16)
+    days.remove(date(2026, 11, 26))  # Thanksgiving: no US close
+    grit = HEADER + "".join(f"{d},8,8,8,8,8,1000\n" for d in days[:-1]) + f"{AS_OF},9,9,9,9,9,1\n"
+    root = write_dir(tmp_path / "md", manifest=MANIFEST, bars={**BARS, "GRIT.US": grit},
+                     fundamentals=FUND)  # fmt: skip
+    if calendars:
+        calendars = {"US": TradingCalendar([date(2026, 11, 26)]), "LSE": TradingCalendar()}
+    data = DashboardDataSource(root)
+    with make_client(store, FixedClock(NOW), data=data, market_calendars=calendars) as c:
+        login(c)
+        text = c.get("/research?run=1").text
+    us = "United States · sized by market value in USD"
+    assert (maps(text).get(us) == ["GRIT.US"]) is drawn
+    assert ("GRIT.US: a close is missing in the period" in html.unescape(text)) is not drawn
 
 
 def test_without_a_data_source_there_is_no_map_and_it_says_why(store):

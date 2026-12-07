@@ -103,8 +103,10 @@
     <span class="heat-title" id="{{ id }}">{{ flag(g.listing.flag) }} {{ g.listing.country }} · sized by market value in {{ g.currency }} <span class="tab-count">{{ g.count }}</span></span>
     <span class="chart-asof">{{ h.period_text(g.end) }}</span>
   </figcaption>
-  {{ heat_layout(g, g.wide, "heat-wide", id) }}
-  {{ heat_layout(g, g.narrow, "heat-narrow", id) }}
+  {% for l, cls in ((g.wide, "heat-wide"), (g.narrow, "heat-narrow")) %}
+  {{ heat_layout(g, l, cls, id) }}
+  {% if l.too_small %}<p class="chart-note {{ cls }}">Too small to draw at this size: {{ l.too_small | join(", ") }}.</p>{% endif %}
+  {% endfor %}
 </figure>
 {% endfor %}
 {% if h.groups %}

@@ -234,7 +234,8 @@ def create_app(
     refused, and the controls that make them are not shown.
 
     ``market_calendars`` ("LSE", "US": the screener's holiday lists) back the sign-in
-    page's OPEN or CLOSED for London and New York; display only. Without them those
+    page's OPEN or CLOSED for London and New York, and let a Research heatmap's day or
+    week span a holiday; display only. Without them those
     cards show their usual hours, as the others do."""
     if public_url is not None and token is None and login_account is None:
         raise DashboardConfigError(
@@ -635,6 +636,7 @@ def create_app(
                 currency=currency,
                 view=view,
                 heat=heat,
+                calendars=market_calendars,
             )
             flags = None if chosen is None else queries.run_flags(deps.store, chosen.id)
         return render(

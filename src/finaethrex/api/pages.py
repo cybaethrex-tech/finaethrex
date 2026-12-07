@@ -6,7 +6,7 @@ risk limits or the data provider, and a figure that cannot be known says why.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -18,6 +18,7 @@ from finaethrex.api.listing import LISTINGS, UNKNOWN, Listing
 from finaethrex.api.reasons import plain
 from finaethrex.data import DataError, DataProvider
 from finaethrex.risk import Decision
+from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.store import ApprovalDecision, Run, RunStatus, Store, StoreError
 
 logger = logging.getLogger(__name__)
@@ -373,7 +374,12 @@ def _prices(rows: list[ResearchRow], source: _Guarded, as_of: date | None) -> di
 
 
 def _heatmap(
-    rows: list[ResearchRow], found: dict, source: _Guarded, as_of: date | None, heat: str
+    rows: list[ResearchRow],
+    found: dict,
+    source: _Guarded,
+    as_of: date | None,
+    heat: str,
+    calendars: Mapping[str, TradingCalendar] | None,
 ) -> heatmap.Heatmap:
     """The rows shown, as a heatmap: market values from each listed row's fundamentals."""
     if source.provider is None and not source.failed:
@@ -389,7 +395,7 @@ def _heatmap(
         )
     if source.failed:  # what is missing is not known, so nothing is drawn
         return heatmap.Heatmap(heat, (), (), "The data source could not be read for the heatmap.")
-    return heatmap.build(entries, as_of, heat)
+    return heatmap.build(entries, as_of, heat, calendars)
 
 
 def research(
@@ -406,6 +412,7 @@ def research(
     currency: str = "",
     view: str = "table",
     heat: str = "day",
+    calendars: Mapping[str, TradingCalendar] | None = None,
 ) -> Research:
     """A run's universe, filtered and sorted. ``country`` and ``currency`` are checked
     against the values present (unknown ones mean all); ``listing`` is the dashboard's
@@ -535,7 +542,7 @@ def research(
     as_of = workspace.run_as_of(store, run.id)
     found = _prices(rows, source, as_of)
     rows = [replace(r, trend=charts.close_trend(found.get(r.symbol, ()), as_of)) for r in rows]
-    heat_map = _heatmap(rows, found, source, as_of, heat)
+    heat_map = _heatmap(rows, found, source, as_of, heat, calendars)
     groups = []
     if view == "grouped":
         for _key, (c, _n) in countries.items():
