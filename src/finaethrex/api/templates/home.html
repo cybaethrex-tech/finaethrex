@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_charts.html" import sparkline, trend_cell %}
 {% from "_world_markets.html" import world_markets %}
+{% from "_holdings.html" import holdings_compact %}
 {% from "_ui.html" import alert, badge, card, empty, equity_note, help, meter, missing, pnl, run_badge, sort_th, stat_tile, step_badge, symbol, term, duration %}
 {% macro quality_line(q) -%}
 {%- if q.report is not none -%}<span>{{ q.summary }}.</span> <a href="/data-quality">Details</a>
@@ -73,6 +74,10 @@
   {{ empty("No account state to measure.", "The meters need an account snapshot.") }}
   {% endif %}
   {% endcall %}
+
+  {% if holdings %}
+  {% call card("Holdings by country and currency", span=12, id="holdings", aside="shares of the equity used for risk") %}{{ holdings_compact(holdings) }}{% endcall %}
+  {% endif %}
 
   {% set mv = movers %}
   {% call card("Top movers", span=12, id="movers", aside=("of " ~ mv.measured ~ " measured") if not mv.problem else none) %}

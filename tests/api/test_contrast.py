@@ -256,3 +256,18 @@ def test_home_world_strip_and_movers_use_only_contrast_tested_colours():
         ):
             assert "#" not in value and "rgb" not in value, (prop, value)
             assert set(re.findall(r"var\(--([\w-]+)\)", value)) <= tested, (prop, value)
+
+
+def test_holdings_bars_use_only_contrast_tested_colours():
+    """The holdings breakdown's segments (both themes): the series accents and the muted
+    grey for cash, each checked against the cards above; never a literal colour."""
+    rules = re.findall(r"(\.(?:series-|seg|stack|swatch|holdings)[^{]*)\{([^}]*)\}", CSS)
+    assert any(".series-cash" in s for s, _ in rules)
+    tested = {"text", "text-muted", "border", "border-strong", "surface", "surface-alt"}
+    tested |= set(ACCENTS) | set(WASHES)
+    for _selector, body in rules:
+        for prop, value in re.findall(
+            r"(fill|stroke|color|background|border(?:-color)?)\s*:\s*([^;]+)", body
+        ):
+            assert "#" not in value and "rgb" not in value, (prop, value)
+            assert set(re.findall(r"var\(--([\w-]+)\)", value)) <= tested, (prop, value)

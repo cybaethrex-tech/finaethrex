@@ -1,0 +1,131 @@
+{#- Holdings by currency and by country, and the foreign-exposure limit (api/holdings.py).
+    Every pound figure is the risk gate's own; a converted one always has its rate, the
+    rate's date and the margin beside it. The bars are decoration: the legend and the
+    tables carry every figure in words and numbers. -#}
+{% from "_ui.html" import badge, help, missing, symbol %}
+{% from "_flags.html" import flag %}
+
+{% macro swatch(series) -%}
+<svg class="swatch" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><rect class="seg {{ series }}" width="10" height="10" rx="2"/></svg>
+{%- endmacro %}
+
+{% macro stacked(b, rows, what, id) -%}
+<figure class="chart holdings-chart" aria-labelledby="{{ id }}-title">
+  <figcaption><span class="chart-title" id="{{ id }}-title">By {{ what }}</span></figcaption>
+  <p class="sr-only">{{ b.summary(rows, what) }}</p>
+  <svg class="stack" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+    <rect class="stack-track" width="100" height="10"/>
+    {% for r, x in b.segments(rows) %}<rect class="seg {{ r.series }}" x="{{ x }}" width="{{ '%.3f' | format(r.width) }}" height="10"/>{% endfor %}
+  </svg>
+  <ul class="legend holdings-legend" aria-hidden="true">
+    {% for r in (rows | list) + [b.cash] %}
+    <li>{{ swatch(r.series) }}{% if r.flag %}{{ flag(r.flag) }}{% endif %}<span>{{ r.label }}</span> <span class="num">{{ r.share | pct }}</span></li>
+    {% endfor %}
+  </ul>
+</figure>
+{%- endmacro %}
+
+{% macro unmeasured_text(e) -%}
+{{ e.unmeasured | join(", ") }} {{ "has" if e.unmeasured | length == 1 else "have" }} no fresh rate, so new foreign entries are blocked
+{%- endmacro %}
+
+{% macro exposure(b) -%}
+{%- set e = b.exposure -%}
+<div class="meter exposure{{ ' is-over' if e.over else '' }}">
+  <div class="meter-head"><span class="term">Foreign exposure{{ help("foreign_exposure") }}</span>
+  {% if e.amount is not none and e.limit is not none %}<span class="meter-figures">{% if e.over %}{{ badge("block", "over the limit", "✕") }}{% else %}{{ badge("pass", "within the limit", "✓") }}{% endif %}</span>{% endif %}</div>
+  {% if e.amount is none %}
+  <p class="meter-missing">{{ missing("Can't be measured: " ~ unmeasured_text(e) ~ ".") }}</p>
+  <p class="muted small">Limit {{ e.limit_pct | pct }} of the equity used for risk{% if e.limit is not none %}, {{ e.limit | money(b.base) }}{% endif %}.</p>
+  {% elif e.limit is none %}
+  <p class="meter-missing">{{ missing("Can't be measured: the equity used for risk is not positive.") }}</p>
+  {% else %}
+  <p class="exposure-line">Foreign exposure {{ e.amount | money(b.base) }} of {{ e.limit | money(b.base) }} limit ({{ e.pct | pct }} of equity, limit {{ e.limit_pct | pct }})</p>
+  <svg class="meter-bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+    <rect class="meter-track" width="100" height="6"/><rect class="meter-fill" width="{{ '%.2f' | format(e.bar) }}" height="6"/>
+  </svg>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{#- A pound figure; a converted one carries its rate. -#}
+{% macro counted(b, line) -%}
+{{ line.counted | money(b.base) }}{% if line.rate %}<span class="cell-sub">{{ line.rate.text }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro listing_note() -%}
+{% if listing.failed %}<p class="chart-note">The data source could not be read, so every country reads "unknown" on this page.</p>{% endif %}
+{%- endmacro %}
+
+{#- A holding the gate cannot value: its own figure, the reason, and no share. -#}
+{% macro uncounted_cells(b, n) -%}
+<td data-label="In its currency" class="num">{% if n.value is none %}unknown{% else %}{{ n.value | money(n.currency) }}{% endif %}</td><td data-label="Counted in {{ b.base }}" class="num">not counted<span class="cell-sub">{{ n.reason }}</span></td><td data-label="Share of equity" class="num">—</td>
+{%- endmacro %}
+
+{% macro not_counted_note(b) -%}
+{% if b.not_counted %}<p class="chart-note">Not counted, so not in the bars: {% for n in b.not_counted %}{{ n.symbol }} ({{ n.reason }}){% if not loop.last %}; {% endif %}{% endfor %}.</p>{% endif %}
+{%- endmacro %}
+
+{% macro rates_note(b) -%}
+{% for r in b.rates %}<p class="chart-note">Converted {{ r.text }}, as the risk gate values {{ r.pair[3:] }} holdings.</p>{% endfor %}
+{%- endmacro %}
+
+{#- Home: the two bars, the limit, and a link to the tables on Portfolio. -#}
+{% macro holdings_compact(b) -%}
+<div class="holdings">
+  <div class="holdings-bars">
+    {{ stacked(b, b.by_country, "country", "home-country") }}
+    {{ stacked(b, b.by_currency, "currency", "home-currency") }}
+  </div>
+  <div class="holdings-limit">{{ exposure(b) }}</div>
+</div>
+{{ rates_note(b) }}
+{{ not_counted_note(b) }}
+{{ listing_note() }}
+<p class="chart-note">Shares of the equity used for risk, {{ b.equity | money(b.base) }}, as the risk gate measures it now. <a href="/portfolio#holdings">The figures in a table</a></p>
+{%- endmacro %}
+
+{#- Portfolio: the bars and the limit, then the same figures in two tables. -#}
+{% macro holdings_full(b) -%}
+<div class="holdings">
+  <div class="holdings-bars">
+    {{ stacked(b, b.by_country, "country", "pf-country") }}
+    {{ stacked(b, b.by_currency, "currency", "pf-currency") }}
+  </div>
+  <div class="holdings-limit">{{ exposure(b) }}
+    <p class="muted small">The exposure takes each holding in another currency at the most it could be worth (the pound down by the margin), stale ones included; the equity counts it at the least it would fetch.</p>
+  </div>
+</div>
+<div class="holdings-tables">
+<div class="table-scroll"><table class="data holdings-table">
+  <caption>By currency</caption>
+  <thead><tr><th scope="col">Currency</th><th scope="col" class="num">Holdings in their currency</th><th scope="col" class="num">Counted in {{ b.base }}</th><th scope="col" class="num">Share of equity</th></tr></thead>
+  <tbody>
+  {% for r in b.by_currency %}{% for line in r.lines %}
+  <tr><th scope="row">{{ r.label }} ({{ line.currency }})<span class="cell-sub">{{ line.symbols | join(", ") }}</span></th><td data-label="In its currency" class="num">{{ line.value | money(line.currency) }}</td><td data-label="Counted in {{ b.base }}" class="num">{{ counted(b, line) }}</td><td data-label="Share of equity" class="num">{{ r.share | pct }}</td></tr>
+  {% endfor %}{% endfor %}
+  {% for n in b.not_counted %}
+  <tr><th scope="row">{{ n.currency_name }} ({{ n.currency }})<span class="cell-sub">{{ n.symbol }}</span></th>{{ uncounted_cells(b, n) }}</tr>
+  {% endfor %}
+  <tr><th scope="row">Cash ({{ b.base }})</th><td data-label="In its currency" class="num">{{ b.cash.counted | money(b.base) }}</td><td data-label="Counted in {{ b.base }}" class="num">{{ b.cash.counted | money(b.base) }}</td><td data-label="Share of equity" class="num">{{ b.cash.share | pct }}</td></tr>
+  <tr class="total-row"><th scope="row">Equity used for risk</th><td></td><td data-label="Counted in {{ b.base }}" class="num">{{ b.equity | money(b.base) }}</td><td data-label="Share of equity" class="num">{{ "100.00%" if b.equity > 0 else "—" }}</td></tr>
+  </tbody>
+</table></div>
+<div class="table-scroll"><table class="data holdings-table">
+  <caption>By country</caption>
+  <thead><tr><th scope="col">Country</th><th scope="col">Currency</th><th scope="col" class="num">Holdings in their currency</th><th scope="col" class="num">Counted in {{ b.base }}</th><th scope="col" class="num">Share of equity</th></tr></thead>
+  <tbody>
+  {% for r in b.by_country %}{% for line in r.lines %}
+  <tr><th scope="row">{{ flag(r.flag) }} {{ r.label }}{% if r.lines | length > 1 %}<span class="cell-sub">{{ r.counted | money(b.base) }}, {{ r.share | pct }} in all</span>{% endif %}</th><td data-label="Currency">{{ line.currency }}<span class="cell-sub">{{ line.symbols | join(", ") }}</span></td><td data-label="In its currency" class="num">{{ line.value | money(line.currency) }}</td><td data-label="Counted in {{ b.base }}" class="num">{{ counted(b, line) }}</td><td data-label="Share of equity" class="num">{{ b.share_of(line.counted) | pct }}</td></tr>
+  {% endfor %}{% endfor %}
+  {% for n in b.not_counted %}
+  <tr><th scope="row">{{ n.country }}</th><td data-label="Currency">{{ n.currency }}<span class="cell-sub">{{ n.symbol }}</span></td>{{ uncounted_cells(b, n) }}</tr>
+  {% endfor %}
+  <tr><th scope="row">Cash</th><td data-label="Currency">{{ b.base }}</td><td data-label="In its currency" class="num">{{ b.cash.counted | money(b.base) }}</td><td data-label="Counted in {{ b.base }}" class="num">{{ b.cash.counted | money(b.base) }}</td><td data-label="Share of equity" class="num">{{ b.cash.share | pct }}</td></tr>
+  <tr class="total-row"><th scope="row" colspan="3">Equity used for risk</th><td data-label="Counted in {{ b.base }}" class="num">{{ b.equity | money(b.base) }}</td><td data-label="Share of equity" class="num">{{ "100.00%" if b.equity > 0 else "—" }}</td></tr>
+  </tbody>
+</table></div>
+</div>
+{{ listing_note() }}
+<p class="chart-note">Measured {{ b.measured_at | stamp }}, as the risk gate would measure an order now. Countries are where the data source lists each share; a share it does not list is "unknown".</p>
+{%- endmacro %}

@@ -507,6 +507,44 @@ pre.command { white-space: pre-wrap; }
 .hbar-fill { fill: var(--accent); }
 .is-cash .hbar-fill { fill: var(--text-muted); }
 
+/* holdings by country and currency: stacked bars in the series colours, cash in grey;
+   every segment is named with its share in the legend and the tables */
+.holdings { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--s5); align-items: start; margin-bottom: var(--s3); }
+.holdings-bars { display: grid; gap: var(--s4); }
+.holdings-limit { display: grid; gap: var(--s2); padding: var(--s3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--wash-violet); }
+.exposure-line { margin: 0; font-size: var(--fs-2); }
+.stack { display: block; width: 100%; height: 14px; border-radius: 3px; overflow: hidden; }
+.stack-track { fill: var(--surface-alt); }
+.seg { stroke: var(--surface); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.series-1 { fill: var(--violet); }
+.series-2 { fill: var(--cyan); }
+.series-3 { fill: var(--gold); }
+.series-4 { fill: var(--pink); }
+.series-cash { fill: var(--text-muted); }
+.swatch { width: 10px; height: 10px; flex: none; }
+.holdings-legend { color: var(--text); gap: var(--s2) var(--s4); }
+.holdings-legend .flag { width: 15px; height: 10px; }
+.holdings-legend .num { font-family: var(--mono); color: var(--text-muted); }
+.holdings-tables { display: grid; gap: var(--s4); margin-bottom: var(--s3); }
+.holdings-table caption { text-align: left; font-weight: 600; font-size: var(--fs-2); padding-bottom: var(--s2); }
+.holdings-table th .flag { width: 15px; height: 10px; vertical-align: -1px; }
+.holdings-table .total-row th, .holdings-table .total-row td { border-top: 1px solid var(--border-strong); font-weight: 600; }
+.holdings-table td .cell-sub, .holdings-table th .cell-sub { white-space: normal; font-weight: 400; font-family: var(--sans); min-width: 16ch; }
+@media (max-width: 1100px) {
+  .holdings { grid-template-columns: minmax(0, 1fr); }
+}
+/* a phone: each row a small block, every figure under its column's name */
+@media (max-width: 640px) {
+  .holdings-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  table.data.holdings-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s1) var(--s3); padding: var(--s2); border-bottom: 1px solid var(--border); }
+  table.data.holdings-table th, table.data.holdings-table td { display: block; border: 0; padding: 0; text-align: left; white-space: normal; }
+  .holdings-table th { grid-column: 1 / -1; }
+  .holdings-table td:empty { display: none; }
+  .holdings-table td[data-label]::before { content: attr(data-label); display: block; font-family: var(--sans); font-size: var(--fs-1); color: var(--text-muted); }
+  .holdings-table .total-row th, .holdings-table .total-row td { border-top: 0; }
+  .holdings-table td .cell-sub { min-width: 0; overflow-wrap: anywhere; }
+}
+
 /* research and filters */
 .filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s3); margin-bottom: var(--s3); }
 .filters .field { min-width: 160px; }
