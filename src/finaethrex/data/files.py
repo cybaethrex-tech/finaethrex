@@ -28,8 +28,10 @@ the file (and row), and the provider returns nothing. Refused:
   close, a non-integer volume;
 * bars or fundamentals out of date order, or two on the same date;
 * unknown or missing keys, naive timestamps, duplicate evidence ids;
-* in ``fx/``: a file not named for a currency pair, a rate that is not positive plain
-  decimal text, a rate dated on a weekend, rates out of date order or repeated.
+* in ``fx/<pair>.csv``: a rate that is not positive plain decimal text, a rate dated on a
+  weekend, rates out of date order or repeated. These fail that pair only: asking for it
+  raises :class:`DataError` naming the file, and the prices and other pairs still load.
+  A file in ``fx/`` not named ``<pair>.csv`` for a valid pair is ignored.
 
 The as_of cut happens in one place, :meth:`FileDataProvider._cut`, and every public
 method reads through it, exchange rates included. Rows dated after ``as_of`` are dropped
@@ -240,18 +242,27 @@ def read_rates(path: Path) -> tuple[RateRow, ...]:
     return tuple(rows)
 
 
-def load_rates(root: Path) -> dict[str, tuple[RateRow, ...]]:
-    """Every ``fx/<pair>.csv`` under ``root``; empty when there is no ``fx`` folder."""
+def load_rates(root: Path) -> tuple[dict[str, tuple[RateRow, ...]], dict[str, str]]:
+    """(rates, errors), each by pair, from every ``fx/<pair>.csv`` under ``root``. A
+    file that cannot be read is an error for its pair only; a file not named for a
+    valid pair is not a rate file and is ignored. Both empty without an ``fx`` folder."""
     folder = root / FX_DIR
+    rates: dict[str, tuple[RateRow, ...]] = {}
+    errors: dict[str, str] = {}
     if not folder.is_dir():
-        return {}
-    out = {}
+        return rates, errors
     for path in sorted(folder.iterdir()):
-        if path.suffix != ".csv":
-            raise DataError(f"{path}: not a rate file (fx/ holds <pair>.csv files only)")
-        check_pair(path.stem, str(path))
-        out[path.stem] = read_rates(path)
-    return out
+        if path.suffix != ".csv" or not path.is_file():
+            continue
+        try:
+            check_pair(path.stem, str(path))
+        except DataError:
+            continue
+        try:
+            rates[path.stem] = read_rates(path)
+        except (DataError, OSError, UnicodeDecodeError) as exc:
+            errors[path.stem] = str(exc) if isinstance(exc, DataError) else f"{path}: {exc}"
+    return rates, errors
 
 
 def read_fundamentals(value: Any, where: str) -> tuple[_Fundamentals, ...]:
@@ -374,13 +385,14 @@ class FileDataProvider:
         self.root = Path(root)
         self._all: dict[str, SymbolData] | None = None
         self._rates: dict[str, tuple[RateRow, ...]] = {}
+        self._rate_errors: dict[str, str] = {}
         self._cuts: dict[date, _Cut] = {}
         self._max_cuts = max_cuts  # None: keep every cut (one pipeline run asks for one)
 
     def _load(self) -> dict[str, SymbolData]:
         if self._all is None:
             symbols = load_directory(self.root)
-            self._rates = load_rates(self.root)
+            self._rates, self._rate_errors = load_rates(self.root)
             self._all = symbols
         return self._all
 
@@ -467,7 +479,10 @@ class FileDataProvider:
 
     def fx_rates(self, pair: str, as_of: date) -> tuple[RateRow, ...]:
         check_pair(pair, "the pair asked for")
-        return self._cut(as_of).rates.get(pair, ())
+        cut = self._cut(as_of)
+        if pair in self._rate_errors:
+            raise DataError(self._rate_errors[pair])
+        return cut.rates.get(pair, ())
 
     def currency(self, symbol: str) -> str:
         data = self._load()

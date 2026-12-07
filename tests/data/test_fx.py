@@ -21,8 +21,12 @@ def provider(tmp_path, rates) -> FileDataProvider:
 
 
 def refused(tmp_path, rates, match: str) -> None:
-    with pytest.raises(DataError, match=match):
-        provider(tmp_path, rates).universe(AS_OF)
+    """The pair's rates are refused; the rest of the directory still loads."""
+    p = provider(tmp_path, rates)
+    p.universe(AS_OF)
+    for pair in rates:
+        with pytest.raises(DataError, match=match):
+            p.fx_rates(pair, AS_OF)
 
 
 # the direction -------------------------------------------------------------------------
@@ -72,6 +76,17 @@ def test_a_bad_rate_is_refused(tmp_path, row, match):
     refused(tmp_path, {"GBPUSD": rates_text(row)}, match)
 
 
+def test_a_bad_rate_file_fails_only_that_pair(tmp_path):
+    """The prices and every other pair still load; asking for the bad pair names it."""
+    p = provider(
+        tmp_path, {"GBPUSD": rates_text("2026-11-02,0"), "GBPEUR": rates_text("2026-11-02,1.15")}
+    )
+    assert [i.symbol for i in p.universe(AS_OF)] == ["AAA", "BBB"]
+    assert p.fx_rates("GBPEUR", AS_OF)[0].rate == Decimal("1.15")
+    with pytest.raises(DataError, match=r"GBPUSD.csv line 2 rate must be positive"):
+        p.fx_rates("GBPUSD", AS_OF)
+
+
 def test_rates_out_of_order_or_repeated_are_refused(tmp_path):
     backwards = rates_text("2026-11-03,1.27", "2026-11-02,1.27")
     refused(tmp_path, {"GBPUSD": backwards}, "date order")
@@ -85,15 +100,17 @@ def test_a_bad_header_or_an_empty_file_is_refused(tmp_path):
 
 
 @pytest.mark.parametrize("name", ["GBPUS", "gbpusd", "GBPGBP", "GBPGBX", "GBXUSD"])
-def test_a_bad_pair_file_name_is_refused(tmp_path, name):
-    refused(tmp_path, {name: rates_text("2026-11-02,1.27")}, "pair")
+def test_a_file_not_named_for_a_pair_is_ignored(tmp_path, name):
+    p = provider(tmp_path, {name: "anything", "GBPUSD": rates_text("2026-11-02,1.27")})
+    assert len(p.universe(AS_OF)) == 2 and len(p.fx_rates("GBPUSD", AS_OF)) == 1
 
 
-def test_a_stray_file_in_the_rates_folder_is_refused(tmp_path):
+@pytest.mark.parametrize("name", ["notes.txt", ".DS_Store", ".gitkeep", "GBPUSD.csv.bak"])
+def test_a_stray_file_in_the_rates_folder_is_ignored(tmp_path, name):
     root = write_dir(tmp_path / "data", rates={"GBPUSD": rates_text("2026-11-02,1.27")})
-    (root / "fx" / "notes.txt").write_text("x")
-    with pytest.raises(DataError, match="not a rate file"):
-        FileDataProvider(root).universe(AS_OF)
+    (root / "fx" / name).write_text("x")
+    p = FileDataProvider(root)
+    assert len(p.universe(AS_OF)) == 2 and len(p.fx_rates("GBPUSD", AS_OF)) == 1
 
 
 @pytest.mark.parametrize("pair", ["GBPUS", "GBXUSD", "GBPGBP"])

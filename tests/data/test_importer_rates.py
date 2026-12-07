@@ -12,13 +12,13 @@ from decimal import Decimal
 
 import pytest
 
-from finaethrex.data.files import FileDataProvider
+from finaethrex.data.files import FileDataProvider, load_directory
 from finaethrex.data.importer import __main__ as cli
 from finaethrex.data.importer.checks import check_rate_moves
 from finaethrex.data.importer.sources import RateDownload, SourceError
 from finaethrex.data.importer.yahoo import convert_rates
-from finaethrex.data.quality import read_quality, summary_line
-from tests.data.test_importer import FETCHED, FIXTURES, Fake, run_cli
+from finaethrex.data.quality import build_report, read_quality, summary_line
+from tests.data.test_importer import CPG, FETCHED, FIXTURES, Fake, run_cli
 
 PAIR = "GBPUSD"
 
@@ -118,12 +118,67 @@ def test_the_quality_report_records_the_rates(monkeypatch, tmp_path):
     assert "rates: GBPUSD to 2026-11-02" in summary_line(report)
 
 
-def test_a_rate_that_cannot_be_fetched_writes_nothing(monkeypatch, tmp_path):
-    """Without the rate the dollar prices could not be valued, and a replaced directory
-    would lose the rate the previous download had."""
+def test_a_failed_rate_skips_every_symbol_in_that_currency(monkeypatch, tmp_path):
+    """A rate is treated like a symbol: what it values is skipped with the reason, and
+    --max-failed-pct decides whether the rest is written."""
+    code, _, err = run_cli(
+        monkeypatch, tmp_path, Dollars(fail_rates=True), "--max-failed-pct", "50"
+    )
+    assert code == 0 and "CPG: skipped: no GBPUSD rate" in err and "throttled" in err
+    assert sorted(load_directory(tmp_path / "md")) == ["VOD"]
+    assert not (tmp_path / "md" / "fx").exists()
+    report = read_quality(tmp_path / "md")
+    assert "no GBPUSD rate" in report.skipped_symbols["CPG"]
+    assert report.totals.symbols_skipped == 1
+
+
+def test_symbols_skipped_for_a_rate_count_against_the_failure_limit(monkeypatch, tmp_path):
     code, _, err = run_cli(monkeypatch, tmp_path, Dollars(fail_rates=True))
-    assert code == cli.REFUSED and "GBPUSD=X: throttled" in err and "nothing written" in err
+    assert code == cli.REFUSED and "1 of 2 symbols failed" in err  # 50% > the default 10%
     assert not (tmp_path / "md").exists()
+
+
+def test_a_rate_refused_as_bad_data_skips_its_symbols_too(monkeypatch, tmp_path):
+    class Jumpy(Dollars):
+        def fetch_rates(self, pair, start, end):
+            return _jump("1.5")
+
+    code, _, err = run_cli(monkeypatch, tmp_path, Jumpy(), "--max-failed-pct", "50")
+    assert code == 0 and "CPG: skipped: no GBPUSD rate" in err and "in one day" in err
+    assert sorted(load_directory(tmp_path / "md")) == ["VOD"]
+
+
+# a rate that ends before the prices -------------------------------------------------------
+
+
+def _report_with_rates_to(last: str):
+    rates = convert_rates(PAIR, raw_rates(), FETCHED)
+    rates = replace(rates, rows=[r for r in rates.rows if r["date"] <= last])
+    usd = Dollars().fetch(CPG, None, None)  # USD bars to 2026-11-02, a Monday
+    return build_report("fake", FETCHED, 1, [usd], {}, [rates])
+
+
+def test_a_rate_more_than_one_weekday_behind_its_prices_is_a_warning():
+    report = _report_with_rates_to("2026-10-29")  # Thu: 2 weekdays before Mon 2 Nov
+    warning = report.rates[PAIR].warning
+    assert warning == "ends 2026-10-29, 2 weekdays before the newest USD price (2026-11-02)"
+    assert f"warning: {PAIR} {warning}" in summary_line(report)
+
+
+def test_a_rate_one_weekday_behind_is_not_a_warning():
+    assert _report_with_rates_to("2026-10-30").rates[PAIR].warning is None  # Fri before Mon
+    assert _report_with_rates_to("2026-11-02").rates[PAIR].warning is None
+
+
+def test_the_command_prints_the_warning(monkeypatch, tmp_path):
+    class Lagging(Dollars):
+        def fetch_rates(self, pair, start, end):
+            r = super().fetch_rates(pair, start, end)
+            return replace(r, rows=[x for x in r.rows if x["date"] <= "2026-10-28"])
+
+    code, _, err = run_cli(monkeypatch, tmp_path, Lagging())
+    assert code == 0 and "warning: GBPUSD ends 2026-10-28, 3 weekdays before" in err
+    assert read_quality(tmp_path / "md").rates[PAIR].warning.startswith("ends 2026-10-28")
 
 
 def test_a_universe_in_pounds_fetches_no_rate(monkeypatch, tmp_path):

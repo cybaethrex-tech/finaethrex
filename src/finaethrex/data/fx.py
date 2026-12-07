@@ -61,6 +61,14 @@ class FxRate:
         return amount / self.rate
 
 
+@dataclass(frozen=True)
+class MissingRate:
+    """No usable rate for ``pair`` on some as_of, and why."""
+
+    pair: str
+    reason: str
+
+
 def check_pair(pair: object, where: str) -> tuple[str, str]:
     """(base, quote) of a pair such as GBPUSD. Raises DataError if it is not two
     different 3-letter codes, or names GBX (pence)."""
@@ -100,12 +108,17 @@ def mark_rate(rows: Sequence[RateRow], pair: str, as_of: date, *, max_age: int) 
 
 def mark_rates(
     provider: DataProvider, base: str, currencies: Iterable[str], as_of: date, *, max_age: int
-) -> dict[str, FxRate | None]:
+) -> dict[str, FxRate | MissingRate]:
     """For each currency other than ``base``, the rate from ``base`` to it as known on
-    ``as_of`` (pair ``base + currency``), or None when the data has none."""
-    return {
-        currency: mark_rate(
-            provider.fx_rates(base + currency, as_of), base + currency, as_of, max_age=max_age
-        )
-        for currency in sorted(set(currencies) - {base})
-    }
+    ``as_of`` (pair ``base + currency``), or a :class:`MissingRate` saying why there is
+    none: no rate on or before as_of, or a rate file that could not be read."""
+    out: dict[str, FxRate | MissingRate] = {}
+    for currency in sorted(set(currencies) - {base}):
+        pair = base + currency
+        try:
+            rate = mark_rate(provider.fx_rates(pair, as_of), pair, as_of, max_age=max_age)
+        except DataError as exc:
+            out[currency] = MissingRate(pair, str(exc))
+            continue
+        out[currency] = rate or MissingRate(pair, f"no {pair} rate on or before {as_of}")
+    return out

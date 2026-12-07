@@ -2,14 +2,16 @@
 (GBPUSD for the sample data's USD company), cut at as_of and flagged stale after the
 configured number of weekdays. The run report shows each rate and its date."""
 
+import io
 from datetime import date
 from decimal import Decimal
 
 import pytest
 
 from finaethrex.data import FileDataProvider
-from finaethrex.data.fx import mark_rates
+from finaethrex.data.fx import MissingRate, mark_rates
 from finaethrex.pipeline import PipelineConfig, PipelineConfigError, load_pipeline_config
+from finaethrex.pipeline.__main__ import _report_rates
 from tests.data.helpers import RATES_HEADER, write_dir
 from tests.pipeline.helpers import AS_OF, ROOT, SAMPLE, new_store, run
 from tests.pipeline.test_cli import weekly
@@ -52,9 +54,25 @@ def _provider(tmp_path, rates):
     return FileDataProvider(write_dir(tmp_path / "d", manifest=manifest, rates=rates))
 
 
-def test_a_missing_rate_is_none(tmp_path):
+def test_a_missing_rate_is_marked_missing_with_the_reason(tmp_path):
     p = _provider(tmp_path, None)
-    assert mark_rates(p, "GBP", ["USD", "GBP"], date(2026, 11, 27), max_age=3) == {"USD": None}
+    rates = mark_rates(p, "GBP", ["USD", "GBP"], date(2026, 11, 27), max_age=3)
+    assert rates == {"USD": MissingRate("GBPUSD", "no GBPUSD rate on or before 2026-11-27")}
+
+
+def test_a_bad_rate_file_is_marked_missing_with_the_reason(tmp_path):
+    p = _provider(tmp_path, {"GBPUSD": RATES_HEADER + "2026-11-20,0\n"})
+    (rate,) = mark_rates(p, "GBP", ["USD"], date(2026, 11, 27), max_age=3).values()
+    assert isinstance(rate, MissingRate) and "rate must be positive" in rate.reason
+
+
+def test_the_report_says_why_a_rate_is_missing(tmp_path):
+    from finaethrex.pipeline.weekly import WeeklyResult
+
+    result = WeeklyResult(run=None, rates={"USD": MissingRate("GBPUSD", "no file")})
+    out = io.StringIO()
+    _report_rates(result, out)
+    assert out.getvalue() == "  rate GBPUSD: missing (no file)\n"
 
 
 def test_a_rate_past_the_limit_is_stale(tmp_path):

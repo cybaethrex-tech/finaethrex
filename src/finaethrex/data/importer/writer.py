@@ -26,6 +26,7 @@ from finaethrex.data.files import (
     load_rates,
 )
 from finaethrex.data.importer.sources import Download, RateDownload
+from finaethrex.data.provider import DataError
 from finaethrex.data.quality import QUALITY
 
 
@@ -70,7 +71,9 @@ def write_directory(
         _write(downloads, fresh)
         _write_rates(list(rates), fresh)
         load_directory(fresh)  # the pipeline's own checks, before anything is replaced
-        load_rates(fresh)
+        _, rate_errors = load_rates(fresh)
+        if rate_errors:
+            raise DataError("; ".join(rate_errors.values()))
         if report is not None:
             _json(fresh / QUALITY, report)
         if out.exists():

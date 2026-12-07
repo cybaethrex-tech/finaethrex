@@ -49,7 +49,7 @@ from finaethrex.analyst import AnalystConfig, LLMClient, RunSummary, Subject, ru
 from finaethrex.analyst import load_config as load_analyst_config
 from finaethrex.analyst.stub import STUB_MODEL, StubClient, stub_config
 from finaethrex.data import DataProvider, build_subjects, mark_to_market
-from finaethrex.data.fx import FxRate, mark_rates
+from finaethrex.data.fx import FxRate, MissingRate, mark_rates
 from finaethrex.pipeline.config import PipelineConfig, load_pipeline_config
 from finaethrex.proposer import ProposerConfig, ProposerSummary, propose
 from finaethrex.proposer import load_config as load_proposer_config
@@ -134,7 +134,7 @@ class WeeklyResult:
     screen: ScreenResult | None = None
     subjects: tuple[Subject, ...] = ()
     held: tuple[Position, ...] = ()  # held positions marked at as_of, stale ones flagged
-    rates: dict[str, FxRate | None] = field(default_factory=dict)  # currency -> its rate
+    rates: dict[str, FxRate | MissingRate] = field(default_factory=dict)  # by currency
     analyst: RunSummary | None = None
     snapshot: AccountSnapshot | None = None
     proposer: ProposerSummary | None = None

@@ -11,10 +11,12 @@ checks, is skipped; a story or bar that cannot be used is left out. Every skip a
 reason is printed. A symbol whose close moves more than ``--max-daily-move-pct`` percent
 in one day is skipped whole as bad data, on a split date too: the history is already
 split-adjusted, so a jump there means the adjustment is missing. Nothing is written
-only if more than ``--max-failed-pct`` percent of the universe failed, or if an exchange
-rate failed. A written symbol priced in another currency than the base brings that
-currency's rate (GBPUSD for dollars) into ``fx/``; a rate that moves more than 10% in a
-day is refused as bad data. The output is checked with the pipeline's own loader before
+only if more than ``--max-failed-pct`` percent of the universe failed. A written symbol
+priced in another currency than the base brings that currency's rate (GBPUSD for
+dollars) into ``fx/``. A rate is treated like a symbol: one that cannot be fetched, or
+moves more than 10% in a day, skips every symbol priced in that currency with the reason.
+A rate that ends more than one weekday before the newest price in its currency is a
+warning in the quality report. The output is checked with the pipeline's own loader before
 it replaces anything.
 
 Every download writes ``quality.json`` (see :mod:`finaethrex.data.quality`) into the
@@ -173,6 +175,26 @@ def main(
             continue
         print(f"{entry.symbol}: skipped: {failed[entry.symbol]}", file=err)
 
+    # A rate for every other currency a written symbol is priced in. A rate is treated
+    # like a symbol: when it cannot be fetched or is bad data, every symbol it would
+    # value is skipped with the reason, and counts against --max-failed-pct below.
+    rates = []
+    for pair in sorted({base + d.currency for d in downloads if d.currency != base}):
+        sleep(args.delay)
+        try:
+            r = source.fetch_rates(pair, start, end)
+            check_rate_moves(r)
+        except Exception as exc:  # anything at all skips only what this rate values
+            reason = exc if isinstance(exc, SourceError) else f"{type(exc).__name__}: {exc}"
+            for d in [d for d in downloads if base + d.currency == pair]:
+                downloads.remove(d)
+                failed[d.symbol] = f"no {pair} rate: {reason}"
+                print(f"{d.symbol}: skipped: {failed[d.symbol]}", file=err)
+            continue
+        rates.append(r)
+        dropped = f", {r.dropped} dropped" if r.dropped else ""
+        print(f"{pair}: {len(r.rows)} daily rates to {r.rows[-1]['date']}{dropped}", file=out)
+
     failed_pct = 100 * len(failed) / len(entries)
     if failed_pct > args.max_failed_pct:
         print(
@@ -181,22 +203,10 @@ def main(
             file=err,
         )
         return REFUSED
-    # A rate for every other currency a written symbol is priced in. Without it those
-    # prices cannot be valued, so a rate that cannot be fetched writes nothing: a
-    # replaced directory would otherwise lose the rate the previous download had.
-    rates = []
-    for pair in sorted({base + d.currency for d in downloads if d.currency != base}):
-        sleep(args.delay)
-        try:
-            r = source.fetch_rates(pair, start, end)
-            check_rate_moves(r)
-        except Exception as exc:  # any failure at all refuses the whole download
-            print(f"refused: the {pair} rate failed ({exc}); nothing written", file=err)
-            return REFUSED
-        rates.append(r)
-        dropped = f", {r.dropped} dropped" if r.dropped else ""
-        print(f"{pair}: {len(r.rows)} daily rates to {r.rows[-1]['date']}{dropped}", file=out)
     report = build_report(args.provider, end, len(entries), downloads, failed, rates)
+    for pair, q in report.rates.items():
+        if q.warning:
+            print(f"warning: {pair} {q.warning}", file=err)
     try:
         n = write_directory(
             downloads,

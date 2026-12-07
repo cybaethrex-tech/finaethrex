@@ -77,9 +77,12 @@ data; nothing else goes to the network for it, and the tests use saved responses
 - **Exchange rates.** A written symbol priced in another currency than the base
   (`base_currency` in `config/risk_limits.toml`) brings that currency's daily rate into
   `fx/<pair>.csv`, e.g. `fx/GBPUSD.csv` for dollars: how many dollars one pound buys, so
-  dollars ÷ rate = pounds. A rate that cannot be fetched, or that moves more than 10% in
-  a day, writes nothing, because the prices it values could not be counted. A universe
-  all in pounds fetches no rate.
+  dollars ÷ rate = pounds. A rate is treated like a symbol: one that cannot be fetched,
+  or moves more than 10% in a day, skips every symbol priced in that currency with the
+  reason, and those count against `--max-failed-pct`. A rate ending more than one weekday
+  before the newest price in its currency is a warning in the quality report. A universe
+  all in pounds fetches no rate. In `fx/`, a file not named `<pair>.csv` is ignored, and a
+  rate file that cannot be read fails only that pair, not the prices.
 - **News the analyst would refuse.** Each story is checked with the analyst's own rules
   (id characters, source length, text) at import, and at most the newest 40 are kept, so
   one bad story never stops the analyst for the whole company.

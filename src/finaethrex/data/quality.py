@@ -19,8 +19,10 @@ Counts, for the download and for each symbol written:
 * ``news_skipped``: stories left out, each with its reason.
 
 And for each exchange rate written (``rates``, by pair): the number of daily rates, the
-number dropped (weekend, bad or repeated), and the date of the last one. A report
-written before rates were added has none.
+number dropped (weekend, bad or repeated), the date of the last one, and a warning when
+that is more than one weekday before the newest price bar in the pair's quote currency
+(the prices it values would have no rate for their last days). A report written before
+rates were added has none.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from finaethrex.data.fx import weekdays_after
 from finaethrex.data.provider import DataError
 
 QUALITY = "quality.json"
@@ -71,6 +74,26 @@ class RateQuality:
     rows: int
     dropped: int
     last: date
+    warning: str | None = None
+
+
+def _rate_warning(pair: str, last: date, downloads: list[Any]) -> str | None:
+    """A warning when the rate ends more than one weekday before the newest price bar in
+    its quote currency; None otherwise."""
+    quote = pair[3:]
+    newest = max(
+        (date.fromisoformat(d.bars[-1]["date"]) for d in downloads if d.currency == quote),
+        default=None,
+    )
+    if newest is None:
+        return None
+    behind = weekdays_after(last, newest)
+    if behind <= 1:
+        return None
+    return (
+        f"ends {last.isoformat()}, {behind} weekdays before the newest {quote} price "
+        f"({newest.isoformat()})"
+    )
 
 
 @dataclass(frozen=True)
@@ -97,7 +120,12 @@ class QualityReport:
                 for s, q in sorted(self.symbols.items())
             },
             "rates": {
-                pair: {"rows": q.rows, "dropped": q.dropped, "last": q.last.isoformat()}
+                pair: {
+                    "rows": q.rows,
+                    "dropped": q.dropped,
+                    "last": q.last.isoformat(),
+                    "warning": q.warning,
+                }
                 for pair, q in sorted(self.rates.items())
             },
         }
@@ -113,6 +141,7 @@ def build_report(
 ) -> QualityReport:
     """The report for ``downloads`` (the written symbols, as importer Downloads) and
     ``rates`` (the written pairs, as importer RateDownloads)."""
+    downloads = list(downloads)
     symbols = {
         d.symbol: SymbolQuality(
             bars_repaired=d.repaired_bars,
@@ -146,11 +175,13 @@ def build_report(
             news_skipped=total("news_skipped"),
         ),
         symbols=symbols,
-        rates={
-            r.pair: RateQuality(len(r.rows), r.dropped, date.fromisoformat(r.rows[-1]["date"]))
-            for r in rates
-        },
+        rates={r.pair: _rate_quality(r, downloads) for r in rates},
     )
+
+
+def _rate_quality(r: Any, downloads: list[Any]) -> RateQuality:
+    last = date.fromisoformat(r.rows[-1]["date"])
+    return RateQuality(len(r.rows), r.dropped, last, _rate_warning(r.pair, last, downloads))
 
 
 def _n(count: int, one: str, many: str) -> str:
@@ -167,7 +198,11 @@ def summary_line(r: QualityReport) -> str:
         f"{_n(t.market_caps_left_out, 'market cap', 'market caps')} left out, "
         f"{t.debt_assumed_zero} with debt assumed zero, "
         f"{_n(t.news_skipped, 'news item', 'news items')} skipped"
-        + "".join(f"; rates: {pair} to {q.last.isoformat()}" for pair, q in sorted(r.rates.items()))
+        + "".join(
+            f"; rates: {pair} to {q.last.isoformat()}"
+            + (f" (warning: {pair} {q.warning})" if q.warning else "")
+            for pair, q in sorted(r.rates.items())
+        )
     )
 
 
@@ -260,5 +295,6 @@ def _rates(value: Any) -> dict[str, RateQuality]:
             rows=_int(q["rows"], f"rates.{pair}.rows"),
             dropped=_int(q["dropped"], f"rates.{pair}.dropped"),
             last=date.fromisoformat(_str(q["last"], f"rates.{pair}.last")),
+            warning=None if q.get("warning") is None else _str(q["warning"], f"rates.{pair}"),
         )
     return out
