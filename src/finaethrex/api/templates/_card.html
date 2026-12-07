@@ -34,7 +34,7 @@
 
   <div class="rec-body">
     <section class="rec-charts" aria-label="Prices and scores">
-      {% if c.chart is not none %}{{ chart_frame(c.chart, "price-" ~ p.id) }}{% else %}{{ chart_missing(o.symbol ~ ": daily close", c.chart_reason) }}{% endif %}
+      {% if c.chart is not none %}{{ chart_frame(c.chart, "price-" ~ p.id) }}{% else %}{{ chart_missing(o.symbol ~ ": daily prices", c.chart_reason) }}{% endif %}
       {% if c.scores is not none %}{{ bars_chart(c.scores, "scores-" ~ p.id, c.as_of) }}
       {% elif p.source.value == "analysis" %}<p class="muted small">No screener scores: {{ o.symbol }} was reviewed as a held position, not screened.</p>{% endif %}
     </section>

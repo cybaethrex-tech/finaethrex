@@ -82,13 +82,13 @@ def test_the_price_chart_says_what_it_shows_and_cuts_at_as_of():
         )
     ]
     frame = charts.price_chart("FIXT", bars, AS_OF)
-    assert frame.title == "FIXT: daily close for the year to 27 Nov 2026"
+    assert frame.title == "FIXT: daily prices for the year to 27 Nov 2026"
     assert frame.summary.startswith("FIXT closed at £")
     assert "50-day average" in frame.summary and "200-day average" in frame.summary
     # nothing after as_of: the last close is the 27th's, and the axis never reaches £99
     assert "on 27 Nov 2026" in frame.summary
     assert max(int(t.label.strip("£").replace(",", "")) for t in frame.y_ticks) < 99
-    assert {s.label for s in frame.series} == {"Close", "50-day", "200-day"}
+    assert {s.label for s in frame.series} == {"50-day average", "200-day average"}
     html = str(render("chart_frame", frame, "x"))
     assert 'role="img"' in html and "Data as of 27 Nov 2026" in html
     assert 'aria-labelledby="x-title x-summary"' in html
@@ -96,7 +96,7 @@ def test_the_price_chart_says_what_it_shows_and_cuts_at_as_of():
 
 def test_a_short_history_leaves_out_the_long_average_and_says_so():
     frame = charts.price_chart("FIXT", fixed_bars(120), AS_OF)
-    assert [s.label for s in frame.series] == ["Close", "50-day"]
+    assert [s.label for s in frame.series] == ["50-day average"]
     assert "No 200-day average: fewer than 200 daily prices." in frame.notes
 
 

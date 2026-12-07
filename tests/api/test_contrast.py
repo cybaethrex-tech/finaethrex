@@ -48,6 +48,9 @@ TEXT_PAIRS = [
 UI_PAIRS = [  # meter fills, the over-limit fill, sparklines and series against their ground
     ("accent", "surface-alt"),
     ("neg", "surface-alt"),
+    # the allocation donut: violet-deep is its fifth slice, cash is grey
+    ("violet-deep", "surface"),
+    ("text-muted", "surface"),
 ] + [(fg, bg) for fg in ACCENTS for bg in ("surface", "surface-alt", *WASHES)]
 
 

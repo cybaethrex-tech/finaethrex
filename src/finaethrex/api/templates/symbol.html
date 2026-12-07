@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import badge, card, empty, equity_note, help, missing, pnl, symbol, term, verdict_badge %}
-{% from "_charts.html" import chart_frame, chart_missing %}
+{% from "_charts.html" import chart_frame, chart_missing, score %}
 {% from "_flags.html" import listed_in %}
 {% block crumbs %}<p class="crumbs"><a href="/research">Research</a> / {{ sv.symbol }}</p>{% endblock %}
 {% block heading %}{{ sv.symbol }}{% if sv.name %} <span class="muted">· {{ sv.name }}</span>{% endif %}{% endblock %}
@@ -8,7 +8,7 @@
 {% block content %}
 <div class="grid">
   {% call card("Price", span=12, id="price") %}
-  {% if sv.chart %}{{ chart_frame(sv.chart, "price") }}{% else %}{{ chart_missing(sv.symbol ~ ": daily close", sv.chart_reason) }}{% endif %}
+  {% if sv.chart %}{{ chart_frame(sv.chart, "price") }}{% else %}{{ chart_missing(sv.symbol ~ ": daily prices", sv.chart_reason) }}{% endif %}
   {% endcall %}
 
   {% call card("Position", span=12, id="position") %}
@@ -33,8 +33,8 @@
     <caption class="sr-only">The screener's scores for {{ sv.symbol }} in each run</caption>
     <thead><tr><th scope="col">Run</th><th scope="col">Data as of</th><th scope="col" class="num">Rank</th><th scope="col" class="num">Combined{{ help("combined_score") }}</th><th scope="col" class="num">Momentum</th><th scope="col" class="num">Trend</th><th scope="col" class="num">Quality</th><th scope="col" class="num">Volatility</th><th scope="col">Screen</th></tr></thead>
     <tbody>{% for s in sv.scores | reverse %}
-    <tr><td><a href="/research?run={{ s.run_id }}&amp;q={{ sv.symbol | urlencode }}">#{{ s.run_id }}</a></td><td class="num">{{ s.as_of | day }}</td><td class="num">{{ s.rank if s.rank is not none else "—" }}</td><td class="num">{{ "%.2f" | format(s.combined) if s.combined is not none else "—" }}</td>
-    {% for c in ("momentum", "trend", "quality", "volatility") %}<td class="num">{{ "%.2f" | format(s.components[c]) if c in s.components else "—" }}</td>{% endfor %}
+    <tr><td><a href="/research?run={{ s.run_id }}&amp;q={{ sv.symbol | urlencode }}">#{{ s.run_id }}</a></td><td class="num">{{ s.as_of | day }}</td><td class="num">{{ s.rank if s.rank is not none else "—" }}</td><td class="num">{{ score(s.combined) }}</td>
+    {% for c in ("momentum", "trend", "quality", "volatility") %}<td class="num">{{ score(s.components.get(c)) }}</td>{% endfor %}
     <td>{{ s.note }}</td></tr>
     {% endfor %}</tbody>
   </table></div>

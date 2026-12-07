@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import badge, empty, help, sort_th, symbol, term %}
+{% from "_charts.html" import score %}
 {% block heading %}Research{% if res.run %} <span class="muted">· run #{{ res.run.id }}</span>{% endif %}{% endblock %}
 {% block subtitle %}<p class="subtitle">Every stock in the run's universe: its scores, the analyst's verdict, and how far it got, with the reason in plain English.</p>{% endblock %}
 {% block content %}
@@ -88,8 +89,8 @@
     <th scope="row">{{ symbol(r.symbol) }}{% if r.held %} {{ badge("neutral", "held") }}{% endif %}</th>
     <td class="trend-cell">{{ trend_cell(r.trend) }}</td>
     <td>{{ r.name or "—" }}</td>
-    <td class="num">{{ "%.2f" | format(r.combined) if r.combined is not none else "—" }}</td>
-    {% for c in ("momentum", "trend", "quality", "volatility") %}<td class="num">{{ "%.2f" | format(r.components[c]) if c in r.components else "—" }}{% if c == "quality" and r.debt_assumed_zero %}<span class="cell-sub">no debt row: counted as 0{{ help("debt_assumed_zero") }}</span>{% endif %}</td>{% endfor %}
+    <td class="num">{{ score(r.combined) }}</td>
+    {% for c in ("momentum", "trend", "quality", "volatility") %}<td class="num">{{ score(r.components.get(c)) }}{% if c == "quality" and r.debt_assumed_zero %}<span class="cell-sub">no debt row: counted as 0{{ help("debt_assumed_zero") }}</span>{% endif %}</td>{% endfor %}
     <td>{{ r.verdict or "—" }}</td>
     <td class="num">{{ r.confidence if r.confidence is not none else "—" }}</td>
     <td class="status-cell">
