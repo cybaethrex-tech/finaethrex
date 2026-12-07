@@ -127,11 +127,13 @@ MESSAGES: dict[str, tuple[str, str]] = {
         "The note or reason was refused: at most 2000 characters, no control characters.",
     ),
     "bad_form": ("error", "The form could not be read. Reload the page and try again."),
+    # Neither says which part was wrong. The token form's wording is used where the
+    # dashboard logs in with a token (no account configured).
     "login_failed": (
         "error",
-        "Wrong token, or wrong username, password or code, or too many attempts. "
-        "Wait and try again.",
+        "Wrong username, password or code, or too many attempts. Wait and try again.",
     ),
+    "login_failed_token": ("error", "Wrong token, or too many attempts. Wait and try again."),
     "login_slowed": (
         "error",
         "Too many failed logins: logins are slowed for everyone. Wait 10 seconds and try again.",
@@ -284,6 +286,8 @@ def create_app(
     def render(request: Request, name: str, status: int = 200, **context: Any) -> HTMLResponse:
         session = getattr(request.state, "session", None)
         code = request.query_params.get("result")
+        if code == "login_failed" and not deps.sessions.uses_account:
+            code = "login_failed_token"
         message = MESSAGES.get(code) if code else None
         context.setdefault("flags", None)
         shell = None
@@ -409,7 +413,12 @@ def create_app(
             if not NONCE_RE.fullmatch(nonce):
                 nonce = secrets.token_urlsafe(24)
         response = render(
-            request, "login.html", title="Log in", login_nonce=nonce, market_art=market_art()
+            request,
+            "login.html",
+            title="Sign in",
+            login_nonce=nonce,
+            market_art=market_art(),
+            today=deps.clock.now(),
         )
         if nonce:
             response.set_cookie(
