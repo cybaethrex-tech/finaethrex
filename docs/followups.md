@@ -103,3 +103,11 @@ Rated below important. One line each.
 - The area fill under the average line ends in a hard vertical edge at the last bar; fade it out horizontally.
 - In LIVE mode the live bar adds about 57px, so at 1440×900 the feature row scrolls slightly.
 - The 2024 London holiday list holds only 25 and 26 December, yet counts as covering 2024; it matters only for past dates.
+
+## From the review of PR #30 (dashboard palette)
+
+- The tile sparkline's note "Line: the last N snapshots" can hide a gap: `home_tiles_history` takes the newest 30 snapshots, then keeps only those in the latest currency, so points weeks apart can be joined as one line (`api/workspace.py:480`). Name the currency in the note, or stop at the first snapshot in another currency.
+- Snapshots that all share one `taken_at` draw the sparkline as a vertical stroke at the left edge: `(t1 - t0) or 1` puts every x at 0 (`api/charts.py:30`). Return None, or space the points by index.
+- The sparkline's viewBox is hard-coded as `0 0 100 28` in `_charts.html:320`, apart from `SPARK_W`/`SPARK_H` in charts.py; pass the size on `Spark`.
+- The motion guards in `tests/api/test_contrast.py` (`rules()`) cut the stylesheet at the reduced-motion block, so any rule placed after it goes unchecked. Remove only the block itself.
+- Pre-existing: Portfolio's "If every stop were hit" shows "+£0.00" when nothing is held; the symbol page's 50-day and 200-day line-end labels overlap.

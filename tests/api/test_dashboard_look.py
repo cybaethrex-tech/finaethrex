@@ -154,3 +154,29 @@ def test_every_navigation_item_has_an_icon_and_keeps_its_label(client):
         assert label, item
     labels = [re.sub(r"<[^>]+>", "", i).strip() for i in items]
     assert labels[: len(NAV)] == list(NAV) and labels[-1] == "Needs attention"
+
+
+def test_a_hover_lift_keeps_help_popovers_on_top():
+    """A transform makes the hovered element its own stacking context, so a "?" popover
+    inside it (z-index 20) would only count within it and the next tile or card would
+    paint over it. Every hover lift therefore raises its element too, while hovered or
+    while something inside it (the "?" button) has focus."""
+    from tests.api.test_contrast import rules
+
+    lifts = [
+        sel
+        for sel, body in rules()
+        if ":hover" in sel and re.search(r"transform:\s*(?!none)", body)
+    ]
+    assert lifts, "no hover lifts found: update this test"
+    raised = {
+        part.strip()
+        for sel, body in rules()
+        if re.search(r"z-index:\s*[1-9]", body)
+        for part in sel.split(",")
+    }
+    for sel in lifts:
+        for part in sel.split(","):
+            hovered = part.strip()
+            focused = hovered.replace(":hover", ":focus-within")
+            assert hovered in raised and focused in raised, hovered

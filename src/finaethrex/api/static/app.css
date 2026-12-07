@@ -259,6 +259,10 @@ pre {
   transition: transform 0.18s ease;
 }
 .tile:hover { transform: translateY(-2px); }
+/* A lifted element is its own stacking context: raise it so a "?" popover inside it
+   stays above the tiles and cards next to it. */
+.tile:hover, .tile:focus-within, .action:hover, .action:focus-within,
+.btn:hover, .btn:focus-within { position: relative; z-index: 4; } /* under the sticky top bar (5) */
 .tile dt { display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-1); color: var(--text-muted); }
 .tile-icon {
   flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius);
