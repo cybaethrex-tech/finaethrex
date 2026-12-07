@@ -130,3 +130,13 @@ Rated below important. One line each.
 - `Trend.text` always says "3 months (63 trading days)" whatever `window` `close_trend` was called with (`api/charts.py`). Store the window on `Trend`, or drop the parameter.
 - On phones the Status header (the only Status sort link) and the Rank header are hidden, so the table can't be sorted by status there (`app.css`, `table.research`).
 - The empty-state hint says "Try another search or status"; mention country and currency too (`research.html`).
+
+## From the review of PR #34 (Research heatmap)
+
+- Tiles are sized by each company's latest published market value with no age limit; in the real data these run from Dec 2024 to Nov 2026, so an old figure can make a tile far too big or small beside current ones (`latest_cap` in `api/heatmap.py`). Leave out, or mark, caps older than a limit (e.g. 400 days).
+- One failed fundamentals read for a single symbol blanks every map ("The data source could not be read for the heatmap.") because `_Guarded` stops after the first error (`_heatmap` in `api/pages.py`). Leave that symbol out with a reason instead.
+- Tile links use the raw symbol in the URL; use `| urlencode` as `_ui.html` does (`_charts.html`, heatmap macro).
+- `compact_money` picks precision and unit before rounding: £9.996bn prints "£10.00bn", £999.7m prints "£1,000m".
+- `_fit` drops one tiny tile per pass and re-lays everything, under the app's request lock; drop every tile below the minimum share in one pass first.
+- Without holiday lists loaded, every company leaves the map the day after a holiday (and for a week in Week view), each named "a close is missing in the period". Say on the page that holidays are unknown instead.
+- BRK.B.US is "Too small to draw": its market value in the data looks wrong; check the importer's figure for it.
