@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import re
 import secrets
 from collections import deque
 from dataclasses import dataclass
@@ -31,6 +32,15 @@ SESSION_TTL = timedelta(hours=12)
 MAX_FAILURES = 5
 FAILURE_WINDOW = timedelta(minutes=5)
 LOCKOUT = timedelta(minutes=5)
+MAX_TRACKED_VISITORS = 10_000  # failure counts and lockouts kept at once; oldest go first
+# Across all visitors: past this many failures in the window, one login attempt is let
+# through every SLOWED_INTERVAL, whoever makes it, so many addresses cannot guess freely.
+GLOBAL_FAILURES = 50
+GLOBAL_WINDOW = timedelta(minutes=10)
+SLOWED_INTERVAL = timedelta(seconds=10)
+# The visitor's address as the local proxy sets it (Caddy: header_up X-Real-IP
+# {remote_host}, which replaces anything the visitor sent). Read only from 127.0.0.1.
+CLIENT_HEADER = "x-real-ip"
 MAX_FORM_BYTES = 16_384
 MAX_FORM_FIELDS = 10
 
@@ -79,6 +89,41 @@ def check_bind(host: str, token: str | None) -> None:
         )
 
 
+HOSTNAME_RE = re.compile(
+    r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*"
+)
+
+
+def check_public_url(url: str) -> str:
+    """The public address behind an HTTPS reverse proxy: exactly ``https://host[:port]``,
+    nothing more. Raises DashboardConfigError otherwise."""
+    parts = urlsplit(url)
+    try:
+        port_ok = parts.port is None or 0 < parts.port < 65536
+    except ValueError:
+        port_ok = False
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or not HOSTNAME_RE.fullmatch(parts.hostname)
+        or parts.username is not None
+        or parts.password is not None
+        or parts.path
+        or parts.query
+        or parts.fragment
+        or url.endswith(("?", "#"))
+        or not port_ok
+        # As the browser sends it (lowercase, no :443), or the Host check never matches.
+        or url != f"https://{parts.hostname}" + ("" if parts.port is None else f":{parts.port}")
+        or parts.port == 443
+    ):
+        raise DashboardConfigError(
+            "--public-url must be just https://host or https://host:port, in lowercase and "
+            f"without :443, got {url!r}"
+        )
+    return url
+
+
 def allowed_hosts(host: str) -> list[str]:
     hosts = list(LOOPBACK_HOSTS)
     if host not in hosts and host not in ("0.0.0.0", "::"):
@@ -110,37 +155,79 @@ class Session:
 
 
 class Sessions:
-    """Server-side sessions. They live in memory: a restart logs everyone out."""
+    """Server-side sessions. They live in memory: a restart logs everyone out.
+
+    Failed logins are counted per visitor, so one visitor guessing cannot lock out
+    another; on loopback every visitor is the same address. Across all visitors, many
+    failures slow every login (GLOBAL_FAILURES), so many addresses cannot guess freely.
+    ``last_refusal`` says why the last login was refused: "failed" or "slowed"."""
 
     def __init__(self, token: str | None, clock: Clock) -> None:
         self._token = token
         self._clock = clock
         self._sessions: dict[str, Session] = {}
-        self._failures: deque[datetime] = deque()
-        self._locked_until: datetime | None = None
+        self._failures: dict[str, deque[datetime]] = {}
+        self._locked_until: dict[str, datetime] = {}
+        self._recent: deque[datetime] = deque()  # every failure, all visitors
+        self._next_attempt: datetime | None = None
+        self.last_refusal = "failed"
 
     @property
     def enabled(self) -> bool:
         return self._token is not None
 
-    def locked(self) -> bool:
-        now = self._clock.now()
-        return self._locked_until is not None and now < self._locked_until
+    def locked(self, visitor: str = "") -> bool:
+        until = self._locked_until.get(visitor)
+        return until is not None and self._clock.now() < until
 
-    def login(self, presented: str | None) -> Session | None:
-        """A new session if ``presented`` is the token; None otherwise or while locked."""
-        if self._token is None or self.locked():
-            return None
+    def _forget_old(self, now: datetime) -> None:
+        for v, until in list(self._locked_until.items()):
+            if now >= until:
+                del self._locked_until[v]
+        for v, times in list(self._failures.items()):
+            while times and now - times[0] > FAILURE_WINDOW:
+                times.popleft()
+            if not times:
+                del self._failures[v]
+        while len(self._failures) > MAX_TRACKED_VISITORS:
+            del self._failures[next(iter(self._failures))]
+        while len(self._locked_until) > MAX_TRACKED_VISITORS:
+            del self._locked_until[next(iter(self._locked_until))]
+        while self._recent and now - self._recent[0] > GLOBAL_WINDOW:
+            self._recent.popleft()
+
+    def _slowed(self, now: datetime) -> bool:
+        """Past the ceiling, whether this attempt comes too soon after the last one let
+        through; if not, it is let through and the next one must wait."""
+        if len(self._recent) < GLOBAL_FAILURES:
+            return False
+        if self._next_attempt is not None and now < self._next_attempt:
+            return True
+        self._next_attempt = now + SLOWED_INTERVAL
+        return False
+
+    def login(self, presented: str | None, visitor: str = "") -> Session | None:
+        """A new session if ``presented`` is the token; None otherwise or while this
+        visitor is locked out."""
         now = self._clock.now()
-        if not same(presented, self._token):
-            self._failures.append(now)
-            while self._failures and now - self._failures[0] > FAILURE_WINDOW:
-                self._failures.popleft()
-            if len(self._failures) >= MAX_FAILURES:
-                self._locked_until = now + LOCKOUT
-                self._failures.clear()
+        self._forget_old(now)
+        self.last_refusal = "failed"
+        if self._token is None or self.locked(visitor):
             return None
-        self._failures.clear()
+        if self._slowed(now):
+            self.last_refusal = "slowed"
+            return None
+        if not same(presented, self._token):
+            self._recent.append(now)
+            if len(self._recent) == GLOBAL_FAILURES:  # the ceiling is reached: slow from now
+                self._next_attempt = now + SLOWED_INTERVAL
+            times = self._failures.setdefault(visitor, deque())
+            times.append(now)
+            if len(times) >= MAX_FAILURES:
+                self._locked_until[visitor] = now + LOCKOUT
+                del self._failures[visitor]
+            return None
+        self._failures.pop(visitor, None)
         session = Session(
             id=secrets.token_urlsafe(32),
             csrf=secrets.token_urlsafe(32),
