@@ -60,9 +60,14 @@ scp -i <key>.pem /tmp/finaethrex-app.tgz ubuntu@<server-ip>:/tmp/
 ssh -i <key>.pem ubuntu@<server-ip> '
   sudo rm -rf /opt/finaethrex/app && sudo tar -C /opt/finaethrex -xzf /tmp/finaethrex-app.tgz
   sudo chown -R finaethrex:finaethrex /opt/finaethrex/app && rm /tmp/finaethrex-app.tgz
-  cd /opt/finaethrex/app && sudo -u finaethrex python3.12 -m venv .venv
-  sudo -u finaethrex .venv/bin/pip install -q .'
+  sudo -u finaethrex bash -c "cd /opt/finaethrex/app && python3.12 -m venv .venv && .venv/bin/pip install -q ."
+  sudo -u finaethrex /opt/finaethrex/app/.venv/bin/finaethrex-dashboard --help | grep -- --read-only'
 ```
+
+The install runs as the service user, inside its own shell: `/opt/finaethrex` is that
+user's home, mode 750, so `ubuntu` cannot `cd` into it, and a `cd` that fails would leave
+the commands after it running in the wrong folder. The last line checks the install:
+it prints the `--read-only` option.
 
 Only the app is installed: not `[dev]`, not `[yfinance]` (the importer is not run here).
 
