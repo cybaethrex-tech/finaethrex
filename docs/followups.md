@@ -145,3 +145,5 @@ Rated below important. One line each.
 - Home now does the movers' work on every request: a name, a currency and the bars for each of the ~270 symbols in the run's universe, under the app's request lock (`home_movers` in `api/pages.py`). Cache the result per data-directory change and day, or read names and currencies from the loaded manifest in one pass.
 - The positions' price lines ask the data source for bars once per holding (`workspace.with_trends`); ask once for every listed holding.
 - One symbol whose name, currency or bars read fails blanks the whole movers panel ("could not be read for the movers"), because `_Guarded` stops after the first error. Leave that symbol out instead, and count it as not measured.
+- `Listings.failed` isn't cleared when a later read in the same request succeeds (only `retry()` clears it), so after a data-source refresh mid-request the movers can still say "could not be read". Set `_failed = False` on a successful read (`api/listing.py`, `markets`).
+- `Listings.retry()` runs in its own middleware outside the app lock, so overlapping requests can clear each other's cache mid-page; keep the failure per request instead.
