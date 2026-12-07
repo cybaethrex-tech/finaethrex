@@ -135,6 +135,10 @@ run is recorded as failed with the step and error, and nothing from it can be ap
 ```bash
 export FINAETHREX_DASHBOARD_TOKEN=...   # at least 16 characters; without it, read-only
 finaethrex-dashboard --db finaethrex.db # http://127.0.0.1:8000
+
+# Or one account: username, password and a Google Authenticator code. Writes three
+# settings into the environment file the dashboard is started with; the token is then ignored.
+python -m finaethrex.api.enrol --user admin --env-file /etc/finaethrex/env
 python scripts/dashboard_demo.py --db /tmp/finaethrex-demo.db   # seeded demo run
 ```
 

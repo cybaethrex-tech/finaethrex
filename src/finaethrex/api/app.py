@@ -34,6 +34,7 @@ from finaethrex.api import format as fmt
 from finaethrex.api.clock import Clock
 from finaethrex.api.decisions import BadText, Result, clean_text
 from finaethrex.api.glossary import GLOSSARY
+from finaethrex.api.login_account import Account
 from finaethrex.api.security import (
     CLIENT_HEADER,
     LOGIN_COOKIE,
@@ -125,7 +126,11 @@ MESSAGES: dict[str, tuple[str, str]] = {
         "The note or reason was refused: at most 2000 characters, no control characters.",
     ),
     "bad_form": ("error", "The form could not be read. Reload the page and try again."),
-    "login_failed": ("error", "Wrong token, or too many attempts. Wait and try again."),
+    "login_failed": (
+        "error",
+        "Wrong token, or wrong username, password or code, or too many attempts. "
+        "Wait and try again.",
+    ),
     "login_slowed": (
         "error",
         "Too many failed logins: logins are slowed for everyone. Wait 10 seconds and try again.",
@@ -208,6 +213,7 @@ def create_app(
     db_path: str | None = None,
     public_url: str | None = None,
     read_only: bool = False,
+    login_account: Account | None = None,
 ) -> FastAPI:
     """Build the app around an open store. The caller owns the connection.
 
@@ -217,16 +223,19 @@ def create_app(
 
     ``read_only`` (a demo): every state-changing request but logging in and out is
     refused, and the controls that make them are not shown."""
-    if public_url is not None and token is None:
+    if public_url is not None and token is None and login_account is None:
         raise DashboardConfigError(
-            f"--public-url needs {TOKEN_ENV} set: the portal must not be readable by anyone"
+            f"--public-url needs an account or {TOKEN_ENV} set: the portal must not be "
+            "readable by anyone"
         )
     proxy = None if public_url is None else urlsplit(check_public_url(public_url))
     if proxy is not None:
         allowed_hosts = [*allowed_hosts, proxy.hostname]
     if store.allow_live != mode.live:
         raise ValueError("Store(allow_live=...) must come from the trading mode")
-    deps = Deps(store, limits, mode, account, clock, Sessions(token, clock), data, db_path)
+    deps = Deps(
+        store, limits, mode, account, clock, Sessions(token, clock, login_account), data, db_path
+    )
     env = _environment()
     # One request at a time touches the store. Re-entrant: render() reads the store for
     # the top bar, and is also called from inside a handler's ``with lock``.
@@ -291,6 +300,7 @@ def create_app(
             csrf=session.csrf if session else "",
             read_only=read_only or not deps.sessions.enabled,
             no_token=not deps.sessions.enabled,
+            account_login=deps.sessions.uses_account,
             demo=read_only,
             token_env=TOKEN_ENV,
             message=None if message is None else {"level": message[0], "text": message[1]},
@@ -424,7 +434,7 @@ def create_app(
         if not same(form.get("login_nonce"), request.cookies.get(LOGIN_COOKIE)):
             return page_error(request, 403, "Refused: the login form is stale. Reload it.")
         with lock:
-            session = deps.sessions.login(form.get("token"), visitor(request))
+            session = deps.sessions.login(form, visitor(request))
             refusal = deps.sessions.last_refusal
         if session is None:
             return redirect("/login", result=f"login_{refusal}")

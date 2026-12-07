@@ -18,11 +18,16 @@ import ipaddress
 import re
 import secrets
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlsplit
 
 from finaethrex.api.clock import Clock
+
+if TYPE_CHECKING:
+    from finaethrex.api.login_account import Account
 
 TOKEN_ENV = "FINAETHREX_DASHBOARD_TOKEN"
 MIN_TOKEN_LENGTH = 16
@@ -77,13 +82,14 @@ def is_loopback(host: str) -> bool:
         return False
 
 
-def check_bind(host: str, token: str | None) -> None:
-    """Refuse a non-loopback address without a token, and a token that is too short."""
+def check_bind(host: str, token: str | None, has_account: bool = False) -> None:
+    """Refuse a non-loopback address with no way to log in (neither a token nor an
+    account), and a token that is too short."""
     if token is not None and len(token) < MIN_TOKEN_LENGTH:
         raise DashboardConfigError(
             f"{TOKEN_ENV} is too short: use at least {MIN_TOKEN_LENGTH} characters"
         )
-    if not is_loopback(host) and token is None:
+    if not is_loopback(host) and token is None and not has_account:
         raise DashboardConfigError(
             f"refusing to listen on {host}: a non-loopback address needs {TOKEN_ENV} set"
         )
@@ -162,8 +168,10 @@ class Sessions:
     failures slow every login (GLOBAL_FAILURES), so many addresses cannot guess freely.
     ``last_refusal`` says why the last login was refused: "failed" or "slowed"."""
 
-    def __init__(self, token: str | None, clock: Clock) -> None:
-        self._token = token
+    def __init__(self, token: str | None, clock: Clock, account: Account | None = None) -> None:
+        # With an account, only it logs in: the shared token is ignored.
+        self._token = None if account is not None else token
+        self._account = account
         self._clock = clock
         self._sessions: dict[str, Session] = {}
         self._failures: dict[str, deque[datetime]] = {}
@@ -174,7 +182,11 @@ class Sessions:
 
     @property
     def enabled(self) -> bool:
-        return self._token is not None
+        return self._token is not None or self._account is not None
+
+    @property
+    def uses_account(self) -> bool:
+        return self._account is not None
 
     def locked(self, visitor: str = "") -> bool:
         until = self._locked_until.get(visitor)
@@ -206,18 +218,25 @@ class Sessions:
         self._next_attempt = now + SLOWED_INTERVAL
         return False
 
-    def login(self, presented: str | None, visitor: str = "") -> Session | None:
-        """A new session if ``presented`` is the token; None otherwise or while this
-        visitor is locked out."""
+    def login(self, form: Mapping[str, str], visitor: str = "") -> Session | None:
+        """A new session if the form's credentials are right (the account's username,
+        password and code, or else the token); None otherwise or while this visitor is
+        locked out or logins are slowed."""
         now = self._clock.now()
         self._forget_old(now)
         self.last_refusal = "failed"
-        if self._token is None or self.locked(visitor):
+        if not self.enabled or self.locked(visitor):
             return None
         if self._slowed(now):
             self.last_refusal = "slowed"
             return None
-        if not same(presented, self._token):
+        if self._account is not None:
+            right = self._account.check(
+                form.get("username"), form.get("password"), form.get("code"), now
+            )
+        else:
+            right = same(form.get("token"), self._token)
+        if not right:
             self._recent.append(now)
             if len(self._recent) == GLOBAL_FAILURES:  # the ceiling is reached: slow from now
                 self._next_attempt = now + SLOWED_INTERVAL
@@ -237,7 +256,7 @@ class Sessions:
         return session
 
     def get(self, session_id: str | None) -> Session | None:
-        if not session_id or self._token is None:
+        if not session_id or not self.enabled:
             return None
         session = self._sessions.get(session_id)
         if session is None:

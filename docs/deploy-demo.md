@@ -89,15 +89,26 @@ ssh -i <key>.pem ubuntu@<server-ip> '
 The dashboard migrates the copy to the current schema when it starts. Your own
 database is not touched.
 
-## 5. Token
+## 5. Account
 
-Generated on the server, readable only by root, never in the repository or a log:
+One login: a username, a password, and a 6-digit code from Google Authenticator. Set
+it up on the server, over SSH, with your phone at hand:
 
 ```bash
-printf 'FINAETHREX_DASHBOARD_TOKEN=%s\n' "$(openssl rand -hex 24)" | sudo tee /etc/finaethrex/env >/dev/null
-sudo chmod 600 /etc/finaethrex/env
-sudo cat /etc/finaethrex/env    # to log in: paste the value after the =
+timedatectl | grep synchronized    # "yes": the codes depend on the server's clock
+sudo /opt/finaethrex/app/.venv/bin/python -m finaethrex.api.enrol \
+  --user admin --env-file /etc/finaethrex/env
 ```
+
+It asks for the password twice (at least 12 characters), then shows a key. In Google
+Authenticator: **+ > Enter a setup key**, type the key, choose **Time based**. Type the
+code the app then shows: only if it is right are the username, the password's scrypt
+hash and the key written to `/etc/finaethrex/env` (root-only, mode 600). The password
+itself is never stored or shown.
+
+With an account set, only it logs in: a `FINAETHREX_DASHBOARD_TOKEN` in the same file is
+ignored. A lost phone, or a new password: run the same command again, then restart the
+dashboard (`sudo systemctl restart finaethrex`). Restarting logs everyone out.
 
 No `ANTHROPIC_API_KEY`, and no `LIVE_TRADING_ENABLED`, on this server.
 
@@ -152,8 +163,8 @@ systemctl status finaethrex --no-pager
 `header_up X-Real-IP {remote_host}` replaces any X-Real-IP a visitor sends with the
 address the connection really came from. The dashboard counts failed logins by that
 value, and reads it only from requests that come from 127.0.0.1; it never reads
-X-Forwarded-For. Without this line every visitor counts as the proxy, and five wrong
-tokens from anyone lock everyone out for five minutes.
+X-Forwarded-For. Without this line every visitor counts as the proxy, and five wrong login
+attempts from anyone lock everyone out for five minutes.
 
 ```bash
 sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
@@ -169,7 +180,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://<server-ip>:8000/   # 000: not r
 journalctl -u finaethrex -n 20 --no-pager
 ```
 
-In a browser: log in with the token. The top bar says **Read-only demo**, and no
+In a browser: log in with the username, password and code. The top bar says **Read-only demo**, and no
 proposal shows Approve or Reject.
 
 ## 9. Updating
@@ -180,7 +191,7 @@ the service stopped (`sudo systemctl stop finaethrex` first, `start` after).
 ## 10. Teardown
 
 1. In Lightsail: take a snapshot only if the demo will be needed again, then **delete
-   the instance**. The database copy and the token go with it.
+   the instance**. The database copy and the account settings go with it.
 2. **Release the static IP**: an unattached static IP is billed.
 3. Delete any snapshots you no longer need.
 4. Remove the A record for `<host>` at the DNS provider, so the name does not point at
