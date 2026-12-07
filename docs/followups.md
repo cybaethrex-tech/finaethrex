@@ -80,11 +80,6 @@ Rated below important. One line each.
 
 - Authenticator entries made before the rename keep the name "Finaethrex", while the login hint says "Tradaethrex". No account had been set up when it merged; if one is, word the hint for both names or note it in the deploy guide.
 - `login.html` no longer extends `base.html`: it lacks the skip link and `tabindex="-1"` on `<main>`, and it copies the head, live bar and mode banner by hand. Add the skip link, or extend the base and override its blocks.
-- `test_the_read_only_and_demo_label_still_reach_the_login_page` never checks for the demo note: assert `"Read-only demo"`.
-- `test_the_ticker_is_illustrative_and_repeats_for_a_seamless_scroll` doesn't check that the quotes are drawn twice.
-- The ticker jumps by about half a gap each loop: the track's `gap` is missing after the last item. Use padding on each `.quote`.
-- In one column the market panel comes before the form. Consider `.login-side { order: -1 }` below 1024px.
-- `login_art.y()` divides by `hi - lo` without a guard. That is safe with the current seed; use `(hi - lo) or 1.0`.
 
 ## From the review of PR #24 (US market data)
 

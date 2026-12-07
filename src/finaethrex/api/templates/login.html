@@ -1,108 +1,91 @@
-{% from "_icons.html" import icon, logo %}
+{% from "_icons.html" import logo %}
 <!doctype html>
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Log in · Tradaethrex</title>
+<title>Sign in · Tradaethrex</title>
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/app.js"></script>
 </head>
-<body class="login-page {{ 'is-live' if mode.live else 'is-paper' }}">
+<body class="lg-page">
 {% if mode.live %}
 <div class="live-bar" role="alert"><strong>LIVE</strong><span>Real orders, real money. Every order still needs the risk gate and your approval.</span></div>
 {% endif %}
-{#- Decoration from fixed invented numbers (login_art): the page is public, so nothing
-    on it comes from the store. #}
+{#- The page is public: it shows only what the server knows without a login, the
+    trading mode and today's date. The chart is a fixed decorative line (login_art.py)
+    with no values, labels or names. #}
 {% set art = market_art %}
-<div class="login-split">
-  <section class="market-panel" aria-label="Tradaethrex">
-    <div class="market-brand">
-      {{ logo() }}
-      <div><strong>Tradaethrex</strong><span>Trading research workspace</span></div>
-    </div>
+<div class="lg-split">
+  <header class="lg-brand">
+    <p class="lg-wordmark">{{ logo() }}Tradaethrex</p>
 
-    <div class="ticker" aria-hidden="true">
-      <div class="ticker-track">
-        {% for _ in range(2) %}
-        {% for q in art.quotes %}
-        <span class="quote"><span class="quote-name">{{ q.name }}</span> <span class="num">{{ q.price }}</span> <span class="quote-change {{ q.direction }}">{{ "▲" if q.direction == "up" else "▼" }} {{ q.change }}</span></span>
-        {% endfor %}
-        {% endfor %}
-      </div>
-    </div>
-
-    <div class="market-stage">
-      <span class="fx-glyph g1" aria-hidden="true">£</span>
-      <span class="fx-glyph g2" aria-hidden="true">$</span>
-      <span class="fx-glyph g3" aria-hidden="true">€</span>
-      <span class="fx-glyph g4" aria-hidden="true">¥</span>
-      <span class="fx-glyph g5" aria-hidden="true">£</span>
-      <span class="fx-glyph g6" aria-hidden="true">$</span>
-      <svg class="market-chart" viewBox="0 0 {{ art.width }} {{ art.height }}" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-        {% for gy in art.gridlines %}<line class="gridline" x1="0" x2="{{ art.width }}" y1="{{ gy }}" y2="{{ gy }}"/>{% endfor %}
-        <path class="area" d="{{ art.area_path }}"/>
-        {% for c in art.candles %}
-        <line class="wick {{ c.kind }}" x1="{{ c.wick_x }}" x2="{{ c.wick_x }}" y1="{{ c.top }}" y2="{{ c.bottom }}"/>
-        <rect class="candle {{ c.kind }}" x="{{ c.x }}" y="{{ c.body_top }}" width="{{ c.width }}" height="{{ c.body_height }}" rx="1.5"/>
-        {% endfor %}
-        <path class="ma-line" d="{{ art.ma_path }}" pathLength="1"/>
-        <circle class="last-ring" cx="{{ art.last_x }}" cy="{{ art.last_y }}" r="9"/>
-        <circle class="last-dot" cx="{{ art.last_x }}" cy="{{ art.last_y }}" r="4"/>
+    <div class="lg-pitch">
+      <p class="lg-statement">AI research, rule-based risk control</p>
+      <ul class="lg-proof">
+        <li>Every order risk-checked</li>
+        <li>Every decision logged</li>
+        <li>Paper trading by default</li>
+      </ul>
+      <svg class="lg-chart" viewBox="0 0 {{ art.width }} {{ art.height }}" aria-hidden="true" focusable="false">
+        {% for gy in art.gridlines %}<line class="lg-grid" x1="0" x2="{{ art.width }}" y1="{{ gy }}" y2="{{ gy }}"/>{% endfor %}
+        <path class="lg-line" d="{{ art.line_path }}" pathLength="1"/>
       </svg>
     </div>
 
-    <div class="fx-badges" aria-hidden="true">
-      <span class="fx-badge"><strong>£</strong>GBP</span>
-      <span class="fx-badge"><strong>$</strong>USD</span>
-      <span class="fx-badge"><strong>€</strong>EUR</span>
-      <span class="fx-badge"><strong>¥</strong>JPY</span>
-    </div>
-
-    <ul class="pillars">
-      <li>{{ icon("search") }}<span><strong>Research</strong>AI analysis of every shortlisted company</span></li>
-      <li>{{ icon("shield") }}<span><strong>Risk</strong>Every trade sized and checked against fixed limits</span></li>
-      <li>{{ icon("check") }}<span><strong>Approval</strong>Nothing happens without a person</span></li>
-    </ul>
-    <p class="illustrative">Illustrative market graphics, not live prices.</p>
-  </section>
-
-  <main class="login-side" id="main">
-    <div class="login-box">
+    <div class="lg-strip">
       <div class="banner {{ 'live' if mode.live else 'paper' }}{{ ' disagree' if mode.disagree else '' }}" role="status" id="mode-banner">
         <strong class="mode">{{ mode.label }}</strong>
         <span class="banner-text">{{ mode.explanation }}</span>
       </div>
-      <h1>Log in</h1>
-      <p class="muted">Welcome to Tradaethrex.</p>
+      <span class="lg-date num">{{ today|day }}</span>
+    </div>
+  </header>
+
+  <main class="lg-main" id="main">
+    <div class="lg-box">
+      <h1 class="lg-title">Sign in</h1>
+      {% macro feedback() %}
       {% if message %}
-      <div class="msg {{ message.level }}" role="alert">{{ icon("check" if message.level == "ok" else "alert") }}<p>{{ message.text }}</p></div>
+      <div class="lg-msg {{ message.level }}" role="{{ 'status' if message.level == 'ok' else 'alert' }}"><p>{{ message.text }}</p></div>
       {% endif %}
+      {% endmacro %}
       {% if no_token %}
-      <p>No token is configured. The dashboard is read-only.</p>
-      <a class="btn btn-primary" href="/">Open Home</a>
+      <p class="lg-text">No token is configured. The dashboard is read-only.</p>
+      {{ feedback() }}
+      <a class="lg-submit" href="/">Open Home</a>
       {% else %}
-      <form method="post" action="/login" class="stack login-form">
+      <form method="post" action="/login" class="lg-form">
         <input type="hidden" name="login_nonce" value="{{ login_nonce }}">
         {% if account_login %}
-        <label for="username">Username</label>
-        <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
-        <label for="password">Password</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" required>
-        <label for="code">6-digit code</label>
-        <input id="code" class="code-input" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" placeholder="000 000" required>
-        <p class="hint">{{ icon("lock") }}<span>The code Google Authenticator shows for Tradaethrex now.</span></p>
+        <div class="lg-field">
+          <label for="username">Username</label>
+          <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" autofocus required>
+        </div>
+        <div class="lg-field">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <div class="lg-field">
+          <label for="code">6-digit code</label>
+          <input id="code" name="code" class="lg-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" title="The 6 digits your authenticator app shows" aria-describedby="code-hint" required>
+          <p class="lg-hint" id="code-hint">From your authenticator app.</p>
+        </div>
         {% else %}
-        <label for="token">Dashboard token</label>
-        <input id="token" name="token" type="password" autocomplete="current-password" required>
-        <p class="hint">The value of {{ token_env }} on the machine running the dashboard: paste the token itself, not the name or path of a file that holds it.</p>
+        <div class="lg-field">
+          <label for="token">Access token</label>
+          <input id="token" name="token" type="password" autocomplete="current-password" aria-describedby="token-hint" autofocus required>
+          <p class="lg-hint" id="token-hint">The value of {{ token_env }} on the machine running the dashboard: paste the token itself, not the name or path of a file that holds it.</p>
+        </div>
         {% endif %}
-        <button type="submit" class="btn btn-primary btn-login">{{ icon("lock") }}<span>Log in</span></button>
+        {{ feedback() }}
+        <button type="submit" class="lg-submit">Sign in</button>
       </form>
-      {% if demo %}<p class="demo-note">Read-only demo: everything can be viewed, nothing can be changed.</p>{% endif %}
       {% endif %}
+      {% if demo %}<p class="lg-note">Read-only demo: everything can be viewed, nothing can be changed.</p>{% endif %}
+      {#- Follows the mode, as the banner does, so the two can never disagree. #}
+      <p class="lg-note">Research prototype. {{ "Live trading: orders are real." if mode.live else "Paper trading only." }} Not financial advice.</p>
     </div>
-    <footer class="login-foot">Paper trading research tool. Past results do not predict future results. Not financial advice.</footer>
   </main>
 </div>
 </body>
