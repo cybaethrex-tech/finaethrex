@@ -156,3 +156,10 @@ Rated below important. One line each.
 - The rates note lists every fresh rate in the snapshot, even for currencies not held; build it from the counted lines only.
 - With negative cash the stacked bars run past 100% and are cut off; scale to the positive shares or note it.
 - A stale holding with no price date is shown as "unknown … no price" though its last price is known; show the value and say "stale price (date unknown)".
+
+## From the review of PR #37 (heatmap redesign)
+
+- The hover card hides on scroll and doesn't come back until the pointer leaves the tile; for a keyboard-focused tile it stays fixed on screen while the tile scrolls away. Re-place it on scroll instead (`static/app.js`).
+- The legend sentence screen readers hear says "at each figure printed under the scale", but the figures are aria-hidden; put the edges in the sentence as text.
+- The focus and hover rings are partly covered by later tiles on the right and bottom; inset the ring or paint the focused tile last.
+- The detail card's period wording ("the last 5 trading days") is typed in `_layout` instead of coming from `BARS_BACK`.

@@ -67,15 +67,63 @@ def test_ui_parts_meet_3_to_1(name):
     assert not failures, failures
 
 
-HEAT = ("heat-flat", *(f"heat-{d}-{n}" for d in ("up", "down") for n in range(1, 5)))
+HEAT = ("flat", *(f"{d}-{n}" for d in ("up", "down") for n in range(1, 5)))
 
 
 @pytest.mark.parametrize("name", THEMES)
 def test_heatmap_tile_text_meets_aa_on_every_tile_colour(name):
+    """Each shade's own ink (white on the deep ones; in the light theme, near black on
+    the pale ones) against that shade, both themes."""
     t = THEMES[name]
-    failures = [(fill, round(ratio(t["heat-text"], t[fill]), 2)) for fill in HEAT
-                if ratio(t["heat-text"], t[fill]) < 4.5]  # fmt: skip
+    pairs = [(t[f"heat-ink-{b}"], t[f"heat-{b}"], b) for b in HEAT]
+    failures = [(b, round(ratio(fg, bg), 2)) for fg, bg, b in pairs if ratio(fg, bg) < 4.5]
     assert not failures, failures
+
+
+def lab(hex_colour: str) -> tuple[float, float, float]:
+    """CIE L*a*b* (D65), for colour differences that count hue, not only lightness."""
+    c = [int(hex_colour[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    r, g, b = [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    xyz = (
+        (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047,
+        0.2126 * r + 0.7152 * g + 0.0722 * b,
+        (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883,
+    )
+    fx, fy, fz = [v ** (1 / 3) if v > 0.008856 else 7.787 * v + 16 / 116 for v in xyz]
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+def delta_e(a: str, b: str) -> float:
+    """CIE76: about 2.3 is just noticeable; 14 is plainly a different colour."""
+    return sum((x - y) ** 2 for x, y in zip(lab(a), lab(b), strict=True)) ** 0.5
+
+
+@pytest.mark.parametrize("name", THEMES)
+def test_heatmap_shades_step_evenly_away_from_flat(name):
+    """Calm near zero, strongest at the cap: each step up or down moves further from the
+    flat shade's lightness, so the scale reads in order."""
+    t = THEMES[name]
+    flat = luminance(t["heat-flat"])
+    for d in ("up", "down"):
+        gaps = [abs(luminance(t[f"heat-{d}-{n}"]) - flat) for n in range(1, 5)]
+        assert gaps == sorted(gaps) and len(set(gaps)) == 4, (d, gaps)
+        # the first step is visibly apart from flat (and so is flat from the page),
+        # so a small unlabelled +0.4% tile never reads as unchanged
+        first = delta_e(t[f"heat-{d}-1"], t["heat-flat"])
+        assert first >= 14, (d, round(first, 1))
+    assert delta_e(t["heat-flat"], t["bg"]) >= 6, round(delta_e(t["heat-flat"], t["bg"]), 1)
+
+
+def test_heatmap_rules_use_only_contrast_tested_colours():
+    """The tiles, the scale and the detail card: every colour is a token, never a
+    literal (the card's shadow aside), and the tile text is the band's tested ink."""
+    rules = re.findall(r"(\.heat-[^{]*)\{([^}]*)\}", CSS)
+    assert rules
+    for selector, body in rules:
+        props = re.findall(r"(?<![-\w])(fill|stroke|color|background)\s*:\s*([^;]+)", body)
+        for prop, value in props:
+            assert "#" not in value and "rgb" not in value, (selector, prop, value)
+    assert re.search(r"\.heat-sym, \.heat-pct \{ fill: var\(--heat-ink\);", CSS)
 
 
 def test_both_themes_define_the_same_tokens():
