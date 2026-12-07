@@ -220,6 +220,9 @@ class ProposalView:
     other_exits: tuple[int, ...] = ()  # other live exits of the same symbol
     # The run's snapshot: its equity and every holding left out of it.
     note: EquityNote | None = None
+    # The currency of ``equity`` (the run snapshot's), when known. The loss at the stop
+    # is shown as a share of it only when the order is in the same currency.
+    equity_currency: str | None = None
 
     @property
     def expired(self) -> bool:
@@ -285,12 +288,15 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
     p = t.proposal
     o = p.order
     equity = run_equity(store, p.run_id)
+    note = None if p.run_id is None else equity_note(store.snapshot_for_run(p.run_id))
+    equity_currency = None if note is None else note.currency
     cost = loss = pct = None
     if isinstance(o.entry_price, Decimal):
         cost = o.entry_price * o.qty
         if isinstance(o.stop, Decimal):
             loss = (o.entry_price - o.stop) * o.qty
-            if equity:
+            # Never a dollar loss over pound equity: no exchange rate is applied here.
+            if equity and o.currency == equity_currency:
                 pct = loss / equity * HUNDRED
     run_status = None if p.run_id is None else store.get_run(p.run_id).status
     latest = store.latest_succeeded_run_id()
@@ -325,7 +331,8 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
         run_status=run_status,
         superseded_by=superseded_by,
         other_exits=other_live_exits(store, o.symbol, p.id) if live else (),
-        note=None if p.run_id is None else equity_note(store.snapshot_for_run(p.run_id)),
+        note=note,
+        equity_currency=equity_currency,
     )
 
 
