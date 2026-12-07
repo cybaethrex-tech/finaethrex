@@ -3,6 +3,7 @@
 {% block heading %}Research{% if res.run %} <span class="muted">· run #{{ res.run.id }}</span>{% endif %}{% endblock %}
 {% block subtitle %}<p class="subtitle">Every stock in the run's universe: its scores, the analyst's verdict, and how far it got, with the reason in plain English.</p>{% endblock %}
 {% block content %}
+{% from "_charts.html" import sparkline %}{% from "_flags.html" import flag %}
 {% if res.run is none %}
 {{ empty("No run has been recorded yet.", "Research lists a run's whole universe once the weekly pipeline has run.") }}
 {% else %}
@@ -19,26 +20,48 @@
     </select>
   </div>
   <div class="field">
+    <label for="country">Country</label>
+    <select id="country" name="country">
+      <option value="">All ({{ res.total }})</option>
+      {% for key, (c, n) in res.countries.items() %}<option value="{{ key }}"{% if res.country == key %} selected{% endif %}>{{ c.country | capitalize if not c.known else c.country }} ({{ n }})</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field">
+    <label for="currency">Currency</label>
+    <select id="currency" name="currency">
+      <option value="">All ({{ res.total }})</option>
+      {% for key, n in res.currencies.items() %}<option value="{{ key }}"{% if res.currency == key %} selected{% endif %}>{{ key | capitalize if key == "unknown" else key }} ({{ n }})</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field">
     <label for="run">Run</label>
     <select id="run" name="run">
       {% for r in res.runs %}<option value="{{ r.id }}"{% if r.id == res.run.id %} selected{% endif %}>#{{ r.id }} · {{ r.status.value }} · {{ r.started_at | day }}</option>{% endfor %}
     </select>
   </div>
-  <input type="hidden" name="sort" value="{{ res.sort }}"><input type="hidden" name="dir" value="{{ res.direction }}">
+  <input type="hidden" name="sort" value="{{ res.sort }}"><input type="hidden" name="dir" value="{{ res.direction }}"><input type="hidden" name="view" value="{{ res.view }}">
   <button type="submit" class="btn">Apply</button>
-  {% if res.q or res.status %}<a class="btn btn-ghost" href="/research?run={{ res.run.id }}">Clear</a>{% endif %}
+  {% if res.q or res.status or res.country or res.currency %}<a class="btn btn-ghost" href="/research?run={{ res.run.id }}&amp;view={{ res.view }}">Clear</a>{% endif %}
 </form>
 <div class="muted small note-line">Showing {{ res.rows | length }} of {{ res.total }} (the screened universe, plus held positions the analyst reviewed) · data as of {{ res.as_of | day }} · scores are {{ term("percentile_score", "percentile scores") }}</div>
+{% set keep = {"run": res.run.id, "q": res.q, "status": res.status, "country": res.country, "currency": res.currency} | dictsort | selectattr(1) | list %}
+<nav class="view-toggle" aria-label="Layout">
+  {% for v, label in (("table", "One table"), ("grouped", "By country")) %}<a href="/research?{{ (keep + [("sort", res.sort), ("dir", res.direction), ("view", v)]) | urlencode }}"{% if res.view == v %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+</nav>
+<p class="muted small narrow-note">On a narrow screen the table shows each stock's combined score, price trend and status; its other scores and the analyst's verdict are on its own page.</p>
 {% if res.rows %}
-{% set extra = "&run=" ~ res.run.id ~ ("&q=" ~ (res.q | urlencode) if res.q else "") ~ ("&status=" ~ (res.status | urlencode) if res.status else "") %}
+{% set extra = "&" ~ ((keep + [("view", res.view)]) | urlencode) %}
+{% for g, rows in (res.groups if res.view == "grouped" else [(none, res.rows)]) %}
+{% if g is not none %}<h2 class="research-group" id="group-{{ g.short | lower }}">{{ flag(g.flag) }} {{ g.country | capitalize if not g.known else g.country }} <span class="tab-count">{{ rows | length }}</span></h2>{% endif %}
 <div class="card">
 <div class="table-scroll">
 <table class="data research">
-  <caption class="sr-only">The universe of run #{{ res.run.id }}, sortable by the column headers</caption>
+  <caption class="sr-only">The universe of run #{{ res.run.id }}{% if g is not none %}{{ ' listed in ' ~ g.country if g.known else ' whose listing is unknown' }}{% endif %}, sortable by the column headers</caption>
   <thead><tr>
     {% for label, key, numeric, help_term in [
         ("Rank", "rank", True, none), ("Symbol", "symbol", False, none),
     ] %}{{ sort_th(label, key, res.sort, res.direction, numeric, help_term, extra) }}{% endfor %}
+    <th scope="col">3-month price</th>
     <th scope="col">Name</th>
     {{ sort_th("Combined", "combined", res.sort, res.direction, True, "combined_score", extra) }}
     {% for c in ("momentum", "trend", "quality", "volatility") %}{{ sort_th(c | capitalize, c, res.sort, res.direction, True, none, extra) }}{% endfor %}
@@ -47,10 +70,11 @@
     {{ sort_th("Status", "status", res.sort, res.direction, False, none, extra) }}
   </tr></thead>
   <tbody>
-  {% for r in res.rows %}
+  {% for r in rows %}
   <tr>
     <td class="num">{{ r.rank if r.rank is not none else "—" }}</td>
     <th scope="row">{{ symbol(r.symbol) }}{% if r.held %} {{ badge("neutral", "held") }}{% endif %}</th>
+    <td class="trend-cell">{% if r.trend %}<span class="row-trend trend-{{ r.trend.direction }}">{{ sparkline(r.trend.spark) }}<span class="trend-mark" aria-hidden="true">{{ {"up": "▲", "down": "▼"}.get(r.trend.direction, "■") }}</span><span class="sr-only">{{ r.trend.text }}</span></span>{% else %}<span aria-hidden="true">—</span><span class="sr-only">No price trend available</span>{% endif %}</td>
     <td>{{ r.name or "—" }}</td>
     <td class="num">{{ "%.2f" | format(r.combined) if r.combined is not none else "—" }}</td>
     {% for c in ("momentum", "trend", "quality", "volatility") %}<td class="num">{{ "%.2f" | format(r.components[c]) if c in r.components else "—" }}{% if c == "quality" and r.debt_assumed_zero %}<span class="cell-sub">no debt row: counted as 0{{ help("debt_assumed_zero") }}</span>{% endif %}</td>{% endfor %}
@@ -67,6 +91,7 @@
 </table>
 </div>
 </div>
+{% endfor %}
 {% else %}
 {{ empty("Nothing matches.", "Try another search or status, or clear the filters.") }}
 {% endif %}

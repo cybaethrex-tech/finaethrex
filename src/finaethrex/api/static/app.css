@@ -491,8 +491,27 @@ pre.command { white-space: pre-wrap; }
 .filters input[type="search"] { min-width: 220px; }
 .status-cell { white-space: normal !important; min-width: 220px; max-width: 360px; }
 table.research td, table.research th { padding-left: var(--s2); padding-right: var(--s2); }
-table.research td:nth-child(3) { white-space: normal; min-width: 120px; }
+table.research td:nth-child(4) { white-space: normal; min-width: 120px; }
+table.research thead th { white-space: normal; }
 .status-cell .reason { display: block; margin-top: 2px; }
+/* each row's 3-month price line: teal up, coral down, always with a mark and, for screen
+   readers, the words and the change */
+.row-trend { display: inline-flex; align-items: center; gap: var(--s1); color: var(--text-muted); }
+.row-trend .spark { width: 64px; height: 20px; margin: 0; color: inherit; }
+.row-trend .spark-area { display: none; }
+.trend-up { color: var(--teal); }
+.trend-down { color: var(--coral); }
+.trend-mark { font-size: 10px; }
+/* One table / By country: a segmented pair of links */
+.view-toggle { display: inline-flex; margin: var(--s2) 0 var(--s3); border: 1px solid var(--border-strong); border-radius: var(--radius); overflow: hidden; }
+.view-toggle a { padding: var(--s1) var(--s3); font-size: var(--fs-2); color: var(--text-muted); text-decoration: none; }
+.view-toggle a + a { border-left: 1px solid var(--border-strong); }
+.view-toggle a:hover { color: var(--text); background: var(--surface-alt); }
+.view-toggle a:focus-visible { outline-offset: -2px; }
+.view-toggle a[aria-current="page"] { color: var(--text); background: var(--wash-violet); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent); }
+.research-group { display: flex; align-items: center; gap: var(--s2); margin: var(--s5) 0 var(--s2); }
+.research-group .flag { width: 21px; height: 14px; }
+.narrow-note { display: none; }
 
 /* timelines */
 .timeline { list-style: none; display: grid; gap: var(--s3); }
@@ -641,6 +660,20 @@ label, .label { font-size: var(--fs-1); color: var(--text-muted); font-weight: 6
   .rec-head { flex-direction: column; }
   .pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .help-body { width: 240px; }
+}
+
+/* a phone: Research keeps symbol, price line and combined score on a row's first line and
+   its status, full width, on the second; the rest is on each symbol's own page, as the
+   note above the table says */
+@media (max-width: 639px) {
+  table.research thead { position: sticky; top: 0; z-index: 1; }
+  table.research tr { display: grid; grid-template-columns: minmax(0, 1fr) 80px 92px; border-bottom: 1px solid var(--border); }
+  table.research :is(th, td) { display: block; border-bottom: 0; }
+  table.research :is(th, td):is(:nth-child(1), :nth-child(4), :nth-child(n+6):nth-child(-n+11)) { display: none; }
+  table.research thead th:last-child { display: none; }
+  table.research .status-cell { grid-column: 1 / -1; min-width: 0; max-width: none; padding-top: 0; }
+  .narrow-note { display: block; }
+  .filters .field, .filters input[type="search"] { min-width: 0; flex: 1 1 140px; }
 }
 
 /* page load: the heading and each block rise in once, briefly; nothing loops */

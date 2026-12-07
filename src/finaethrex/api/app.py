@@ -252,7 +252,8 @@ def create_app(
     env = _environment()
     # Where each symbol is listed, from the data source's stored markets (display only).
     # It reads deps.data as the page left it: every page refreshes the source first.
-    env.globals["listing"] = Listings(lambda: deps.data, clock)
+    listings = Listings(lambda: deps.data, clock)
+    env.globals["listing"] = listings
     # One request at a time touches the store. Re-entrant: render() reads the store for
     # the top bar, and is also called from inside a handler's ``with lock``.
     lock = threading.RLock()
@@ -612,13 +613,26 @@ def create_app(
         status: str = "",
         sort: str = "rank",
         dir: str = "asc",
+        country: str = "",
+        currency: str = "",
+        view: str = "table",
     ):
         with lock:
             chosen = chosen_run(run)
             if run is not None and chosen is None:
                 return page_error(request, 404, "No such run.")
             res = pages.research(
-                deps.store, data_source(), chosen, q=q[:64], status=status, sort=sort, direction=dir
+                deps.store,
+                data_source(),
+                chosen,
+                q=q[:64],
+                status=status,
+                sort=sort,
+                direction=dir,
+                listing=listings,
+                country=country,
+                currency=currency,
+                view=view,
             )
             flags = None if chosen is None else queries.run_flags(deps.store, chosen.id)
         return render(
