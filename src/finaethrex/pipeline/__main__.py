@@ -119,6 +119,13 @@ def _report(result: WeeklyResult, analyst: str, out) -> None:
     summary = result.proposer
     stub = "  [STUB ANALYST: not real AI output]" if analyst == "stub" else ""
     print(f"run {run.id} {run.status.value}{stub}", file=out)
+    if result.as_of is not None:
+        dates = [f"London {day_text(result.as_of)}"] + [
+            f"{market} {day_text(day)}" for market, day in sorted(result.market_dates.items())
+        ]
+        print(f"  dates: {', '.join(dates)}", file=out)
+    for note in result.notes:
+        print(f"  note: {note}", file=out)
     if result.screen is not None:
         print(
             f"  screened {result.screen.to_dict()['universe_size']}, "

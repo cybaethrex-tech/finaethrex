@@ -12,7 +12,7 @@ import pytest
 
 from finaethrex.data.files import load_directory
 from finaethrex.data.importer import __main__ as cli
-from finaethrex.data.importer.sources import SOURCES, Throttled, UniverseEntry
+from finaethrex.data.importer.sources import SOURCES, SourceError, Throttled, UniverseEntry
 from finaethrex.data.importer.yahoo import convert, convert_rates, known_from
 from tests.data.test_importer import CALENDARS, FETCHED, raw
 
@@ -150,10 +150,30 @@ def test_the_download_time_and_throttled_count_are_reported(monkeypatch, tmp_pat
     fake = Fake(throttle={"COMP.US"})
     code, out, err = run(monkeypatch, tmp_path, fake, "--max-failed-pct", "50")
     assert code == 0, err
-    assert "downloaded 3 symbols in 3m 05s; fake throttled 1 (COMP.US)" in out
+    assert "3 symbols in 3m 05s: 2 downloaded, 0 failed, 1 throttled by fake (COMP.US)" in out
     assert "COMP.US: skipped: COMP.US: Yahoo throttled the request" in err
 
 
 def test_no_throttling_is_reported_as_none(monkeypatch, tmp_path):
     code, out, _ = run(monkeypatch, tmp_path, Fake(), clock=[10.0, 52.4])
-    assert code == 0 and "downloaded 3 symbols in 42s; fake throttled none" in out
+    assert code == 0 and "3 symbols in 42s: 3 downloaded, 0 failed, 0 throttled by fake" in out
+
+
+def test_failed_and_throttled_are_counted_apart_and_never_as_downloaded(monkeypatch, tmp_path):
+    class Mixed(Fake):
+        def fetch(self, entry, start, end):
+            if entry.symbol == "VOD":
+                raise SourceError("VOD: not today")
+            return super().fetch(entry, start, end)
+
+    code, out, err = run(
+        monkeypatch, tmp_path, Mixed(throttle={"COMP.US"}), "--max-failed-pct", "70"
+    )
+    assert code == 0, err
+    assert "3 symbols in 3m 05s: 1 downloaded, 1 failed, 1 throttled by fake (COMP.US)" in out
+
+
+def test_the_counts_are_printed_when_too_many_fail(monkeypatch, tmp_path):
+    code, out, err = run(monkeypatch, tmp_path, Fake(throttle={"COMP.US", "BOE.US"}))
+    assert code == cli.REFUSED and "nothing written" in err
+    assert "3 symbols in 3m 05s: 1 downloaded, 0 failed, 2 throttled by fake" in out

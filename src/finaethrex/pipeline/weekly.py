@@ -141,6 +141,9 @@ class WeeklyResult:
     analyst: RunSummary | None = None
     snapshot: AccountSnapshot | None = None
     proposer: ProposerSummary | None = None
+    as_of: date | None = None  # the run's date: London's
+    market_dates: dict[str, date] = field(default_factory=dict)  # other markets than London
+    notes: tuple[str, ...] = ()  # anything about how the run read its data, for the report
 
 
 def default_as_of(today: date, calendar: TradingCalendar) -> date:
@@ -204,8 +207,10 @@ def market_dates(
     as_of: date, configs: Configs, now: datetime, kept: Mapping[str, date] | None
 ) -> dict[str, date]:
     """The date each market other than London is read as of in a run for ``as_of``:
-    ``kept`` (an earlier run's, for a rerun) when there is one, else worked out now."""
-    if kept:
+    ``kept`` (an earlier run's, for a rerun) when there is one, else worked out now. An
+    earlier run recorded before markets had their own dates kept none: its rerun reads
+    London's date only, as it did, and never picks up a date it did not have."""
+    if kept is not None:
         return dict(kept)
     return {
         m: market_date(m, as_of, configs.screener.calendar_for(m), now)
@@ -278,6 +283,7 @@ class WeeklyRun:
         self.result: WeeklyResult | None = None
         self.preloaded: tuple[Instrument, ...] | None = None
         self.market_dates: dict[str, date] = {}  # set when the run starts
+        self.notes: tuple[str, ...] = ()
 
     @property
     def run_id(self) -> int:
@@ -415,6 +421,14 @@ class WeeklyRun:
         today = now.astimezone(self.configs.proposer.zone).date()
         kept = self.store.market_dates_for(self.as_of) if rerun else None
         self.market_dates = market_dates(self.as_of, self.configs, now, kept)
+        self.notes = (
+            (
+                "rerun of a run recorded before markets had their own dates: London's "
+                f"date only ({self.as_of:%d %b %Y}), as the original read",
+            )
+            if kept == {}
+            else ()
+        )
         self.check_data(today)
         with self.store.transaction():
             check_can_start(self.store, self.as_of, rerun=rerun, today=today)
@@ -428,7 +442,9 @@ class WeeklyRun:
                 created_at=self.clock(),
                 market_dates=self.market_dates,
             )
-        self.result = WeeklyResult(run=run)
+        self.result = WeeklyResult(
+            run=run, as_of=self.as_of, market_dates=self.market_dates, notes=self.notes
+        )
         return run
 
     def execute(self) -> WeeklyResult:

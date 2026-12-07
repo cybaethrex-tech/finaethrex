@@ -98,3 +98,50 @@ def test_a_run_recorded_before_markets_reads_as_london_only():
     )
     assert store.get_pipeline_run(r.id).market_dates == {}
     store.conn.close()
+
+
+def _old_run(store):
+    """A succeeded run for AS_OF as one recorded before markets had their own dates
+    (migration 0010) reads back: no market dates."""
+    from finaethrex.store import RunStatus
+
+    r = store.start_run(T0)
+    store.add_pipeline_run(
+        r.id, as_of=AS_OF, analyst="stub", data_dir="d", rerun=False, created_at=T0
+    )
+    store.finish_run(r.id, RunStatus.SUCCEEDED, T0)
+
+
+def test_a_rerun_of_a_run_recorded_before_markets_reads_london_dates_only():
+    store = new_store()
+    _old_run(store)
+    again = run(store, rerun=True)
+    assert store.get_pipeline_run(again.run.id).market_dates == {}  # nothing new picked up
+    assert again.market_dates == {}
+    assert again.notes == (
+        f"rerun of a run recorded before markets had their own dates: London's date only "
+        f"({AS_OF:%d %b %Y}), as the original read",
+    )
+    store.conn.close()
+
+
+def test_the_command_prints_the_market_dates_and_the_note():
+    import io
+
+    from finaethrex.pipeline.__main__ import _report
+
+    store = new_store()
+    first = run(store)
+    out = io.StringIO()
+    _report(first, "stub", out)
+    assert "  dates: London 27 Nov 2026, US 27 Nov 2026" in out.getvalue()
+    store.conn.close()
+    store = new_store()
+    _old_run(store)
+    again = run(store, rerun=True)
+    out = io.StringIO()
+    _report(again, "stub", out)
+    text = out.getvalue()
+    assert "  dates: London 27 Nov 2026" in text and "US 27" not in text
+    assert "  note: rerun of a run recorded before markets had their own dates" in text
+    store.conn.close()

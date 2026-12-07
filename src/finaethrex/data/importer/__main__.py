@@ -252,10 +252,13 @@ def main(
         dropped = f", {r.dropped} dropped" if r.dropped else ""
         print(f"{pair}: {len(r.rows)} daily rates to {r.rows[-1]['date']}{dropped}", file=out)
 
-    names = f"{len(throttled)} ({', '.join(throttled)})" if throttled else "none"
+    # Three separate counts that add up to the universe: a throttled symbol is not counted
+    # as failed, and a symbol dropped for want of its rate is failed, never downloaded.
+    names = f" ({', '.join(throttled)})" if throttled else ""
     print(
-        f"downloaded {len(entries)} symbols in {duration(clock() - started)}; "
-        f"{args.provider} throttled {names}",
+        f"{len(entries)} symbols in {duration(clock() - started)}: "
+        f"{len(downloads)} downloaded, {len(failed) - len(throttled)} failed, "
+        f"{len(throttled)} throttled by {args.provider}{names}",
         file=out,
     )
 
