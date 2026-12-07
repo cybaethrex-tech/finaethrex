@@ -70,3 +70,50 @@
 {% macro sparkline(s) -%}
 <svg class="spark" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path class="spark-area" d="M{{ s.area }}Z"/><polyline class="spark-line" points="{{ s.points }}"/></svg>
 {%- endmacro %}
+
+{#- The Research heatmap (geometry in api/heatmap.py): per market and currency, a wide
+    drawing and a phone's, of which CSS shows one. Each tile links to its symbol's page
+    and is named by its symbol, company, market value and change; the change's text is
+    always signed, so colour is never the only signal. -#}
+{% macro heat_layout(g, l, cls, id) -%}
+<svg class="heat-svg {{ cls }}" viewBox="0 0 {{ l.width }} {{ l.height }}" role="group" aria-labelledby="{{ id }}">
+  {% for t in l.tiles %}
+  <a href="/symbols/{{ t.symbol }}" class="heat-tile" aria-label="{{ t.label }}"><title>{{ t.label }}</title>
+    <rect class="{{ t.band }}" x="{{ t.x }}" y="{{ t.y }}" width="{{ t.w }}" height="{{ t.h }}"/>
+    {%- if t.size %}
+    {%- set cx = t.x + t.w / 2 %}{%- set small = (t.size * 0.8) | round | int %}
+    {%- set cy = t.y + t.h / 2 - (small * 0.65 if t.two_lines else 0) %}
+    <text class="heat-sym" x="{{ cx | round(2) }}" y="{{ cy | round(2) }}" font-size="{{ t.size }}" text-anchor="middle" dominant-baseline="central" aria-hidden="true">{{ t.symbol }}</text>
+    {%- if t.two_lines %}<text class="heat-pct" x="{{ cx | round(2) }}" y="{{ (cy + t.size * 0.55 + small * 0.75) | round(2) }}" font-size="{{ small }}" text-anchor="middle" dominant-baseline="central" aria-hidden="true">{{ t.pct }}</text>{% endif %}
+    {%- endif %}
+  </a>
+  {%- endfor %}
+</svg>
+{%- endmacro %}
+
+{% macro heatmap(h) -%}
+{% from "_flags.html" import flag %}
+{% if h.problem %}<div class="empty-state chart-empty"><p>No heatmap.</p><p class="muted">{{ h.problem }}</p></div>
+{% elif not h.groups %}<div class="empty-state chart-empty"><p>No heatmap.</p><p class="muted">None of the companies shown has both a market value and a recent price change.</p></div>
+{% endif %}
+{% for g in h.groups %}
+{% set id = "heat-" ~ g.listing.short | lower ~ "-" ~ g.currency | lower %}
+<figure class="heat-group">
+  <figcaption class="heat-caption">
+    <span class="heat-title" id="{{ id }}">{{ flag(g.listing.flag) }} {{ g.listing.country }} · sized by market value in {{ g.currency }} <span class="tab-count">{{ g.count }}</span></span>
+    <span class="chart-asof">{{ h.period_text(g.end) }}</span>
+  </figcaption>
+  {{ heat_layout(g, g.wide, "heat-wide", id) }}
+  {{ heat_layout(g, g.narrow, "heat-narrow", id) }}
+</figure>
+{% endfor %}
+{% if h.groups %}
+<div class="heat-legend" aria-hidden="true">
+  <span>Down {{ h.cap }}% or more</span>
+  <svg viewBox="0 0 180 12" focusable="false">{% for b in ("down-4", "down-3", "down-2", "down-1", "flat", "up-1", "up-2", "up-3", "up-4") %}<rect class="heat-{{ b }}" x="{{ loop.index0 * 20 }}" y="0" width="19" height="12"/>{% endfor %}</svg>
+  <span>Up {{ h.cap }}% or more</span>
+  <span class="muted">· grey: about unchanged · every tile's change is written with its sign</span>
+</div>
+{% endif %}
+{% for reason, syms in h.left_out %}<p class="chart-note">Not in the map: {{ syms | join(", ") }}: {{ reason }}.</p>{% endfor %}
+{%- endmacro %}

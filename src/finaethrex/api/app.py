@@ -616,6 +616,7 @@ def create_app(
         country: str = "",
         currency: str = "",
         view: str = "table",
+        heat: str = "day",
     ):
         with lock:
             chosen = chosen_run(run)
@@ -633,6 +634,7 @@ def create_app(
                 country=country,
                 currency=currency,
                 view=view,
+                heat=heat,
             )
             flags = None if chosen is None else queries.run_flags(deps.store, chosen.id)
         return render(

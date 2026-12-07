@@ -12,7 +12,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from finaethrex.api import charts, queries, workspace
+from finaethrex.api import charts, heatmap, queries, workspace
 from finaethrex.api.equity import EquityNote, equity_note
 from finaethrex.api.listing import LISTINGS, UNKNOWN, Listing
 from finaethrex.api.reasons import plain
@@ -313,6 +313,8 @@ class Research:
     countries: dict[str, tuple[Listing, int]] = field(default_factory=dict)
     currencies: dict[str, int] = field(default_factory=dict)  # "GBP": 97, ..., "unknown"
     groups: list[tuple[Listing, list[ResearchRow]]] = field(default_factory=list)
+    heat: str = "day"  # the heatmap's period: "day" or "week"
+    heatmap: heatmap.Heatmap | None = None
 
 
 RESEARCH_VIEWS = ("table", "grouped")
@@ -331,6 +333,7 @@ class _Guarded:
 
     def __init__(self, provider: DataProvider | None) -> None:
         self.provider = provider
+        self.failed = False
 
     def ask(self, what: str, call: Callable[[DataProvider], Any]) -> Any:
         if self.provider is None:
@@ -340,6 +343,7 @@ class _Guarded:
         except Exception as exc:  # a display aid: never stop the page
             logger.error("data source failed for %s: %s", what, type(exc).__name__)
             self.provider = None
+            self.failed = True
             return None
 
 
@@ -359,14 +363,33 @@ def _place(
     return out
 
 
-def _trends(rows: list[ResearchRow], source: _Guarded, as_of: date | None) -> list[ResearchRow]:
-    """Each listed row's sparkline from the data source's closes up to the run's as_of,
-    in one bars lookup for all of them, answered from the provider's cached as_of cut."""
+def _prices(rows: list[ResearchRow], source: _Guarded, as_of: date | None) -> dict:
+    """Each listed row's daily closes up to the run's as_of, in one bars lookup for all of
+    them, answered from the provider's cached as_of cut."""
     wanted = [r.symbol for r in rows if r.listing.known]
-    found = {}
-    if wanted and as_of is not None:
-        found = source.ask("bars", lambda p: p.bars(wanted, as_of)) or {}
-    return [replace(r, trend=charts.close_trend(found.get(r.symbol, ()), as_of)) for r in rows]
+    if not wanted or as_of is None:
+        return {}
+    return source.ask("bars", lambda p: p.bars(wanted, as_of)) or {}
+
+
+def _heatmap(
+    rows: list[ResearchRow], found: dict, source: _Guarded, as_of: date | None, heat: str
+) -> heatmap.Heatmap:
+    """The rows shown, as a heatmap: market values from each listed row's fundamentals."""
+    if source.provider is None and not source.failed:
+        return heatmap.Heatmap(heat, (), (), NO_DATA)
+    entries = []
+    for r in rows:
+        cap = None
+        if r.listing.known and as_of is not None:
+            snaps = source.ask("fundamentals", lambda p, s=r.symbol: p.fundamentals(s, as_of))
+            cap = heatmap.latest_cap(snaps)
+        entries.append(
+            heatmap.Entry(r.symbol, r.name, r.listing, r.currency, found.get(r.symbol, ()), cap)
+        )
+    if source.failed:  # what is missing is not known, so nothing is drawn
+        return heatmap.Heatmap(heat, (), (), "The data source could not be read for the heatmap.")
+    return heatmap.build(entries, as_of, heat)
 
 
 def research(
@@ -382,14 +405,16 @@ def research(
     country: str = "",
     currency: str = "",
     view: str = "table",
+    heat: str = "day",
 ) -> Research:
     """A run's universe, filtered and sorted. ``country`` and ``currency`` are checked
     against the values present (unknown ones mean all); ``listing`` is the dashboard's
     :class:`~finaethrex.api.listing.Listings`, so a market is never read from a symbol."""
     runs = queries.all_runs(store)
     view = view if view in RESEARCH_VIEWS else "table"
+    heat = heat if heat in heatmap.PERIODS else "day"
     if run is None:
-        return Research(None, runs, None, [], 0, q, status, "rank", "asc", view=view)
+        return Research(None, runs, None, [], 0, q, status, "rank", "asc", view=view, heat=heat)
     screen = queries.screen_run(store, run.id)
     result = screen.result if screen is not None and isinstance(screen.result, dict) else {}
     rows: list[ResearchRow] = []
@@ -508,7 +533,9 @@ def research(
         currency = ""
     rows, sort, direction = workspace.sort_rows(rows, RESEARCH_SORT, sort, direction)
     as_of = workspace.run_as_of(store, run.id)
-    rows = _trends(rows, source, as_of)
+    found = _prices(rows, source, as_of)
+    rows = [replace(r, trend=charts.close_trend(found.get(r.symbol, ()), as_of)) for r in rows]
+    heat_map = _heatmap(rows, found, source, as_of, heat)
     groups = []
     if view == "grouped":
         for _key, (c, _n) in countries.items():
@@ -532,6 +559,8 @@ def research(
         countries,
         currencies,
         groups,
+        heat,
+        heat_map,
     )
 
 

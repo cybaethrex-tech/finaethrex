@@ -14,7 +14,7 @@ CSS = (
 
 def theme(selector: str) -> dict[str, str]:
     block = re.search(re.escape(selector) + r"\s*\{(.*?)\}", CSS, re.S).group(1)
-    return dict(re.findall(r"--([a-z-]+):\s*(#[0-9a-fA-F]{6})", block))
+    return dict(re.findall(r"--([a-z0-9-]+):\s*(#[0-9a-fA-F]{6})", block))
 
 
 THEMES = {
@@ -64,6 +64,17 @@ def test_ui_parts_meet_3_to_1(name):
     t = THEMES[name]
     failures = [(fg, bg, round(ratio(t[fg], t[bg]), 2)) for fg, bg in UI_PAIRS
                 if ratio(t[fg], t[bg]) < 3]  # fmt: skip
+    assert not failures, failures
+
+
+HEAT = ("heat-flat", *(f"heat-{d}-{n}" for d in ("up", "down") for n in range(1, 5)))
+
+
+@pytest.mark.parametrize("name", THEMES)
+def test_heatmap_tile_text_meets_aa_on_every_tile_colour(name):
+    t = THEMES[name]
+    failures = [(fill, round(ratio(t["heat-text"], t[fill]), 2)) for fill in HEAT
+                if ratio(t["heat-text"], t[fill]) < 4.5]  # fmt: skip
     assert not failures, failures
 
 
