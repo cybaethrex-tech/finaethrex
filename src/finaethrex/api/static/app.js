@@ -90,7 +90,7 @@
     function show(a) {
       current = a;
       var band = a.getAttribute("class");
-      head.textContent = a.dataset.symbol + " · " + a.dataset.name;
+      head.textContent = a.dataset.symbol + (a.dataset.name ? " · " + a.dataset.name : "");
       value.textContent = "Market value " + a.dataset.value;
       pct.textContent = a.dataset.pct + " ";
       pct.className = /heat-up-/.test(band) ? "heat-rise" : /heat-down-/.test(band) ? "heat-fall" : "";

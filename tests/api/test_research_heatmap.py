@@ -489,7 +489,7 @@ def test_tiles_link_to_their_symbol_and_are_named(page):
     )
     assert (
         f'<a href="/symbols/ACME" class="heat-tile heat-up-4" aria-label="{name}" '
-        'data-symbol="ACME" data-name="Acme" data-value="£2.00bn GBP · published 1 Aug 2026" '
+        'data-symbol="ACME" data-name="Acme" data-value="£2.00bn · published 1 Aug 2026" '
         'data-pct="+5.8%" data-move="over the last trading day to 27 Nov 2026">'
         f"<title>{name}"
     ) in text
@@ -617,3 +617,38 @@ def test_the_legend_shows_the_edges_under_a_graded_scale(page):
     assert "Down 5% or more" in day and "Up 5% or more" in day
     week = html.unescape(card(page("&heat=week")))
     assert '<li class="heat-up-4"><span>+10%</span></li>' in week
+
+
+@pytest.mark.parametrize(
+    "currency, cap, shown",
+    [
+        ("GBP", "2000000000", "£2.00bn"),
+        ("USD", "2000000000", "$2.00bn"),
+        ("EUR", "2000000000", "€2.00bn"),
+        ("CHF", "2000000000", "2.00bn CHF"),
+        ("GBP", "500000", "£500,000.00"),
+        ("CHF", "500000", "500,000.00 CHF"),
+    ],
+)
+def test_the_card_names_the_currency_once(currency, cap, shown):
+    t = heatmap.build([company("A", currency=currency, cap=cap)], AS_OF, "day").groups[0]
+    value = t.wide.tiles[0].value
+    assert value == f"{shown} · published 1 Aug 2026"
+    assert value.count(currency) <= 1
+
+
+def test_a_symbol_that_is_only_the_suffix_keeps_it():
+    h = heatmap.build([company(".US", US, "USD")], AS_OF, "day")
+    assert h.groups[0].wide.tiles[0].text == ".US"
+    assert heatmap._label(100, 100, "", "+1.0%", 28) == (0, 0)
+
+
+def test_the_card_has_no_name_when_the_company_has_none():
+    e = company("A")
+    nameless = heatmap.Entry(e.symbol, None, e.listing, e.currency, e.bars, e.cap)
+    assert heatmap.build([nameless], AS_OF, "day").groups[0].wide.tiles[0].name == ""
+
+
+def test_the_legend_explanation_is_read_by_screen_readers(page):
+    text = card(page())
+    assert re.search(r'aria-hidden="true">.*?</ol>\s*</div>\s*<p>The shade changes', text, re.S)

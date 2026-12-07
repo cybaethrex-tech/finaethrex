@@ -122,9 +122,11 @@
 {% else %}{{ heat_group(h, row[0]) }}{% endif %}
 {% endfor %}
 {% if h.groups %}
-<div class="heat-legend" aria-hidden="true">
+<div class="heat-legend">
+  <div aria-hidden="true">
   <div class="heat-ends"><span>▼ Down {{ h.cap }}% or more</span><span>Up {{ h.cap }}% or more ▲</span></div>
   <ol class="heat-scale">{% for cls, edge in h.legend %}<li class="{{ cls }}"><span>{{ edge }}</span></li>{% endfor %}</ol>
+  </div>
   <p>The shade changes at each figure printed under the scale; a change of exactly that size takes the stronger shade. Every tile's change is written with its sign.</p>
 </div>
 {% endif %}

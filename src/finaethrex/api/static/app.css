@@ -43,11 +43,11 @@
      way to a deep teal (gains) or coral (losses), calm near zero and saturated only at
      the extremes; --heat-ink-* is the text on each, tested for 4.5:1 */
   --heat-flat: #262c33;
-  --heat-up-1: #1f3833;
+  --heat-up-1: #1d4038;
   --heat-up-2: #1c4b40;
   --heat-up-3: #176150;
   --heat-up-4: #0f7a5e;
-  --heat-down-1: #382a30;
+  --heat-down-1: #432b33;
   --heat-down-2: #4e2d37;
   --heat-down-3: #6c3140;
   --heat-down-4: #973744;
@@ -90,12 +90,12 @@
   --glow: rgb(91 63 214 / 0.18);
   --live-bg: #14181d;
   --live-text: #ffffff;
-  --heat-flat: #e6e9ed;
-  --heat-up-1: #d9eee5;
+  --heat-flat: #dfe3e8;
+  --heat-up-1: #c2e4d6;
   --heat-up-2: #b2dcca;
   --heat-up-3: #7ec3a7;
   --heat-up-4: #0d6e51;
-  --heat-down-1: #f6e2e5;
+  --heat-down-1: #f1cdd3;
   --heat-down-2: #edbdc4;
   --heat-down-3: #e0939f;
   --heat-down-4: #9c2e3f;

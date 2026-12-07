@@ -211,8 +211,8 @@ class Tile:
     pct_size: int  # the change's font size under it; 0: the symbol alone
     sym_y: float  # the labels' centre lines
     pct_y: float
-    name: str  # the detail card shown on hover or focus (app.js): the company,
-    value: str  # its market value and when that was published,
+    name: str  # the detail card shown on hover or focus (app.js): the company ("" unnamed),
+    value: str  # its market value (the currency as compact_money shows it) and date,
     move: str  # and the period of its change ("over the last trading day to ...")
 
 
@@ -282,7 +282,8 @@ def period_text(period: str, end: date) -> str:
 def shown(e: Entry) -> str:
     """The tile's label: a US symbol without ".US", which its map's heading says. The
     market is the data source's (``e.listing``), never read from the suffix."""
-    return e.symbol.removesuffix(".US") if e.listing.market == "US" else e.symbol
+    short = e.symbol.removesuffix(".US") if e.listing.market == "US" else e.symbol
+    return short or e.symbol
 
 
 def _label(w: float, h: float, text: str, pct: str, top: int) -> tuple[int, int]:
@@ -291,10 +292,12 @@ def _label(w: float, h: float, text: str, pct: str, top: int) -> tuple[int, int]
     do not fit, (0, 0) when not even that does at ``MIN_FONT``. Widths are estimated
     per character (``SANS``, ``MONO``), with ``PAD`` kept clear each side."""
     inner_w, inner_h = w - 2 * PAD, h - 2 * PAD
-    if inner_w <= 0 or inner_h <= 0:
+    if inner_w <= 0 or inner_h <= 0 or not text:
         return 0, 0
     cap = min(top, max(MIN_FONT, min(w, h) * 0.3), inner_w / (len(text) * SANS))
-    two = math.floor(min(cap, inner_w / (len(pct) * MONO * PCT_RATIO), inner_h / 1.95))
+    two = math.floor(
+        min(cap, inner_w / (len(pct) * MONO * PCT_RATIO), inner_h / (1.25 + PCT_RATIO))
+    )
     if two >= MIN_FONT and math.floor(two * PCT_RATIO) >= MIN_PCT:
         return two, math.floor(two * PCT_RATIO)
     one = math.floor(min(cap, inner_h / 1.1))
@@ -333,7 +336,7 @@ def _layout(group: list, width: int, height: int, top: int, cur: str, period: st
         )
         tiles.append(Tile(e.symbol, shown(e), x, y, w, h, band(pct, period), text, label,
                           size, small, sym_y, round(sym_y + size * 0.75 + small / 2, 2),
-                          e.name or e.symbol, f"{value} {cur} · published {fmt.day(e.cap[1])}",
+                          e.name or "", f"{value} · published {fmt.day(e.cap[1])}",
                           f"over {span} to {fmt.day(end)}"))  # fmt: skip
     return Layout(width, height, tuple(tiles), tuple(sorted(dropped)))
 
