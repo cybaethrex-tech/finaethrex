@@ -3,7 +3,7 @@
 {% block heading %}Research{% if res.run %} <span class="muted">· run #{{ res.run.id }}</span>{% endif %}{% endblock %}
 {% block subtitle %}<p class="subtitle">Every stock in the run's universe: its scores, the analyst's verdict, and how far it got, with the reason in plain English.</p>{% endblock %}
 {% block content %}
-{% from "_charts.html" import sparkline %}{% from "_flags.html" import flag %}
+{% from "_charts.html" import heatmap, sparkline %}{% from "_flags.html" import flag %}
 {% if res.run is none %}
 {{ empty("No run has been recorded yet.", "Research lists a run's whole universe once the weekly pipeline has run.") }}
 {% else %}
@@ -39,18 +39,30 @@
       {% for r in res.runs %}<option value="{{ r.id }}"{% if r.id == res.run.id %} selected{% endif %}>#{{ r.id }} · {{ r.status.value }} · {{ r.started_at | day }}</option>{% endfor %}
     </select>
   </div>
-  <input type="hidden" name="sort" value="{{ res.sort }}"><input type="hidden" name="dir" value="{{ res.direction }}"><input type="hidden" name="view" value="{{ res.view }}">
+  <input type="hidden" name="sort" value="{{ res.sort }}"><input type="hidden" name="dir" value="{{ res.direction }}"><input type="hidden" name="view" value="{{ res.view }}"><input type="hidden" name="heat" value="{{ res.heat }}">
   <button type="submit" class="btn">Apply</button>
-  {% if res.q or res.status or res.country or res.currency %}<a class="btn btn-ghost" href="/research?run={{ res.run.id }}&amp;view={{ res.view }}">Clear</a>{% endif %}
+  {% if res.q or res.status or res.country or res.currency %}<a class="btn btn-ghost" href="/research?run={{ res.run.id }}&amp;view={{ res.view }}&amp;heat={{ res.heat }}">Clear</a>{% endif %}
 </form>
 <div class="muted small note-line">Showing {{ res.rows | length }} of {{ res.total }} (the screened universe, plus held positions the analyst reviewed) · data as of {{ res.as_of | day }} · scores are {{ term("percentile_score", "percentile scores") }}</div>
-{% set keep = {"run": res.run.id, "q": res.q, "status": res.status, "country": res.country, "currency": res.currency} | dictsort | selectattr(1) | list %}
+{% set keep = {"run": res.run.id, "q": res.q, "status": res.status, "country": res.country, "currency": res.currency, "heat": res.heat} | dictsort | selectattr(1) | list %}
 <nav class="view-toggle" aria-label="Layout">
   {% for v, label in (("table", "One table"), ("grouped", "By country")) %}<a href="/research?{{ (keep + [("sort", res.sort), ("dir", res.direction), ("view", v)]) | urlencode }}"{% if res.view == v %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
 </nav>
 <p class="muted small narrow-note">On a narrow screen the table shows each stock's combined score, price trend and status; its other scores and the analyst's verdict are on its own page.</p>
 {% if res.rows %}
+<section class="card heat-card" id="heatmap" aria-labelledby="heat-title">
+  <header class="card-head heat-head">
+    <h2 id="heat-title">Market heatmap</h2>
+    <nav class="view-toggle" aria-label="Heatmap period">
+      {% for p, label in (("day", "Day"), ("week", "Week")) %}<a href="/research?{{ (keep | rejectattr(0, "eq", "heat") | list + [("sort", res.sort), ("dir", res.direction), ("view", res.view), ("heat", p)]) | urlencode }}#heatmap"{% if res.heat == p %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    </nav>
+  </header>
+  <p class="muted small heat-intro">One tile per company shown below: its size is its market value in its latest published figures, its colour and signed figure its price change. A map holds one market's companies in one currency, so tiles are only sized against others in the same currency.</p>
+  <a class="heat-skip" href="#research-table">Skip the heatmap</a>
+  {{ heatmap(res.heatmap) }}
+</section>
 {% set extra = "&" ~ ((keep + [("view", res.view)]) | urlencode) %}
+<div id="research-table"></div>
 {% for g, rows in (res.groups if res.view == "grouped" else [(none, res.rows)]) %}
 {% if g is not none %}<h2 class="research-group" id="group-{{ g.short | lower }}">{{ flag(g.flag) }} {{ g.country | capitalize if not g.known else g.country }} <span class="tab-count">{{ rows | length }}</span></h2>{% endif %}
 <div class="card">

@@ -39,6 +39,18 @@
   --glow: rgb(124 92 255 / 0.28); /* the hover glow and the top bar's light */
   --live-bg: #e6e9ed; /* LIVE: inverted, loud by contrast, not by colour */
   --live-text: #0f1215;
+  /* the heatmap's tiles: flat grey, then four steps each way to the full teal or coral;
+     white text on every one */
+  --heat-text: #ffffff;
+  --heat-flat: #3d4550;
+  --heat-up-1: #1e4a40;
+  --heat-up-2: #1a5e4b;
+  --heat-up-3: #137255;
+  --heat-up-4: #0b8158;
+  --heat-down-1: #523842;
+  --heat-down-2: #70303e;
+  --heat-down-3: #8e2a3c;
+  --heat-down-4: #ad2339;
 }
 
 :root[data-theme="light"] {
@@ -68,6 +80,16 @@
   --glow: rgb(91 63 214 / 0.18);
   --live-bg: #14181d;
   --live-text: #ffffff;
+  --heat-text: #ffffff;
+  --heat-flat: #626c78;
+  --heat-up-1: #4f7a6c;
+  --heat-up-2: #3a7865;
+  --heat-up-3: #1f7a5c;
+  --heat-up-4: #0a7552;
+  --heat-down-1: #85626a;
+  --heat-down-2: #96505d;
+  --heat-down-3: #a63a4c;
+  --heat-down-4: #b3263c;
 }
 
 :root {
@@ -512,6 +534,39 @@ table.research thead th { white-space: normal; }
 .research-group { display: flex; align-items: center; gap: var(--s2); margin: var(--s5) 0 var(--s2); }
 .research-group .flag { width: 21px; height: 14px; }
 .narrow-note { display: none; }
+/* the market heatmap: one map per market and currency; the wide drawing, or on a phone
+   the narrow one; tiles keep a 1px gap of the card's surface between them */
+.heat-card { margin-bottom: var(--s4); }
+.heat-head { align-items: center; flex-wrap: wrap; margin-bottom: var(--s2); }
+.heat-head .view-toggle { margin: 0; }
+.heat-intro { max-width: 90ch; margin-bottom: var(--s3); }
+.heat-group { margin: 0 0 var(--s4); }
+.heat-caption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1) var(--s3); margin-bottom: var(--s2); }
+.heat-title { display: inline-flex; align-items: center; gap: var(--s2); font-weight: 600; }
+.heat-title .flag { width: 21px; height: 14px; }
+.heat-svg { display: block; width: 100%; height: auto; }
+.heat-narrow { display: none; }
+.heat-tile { text-decoration: none; }
+.heat-tile rect { transition: opacity 0.15s ease; }
+.heat-tile:hover rect { opacity: 0.85; }
+.heat-tile:focus { outline: none; }
+.heat-tile:focus-visible rect { stroke: var(--text); stroke-width: 2px; }
+.heat-sym, .heat-pct { fill: var(--heat-text); font-family: var(--sans); pointer-events: none; }
+.heat-skip { position: absolute; left: -9999px; }
+.heat-skip:focus { left: var(--s4); top: var(--s2); z-index: 2; background: var(--surface); padding: var(--s1) var(--s2); border: 1px solid var(--accent); }
+.heat-sym { font-weight: 700; }
+.heat-pct { font-family: var(--mono); }
+.heat-flat { fill: var(--heat-flat); }
+.heat-up-1 { fill: var(--heat-up-1); }
+.heat-up-2 { fill: var(--heat-up-2); }
+.heat-up-3 { fill: var(--heat-up-3); }
+.heat-up-4 { fill: var(--heat-up-4); }
+.heat-down-1 { fill: var(--heat-down-1); }
+.heat-down-2 { fill: var(--heat-down-2); }
+.heat-down-3 { fill: var(--heat-down-3); }
+.heat-down-4 { fill: var(--heat-down-4); }
+.heat-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); font-size: var(--fs-1); color: var(--text-muted); }
+.heat-legend svg { width: 180px; height: 12px; }
 
 /* timelines */
 .timeline { list-style: none; display: grid; gap: var(--s3); }
@@ -673,6 +728,8 @@ label, .label { font-size: var(--fs-1); color: var(--text-muted); font-weight: 6
   table.research thead th:last-child { display: none; }
   table.research .status-cell { grid-column: 1 / -1; min-width: 0; max-width: none; padding-top: 0; }
   .narrow-note { display: block; }
+  .heat-wide { display: none; }
+  .heat-narrow { display: block; }
   .filters .field, .filters input[type="search"] { min-width: 0; flex: 1 1 140px; }
 }
 
