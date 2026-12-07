@@ -230,3 +230,28 @@ def test_the_read_only_and_demo_label_still_reach_the_login_page(store, clock):
         page = client.get("/login").text
         assert 'name="token"' in page
         assert "Read-only demo" in page
+
+
+@pytest.mark.parametrize(
+    ("file_live", "env_live", "note"),
+    [
+        (False, False, "Research prototype. Paper trading only. Not financial advice."),
+        (True, False, "Research prototype. Paper trading only. Not financial advice."),
+        (False, True, "Research prototype. Paper trading only. Not financial advice."),
+        (True, True, "Research prototype. Live trading: orders are real. Not financial advice."),
+    ],
+)
+def test_the_footnote_follows_the_trading_mode(file_live, env_live, note):
+    """The note under the form can never contradict the banner: it says paper exactly
+    when the banner does."""
+    from finaethrex.store import Store
+    from finaethrex.trading_mode import TradingMode
+    from tests.api.helpers import NOW, FixedClock, seeded_store
+
+    mode = TradingMode(file_live=file_live, env_live=env_live)
+    store = Store(seeded_store().conn, allow_live=mode.live)
+    with make_client(store, FixedClock(NOW), mode=mode) as client:
+        page = client.get("/login").text
+    assert note in page
+    assert ("Paper trading only" in page) is (not mode.live)
+    assert f'<strong class="mode">{mode.label}</strong>' in page

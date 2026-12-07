@@ -83,7 +83,8 @@
       </form>
       {% endif %}
       {% if demo %}<p class="lg-note">Read-only demo: everything can be viewed, nothing can be changed.</p>{% endif %}
-      <p class="lg-note">Research prototype. Paper trading only. Not financial advice.</p>
+      {#- Follows the mode, as the banner does, so the two can never disagree. #}
+      <p class="lg-note">Research prototype. {{ "Live trading: orders are real." if mode.live else "Paper trading only." }} Not financial advice.</p>
     </div>
   </main>
 </div>
