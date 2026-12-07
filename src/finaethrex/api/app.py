@@ -30,7 +30,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from finaethrex.account import AccountProvider
-from finaethrex.api import decisions, pages, queries, workspace
+from finaethrex.api import decisions, holdings, pages, queries, workspace
 from finaethrex.api import format as fmt
 from finaethrex.api.clock import Clock
 from finaethrex.api.decisions import BadText, Result, clean_text
@@ -521,11 +521,13 @@ def create_app(
             )
             run = queries.latest_run(deps.store)
             flags = None if run is None else queries.run_flags(deps.store, run.id)
+            spread = holdings.breakdown(deps.account, deps.limits, listings, now)
         return render(
             request,
             "home.html",
             title="Home",
             home=view,
+            holdings=spread,
             movers=moved,
             markets=world_markets(now, market_calendars),
             flags=flags,
@@ -674,9 +676,11 @@ def create_app(
 
     @app.get("/portfolio")
     async def portfolio(request: Request, sort: str = "symbol", dir: str = "asc"):
+        now = deps.clock.now()
         with lock:
-            view = pages.portfolio(deps.store, data_source(), sort, dir, deps.clock.now().date())
-        return render(request, "portfolio.html", title="Portfolio", portfolio=view)
+            view = pages.portfolio(deps.store, data_source(), sort, dir, now.date())
+            spread = holdings.breakdown(deps.account, deps.limits, listings, now)
+        return render(request, "portfolio.html", title="Portfolio", portfolio=view, holdings=spread)
 
     @app.get("/performance")
     async def performance(request: Request):

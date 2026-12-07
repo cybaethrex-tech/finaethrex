@@ -85,6 +85,12 @@ GLOSSARY: dict[str, tuple[str, str]] = {
         "would fetch. Without a fresh rate it cannot be valued: it counts as zero, and new "
         "entries in that currency are blocked until a fresh run or a data refresh.",
     ),
+    "foreign_exposure": (
+        "Foreign exposure",
+        "The most the holdings in other currencies could be worth in pounds, as a share of "
+        "the equity used for risk. The risk gate blocks a foreign entry that would take it "
+        "over the limit, and every one while a foreign holding has no fresh rate.",
+    ),
     "daily_loss_budget": (
         "Daily loss budget",
         "The most the account may lose in a day: today's losses plus the loss at the stop "
