@@ -85,3 +85,8 @@ Rated below important. One line each.
 
 - `DashboardDataSource.universe` (`api/data_source.py`) doesn't take the `market_dates` keyword that the `DataProvider` contract now has. Nothing calls it that way yet; add it, passing it through to `self.current.universe`, before anything does.
 - `load_universe` numbers its errors from the file's lines, but the CSV reader skips blank lines (and joins quoted multi-line fields), so after a blank line the line numbers in error messages are off. Number from `reader.line_num`, or drop blank lines from the count too.
+
+## From the review of PR #26 (mixed-currency display)
+
+- A proposal whose run has a proposer record but no saved snapshot now shows its loss at the stop with no "% of equity" and no reason: `equity_currency` comes from the snapshot only (`api/queries.py:291`). Take the currency from the proposer record too, or say why the share is missing.
+- The largest-position meter leaves out holdings counted at an exchange rate, so it can understate the largest position; and `api/demo.py:244` adds the demo holdings whatever their currency (all pounds today). Both wait for the conversion PR.
