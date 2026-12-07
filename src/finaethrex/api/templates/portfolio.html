@@ -32,7 +32,7 @@
       <td class="num">{{ r.value | money(r.currency) if r.value is not none else "—" }}</td>
       <td class="num">{% if r.pnl is none %}—{% else %}{{ pnl(r.pnl, r.currency) }}{% endif %}</td>
       <td class="num">{{ r.to_stop_pct | signed_pct if r.to_stop_pct is not none else "—" }}</td>
-      <td class="num">{% if r.stop is none or r.kind != "counted" %}—{% else %}{{ ((r.last_price - r.stop) * r.qty) | money(r.currency) }}{% endif %}</td>
+      <td class="num">{% if r.loss_if_stopped is none %}—{% else %}{{ r.loss_if_stopped | money(r.currency) }}{% if r.through_stop %}<span class="cell-sub">through its stop</span>{% endif %}{% endif %}</td>
     </tr>{% endfor %}</tbody>
   </table></div>
   {% set reasons = pf.rows | map(attribute="cost_reason") | reject("none") | unique | list %}
@@ -44,6 +44,8 @@
   {% if pf.loss_at_stops is not none %}
   <p class="tile-value">{{ pnl(-pf.loss_at_stops, pf.note.currency) }}</p>
   <p class="muted small">{% if pf.loss_pct is not none %}{{ pf.loss_pct | pct }} of the equity used for risk. {% endif %}Each counted holding sold at its stop, before fees.</p>
+  {% set through = pf.rows | selectattr("kind", "equalto", "counted") | selectattr("through_stop") | map(attribute="symbol") | list %}
+  {% if through %}<p class="muted small">{{ through | join(", ") }} {{ "is" if through | length == 1 else "are" }} already at or below {{ "its stop" if through | length == 1 else "their stops" }}: counted as no further loss, not as a gain.</p>{% endif %}
   {% else %}
   {{ missing(pf.loss_reason) }}
   {% endif %}

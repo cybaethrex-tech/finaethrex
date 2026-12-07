@@ -123,6 +123,8 @@ def cost_basis(store: Store) -> CostBasis:
             if lot.qty == 0:
                 book.lots.pop(0)
         book.realised += pnl
+        if not book.lots:  # every recorded share sold: the trade's stop and target are over
+            book.stop = book.target = None
         # Shares no recorded buy opened (a starting holding) have no cost, so no result:
         # only the matched part is a closed trade, and a sell that matched none is not one.
         matched = fill.qty - remaining
@@ -167,6 +169,19 @@ class PositionRow:
         if self.stop is None or self.kind == "unpriced":
             return None
         return (self.stop / self.last_price - 1) * HUNDRED
+
+    @property
+    def through_stop(self) -> bool:
+        """Already at or below its stop: a stop order would sell at about the last price."""
+        return self.stop is not None and self.kind != "unpriced" and self.last_price <= self.stop
+
+    @property
+    def loss_if_stopped(self) -> Decimal | None:
+        """What selling at the stop would lose from here, before fees: never a gain. A
+        holding already through its stop has nothing more to lose to it."""
+        if self.stop is None or self.kind != "counted":
+            return None
+        return max((self.last_price - self.stop) * self.qty, Decimal(0))
 
     @property
     def to_target_pct(self) -> Decimal | None:
@@ -235,8 +250,12 @@ def position_rows(
         avg = cost_reason = None
         if not basis.has_fills:
             cost_reason = NO_FILLS
-        elif book is None or held == 0:
+        elif book is None:
             cost_reason = f"No fills recorded for {p.symbol}."
+        elif held == 0:
+            cost_reason = (
+                f"Every recorded trade in {p.symbol} is closed, but {p.qty} shares are held."
+            )
         elif held != p.qty:
             cost_reason = f"The fills add up to {held} shares, but {p.qty} are held."
         else:

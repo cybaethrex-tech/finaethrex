@@ -618,7 +618,7 @@ def portfolio(
             figures = {
                 c: sum(v, Decimal(0))
                 for c, v in workspace.by_currency(
-                    (r.currency, (r.last_price - r.stop) * r.qty) for r in counted_rows
+                    (r.currency, r.loss_if_stopped) for r in counted_rows
                 ).items()
             }
             if set(figures) - {base}:

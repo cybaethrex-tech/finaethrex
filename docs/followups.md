@@ -9,8 +9,6 @@ Rated important by review, but outside the lines of the final fix round and outs
 guarded areas (approve, reject, manual exit, login and sessions, the risk gate, sizing,
 paper/live mode), so they did not block the merge. Fix these before other follow-ups.
 
-- PR #15: Portfolio's "If every stop were hit" can show a gain: `(last_price - stop) * qty` is negative for a holding already below its stop and cancels real losses; "Loss if stopped" has the same formula (`api/pages.py:608`, `portfolio.html:35`). Floor each loss at zero or flag a holding already through its stop.
-- PR #15: Home and Portfolio show the stop and target of a trade that is fully closed, and say "No fills recorded" for a symbol that has fills: `_Book.stop/target` are not cleared when the lots reach zero (`api/workspace.py:210`).
 - One helper for the latest verdict: ProposalView.latest and the four risk_verdicts[-1] reads in decisions.py should all go through queries.latest_verdict, as its own small PR with a test that the approve path follows the shared rule.
 - PR #17 review (pre-existing, also on main): an answer with a number like `1E+99999999999999999999` makes `json.loads(parse_float=Decimal)` raise `decimal.InvalidOperation`, which `answer_faults` does not catch, so one answer ends the whole analyst run (`analyst/schema.py:162`). Catch it and return an unparseable fault.
 - PR #17 review (pre-existing, also on main): an answer of deeply nested brackets makes `json.loads` raise `RecursionError`, which nothing catches, so one answer ends the whole analyst run (`analyst/schema.py:152`). Catch it and return an unparseable fault.
