@@ -31,7 +31,9 @@ def fixed_bars(n: int = 300) -> list[Bar]:
     out = []
     for i, day in enumerate(days):
         close = Decimal("10.00") + Decimal(i) / 50 + Decimal((i % 7) - 3) / 10
-        out.append(Bar(day, close, close + Decimal("0.1"), close - Decimal("0.1"), close, 1000))
+        out.append(
+            Bar(day, close, close + Decimal("0.1"), close - Decimal("0.1"), close, close, 1000)
+        )
     return out
 
 
@@ -69,7 +71,15 @@ def test_the_price_chart_matches_the_golden_file():
 
 def test_the_price_chart_says_what_it_shows_and_cuts_at_as_of():
     bars = fixed_bars() + [
-        Bar(AS_OF + timedelta(days=3), Decimal(99), Decimal(99), Decimal(99), Decimal(99), 1)
+        Bar(
+            AS_OF + timedelta(days=3),
+            Decimal(99),
+            Decimal(99),
+            Decimal(99),
+            Decimal(99),
+            Decimal(99),
+            1,
+        )
     ]
     frame = charts.price_chart("FIXT", bars, AS_OF)
     assert frame.title == "FIXT: daily close for the year to 27 Nov 2026"
@@ -141,6 +151,18 @@ def test_score_bars_show_each_raw_value():
     assert texts["Quality"] == ("0.12", "return on equity 10.00%, debt to equity 1.05")
     assert texts["Volatility"] == ("0.68", "annualised volatility 30.00%")
     assert "ranked 3" in bars.summary
+
+
+def test_the_quality_text_says_when_no_debt_was_assumed():
+    scored = {
+        "components": {"quality": 0.9},
+        "raw": {"roe": "0.1", "debt_to_equity": "0", "debt_assumed_zero": True},
+        "quality_missing_reason": None,
+    }
+    texts = {r.label: r.sub_text for r in charts.score_bars("FIXT", scored).rows}
+    assert texts["Quality"] == (
+        "return on equity 10.00%, debt to equity 0.00 (assumed: no debt row in the filing)"
+    )
 
 
 def test_the_equity_curve_needs_two_snapshots_and_says_there_is_no_benchmark():

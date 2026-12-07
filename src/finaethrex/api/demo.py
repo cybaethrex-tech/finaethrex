@@ -48,7 +48,7 @@ def _bars(close: Decimal, spread: Decimal, as_of: date, calendar: TradingCalenda
             days.append(day)
         day -= timedelta(days=1)
     return tuple(
-        Bar(d, close, close + spread, close - spread, close, 1_000_000) for d in days[::-1]
+        Bar(d, close, close + spread, close - spread, close, close, 1_000_000) for d in days[::-1]
     )
 
 

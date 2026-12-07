@@ -25,6 +25,9 @@ ENV/
 *.sqlite3
 *.db-journal
 
+# Downloaded market data (python -m finaethrex.data.importer)
+market_data/
+
 # Python build and caches
 __pycache__/
 *.py[cod]

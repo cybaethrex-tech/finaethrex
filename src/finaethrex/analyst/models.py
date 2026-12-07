@@ -50,6 +50,7 @@ class FundamentalsSnapshot:
     published_on: date
     period_end: date
     values: Mapping[str, Decimal | None]  # e.g. {"roe": Decimal("0.15")}
+    debt_assumed_zero: bool = False  # debt_to_equity is 0 because no debt row was filed
 
 
 @dataclass(frozen=True)

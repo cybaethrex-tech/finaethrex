@@ -160,3 +160,25 @@ def test_pack_data_is_valid_json_with_decimals_as_strings():
     assert data["as_of"] == "2026-11-27"
     assert [f["published_on"] for f in data["fundamentals"]] == ["2026-03-12", "2026-08-14"]
     assert data["screener_scores"]["combined"] == 0.79
+
+
+def test_the_prompt_says_its_price_changes_exclude_dividends():
+    text = user_message(pack("xyz"), Mode.NEW)
+    assert '"price_change_1m_excluding_dividends": 0.042' in text
+    assert '"price_change_12m_excluding_dividends"' in text
+    assert '"change_1m"' not in text and '"change_12m"' not in text
+
+
+def test_the_prompt_says_when_no_debt_was_assumed():
+    from finaethrex.analyst.models import FundamentalsSnapshot
+
+    def fundamentals(text):
+        start = text.index("<pack_data>\n") + len("<pack_data>\n")
+        return json.loads(text[start : text.index("\n</pack_data>")])["fundamentals"]
+
+    assert all("debt_assumed_zero" not in f for f in fundamentals(user_message(P, Mode.NEW)))
+    f0 = P.fundamentals[0]
+    flagged = FundamentalsSnapshot(f0.published_on, f0.period_end, f0.values, True)
+    assumed = replace(P, fundamentals=(flagged, *P.fundamentals[1:]))
+    out = fundamentals(user_message(assumed, Mode.NEW))
+    assert [f.get("debt_assumed_zero") for f in out] == [True, None]

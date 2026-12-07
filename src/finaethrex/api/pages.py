@@ -189,6 +189,7 @@ class ResearchRow:
     detail: str | None = None
     proposal_id: int | None = None
     held: bool = False  # a held position reviewed by the analyst, outside the screen
+    debt_assumed_zero: bool = False  # quality counted a missing debt row as no debt
 
 
 def _row_status(store: Store, run_id: int, symbol: str, scored: dict | None, result: dict):
@@ -336,6 +337,7 @@ def research(
                 reason,
                 detail,
                 pid,
+                debt_assumed_zero=(s.get("raw") or {}).get("debt_assumed_zero") is True,
             )
         )
     for e in result.get("excluded", []):

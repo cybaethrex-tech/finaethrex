@@ -1,5 +1,9 @@
 {% extends "base.html" %}
 {% from "_ui.html" import alert, badge, card, empty, equity_note, help, meter, missing, pnl, run_badge, sort_th, stat_tile, step_badge, symbol, term, duration %}
+{% macro quality_line(q) -%}
+{%- if q.report is not none -%}<span>{{ q.summary }}.</span> <a href="/data-quality">Details</a>
+{%- else -%}{{ missing(q.problem) }} <a href="/data-quality">Details</a>{%- endif -%}
+{%- endmacro %}
 {% block subtitle %}<p class="subtitle">What needs you, how much risk is in use, and what the latest run did.</p>{% endblock %}
 {% block content %}
 {% set h = home %}
@@ -92,11 +96,16 @@
   {% endif %}
   {% endcall %}
 
+  {% if not h.panel and quality is not none %}
+  {% call card("Market data", help_term="data_quality", span=12, id="market-data") %}<p>{{ quality_line(quality) }}</p>{% endcall %}
+  {% endif %}
+
   {% if h.panel %}{% set p = h.panel %}
   {% call card("Latest run", span=12, id="latest-run", aside="Run #" ~ p.run.id) %}
   <dl class="run-facts">
     <div><dt>Status</dt><dd>{{ run_badge(p.run) }}{% if p.stub %} {{ badge("stub", "stub analyst") }}{% endif %}</dd></div>
     <div><dt>{{ term("as_of") }}</dt><dd class="num">{{ p.as_of | day }}</dd></div>
+    {% if quality is not none %}<div><dt>{{ term("data_quality") }}</dt><dd>{{ quality_line(quality) }}</dd></div>{% endif %}
     <div><dt>Started</dt><dd class="num">{{ p.run.started_at | stamp }}</dd></div>
     <div><dt>Duration</dt><dd class="num">{% if p.duration is none %}still running{% else %}{{ duration(p.duration) }}{% endif %}</dd></div>
     <div><dt>{{ term("analyst_cost") }}</dt><dd class="num">{% if p.analyst %}{{ p.analyst.estimated_cost | money(p.analyst.cost_currency) }} <span class="muted">estimated, {{ "{:,}".format(p.analyst.total_tokens) }} tokens</span>{% else %}{{ missing("No analyst record for this run.") }}{% endif %}</dd></div>

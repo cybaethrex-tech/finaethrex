@@ -5,10 +5,11 @@ Inputs
 The data layer supplies a universe: a sequence of :class:`Instrument`. Each has a
 symbol, a currency, its daily bars and the history of its fundamentals.
 
-* **Bars** are daily, already adjusted for splits and dividends, with prices in the
-  main currency unit (pounds, never pence). Prices are ``Decimal``; volume is an
-  ``int`` (shares). Bars should be in date order, one per trading day; the screener
-  checks this and excludes an instrument whose bars are not (reason ``bad_data``).
+* **Bars** are daily, adjusted for splits, with a dividend-adjusted close beside the
+  traded one (see :class:`Bar`), and prices in the main currency unit (pounds, never
+  pence). Prices are ``Decimal``; volume is an ``int`` (shares). Bars should be in
+  date order, one per trading day; the screener checks this and excludes an
+  instrument whose bars are not (reason ``bad_data``).
 * **Fundamentals** are point-in-time snapshots, each stamped with ``published_on``:
   the date the figures became public, *not* the period they describe. A company's
   results for the year to 31 December that are published on 12 March are not known
@@ -36,13 +37,25 @@ from typing import Any
 
 @dataclass(frozen=True)
 class Bar:
-    """One daily bar. Prices adjusted, in the main currency unit, as Decimal."""
+    """One daily bar in the main currency unit, as Decimal.
+
+    ``open``, ``high``, ``low`` and ``close`` are the prices that traded, adjusted for
+    splits only: what an order could have been filled at. Entries, stops, targets, ATR,
+    position values, traded value, charts and the screener's trend use them.
+
+    ``adj_close`` is the close adjusted for splits and dividends. Use it only for the
+    screener's returns (momentum and volatility): a later dividend rescales every earlier
+    adjusted price by the same factor, so a return between two days on or before as_of
+    never changes, but a level, or an average of levels, would.
+
+    ``volume`` is in shares, adjusted for splits."""
 
     date: date
     open: Decimal
     high: Decimal
     low: Decimal
     close: Decimal
+    adj_close: Decimal
     volume: int
 
 
@@ -56,12 +69,16 @@ class Fundamentals:
     ``roe`` is return on equity as a fraction (0.15 is 15%). ``debt_to_equity`` is a
     ratio (0.5 means debt is half of equity); a negative value means negative equity.
     ``market_cap`` is in the instrument's currency. Any figure may be None if unknown.
+
+    ``debt_assumed_zero`` is True when ``debt_to_equity`` is 0 because the filing had no
+    debt row, not because it reported zero debt. The screen counts it, and says so.
     """
 
     published_on: date
     roe: Decimal | None
     debt_to_equity: Decimal | None
     market_cap: Decimal | None
+    debt_assumed_zero: bool = False
 
 
 @dataclass(frozen=True)
@@ -133,6 +150,7 @@ class RawValues:
     fundamentals_published_on: date | None
     roe_percentile: float | None
     debt_to_equity_percentile: float | None
+    debt_assumed_zero: bool = False  # debt_to_equity is 0 because no debt row was filed
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {}

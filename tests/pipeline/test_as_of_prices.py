@@ -115,7 +115,7 @@ def test_a_data_source_that_cannot_be_read_still_fails_at_the_universe_step(stor
 
 def universe(with_bar: int, total: int, as_of: date = date(2026, 11, 27)):
     def bars(day):
-        return (Bar(day, Decimal(1), Decimal(1), Decimal(1), Decimal(1), 1),)
+        return (Bar(day, Decimal(1), Decimal(1), Decimal(1), Decimal(1), Decimal(1), 1),)
 
     return tuple(
         Instrument(f"S{i:02d}", "GBP", bars(as_of if i < with_bar else date(2026, 11, 26)))

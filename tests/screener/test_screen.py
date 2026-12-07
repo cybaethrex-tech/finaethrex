@@ -323,3 +323,85 @@ def test_a_huge_traded_value_does_not_crash_the_screen():
     raw = scored(screen([inst], AS_OF, config()))["BIG"].raw
     assert raw.median_traded_value == Decimal("1E+32")
     assert raw.median_traded_value.as_tuple().exponent == 0
+
+
+def test_returns_use_the_dividend_adjusted_close_and_trend_and_levels_the_traded_one():
+    """The traded close is flat at 10 (dividends paid out drop it back each time); the
+    dividend-adjusted close rises steadily. Momentum and volatility follow the adjusted
+    close; trend, the last close and the traded value follow the traded one."""
+    from finaethrex.screener.models import Bar
+    from tests.screener.helpers import trading_days_ending
+
+    days = trading_days_ending(AS_OF, 300)
+    bars = tuple(
+        Bar(d, Decimal(10), Decimal(10), Decimal(10), Decimal(10),
+            Decimal(8) + Decimal(2) * i / 299 + (Decimal("0.01") if i % 2 else 0), 1_000_000)
+        for i, d in enumerate(days)
+    )  # fmt: skip
+    flat = series([Decimal(10)] * 300)
+    s = scored(screen([Instrument("DIV", "GBP", bars, ()), Instrument("FLAT", "GBP", flat, ())],
+                      AS_OF, config()))  # fmt: skip
+    div, plain = s["DIV"].raw, s["FLAT"].raw
+    assert div.momentum_return > 0 and plain.momentum_return == 0
+    assert div.trend_conditions_met == plain.trend_conditions_met == 0
+    assert div.sma_short == div.sma_long == Decimal(10)
+    assert div.close_vs_sma_long == div.sma_short_vs_sma_long == 0
+    assert div.realised_volatility > 0 and plain.realised_volatility == 0
+    assert div.last_close == Decimal(10)
+    assert div.median_traded_value == plain.median_traded_value == Decimal(10_000_000)
+
+
+TREND_FIELDS = (
+    "last_close",
+    "sma_short",
+    "sma_long",
+    "close_vs_sma_long",
+    "sma_short_vs_sma_long",
+    "trend_conditions_met",
+)
+
+
+def test_a_redownload_with_one_more_dividend_leaves_every_trend_value_unchanged():
+    """A new dividend rescales every earlier adjusted close; the traded closes do not
+    move. Everything trend logs and shows (levels and ratios) must stay the same, so a
+    past decision's inputs can be reproduced from a later download."""
+    from finaethrex.screener.models import Bar
+    from tests.screener.helpers import trading_days_ending
+
+    days = trading_days_ending(AS_OF, 300)
+    closes = [Decimal(10) + Decimal(i) / 50 + (Decimal("0.3") if i % 3 else 0)
+              for i in range(300)]  # fmt: skip
+
+    def bars(adjust_before: int | None) -> tuple[Bar, ...]:
+        out = []
+        for i, (d, c) in enumerate(zip(days, closes, strict=True)):
+            adj = c * Decimal("0.97") if adjust_before is not None and i < adjust_before else c
+            out.append(Bar(d, c, c, c, c, adj, 1_000_000))
+        return tuple(out)
+
+    before = scored(screen([Instrument("X", "GBP", bars(None), ())], AS_OF, config()))["X"]
+    after = scored(screen([Instrument("X", "GBP", bars(280), ())], AS_OF, config()))["X"]
+    for name in TREND_FIELDS:
+        assert getattr(after.raw, name) == getattr(before.raw, name), name
+    assert after.raw.realised_volatility != before.raw.realised_volatility  # returns do
+
+
+def test_the_raw_values_say_when_no_debt_was_assumed():
+    f = Fundamentals(date(2026, 3, 1), Decimal("0.1"), Decimal(0), None, debt_assumed_zero=True)
+    insts = [
+        Instrument("A", "GBP", series([Decimal(10)] * 300), (f,)),
+        Instrument("B", "GBP", series([Decimal(10)] * 300), (replace(f, debt_assumed_zero=False),)),
+    ]
+    s = scored(screen(insts, AS_OF, config()))
+    assert s["A"].raw.debt_assumed_zero is True and s["B"].raw.debt_assumed_zero is False
+    assert s["A"].raw.to_dict()["debt_assumed_zero"] is True
+    assert s["A"].quality_missing is None  # a counted zero, not missing data
+
+
+@pytest.mark.parametrize(("de", "flag"), [(Decimal("0.4"), True), (None, True), (Decimal(0), 1)])
+def test_a_debt_assumption_that_does_not_fit_is_bad_data(de, flag):
+    f = Fundamentals(date(2026, 3, 1), Decimal("0.1"), de, None, debt_assumed_zero=flag)
+    inst = Instrument("A", "GBP", series([Decimal(10)] * 300), (f,))
+    result = screen([inst], AS_OF, config(max_bad_data_pct=Decimal(100)))
+    (e,) = result.excluded
+    assert e.code.value == "bad_data" and "debt_assumed_zero" in e.detail

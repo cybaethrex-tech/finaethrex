@@ -1,6 +1,7 @@
 """Raw measurements checked against values worked out by hand."""
 
 import math
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -54,8 +55,7 @@ def test_flat_prices_have_zero_volatility():
 
 def test_median_traded_value():
     bars = series(d(["2", "2", "2", "2"]))
-    bars = tuple(b.__class__(b.date, b.open, b.high, b.low, b.close, v)
-                 for b, v in zip(bars, [10, 30, 20, 1000], strict=True))  # fmt: skip
+    bars = tuple(replace(b, volume=v) for b, v in zip(bars, [10, 30, 20, 1000], strict=True))
     # last 3 bars: 2*30, 2*20, 2*1000 -> median 60
     assert metrics.median_traded_value(bars, 3) == Decimal(60)
     # even window: last 4 -> 20, 40, 60, 2000 -> (40 + 60) / 2

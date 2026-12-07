@@ -26,6 +26,11 @@ dev = [
     "ruff",
     "httpx",
 ]
+# The free, unofficial Yahoo Finance importer (python -m finaethrex.data.importer).
+# Only the importer imports it; the pipeline and the tests never do.
+yfinance = [
+    "yfinance[repair]>=1.0,<2",  # repair: scipy and scikit-learn, for history(repair=True)
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/finaethrex"]

@@ -214,6 +214,12 @@ def create_app(
             refresh()
         return deps.data
 
+    def data_quality():
+        """The data directory's quality report, or None without a data directory."""
+        source = data_source()
+        quality = getattr(source, "quality", None)
+        return None if quality is None else quality()
+
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.deps = deps
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -411,7 +417,12 @@ def create_app(
             home=view,
             flags=flags,
             db_path=deps.db_path or "finaethrex.db",
+            quality=data_quality(),
         )
+
+    @app.get("/data-quality")
+    async def data_quality_page(request: Request):
+        return render(request, "data_quality.html", title="Data quality", quality=data_quality())
 
     @app.get("/proposals")
     async def proposals(request: Request, tab: str = "awaiting", run: int | None = None):

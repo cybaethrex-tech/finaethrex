@@ -66,7 +66,7 @@ def _check_bars(bars: list[Bar], calendar: TradingCalendar) -> None:
         where = f"bar {bar.date}"
         if not calendar.is_trading_day(bar.date):
             raise BadData(f"{where} falls on a non-trading day (weekend or listed holiday)")
-        for name in ("open", "high", "low", "close"):
+        for name in ("open", "high", "low", "close", "adj_close"):
             _check_price(getattr(bar, name), f"{where} {name}")
         if not isinstance(bar.volume, int) or isinstance(bar.volume, bool) or bar.volume < 0:
             raise BadData(f"{where} volume must be a non-negative int, got {bar.volume!r}")
@@ -99,6 +99,10 @@ def _known_fundamentals(items: Any, as_of: date) -> Fundamentals | None:
     _check_optional_decimal(latest.roe, f"{where} roe")
     _check_optional_decimal(latest.debt_to_equity, f"{where} debt_to_equity")
     _check_optional_decimal(latest.market_cap, f"{where} market_cap")
+    if not isinstance(latest.debt_assumed_zero, bool):
+        raise BadData(f"{where} debt_assumed_zero must be True or False")
+    if latest.debt_assumed_zero and latest.debt_to_equity != 0:
+        raise BadData(f"{where} debt_assumed_zero needs debt_to_equity 0")
     if latest.market_cap is not None and latest.market_cap < 0:
         raise BadData(f"{where} market_cap is negative: {latest.market_cap}")
     return latest

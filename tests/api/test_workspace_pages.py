@@ -137,6 +137,24 @@ def test_research_search_finds_by_name_too(store):
     assert 'href="/symbols/ACME"' in text and 'href="/symbols/BOLT"' not in text
 
 
+def test_research_marks_a_quality_score_that_counted_no_debt_row_as_zero(store, monkeypatch):
+    from dataclasses import replace
+
+    real = pages.queries.screen_run
+
+    def flagged(st, run_id):
+        screen = real(st, run_id)
+        result = copy.deepcopy(screen.result)
+        result["scored"][0]["raw"]["debt_assumed_zero"] = True
+        return replace(screen, result=result)
+
+    monkeypatch.setattr(pages.queries, "screen_run", flagged)
+    with client_for(store) as client:
+        text = client.get("/research?run=1").text
+    assert text.count("no debt row: counted as 0") == 1
+    assert "Debt assumed zero" in text  # the help beside it
+
+
 # Portfolio -------------------------------------------------------------------------------------
 
 
@@ -336,7 +354,7 @@ def test_the_symbol_chart_is_in_the_symbols_own_currency(store):
                 d = start + delta(days=i)
                 if d.weekday() < 5 and d <= as_of:
                     p = Decimal("150.00")
-                    out.append(Bar(d, p, p, p, p, 100000))
+                    out.append(Bar(d, p, p, p, p, p, 100000))
             return {s: tuple(out) for s in symbols}
 
     with client_for(store, Dollars()) as client:
@@ -394,7 +412,7 @@ def test_performance_never_measures_a_buy_backwards_in_time(store):
             while d <= as_of:
                 if d.weekday() < 5:
                     p = Decimal(d.day)
-                    out.append(Bar(d, p, p, p, p, 1000))
+                    out.append(Bar(d, p, p, p, p, p, 1000))
                 d += timedelta(days=1)
             return {s: tuple(out) for s in symbols}
 

@@ -41,7 +41,7 @@ def store():
 
 def bar(day: date, close: str, high: str | None = None, low: str | None = None) -> Bar:
     c = Decimal(close)
-    return Bar(day, c, Decimal(high or close), Decimal(low or close), c, 1000)
+    return Bar(day, c, Decimal(high or close), Decimal(low or close), c, c, 1000)
 
 
 def weekdays(end: date, n: int) -> list[date]:
@@ -176,7 +176,7 @@ def test_held_position_missing_from_the_data_fails(store, provider):
 
 
 def test_pack_names_the_symbol_with_no_bars_in_the_last_year(store, tmp_path):
-    old = HEADER + "2025-09-01,9.00,9.00,9.00,9.00,1\n"
+    old = HEADER + "2025-09-01,9.00,9.00,9.00,9.00,9.00,1\n"
     p = FileDataProvider(write_dir(tmp_path / "d", bars={"AAA": old, "BBB": old}))
     run = screened(store)
     (candidate,) = store.get_candidates(run.id)
@@ -185,8 +185,8 @@ def test_pack_names_the_symbol_with_no_bars_in_the_last_year(store, tmp_path):
 
 
 def test_mark_to_market_uses_the_last_close_on_or_before_as_of(tmp_path):
-    text = HEADER + "2026-11-26,9.00,9.00,9.00,9.00,1\n2026-11-27,9.50,9.50,9.50,9.50,1\n"
-    text += "2026-11-30,20.00,20.00,20.00,20.00,1\n"
+    text = HEADER + "2026-11-26,9.00,9.00,9.00,9.00,9.00,1\n2026-11-27,9.50,9.50,9.50,9.50,9.50,1\n"
+    text += "2026-11-30,20.00,20.00,20.00,20.00,20.00,1\n"
     p = FileDataProvider(write_dir(tmp_path / "d", bars={"AAA": text, "BBB": text}))
     (marked,) = mark_to_market(
         [Position("AAA", 10, Decimal("1.00"), "GBP")], p, AS_OF, CALENDAR, max_stale=5
@@ -201,7 +201,7 @@ def test_mark_to_market_uses_the_last_close_on_or_before_as_of(tmp_path):
 )
 def test_mark_to_market_flags_a_price_older_than_the_staleness_limit(tmp_path, last, age, stale):
     """Ages count trading days after the last close up to as_of, as the screener does."""
-    text = HEADER + f"{last},9.00,9.00,9.00,9.00,1\n"
+    text = HEADER + f"{last},9.00,9.00,9.00,9.00,9.00,1\n"
     p = FileDataProvider(write_dir(tmp_path / "d", bars={"AAA": text, "BBB": text}))
     (marked,) = mark_to_market(
         [Position("AAA", 10, Decimal("1.00"), "GBP")], p, AS_OF, CALENDAR, max_stale=5
@@ -228,3 +228,14 @@ def test_mark_to_market_refuses_a_position_whose_currency_the_data_disagrees_wit
         [Position("BBB", 10, Decimal("1.00"), "GBP")], p, AS_OF, CALENDAR, max_stale=5
     )
     assert marked.currency == "GBP"
+
+
+def test_the_price_summary_uses_the_traded_prices_not_the_adjusted_close():
+    from dataclasses import replace
+
+    days = weekdays(date(2026, 11, 27), 30)[::-1]
+    bars = [bar(d, "10.00") for d in days[:-1]] + [bar(days[-1], "12.50", high="13.00")]
+    adjusted = [replace(b, adj_close=b.close / 2) for b in bars]
+    s = price_summary(adjusted, date(2026, 11, 27))
+    assert s.last_close == Decimal("12.50") and s.high_52w == Decimal("13.00")
+    assert s.change_1m == 0.25  # 12.50 / 10.00 - 1 on traded closes

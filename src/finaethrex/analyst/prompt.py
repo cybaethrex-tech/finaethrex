@@ -86,11 +86,13 @@ def _pack_data(pack: EvidencePack) -> str:
             "last_close": pack.price.last_close,
             "high_52w": pack.price.high_52w,
             "low_52w": pack.price.low_52w,
-            "change_1m": pack.price.change_1m,
-            "change_12m": pack.price.change_12m,
+            "price_change_1m_excluding_dividends": pack.price.change_1m,
+            "price_change_12m_excluding_dividends": pack.price.change_12m,
         },
         "fundamentals": [
+            # The flag is only written when set, so a pack without it gives the same prompt.
             {"published_on": f.published_on, "period_end": f.period_end, "values": f.values}
+            | ({"debt_assumed_zero": True} if f.debt_assumed_zero else {})
             for f in sorted(pack.fundamentals, key=lambda f: f.published_on)
         ],
     }
