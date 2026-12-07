@@ -6,13 +6,15 @@ risk limits or the data provider, and a figure that cannot be known says why.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 from finaethrex.api import charts, queries, workspace
 from finaethrex.api.equity import EquityNote, equity_note
+from finaethrex.api.listing import LISTINGS, UNKNOWN, Listing
 from finaethrex.api.reasons import plain
 from finaethrex.data import DataError, DataProvider
 from finaethrex.risk import Decision
@@ -190,6 +192,9 @@ class ResearchRow:
     proposal_id: int | None = None
     held: bool = False  # a held position reviewed by the analyst, outside the screen
     debt_assumed_zero: bool = False  # quality counted a missing debt row as no debt
+    listing: Listing = UNKNOWN  # where the data source says it is listed
+    currency: str | None = None  # its price currency in the data source; None: unknown
+    trend: charts.Trend | None = None  # its closes up to the run's as_of, when enough
 
 
 def _row_status(store: Store, run_id: int, symbol: str, scored: dict | None, result: dict):
@@ -302,6 +307,64 @@ class Research:
     sort: str
     direction: str
     counts: dict[str, int] = field(default_factory=dict)
+    country: str = ""  # a key of countries, or "" for all
+    currency: str = ""  # a key of currencies, or "" for all
+    view: str = "table"  # "table", or "grouped": one table per country
+    countries: dict[str, tuple[Listing, int]] = field(default_factory=dict)
+    currencies: dict[str, int] = field(default_factory=dict)  # "GBP": 97, ..., "unknown"
+    groups: list[tuple[Listing, list[ResearchRow]]] = field(default_factory=list)
+
+
+RESEARCH_VIEWS = ("table", "grouped")
+UNKNOWN_KEY = "unknown"
+
+
+def country_key(listing: Listing) -> str:
+    """The filter's value for a country: "uk", "us" or "unknown"."""
+    return listing.short.lower() if listing.known else UNKNOWN_KEY
+
+
+def _listed_currency(provider: DataProvider | None, symbol: str) -> str | None:
+    if provider is None:
+        return None
+    try:
+        return provider.currency(symbol)
+    except DataError:
+        return None
+    except Exception as exc:  # a display aid: never stop the page
+        logger.error("data source failed for a currency: %s", type(exc).__name__)
+        return None
+
+
+def _trend(provider: DataProvider | None, symbol: str, as_of: date | None) -> charts.Trend | None:
+    """The row's sparkline from the data source's closes up to the run's as_of: one
+    lookup per symbol, which the provider answers from its cached as_of cut."""
+    if provider is None or as_of is None:
+        return None
+    try:
+        bars = provider.bars([symbol], as_of).get(symbol, ())
+    except DataError:
+        return None
+    except Exception as exc:
+        logger.error("data source failed for bars: %s", type(exc).__name__)
+        return None
+    return charts.close_trend(bars)
+
+
+def _place(
+    rows: list[ResearchRow],
+    provider: DataProvider | None,
+    listing: Callable[[str], Listing] | None,
+) -> list[ResearchRow]:
+    """Each row with where it is listed and its currency, from the data source."""
+    return [
+        replace(
+            r,
+            listing=listing(r.symbol) if listing is not None else UNKNOWN,
+            currency=_listed_currency(provider, r.symbol),
+        )
+        for r in rows
+    ]
 
 
 def research(
@@ -313,10 +376,18 @@ def research(
     status: str = "",
     sort: str = "rank",
     direction: str = "asc",
+    listing: Callable[[str], Listing] | None = None,
+    country: str = "",
+    currency: str = "",
+    view: str = "table",
 ) -> Research:
+    """A run's universe, filtered and sorted. ``country`` and ``currency`` are checked
+    against the values present (unknown ones mean all); ``listing`` is the dashboard's
+    :class:`~finaethrex.api.listing.Listings`, so a market is never read from a symbol."""
     runs = queries.all_runs(store)
+    view = view if view in RESEARCH_VIEWS else "table"
     if run is None:
-        return Research(None, runs, None, [], 0, q, status, "rank", "asc")
+        return Research(None, runs, None, [], 0, q, status, "rank", "asc", view=view)
     screen = queries.screen_run(store, run.id)
     result = screen.result if screen is not None and isinstance(screen.result, dict) else {}
     rows: list[ResearchRow] = []
@@ -405,8 +476,18 @@ def research(
                 )
             )
             listed.add(c.symbol)
+    rows = _place(rows, provider, listing)
     total = len(rows)
     counts = {s: sum(1 for r in rows if r.status == s) for s in STATUSES}
+    # Every country we have display text for, and unknown; each currency present, and
+    # unknown. Counts, like the statuses', are of the whole universe.
+    countries = {
+        country_key(c): (c, sum(1 for r in rows if r.listing == c))
+        for c in (*LISTINGS.values(), UNKNOWN)
+    }
+    found = sorted({r.currency for r in rows if r.currency is not None})
+    currencies = {c: sum(1 for r in rows if r.currency == c) for c in found}
+    currencies[UNKNOWN_KEY] = sum(1 for r in rows if r.currency is None)
     needle = q.strip().lower()
     if needle:
         rows = [r for r in rows if needle in r.symbol.lower() or needle in (r.name or "").lower()]
@@ -414,11 +495,27 @@ def research(
         rows = [r for r in rows if r.status == status]
     else:
         status = ""
+    if country in countries:
+        rows = [r for r in rows if country_key(r.listing) == country]
+    else:
+        country = ""
+    if currency in currencies:
+        rows = [r for r in rows if (r.currency or UNKNOWN_KEY) == currency]
+    else:
+        currency = ""
     rows, sort, direction = workspace.sort_rows(rows, RESEARCH_SORT, sort, direction)
+    as_of = workspace.run_as_of(store, run.id)
+    rows = [replace(r, trend=_trend(provider, r.symbol, as_of)) for r in rows]
+    groups = []
+    if view == "grouped":
+        for _key, (c, _n) in countries.items():
+            mine = [r for r in rows if r.listing == c]
+            if mine:
+                groups.append((c, mine))
     return Research(
         run,
         runs,
-        workspace.run_as_of(store, run.id),
+        as_of,
         rows,
         total,
         q,
@@ -426,6 +523,12 @@ def research(
         sort,
         direction,
         counts,
+        country,
+        currency,
+        view,
+        countries,
+        currencies,
+        groups,
     )
 
 

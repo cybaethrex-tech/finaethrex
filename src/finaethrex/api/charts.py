@@ -301,6 +301,44 @@ def sparkline(points: Sequence[Point]) -> Spark | None:
     return Spark(line, area, len(points))
 
 
+TREND_BARS = 63  # about three months of trading days: a table row's trend window
+
+
+@dataclass(frozen=True)
+class Trend:
+    """A table row's price trend: the newest ``TREND_BARS`` daily closes as a sparkline,
+    and the change from the first of them to the last, for its colour and its words."""
+
+    spark: Spark
+    change_pct: Decimal  # rounded to one place
+    direction: str  # "up", "down" or "flat", from the rounded change
+
+    @property
+    def text(self) -> str:
+        """The words for the line: "up 4.2% over 3 months (63 trading days)"."""
+        span = f"over 3 months ({TREND_BARS} trading days)"
+        if self.direction == "flat":
+            return f"flat {span}"
+        return f"{self.direction} {fmt.pct(abs(self.change_pct), 1)} {span}"
+
+
+def close_trend(bars: Sequence[Bar], window: int = TREND_BARS) -> Trend | None:
+    """The trend of the newest ``window`` closes (bars oldest first, already cut at the
+    run's as_of by the provider). Fewer bars, or a first close not above zero, draw
+    nothing: a shorter line would not cover the window its words name."""
+    recent = list(bars)[-window:]
+    if window < 2 or len(recent) < window or recent[0].close <= 0:
+        return None
+    points = [Point(datetime.combine(b.date, datetime.min.time()), b.close) for b in recent]
+    spark = sparkline(points)
+    if spark is None:
+        return None
+    first, last = recent[0].close, recent[-1].close
+    change = ((last / first - 1) * 100).quantize(Decimal("0.1"))
+    direction = "up" if change > 0 else "down" if change < 0 else "flat"
+    return Trend(spark, change, direction)
+
+
 @dataclass(frozen=True)
 class Bar_:
     label: str
