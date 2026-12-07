@@ -63,7 +63,7 @@ def test_enrol_writes_a_working_account(tmp_path):
 def test_enrol_shows_the_key_and_the_setup_uri_but_never_the_password(tmp_path):
     _, _, shown = run(tmp_path)
     assert "JBSW Y3DP EHPK 3PXP" in shown  # grouped as the app asks for it
-    assert "otpauth://totp/Finaethrex:admin?secret=" + SECRET in shown
+    assert "otpauth://totp/Tradaethrex:admin?secret=" + SECRET in shown
     assert PASSWORD not in shown
 
 

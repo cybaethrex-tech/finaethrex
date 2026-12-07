@@ -5,7 +5,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ title }} · Finaethrex</title>
+<title>{{ title }} · Tradaethrex</title>
 <link rel="stylesheet" href="/static/app.css">
 {#- Not deferred: it sets the remembered theme before the first paint. #}
 <script src="/static/app.js"></script>
@@ -20,7 +20,7 @@
 <div class="shell{{ '' if nav_on else ' shell-bare' }}">
   {% if nav_on %}
   <nav class="sidebar" aria-label="Main">
-    <a class="brand" href="/">{{ logo() }}<span><strong>Finaethrex</strong><small>Research workspace</small></span></a>
+    <a class="brand" href="/">{{ logo() }}<span><strong>Tradaethrex</strong><small>Research workspace</small></span></a>
     <ul class="nav">
       {% for href, label, match in [
           ("/", "Home", path == "/"),

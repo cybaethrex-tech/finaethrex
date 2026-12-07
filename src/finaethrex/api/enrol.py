@@ -20,6 +20,7 @@ from pathlib import Path
 
 from finaethrex.api.login_account import (
     ENV_KEYS,
+    ISSUER,
     MIN_PASSWORD,
     PASSWORD_ENV,
     TOTP_ENV,
@@ -82,7 +83,7 @@ def enrol(
     grouped = " ".join(secret[i : i + 4] for i in range(0, len(secret), 4))
     out("")
     out("In Google Authenticator: + > Enter a setup key")
-    out(f"  Account name: Finaethrex ({args.user})")
+    out(f"  Account name: {ISSUER} ({args.user})")
     out(f"  Your key:     {grouped}")
     out("  Type of key:  Time based")
     out(f"Or open this setup link with the app: {otpauth_uri(args.user, secret)}")

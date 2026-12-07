@@ -71,7 +71,7 @@ def test_a_new_secret_is_160_bits_of_base32():
 def test_the_setup_uri_names_the_issuer_and_the_user():
     uri = otpauth_uri("admin", "JBSWY3DPEHPK3PXP")
     assert uri == (
-        "otpauth://totp/Finaethrex:admin?secret=JBSWY3DPEHPK3PXP&issuer=Finaethrex"
+        "otpauth://totp/Tradaethrex:admin?secret=JBSWY3DPEHPK3PXP&issuer=Tradaethrex"
         "&algorithm=SHA1&digits=6&period=30"
     )
 
