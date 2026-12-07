@@ -88,3 +88,10 @@ Rated below important. One line each.
 
 - A proposal whose run has a proposer record but no saved snapshot now shows its loss at the stop with no "% of equity" and no reason: `equity_currency` comes from the snapshot only (`api/queries.py:291`). Take the currency from the proposer record too, or say why the share is missing.
 - The largest-position meter leaves out holdings counted at an exchange rate, so it can understate the largest position; and `api/demo.py:244` adds the demo holdings whatever their currency (all pounds today). Both wait for the conversion PR.
+
+## From the review of PR #28 (stops and closed books)
+
+- "If every stop were hit" disappears for the whole account when one symbol's recorded lots are all sold while shares of it are still held (e.g. a starting holding): its stop is cleared, and `portfolio()` withholds the total if any counted row has no stop (`api/pages.py:615`). Count such a holding as unknown in the reason and keep the others' figure.
+- "Every recorded trade in X is closed" also shows when the platform only ever sold X (a starting holding, no recorded buy): `cost_basis` makes a book for any sell. Use the "closed" wording only when a buy was matched (`api/workspace.py:255`).
+- `PositionRow.through_stop` is true for stale and foreign rows, but `loss_if_stopped` covers counted rows only; the template filters, but give both the same condition (`api/workspace.py:176`).
+- Pre-existing: `to_stop_pct` and `to_target_pct` divide by `last_price` with no zero guard, so a priced holding at 0 with a stop returns a 500 on Home and Portfolio (`api/workspace.py:171`).
