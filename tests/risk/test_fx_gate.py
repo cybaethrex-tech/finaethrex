@@ -65,6 +65,35 @@ def test_a_rate_expired_at_the_check_blocks_the_entry(flat, limits):
     assert "the rate has expired" in detail and "a fresh run or a data refresh" in detail
 
 
+TOMORROW = ExchangeRate("GBPUSD", D("1.25"), NOW.date() + timedelta(days=1))
+
+
+def test_a_rate_dated_after_the_check_blocks_the_entry(flat, limits):
+    """A rate from the future cannot be right; its age would come out as 0 (fresh)."""
+    [v] = run_gate([usd(qty=56)], rated(flat, TOMORROW), limits)
+    only_code(v, Code.FX_RATE_MISSING)
+    detail = v.reasons[0].detail
+    assert "GBPUSD rate of 2026-11-28 is dated after 2026-11-27" in detail
+    assert v.fx_rate is None
+
+
+def test_a_rate_dated_after_the_check_still_passes_the_exit(flat, limits):
+    account = replace(flat, positions=(Position("AMZN", 10, D(100), "USD"),), fx_rates=(TOMORROW,))
+    [v] = run_gate([exit_order("AMZN", 10, currency="USD")], account, limits)
+    assert v.passed, v.reasons
+
+
+def test_a_holding_with_a_rate_dated_after_the_check_counts_as_zero(flat, limits):
+    account = replace(flat, positions=(Position("SPY", 10, D(500), "USD"),), fx_rates=(TOMORROW,))
+    assert equity_for_risk(account, limits, NOW) == flat.cash
+
+
+def test_a_rate_dated_the_day_of_the_check_is_accepted(flat, limits):
+    [v] = run_gate([usd(qty=56)], rated(flat, FRESH), limits)
+    assert v.passed and v.fx_rate == FRESH
+    assert FRESH.date == NOW.date()
+
+
 def test_a_rate_fresh_at_the_run_expires_by_a_later_approval(flat, limits):
     """The same stored rate: fine at the run, expired when Approve is clicked later."""
     account = rated(flat, FRESH)

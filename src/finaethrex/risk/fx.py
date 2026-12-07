@@ -18,7 +18,8 @@ conversion:
 In the base currency each of these is the amount itself.
 
 A rate is judged by its age at the time of the check, in weekdays (currencies trade on
-exchange holidays): older than ``max_rate_age_weekdays`` and it has expired. Nothing in a
+exchange holidays): older than ``max_rate_age_weekdays`` and it has expired; dated after
+the day of the check and it is unusable. Nothing in a
 currency without a fresh rate can be valued: such a holding counts as zero, like a stale
 price, and an entry in it is blocked. Exits never need a rate.
 """
@@ -149,6 +150,12 @@ def conversions(
             problems[quote] = f"the account holds {len(items_for)} {base}{quote} rates"
             continue
         rate = items_for[0]
+        if rate.date > today:  # its age would come out as 0, and look fresh
+            problems[quote] = (
+                f"the {rate.pair} rate of {rate.date} is dated after {today}, the day of the "
+                "check: a rate from the future cannot be used"
+            )
+            continue
         age = rate_age(rate, now)
         if age > limits.max_rate_age_weekdays:
             problems[quote] = (

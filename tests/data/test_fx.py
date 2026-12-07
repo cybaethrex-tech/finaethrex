@@ -176,6 +176,13 @@ def test_a_rate_is_stale_after_the_limit_in_weekdays():
     assert late.stale and late.age == 4 and late.date == date(2026, 11, 27)
 
 
+def test_a_rate_dated_after_as_of_is_never_marked():
+    rows = [RateRow(date(2026, 11, 26), Decimal("1.26")), RateRow(date(2026, 11, 30), Decimal("9"))]
+    rate = mark_rate(rows, "GBPUSD", date(2026, 11, 27), max_age=3)
+    assert (rate.date, rate.rate) == (date(2026, 11, 26), Decimal("1.26"))
+    assert mark_rate(rows[1:], "GBPUSD", date(2026, 11, 27), max_age=3) is None
+
+
 def test_no_rate_on_or_before_as_of_is_none():
     assert mark_rate((), "GBPUSD", AS_OF, max_age=3) is None
     assert mark_rate(_rows(date(2026, 11, 30)), "GBPUSD", AS_OF, max_age=3) is None
