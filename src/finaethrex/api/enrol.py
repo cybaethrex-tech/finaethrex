@@ -18,7 +18,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from finaethrex.api.credentials import (
+from finaethrex.api.login_account import (
     ENV_KEYS,
     MIN_PASSWORD,
     PASSWORD_ENV,

@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from finaethrex.account import SnapshotAccountProvider
 from finaethrex.api import create_app
-from finaethrex.api.credentials import (
+from finaethrex.api.login_account import (
     PASSWORD_ENV,
     TOTP_ENV,
     USER_ENV,

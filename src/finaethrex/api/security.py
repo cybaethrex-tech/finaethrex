@@ -27,7 +27,7 @@ from urllib.parse import parse_qsl, urlsplit
 from finaethrex.api.clock import Clock
 
 if TYPE_CHECKING:
-    from finaethrex.api.credentials import Account
+    from finaethrex.api.login_account import Account
 
 TOKEN_ENV = "FINAETHREX_DASHBOARD_TOKEN"
 MIN_TOKEN_LENGTH = 16

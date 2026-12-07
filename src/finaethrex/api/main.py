@@ -20,8 +20,8 @@ from fastapi import FastAPI
 from finaethrex.account import SnapshotAccountProvider
 from finaethrex.api.app import create_app
 from finaethrex.api.clock import Clock, SystemClock
-from finaethrex.api.credentials import account_from_env
 from finaethrex.api.data_source import DashboardDataSource
+from finaethrex.api.login_account import account_from_env
 from finaethrex.api.security import (
     TOKEN_ENV,
     DashboardConfigError,

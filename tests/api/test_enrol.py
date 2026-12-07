@@ -8,14 +8,14 @@ from datetime import UTC, datetime
 
 import pytest
 
-from finaethrex.api.credentials import (
+from finaethrex.api.enrol import enrol
+from finaethrex.api.login_account import (
     PASSWORD_ENV,
     TOTP_ENV,
     USER_ENV,
     account_from_env,
     totp,
 )
-from finaethrex.api.enrol import enrol
 
 NOW = datetime(2026, 12, 7, 16, 0, 5, tzinfo=UTC)
 SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"

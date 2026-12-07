@@ -32,9 +32,9 @@ from finaethrex.account import AccountProvider
 from finaethrex.api import decisions, pages, queries, workspace
 from finaethrex.api import format as fmt
 from finaethrex.api.clock import Clock
-from finaethrex.api.credentials import Account
 from finaethrex.api.decisions import BadText, Result, clean_text
 from finaethrex.api.glossary import GLOSSARY
+from finaethrex.api.login_account import Account
 from finaethrex.api.security import (
     CLIENT_HEADER,
     LOGIN_COOKIE,
