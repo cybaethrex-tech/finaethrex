@@ -685,11 +685,48 @@ label, .label { font-size: var(--fs-1); color: var(--text-muted); font-weight: 6
 .gate { display: grid; gap: var(--s2); }
 .badge-warning { border-color: var(--border-strong); }
 
+/* Home's world-markets strip (_world_markets.html): local time and usual hours for six
+   exchanges; OPEN or CLOSED, as a word, only for London and New York */
+.world { margin-bottom: var(--s4); }
+.world-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s3); margin: 0 0 var(--s2); font-size: var(--fs-2); font-weight: 600; color: var(--text); }
+.world-note { font-size: var(--fs-1); font-weight: 400; color: var(--text-muted); }
+.world-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--s2); }
+.world-market {
+  display: grid; gap: 2px; min-width: 0; padding: var(--s2) var(--s3);
+  background: linear-gradient(180deg, var(--wash-violet), var(--surface) 70%);
+  border: 1px solid var(--border); border-radius: var(--radius); box-shadow: inset 0 2px 0 var(--border-strong);
+}
+.world-market.is-open { background: linear-gradient(180deg, var(--wash-teal), var(--surface) 70%); box-shadow: inset 0 2px 0 var(--teal); }
+.world-head { display: flex; align-items: center; gap: var(--s2); min-width: 0; font-size: var(--fs-2); }
+.world-city { font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.world-name { margin-left: auto; font-size: var(--fs-1); color: var(--text-muted); }
+.world-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+.world-time { font-family: var(--mono); font-size: var(--fs-4); font-weight: 600; color: var(--text); }
+.world-pill {
+  display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em; border: 1px solid var(--border-strong); color: var(--text-muted);
+}
+.is-open .world-pill { color: var(--teal); border-color: var(--teal); background: var(--wash-teal); }
+.world-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.world-hours { display: flex; flex-wrap: wrap; gap: 0 4px; font-size: var(--fs-1); color: var(--text-muted); }
+
+/* Home's top movers: rises and falls side by side, each change signed and marked */
+.movers-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); margin-bottom: var(--s3); }
+.movers-head p { max-width: 90ch; }
+.movers-head .view-toggle { margin: 0; }
+.movers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4); align-items: start; }
+.movers-table caption { text-align: left; font-weight: 600; padding-bottom: var(--s2); color: var(--text); }
+table.data.movers-table td.mover-name { white-space: normal; min-width: 0; }
+table.data.movers-table th, table.data.movers-table td { padding-left: var(--s2); padding-right: var(--s2); }
+.mover-pct { font-weight: 600; white-space: nowrap; }
+
 /* responsive: 1440 and 1280 keep the side navigation; below 1024 it becomes a row of
    links above the page, so 768 keeps its content width. Tables scroll in their card. */
 
 @media (max-width: 1279px) {
   .tiles, .tiles-4 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .world-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .movers { grid-template-columns: minmax(0, 1fr); }
   .rec-body { grid-template-columns: minmax(0, 1fr); }
   .tl-item { grid-template-columns: 150px minmax(0, 1fr); }
   .tl-kind, .tl-link { grid-column: auto; }
@@ -700,9 +737,11 @@ label, .label { font-size: var(--fs-1); color: var(--text-muted); font-weight: 6
 }
 
 @media (max-width: 1023px) {
-  .shell { grid-template-columns: minmax(0, 1fr); }
+  /* the navigation row keeps its own height: a short page's spare height goes below the
+     content, never into the rows of links (it used to stretch them apart) */
+  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .sidebar {
-    position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center;
+    position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; align-content: flex-start;
     gap: var(--s2) var(--s4); border-right: 0; border-bottom: 1px solid var(--border); padding: var(--s2) var(--s4);
   }
   .nav { display: flex; flex-wrap: wrap; gap: var(--s1); }
@@ -721,6 +760,11 @@ label, .label { font-size: var(--fs-1); color: var(--text-muted); font-weight: 6
    its status, full width, on the second; the rest is on each symbol's own page, as the
    note above the table says */
 @media (max-width: 639px) {
+  .world-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* a phone: the name goes (it is on the symbol's page), the flag wraps under the symbol */
+  .movers-table .mover-name, .movers-table thead th:nth-child(2) { display: none; }
+  table.data.movers-table th, table.data.movers-table td { padding-left: var(--s1); padding-right: var(--s1); white-space: normal; }
+  .movers-table .row-trend .spark { width: 44px; }
   table.research thead { position: sticky; top: 0; z-index: 1; }
   table.research tr { display: grid; grid-template-columns: minmax(0, 1fr) 80px 92px; border-bottom: 1px solid var(--border); }
   table.research :is(th, td) { display: block; border-bottom: 0; }

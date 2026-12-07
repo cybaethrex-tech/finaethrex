@@ -119,7 +119,6 @@ Rated below important. One line each.
 
 - `Listings.markets()` calls `source.universe(today)` just to read each instrument's market: that builds a whole `today` cut, which pushes a run date's cut out of the data source's four-cut cache and copies every symbol's bars (`api/listing.py`). Read the markets from the loaded manifest instead.
 - `/activity`, `/attention` and `/proposals/{pid}/trace` don't refresh the data source before drawing listings, so a newly imported symbol can show "unknown" there until another page refreshes it; the comment in `api/app.py` saying every page refreshes is wrong.
-- A failed lookup is cached for the rest of the day, so one transient error shows "unknown" for every symbol until midnight UTC (`api/listing.py`). Don't cache failures.
 - Screen readers read the hidden "Listed in …" text as part of headings (attention) and table row headers; keep it out of `h2`/`th` or use `aria-describedby` (`_ui.html`, `symbol`).
 - On Activity fill entries the flag follows the price ("… at $12.30 [flag] US") and reads as a price marker; put it beside the symbol (`activity.html`).
 
@@ -140,3 +139,11 @@ Rated below important. One line each.
 - `_fit` drops one tiny tile per pass and re-lays everything, under the app's request lock; drop every tile below the minimum share in one pass first.
 - Without holiday lists loaded, every company leaves the map the day after a holiday (and for a week in Week view), each named "a close is missing in the period". Say on the page that holidays are unknown instead.
 - BRK.B.US is "Too small to draw": its market value in the data looks wrong; check the importer's figure for it.
+
+## From the review of PR #35 (Home: top movers, world markets, position lines)
+
+- Home now does the movers' work on every request: a name, a currency and the bars for each of the ~270 symbols in the run's universe, under the app's request lock (`home_movers` in `api/pages.py`). Cache the result per data-directory change and day, or read names and currencies from the loaded manifest in one pass.
+- The positions' price lines ask the data source for bars once per holding (`workspace.with_trends`); ask once for every listed holding.
+- One symbol whose name, currency or bars read fails blanks the whole movers panel ("could not be read for the movers"), because `_Guarded` stops after the first error. Leave that symbol out instead, and count it as not measured.
+- `Listings.failed` isn't cleared when a later read in the same request succeeds (only `retry()` clears it), so after a data-source refresh mid-request the movers can still say "could not be read". Set `_failed = False` on a successful read (`api/listing.py`, `markets`).
+- `Listings.retry()` runs in its own middleware outside the app lock, so overlapping requests can clear each other's cache mid-page; keep the failure per request instead.

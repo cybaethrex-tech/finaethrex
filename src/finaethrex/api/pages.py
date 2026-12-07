@@ -12,7 +12,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from finaethrex.api import charts, heatmap, queries, workspace
+from finaethrex.api import charts, heatmap, movers, queries, workspace
 from finaethrex.api.equity import EquityNote, equity_note
 from finaethrex.api.listing import LISTINGS, UNKNOWN, Listing
 from finaethrex.api.reasons import plain
@@ -571,6 +571,83 @@ def research(
     )
 
 
+# Home's top movers -------------------------------------------------------------------------
+
+
+COULD_NOT_READ_MOVERS = "The data source could not be read for the movers."
+
+
+def run_universe(store: Store, run_id: int) -> list[str]:
+    """A run's universe as its screen recorded it, scored then excluded, then any held
+    candidate the screen did not list. An entry without a symbol is skipped."""
+    screen = queries.screen_run(store, run_id)
+    result = screen.result if screen is not None and isinstance(screen.result, dict) else {}
+    entries = [*(result.get("scored") or []), *(result.get("excluded") or [])]
+    out = [e.get("symbol") for e in entries if isinstance(e, dict)]
+    out += [c.symbol for c in store.get_candidates(run_id) if c.origin == "held"]
+    return list(dict.fromkeys(s for s in out if isinstance(s, str) and s))
+
+
+def home_movers(
+    store: Store,
+    provider: DataProvider | None,
+    listing: Callable[[str], Listing] | None,
+    today: date,
+    period: str = "day",
+    calendars: Mapping[str, TradingCalendar] | None = None,
+) -> movers.Movers:
+    """The top movers among the latest successful run's universe and the symbols held,
+    from the data source's closes up to ``today``. Any unexpected error costs the
+    panel, with a reason, never the page."""
+    period = period if period in heatmap.PERIODS else "day"
+    try:
+        return _home_movers(store, provider, listing, today, period, calendars)
+    except Exception as exc:  # a display aid: never stop Home
+        logger.error("top movers failed: %s", type(exc).__name__)
+        return movers.Movers(period, problem="The top movers could not be worked out.")
+
+
+def _home_movers(
+    store: Store,
+    provider: DataProvider | None,
+    listing: Callable[[str], Listing] | None,
+    today: date,
+    period: str,
+    calendars: Mapping[str, TradingCalendar] | None,
+) -> movers.Movers:
+    if provider is None:
+        return movers.Movers(period, problem=NO_DATA)
+    run_id = store.latest_succeeded_run_id()
+    symbols = run_universe(store, run_id) if run_id is not None else []
+    snapshot = store.latest_snapshot()
+    symbols += [p.symbol for p in snapshot.positions] if snapshot is not None else []
+    symbols = list(dict.fromkeys(symbols))
+    if not symbols:
+        return movers.Movers(period, problem="No successful run and no holding to measure.")
+    source = _Guarded(provider)
+    places = {s: listing(s) if listing is not None else UNKNOWN for s in symbols}
+    listed = [s for s in symbols if places[s].known]
+    if getattr(listing, "failed", False):  # every symbol unknown: the read failed
+        return movers.Movers(period, problem=COULD_NOT_READ_MOVERS)
+    if not listed:
+        return movers.Movers(period, problem="The data source lists none of the symbols.")
+    found = source.ask("bars", lambda p: p.bars(listed, today))
+    entries = [
+        heatmap.Entry(
+            s,
+            source.ask("a name", lambda p, s=s: p.name(s)),
+            places[s],
+            source.ask("a currency", lambda p, s=s: p.currency(s)),
+            (found or {}).get(s, ()),
+            None,
+        )
+        for s in listed
+    ]
+    if source.failed:
+        return movers.Movers(period, problem=COULD_NOT_READ_MOVERS)
+    return replace(movers.build(entries, today, period, calendars), asked=len(symbols))
+
+
 # the Symbol page -------------------------------------------------------------------------------
 
 
@@ -735,10 +812,16 @@ def equity_points(store: Store) -> tuple[list[charts.Point], str]:
 
 
 def portfolio(
-    store: Store, provider: DataProvider | None, sort: str = "symbol", direction: str = "asc"
+    store: Store,
+    provider: DataProvider | None,
+    sort: str = "symbol",
+    direction: str = "asc",
+    today: date | None = None,
 ) -> Portfolio:
     snapshot = store.latest_snapshot()
     rows = workspace.position_rows(store, snapshot, provider)
+    if today is not None:
+        rows = workspace.with_trends(rows, provider, today)
     rows, sort, direction = workspace.sort_rows(rows, workspace.SORT_KEYS, sort, direction)
     note = equity_note(snapshot)
     alloc = None

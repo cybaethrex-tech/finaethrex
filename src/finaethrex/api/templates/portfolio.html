@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import alert, badge, card, empty, equity_note, help, missing, pnl, sort_th, symbol, term %}
-{% from "_charts.html" import bars_chart, chart_frame %}
+{% from "_charts.html" import bars_chart, chart_frame, trend_cell %}
 {% block subtitle %}<p class="subtitle">What is held, how the equity used for risk is spread, what every stop would cost, and how equity has moved.</p>{% endblock %}
 {% block content %}
 {% set pf = portfolio %}
@@ -15,7 +15,7 @@
   <div class="table-scroll"><table class="data">
     <caption class="sr-only">Positions, sortable by the column headers</caption>
     <thead><tr>
-      {{ sort_th("Symbol", "symbol", pf.sort, pf.direction) }}<th scope="col">Name</th>
+      {{ sort_th("Symbol", "symbol", pf.sort, pf.direction) }}<th scope="col">3-month price</th><th scope="col">Name</th>
       {{ sort_th("Quantity", "qty", pf.sort, pf.direction, True) }}
       <th scope="col" class="num">Average cost{{ help("average_cost") }}</th><th scope="col" class="num">Last price</th>
       {{ sort_th("Value", "value", pf.sort, pf.direction, True) }}
@@ -26,6 +26,7 @@
     <tbody>{% for r in pf.rows %}
     <tr>
       <th scope="row">{{ symbol(r.symbol) }}{% if r.kind != "counted" %} {{ badge("warn", {"stale": "stale", "unpriced": "no price", "foreign": r.currency}[r.kind]) }}{% endif %}</th>
+      <td class="trend-cell">{{ trend_cell(r.trend) }}</td>
       <td>{{ r.name or "—" }}</td><td class="num">{{ r.qty | number }}</td>
       <td class="num">{{ r.avg_cost | money(r.currency) if r.avg_cost is not none else "—" }}</td>
       <td class="num">{% if r.kind == "unpriced" %}unknown{% else %}{{ r.last_price | money(r.currency) }}<span class="cell-sub">{{ r.price_date | day }}</span>{% endif %}</td>

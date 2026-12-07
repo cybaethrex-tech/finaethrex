@@ -1,0 +1,21 @@
+{#- Home's world-markets strip: the same cards as the sign-in page's (api/world_markets.py),
+    restyled for the dashboard. OPEN or CLOSED only where a holiday list backs it (London
+    and New York); every other exchange shows its local time and usual weekday hours. -#}
+{% from "_flags.html" import flag %}
+{% macro world_markets(markets) -%}
+<section class="world" aria-labelledby="world-title">
+  <h2 class="world-title" id="world-title">World markets <span class="world-note">Local time and usual weekday hours</span></h2>
+  <ul class="world-list">
+    {% for m in markets %}
+    <li class="world-market{{ '' if m.is_open is none else (' is-open' if m.is_open else ' is-closed') }}">
+      <span class="world-head">{{ flag(m.key) }}<span class="world-city">{{ m.city }}</span><span class="world-name">{{ m.name }}</span></span>
+      <span class="world-row">
+        <time class="world-time num" datetime="{{ m.iso }}">{{ m.local_time }}</time>
+        {% if m.is_open is not none %}<span class="world-pill">{% if m.is_open %}<span class="world-dot" aria-hidden="true"></span>OPEN{% else %}CLOSED{% endif %}</span>{% endif %}
+      </span>
+      <span class="world-hours">{% for h in m.hours %}<span>{{ h }}{{ "," if not loop.last }}</span>{% endfor %}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{%- endmacro %}

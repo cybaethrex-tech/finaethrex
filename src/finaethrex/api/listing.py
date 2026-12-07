@@ -55,12 +55,25 @@ class Listings:
 
     The map of markets is read once per data directory (the dashboard's data source
     replaces its ``current`` provider when the files change) and per day, so a page with
-    many symbols costs one dictionary lookup each. Any failure reads as unknown."""
+    many symbols costs one dictionary lookup each. A failure reads as unknown for the
+    rest of that request only: :meth:`retry`, at the start of the next, reads again."""
 
     def __init__(self, source: Callable[[], Any], clock: Clock) -> None:
         self._source = source
         self._clock = clock
         self._cache: tuple[Any, date, Mapping[str, str]] | None = None
+        self._failed = False  # the last read failed: kept only until retry()
+
+    @property
+    def failed(self) -> bool:
+        """The universe read failed in this request: every symbol reads as unknown
+        because the source could not be read, not because it lists none of them."""
+        return self._failed
+
+    def retry(self) -> None:
+        """Called at the start of each request: after a failed read, read again."""
+        if self._failed:
+            self._cache, self._failed = None, False
 
     def markets(self) -> Mapping[str, str]:
         source = self._source()
@@ -74,8 +87,10 @@ class Listings:
         try:
             found = {i.symbol: i.market for i in source.universe(today)}
         except Exception as exc:  # a display aid: never stop a page
+            # Kept for this request only (retry() clears it), so one brief failure
+            # never shows "unknown" all day and a broken source is not re-read per row.
             logger.warning("listing lookup failed: %s", type(exc).__name__)
-            found = {}
+            found, self._failed = {}, True
         self._cache = (key, today, found)  # holds key, so its identity is not reused
         return found
 

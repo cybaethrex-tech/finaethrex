@@ -210,3 +210,40 @@ def test_activity_shows_where_a_decided_share_is_listed(with_data, store):
     post(with_data, f"/proposals/{proposal_id(store, 'BOLT')}/reject", {"note": "not now"})
     page = text(with_data.get("/activity?type=decision").text)
     assert UK in page and NOT_KNOWN in page
+
+
+class Flaky(Fake):
+    """A source whose universe read fails ``failures`` times, then works."""
+
+    def __init__(self, instruments, failures):
+        super().__init__(instruments)
+        self.failures = failures
+
+    def universe(self, as_of):
+        if self.failures:
+            self.failures -= 1
+            self.calls += 1
+            raise OSError("brief")
+        return super().universe(as_of)
+
+
+def test_a_failed_universe_read_is_not_cached():
+    source = Flaky([inst("ACME", "LSE")], failures=1)
+    find = lookup(source)
+    assert find("ACME") is UNKNOWN and find.failed  # unknown for this request
+    find.retry()  # the next request
+    assert find("ACME") == LISTINGS["LSE"]  # asked again, and it works
+    find.retry()
+    assert find("ACME") == LISTINGS["LSE"] and source.calls == 2  # then cached
+    assert not find.failed
+
+
+def test_a_source_that_keeps_failing_is_asked_once_per_request():
+    source = Flaky([inst("ACME", "LSE")], failures=99)
+    find = lookup(source)
+    assert [find("ACME") for _ in range(3)] == [UNKNOWN] * 3
+    assert source.calls == 1  # not re-read per symbol within a request
+    for _ in range(3):
+        find.retry()
+        assert find("ACME") is UNKNOWN
+    assert source.calls == 4  # but asked again on every request

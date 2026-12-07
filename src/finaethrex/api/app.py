@@ -351,6 +351,13 @@ def create_app(
     # middleware ---------------------------------------------------------------------
 
     @app.middleware("http")
+    async def retry_listings(request: Request, call_next):
+        """Display only: a failed universe read is tried again on each request. Kept out of
+        the guard middleware, which handles sessions."""
+        listings.retry()
+        return await call_next(request)
+
+    @app.middleware("http")
     async def guard(request: Request, call_next):
         session = deps.sessions.get(request.cookies.get(SESSION_COOKIE))
         request.state.session = session
@@ -495,14 +502,18 @@ def create_app(
         return queries.latest_run(deps.store) if run is None else queries.get_run(deps.store, run)
 
     @app.get("/")
-    async def home(request: Request, sort: str = "symbol", dir: str = "asc"):
+    async def home(request: Request, sort: str = "symbol", dir: str = "asc", movers: str = "day"):
         now = deps.clock.now()
         with lock:
+            source = data_source()
+            moved = pages.home_movers(
+                deps.store, source, listings, now.date(), movers, market_calendars
+            )
             view = workspace.home(
                 deps.store,
                 limits=deps.limits,
                 account=deps.account,
-                provider=data_source(),
+                provider=source,
                 now=now,
                 today=now.date(),
                 sort=sort,
@@ -515,6 +526,8 @@ def create_app(
             "home.html",
             title="Home",
             home=view,
+            movers=moved,
+            markets=world_markets(now, market_calendars),
             flags=flags,
             db_path=deps.db_path or "finaethrex.db",
             quality=data_quality(),
@@ -662,7 +675,7 @@ def create_app(
     @app.get("/portfolio")
     async def portfolio(request: Request, sort: str = "symbol", dir: str = "asc"):
         with lock:
-            view = pages.portfolio(deps.store, data_source(), sort, dir)
+            view = pages.portfolio(deps.store, data_source(), sort, dir, deps.clock.now().date())
         return render(request, "portfolio.html", title="Portfolio", portfolio=view)
 
     @app.get("/performance")

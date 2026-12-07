@@ -2,13 +2,22 @@
     from the market the data source stores for it. Never worked out from the symbol: one
     the data source does not list is "unknown". -#}
 
-{#- Flags drawn as shapes in a 30 x 20 frame (as on the sign-in page). Decorative: the
+{#- Flags drawn as shapes in a 30 x 20 frame (as on the sign-in page): the two listing
+    markets and the other exchanges on Home's world-markets strip. Decorative: the
     country is always written beside them. -#}
 {% macro flag(key) -%}
 {%- if key == "gb" -%}
 <svg class="flag" viewBox="0 0 30 20" aria-hidden="true" focusable="false"><rect width="30" height="20" fill="#012169"/><path d="M0 0l30 20M30 0L0 20" stroke="#fff" stroke-width="4"/><path d="M0 0l30 20M30 0L0 20" stroke="#c8102e" stroke-width="1.4"/><path d="M15 0v20M0 10h30" stroke="#fff" stroke-width="6"/><path d="M15 0v20M0 10h30" stroke="#c8102e" stroke-width="3.4"/></svg>
 {%- elif key == "us" -%}
 <svg class="flag" viewBox="0 0 30 20" aria-hidden="true" focusable="false"><rect width="30" height="20" fill="#fff"/>{% for k in range(7) %}<rect y="{{ (k * 20 / 6.5) | round(2) }}" width="30" height="1.54" fill="#b22234"/>{% endfor %}<rect width="13" height="10.8" fill="#3c3b6e"/>{% for row in range(3) %}{% for col in range(4) %}<circle cx="{{ 2 + col * 3 }}" cy="{{ (2 + row * 3.4) | round(1) }}" r="0.6" fill="#fff"/>{% endfor %}{% endfor %}</svg>
+{%- elif key == "de" -%}
+<svg class="flag" viewBox="0 0 30 20" aria-hidden="true" focusable="false"><rect width="30" height="6.7" fill="#000"/><rect y="6.6" width="30" height="6.8" fill="#dd0000"/><rect y="13.3" width="30" height="6.7" fill="#ffce00"/></svg>
+{%- elif key == "jp" -%}
+<svg class="flag" viewBox="0 0 30 20" aria-hidden="true" focusable="false"><rect width="30" height="20" fill="#fff"/><circle cx="15" cy="10" r="6" fill="#bc002d"/></svg>
+{%- elif key == "hk" -%}
+<svg class="flag" viewBox="0 0 30 20" aria-hidden="true" focusable="false"><rect width="30" height="20" fill="#de2910"/>{% for a in range(5) %}<ellipse cx="15" cy="6.6" rx="1.7" ry="3.3" fill="#fff" transform="rotate({{ a * 72 }} 15 10)"/>{% endfor %}</svg>
+{%- elif key == "in" -%}
+<svg class="flag" viewBox="0 0 30 20" aria-hidden="true" focusable="false"><rect width="30" height="6.7" fill="#ff9933"/><rect y="6.6" width="30" height="6.8" fill="#fff"/><rect y="13.3" width="30" height="6.7" fill="#138808"/><circle cx="15" cy="10" r="2.6" fill="none" stroke="#000080" stroke-width="0.7"/><circle cx="15" cy="10" r="0.6" fill="#000080"/></svg>
 {%- else -%}
 <svg class="flag flag-unknown" viewBox="0 0 30 20" aria-hidden="true" focusable="false"><rect x="1" y="1" width="28" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/></svg>
 {%- endif -%}

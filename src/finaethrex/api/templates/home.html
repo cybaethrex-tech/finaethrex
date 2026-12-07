@@ -1,12 +1,33 @@
 {% extends "base.html" %}
+{% from "_charts.html" import sparkline, trend_cell %}
+{% from "_world_markets.html" import world_markets %}
 {% from "_ui.html" import alert, badge, card, empty, equity_note, help, meter, missing, pnl, run_badge, sort_th, stat_tile, step_badge, symbol, term, duration %}
 {% macro quality_line(q) -%}
 {%- if q.report is not none -%}<span>{{ q.summary }}.</span> <a href="/data-quality">Details</a>
 {%- else -%}{{ missing(q.problem) }} <a href="/data-quality">Details</a>{%- endif -%}
 {%- endmacro %}
 {% block subtitle %}<p class="subtitle">What needs you, how much risk is in use, and what the latest run did.</p>{% endblock %}
+{% macro mover_rows(rows, label) -%}
+<table class="data movers-table">
+  <caption>{{ label }}</caption>
+  <thead><tr><th scope="col">Symbol</th><th scope="col">Name</th><th scope="col" class="num">Last close</th><th scope="col" class="num">Change</th><th scope="col">1-month price</th></tr></thead>
+  <tbody>
+  {% for m in rows %}
+  <tr>
+    <th scope="row">{{ symbol(m.symbol) }}</th>
+    <td class="mover-name">{{ m.name or "—" }}</td>
+    <td class="num">{{ m.close | money(m.currency) }}</td>
+    <td class="num"><span class="mover-pct trend-{{ m.direction }}"><span aria-hidden="true">{{ "▲" if m.direction == "up" else "▼" }} </span>{{ m.pct | signed_pct(1) }}</span><span class="sr-only">, {{ m.text }}</span></td>
+    <td class="trend-cell">{{ trend_cell(m.trend) }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{%- endmacro %}
 {% block content %}
 {% set h = home %}
+{% set keep_movers = "&movers=" ~ movers.period %}
+{{ world_markets(markets) }}
 {% if h.first_run %}
 <div class="grid">
   {% call card("Getting started", span=12, id="getting-started") %}
@@ -53,27 +74,50 @@
   {% endif %}
   {% endcall %}
 
+  {% set mv = movers %}
+  {% call card("Top movers", span=12, id="movers", aside=("of " ~ mv.measured ~ " measured") if not mv.problem else none) %}
+  <div class="movers-head">
+    <p class="muted small">{% if mv.period_text %}{{ mv.period_text }}. {% endif %}Among the latest successful run's universe and the symbols held; ranked by percentage change, so markets in different currencies can be compared. Each price is in its own currency.</p>
+    <nav class="view-toggle" aria-label="Movers period">
+      {% for p, label in (("day", "Day"), ("week", "Week")) %}<a href="/?{{ [("sort", h.sort), ("dir", h.direction), ("movers", p)] | urlencode }}#movers"{% if mv.period == p %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+    </nav>
+  </div>
+  {% if mv.problem %}
+  {{ empty("No movers.", mv.problem) }}
+  {% elif not mv.measured %}
+  {{ empty("No movers.", "None of the " ~ mv.asked ~ " companies has a change over the period from recent closes.") }}
+  {% else %}
+  <div class="movers">
+    {% if mv.up %}{{ mover_rows(mv.up, "Biggest rises") }}{% else %}{{ empty("Nothing rose.") }}{% endif %}
+    {% if mv.down %}{{ mover_rows(mv.down, "Biggest falls") }}{% else %}{{ empty("Nothing fell.") }}{% endif %}
+  </div>
+  <p class="table-note">{% if mv.measured < mv.asked %}{{ mv.measured }} of {{ mv.asked }} companies measured; the other {{ mv.asked - mv.measured }} have no close on their market's latest day, a close missing in the period, no recent closes, or are not listed by the data source.{% else %}All {{ mv.asked }} companies measured.{% endif %} A company unchanged to a tenth of a percent is in neither list.</p>
+  {% endif %}
+  {% endcall %}
+
   {% call card("Open positions", span=12, id="positions", aside=(h.positions | length) ~ " held") %}
   {% if h.positions %}
   <div class="table-scroll">
   <table class="data">
     <caption class="sr-only">Open positions, sortable by the column headers</caption>
     <thead><tr>
-      {{ sort_th("Symbol", "symbol", h.sort, h.direction) }}
+      {{ sort_th("Symbol", "symbol", h.sort, h.direction, extra=keep_movers) }}
+      <th scope="col">3-month price</th>
       <th scope="col">Name</th>
-      {{ sort_th("Quantity", "qty", h.sort, h.direction, True) }}
+      {{ sort_th("Quantity", "qty", h.sort, h.direction, True, extra=keep_movers) }}
       <th scope="col" class="num">Average cost{{ help("average_cost") }}</th>
       <th scope="col" class="num">Last price</th>
-      {{ sort_th("Value", "value", h.sort, h.direction, True) }}
-      {{ sort_th("P&L", "pnl", h.sort, h.direction, True) }}
-      {{ sort_th("P&L %", "pnl_pct", h.sort, h.direction, True) }}
-      {{ sort_th("To stop", "to_stop", h.sort, h.direction, True, "distance_to_stop") }}
+      {{ sort_th("Value", "value", h.sort, h.direction, True, extra=keep_movers) }}
+      {{ sort_th("P&L", "pnl", h.sort, h.direction, True, extra=keep_movers) }}
+      {{ sort_th("P&L %", "pnl_pct", h.sort, h.direction, True, extra=keep_movers) }}
+      {{ sort_th("To stop", "to_stop", h.sort, h.direction, True, "distance_to_stop", keep_movers) }}
       <th scope="col" class="num">To target{{ help("distance_to_target") }}</th>
     </tr></thead>
     <tbody>
     {% for r in h.positions %}
     <tr>
       <th scope="row">{{ symbol(r.symbol) }}{% if r.kind != "counted" %} {{ badge("warn", {"stale": "stale", "unpriced": "no price", "foreign": r.currency}[r.kind]) }}{% endif %}</th>
+      <td class="trend-cell">{{ trend_cell(r.trend) }}</td>
       <td>{% if r.name %}{{ r.name }}{% else %}<span class="muted">—</span>{% endif %}</td>
       <td class="num">{{ r.qty | number }}</td>
       <td class="num">{% if r.avg_cost is none %}<span class="muted" title="{{ r.cost_reason }}">—</span>{% else %}{{ r.avg_cost | money(r.currency) }}{% endif %}</td>
