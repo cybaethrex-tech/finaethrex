@@ -147,3 +147,12 @@ Rated below important. One line each.
 - One symbol whose name, currency or bars read fails blanks the whole movers panel ("could not be read for the movers"), because `_Guarded` stops after the first error. Leave that symbol out instead, and count it as not measured.
 - `Listings.failed` isn't cleared when a later read in the same request succeeds (only `retry()` clears it), so after a data-source refresh mid-request the movers can still say "could not be read". Set `_failed = False` on a successful read (`api/listing.py`, `markets`).
 - `Listings.retry()` runs in its own middleware outside the app lock, so overlapping requests can clear each other's cache mid-page; keep the failure per request instead.
+
+## From the review of PR #36 (holdings by country and currency)
+
+- The Portfolio Allocation card and the "Largest position" meter still leave dollar holdings out ("not added to pounds without an exchange rate"), while the new holdings card converts them at the risk gate's rate; make them agree.
+- The breakdown says "as the risk gate would measure an order now" but skips the gate's account checks (e.g. the same symbol held twice makes the gate block orders while the card shows "within the limit"). Run the gate's account parsing and show its problem, or soften the wording (`api/holdings.py`).
+- The new `.stack` CSS class collides with the existing `.stack` utility later in app.css, which wins (`display: grid`); rename it (e.g. `.holdings-stack`).
+- The rates note lists every fresh rate in the snapshot, even for currencies not held; build it from the counted lines only.
+- With negative cash the stacked bars run past 100% and are cut off; scale to the positive shares or note it.
+- A stale holding with no price date is shown as "unknown … no price" though its last price is known; show the value and say "stale price (date unknown)".
