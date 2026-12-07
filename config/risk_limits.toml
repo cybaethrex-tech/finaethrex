@@ -22,3 +22,15 @@ verdict_max_age_seconds = 60
 
 # Orders, positions, cash and P&L must all be in this currency. GBX (pence) is rejected.
 base_currency = "GBP"
+
+# Foreign currencies (src/finaethrex/risk/fx.py). Everything is valued in base_currency.
+# An exchange rate older than this many weekdays at the time of a check (a run or an
+# approval) has expired: entries in that currency are blocked until a fresh run or a
+# data refresh. Weekdays, not trading days: currencies trade on exchange holidays. 1-10.
+max_rate_age_weekdays = 3
+# The most the rate is assumed to move against the account before a trade ends. 1-10.
+fx_rate_margin_pct = 2
+# The broker's charge on each conversion, charged on the purchase and the sale. 0-2.
+fx_conversion_cost_pct = 0.25
+# The most of equity that may be held in other currencies, counting a new entry. 0-60.
+max_foreign_exposure_pct = 30

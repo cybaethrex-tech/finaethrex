@@ -547,14 +547,13 @@ def test_sizing_equity_leaves_out_stale_positions():
     """Sizing uses the gate's figure: a stale position counts as zero."""
     from decimal import Decimal
 
-    from finaethrex.proposer.proposer import gate_equity
-    from finaethrex.risk import AccountState, Position
-    from tests.proposer.helpers import LIMITS
+    from finaethrex.risk import AccountState, Position, equity_for_risk
+    from tests.proposer.helpers import LIMITS, NOW
 
     fresh = Position("AAA", 100, Decimal("10"), "GBP")
     stale = Position("BBB", 100, Decimal("50"), "GBP", stale=True)
     account = AccountState(Decimal("1000"), (fresh, stale), Decimal("7000"), Decimal(0))
-    assert gate_equity(account, LIMITS) == Decimal("2000")
+    assert equity_for_risk(account, LIMITS, NOW) == Decimal("2000")
 
 
 @pytest.mark.parametrize(

@@ -10,8 +10,16 @@ Rules:
   positions in the running account but their proceeds are not credited, and the
   position slot they free is not reused, because neither is real until the exit fills.
 * Exits that only reduce an existing position skip every limit check, and pass in any
-  currency as long as it matches the position's currency. Entries must be in the base
-  currency, and are all blocked while the account holds anything in another currency.
+  currency as long as it matches the position's currency. They never need an exchange
+  rate: nothing about rates blocks an exit.
+* An entry in another currency is valued in the base currency at the account's rate,
+  on the safe side (see risk.fx), and needs a rate that is fresh at the time of the
+  check: without one it is blocked (FX_RATE_MISSING). Holdings in other currencies with
+  a fresh rate count in equity; without one they count as zero, like a stale price, and
+  foreign exposure cannot be measured, so entries in other currencies are blocked. The
+  holdings in other currencies, plus the entry, may be at most
+  ``max_foreign_exposure_pct`` of equity. An order placed today in a currency without a
+  fresh rate blocks every entry: the day's loss at the stops cannot be counted.
 * Negative cash, or equity or start-of-day equity at or below zero, blocks every entry
   and no exit: selling is how such an account is put right. A structurally invalid
   account (a duplicate or malformed position, a malformed placed order) blocks every
@@ -34,6 +42,13 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from finaethrex.risk.config import CURRENCY_RE, PENCE_CURRENCY, PENCE_MESSAGE, RiskLimits
+from finaethrex.risk.fx import (
+    Conversion,
+    conversions,
+    exposure,
+    holdings_value,
+    risk_per_share,
+)
 from finaethrex.risk.hashing import account_hash, canonical, limits_hash, order_hash
 from finaethrex.risk.models import (
     AccountState,
@@ -81,13 +96,17 @@ class _Parsed:
 class _Running:
     """The account as it would be if every passed order in the batch had filled."""
 
-    equity: Decimal  # base-currency holdings, fixed at batch start; base for every % limit
+    equity: Decimal  # fixed at batch start (see risk.fx); the base for every % limit
     cash: Decimal  # debited by passed entries, never credited by exits
     positions: dict[str, int]  # signed quantity
     held_at_start: dict[str, int]  # positions before any order in the batch
-    prices: dict[str, Decimal]
+    prices: dict[str, Decimal]  # in each position's own currency
     currencies: dict[str, str]  # position symbol -> currency
-    foreign: list[str]  # non-base positions/placed orders; while present, entries block
+    convs: dict[str, Conversion]  # currency -> how to value it; only fresh rates, and base
+    rate_problems: dict[str, str]  # currency -> why it has no conversion
+    foreign_exposure: Decimal  # the most foreign holdings could be worth, plus passed entries
+    exposure_unknown: list[str]  # foreign holdings without a fresh rate
+    unvalued_placed: list[str]  # orders placed today without a fresh rate; entries block
     slots: set[str]  # symbols occupying an open-position slot
     entries_this_week: int
     daily_budget: Decimal
@@ -172,13 +191,13 @@ def _parse_order(raw: Any) -> _Parsed:
     )
 
 
-def _placed_entry_risk(order: _Parsed) -> Decimal:
+def _placed_entry_risk(order: _Parsed, conv: Conversion) -> Decimal:
     if order.entry_price is None or order.stop is None:
         raise _InvalidAccount(f"placed entry {order.symbol} has no entry_price or stop")
-    return abs(order.entry_price - order.stop) * order.qty
+    return risk_per_share(conv, order.entry_price, order.stop) * order.qty
 
 
-def _init_running(account: Any, limits: RiskLimits) -> _Running:
+def _init_running(account: Any, limits: RiskLimits, now: datetime) -> _Running:
     if not isinstance(account, AccountState):
         raise _InvalidAccount(f"not an AccountState: {type(account).__name__}")
     try:
@@ -198,7 +217,6 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
     positions: dict[str, int] = {}
     prices: dict[str, Decimal] = {}
     currencies: dict[str, str] = {}
-    foreign: list[str] = []
     stale: set[str] = set()
     for pos in account.positions:
         if not isinstance(pos, Position):
@@ -224,8 +242,6 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
         currencies[pos.symbol] = pos.currency
         if pos.stale:
             stale.add(pos.symbol)
-        if pos.currency != base:
-            foreign.append(f"position {pos.symbol} in {pos.currency}")
 
     def parse_placed(orders: Iterable[Any], label: str) -> list[_Parsed]:
         try:
@@ -235,21 +251,25 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
 
     today = parse_placed(account.placed_today, "placed_today")
     week = parse_placed(account.placed_this_week, "placed_this_week")
-    for order in today + week:
-        if order.currency != base:
-            foreign.append(f"placed order {order.symbol} in {order.currency}")
-    today_entries = [o for o in today if o.intent == "entry" and o.currency == base]
-
-    # Equity counts only base-currency holdings. With foreign holdings present it is
-    # incomplete, but then every entry is blocked and exits do not use it. A stale
-    # holding counts as zero: its last price may be far from what it would fetch, so
-    # leaving it out sizes new positions smaller, never larger.
-    equity = cash + sum(
-        (prices[s] * q for s, q in positions.items() if currencies[s] == base and s not in stale),
-        Decimal(0),
+    today_entries = [o for o in today if o.intent == "entry"]
+    # Never raises: a bad or expired rate only stops what needs it (see risk.fx).
+    convs, rate_problems = conversions(getattr(account, "fx_rates", ()), limits, now)
+    unvalued_placed = sorted(
+        {
+            f"placed order {o.symbol} in {o.currency}"
+            for o in today_entries
+            if o.currency not in convs
+        }
     )
-    if equity <= 0 and not foreign:
+
+    # Equity: cash plus the holdings at the least they would fetch (risk.fx). A stale
+    # holding, or one without a fresh rate, counts as zero: its value is not known, so
+    # leaving it out sizes new positions smaller, never larger.
+    held = account.positions
+    equity = cash + holdings_value(held, convs)
+    if equity <= 0:
         money_problems.append(f"equity is not positive: {equity}")
+    foreign_total, exposure_unknown = exposure(held, convs, base)
 
     return _Running(
         equity=equity,
@@ -258,12 +278,23 @@ def _init_running(account: Any, limits: RiskLimits) -> _Running:
         held_at_start=dict(positions),
         prices=prices,
         currencies=currencies,
-        foreign=sorted(set(foreign)),
+        convs=convs,
+        rate_problems=rate_problems,
+        foreign_exposure=foreign_total,
+        exposure_unknown=exposure_unknown,
+        unvalued_placed=unvalued_placed,
         slots=set(positions),
         entries_this_week=sum(1 for o in week if o.intent == "entry"),
         daily_budget=sod_equity * limits.max_daily_loss_pct / HUNDRED,
         daily_used=max(Decimal(0), -pnl_today)
-        + sum((_placed_entry_risk(o) for o in today_entries), Decimal(0)),
+        + sum(
+            (
+                _placed_entry_risk(o, convs[o.currency])
+                for o in today_entries
+                if o.currency in convs
+            ),
+            Decimal(0),
+        ),
         entry_keys={(o.symbol, o.side) for o in today_entries},
         money_problems=money_problems,
     )
@@ -306,7 +337,9 @@ def _check_exit(order: _Parsed, run: _Running) -> tuple[list[Reason], _Apply]:
     return [], apply
 
 
-def _check_entry(order: _Parsed, run: _Running, limits: RiskLimits) -> tuple[list[Reason], _Apply]:
+def _check_entry(
+    order: _Parsed, run: _Running, limits: RiskLimits, conv: Conversion
+) -> tuple[list[Reason], _Apply]:
     if order.entry_price is None:
         raise _Malformed("entry has no entry_price")
     reasons: list[Reason] = []
@@ -334,8 +367,8 @@ def _check_entry(order: _Parsed, run: _Running, limits: RiskLimits) -> tuple[lis
             Reason(Code.STOP_WRONG_SIDE, f"stop {order.stop} must be {where} entry {entry}")
         )
     else:
-        risk_per_share = abs(entry - order.stop)
-        trade_risk = risk_per_share * qty
+        native_risk = abs(entry - order.stop)  # in the order's currency, for reward:risk
+        trade_risk = risk_per_share(conv, entry, order.stop) * qty  # in the base currency
         max_loss = run.equity * limits.max_loss_per_trade_pct / HUNDRED
         if trade_risk > max_loss:
             reasons.append(
@@ -345,7 +378,7 @@ def _check_entry(order: _Parsed, run: _Running, limits: RiskLimits) -> tuple[lis
             reasons.append(Reason(Code.REWARD_RISK, "entry has no target"))
         else:
             reward = (entry - order.target) if short else (order.target - entry)
-            ratio = reward / risk_per_share
+            ratio = reward / native_risk
             if ratio < limits.min_reward_risk:
                 reasons.append(
                     Reason(
@@ -360,7 +393,7 @@ def _check_entry(order: _Parsed, run: _Running, limits: RiskLimits) -> tuple[lis
     # Sized against what is held until the exits ahead fill, not after.
     still_held = held + run.exiting.get(order.symbol, 0)
     sized_qty = still_held - qty if short else still_held + qty
-    position_value = max(abs(new_qty), abs(sized_qty)) * ref_price
+    position_value = conv.value_max(ref_price) * max(abs(new_qty), abs(sized_qty))
     max_position = run.equity * limits.max_position_pct / HUNDRED
     if position_value > max_position:
         reasons.append(
@@ -375,7 +408,7 @@ def _check_entry(order: _Parsed, run: _Running, limits: RiskLimits) -> tuple[lis
             )
         )
 
-    cost = qty * entry
+    cost = conv.paid_max(entry) * qty  # the most it could cost in the base currency
     if cost > run.cash:
         if limits.allow_margin:
             reasons.append(
@@ -401,6 +434,17 @@ def _check_entry(order: _Parsed, run: _Running, limits: RiskLimits) -> tuple[lis
             )
         )
 
+    foreign = order.currency != limits.base_currency
+    added = conv.value_max(entry) * qty if foreign else Decimal(0)
+    exposure_limit = run.equity * limits.max_foreign_exposure_pct / HUNDRED
+    if foreign and run.foreign_exposure + added > exposure_limit:
+        reasons.append(
+            Reason(
+                Code.FOREIGN_EXPOSURE,
+                f"foreign exposure {run.foreign_exposure + added} would exceed {exposure_limit}",
+            )
+        )
+
     if trade_risk is not None and run.daily_used + trade_risk > run.daily_budget:
         reasons.append(
             Reason(
@@ -419,6 +463,7 @@ def _check_entry(order: _Parsed, run: _Running, limits: RiskLimits) -> tuple[lis
         if trade_risk is None:  # unreachable for a passed order; fail closed anyway
             raise RuntimeError("cannot apply an entry without a computed risk")
         run.cash -= cost
+        run.foreign_exposure += added
         run.positions[order.symbol] = new_qty
         run.prices[order.symbol] = ref_price
         run.slots.add(order.symbol)
@@ -429,21 +474,48 @@ def _check_entry(order: _Parsed, run: _Running, limits: RiskLimits) -> tuple[lis
     return reasons, apply
 
 
-def _check(raw: Any, run: _Running, limits: RiskLimits) -> tuple[list[Reason], str | None, _Apply]:
-    """Check one order without mutating ``run``; return reasons and how to apply it."""
+def _rate_missing(order: _Parsed, run: _Running, limits: RiskLimits) -> Reason | None:
+    """Why an entry cannot be valued in the base currency, or None if it can."""
+    base = limits.base_currency
+    if order.currency not in run.convs:
+        detail = run.rate_problems.get(order.currency) or (
+            f"no {base}{order.currency} rate in the account: a fresh run or a data refresh "
+            "is needed"
+        )
+        return Reason(Code.FX_RATE_MISSING, f"entry in {order.currency}: {detail}")
+    if run.unvalued_placed:
+        return Reason(
+            Code.FX_RATE_MISSING,
+            "entries are blocked: today's loss at the stops cannot be counted without a "
+            f"fresh rate for {'; '.join(run.unvalued_placed)}",
+        )
+    if order.currency != base and run.exposure_unknown:
+        return Reason(
+            Code.FX_RATE_MISSING,
+            "foreign exposure cannot be measured without a fresh rate for "
+            f"{'; '.join(run.exposure_unknown)}",
+        )
+    return None
+
+
+def _check(
+    raw: Any, run: _Running, limits: RiskLimits
+) -> tuple[list[Reason], str | None, _Apply, Any]:
+    """Check one order without mutating ``run``; return reasons, how to apply it, and
+    the exchange rate an entry in another currency was valued at."""
     try:
         order = _parse_order(raw)
         derived = _derive_intent(order, run)
         exiting = _already_exiting(order, run, derived)
         if exiting is not None:
-            return [exiting], None, lambda: None
+            return [exiting], None, lambda: None, None
         if order.intent != derived:
             raise _Malformed(
                 f"declared intent {order.intent!r} but a {order.side} of {order.qty} "
                 f"with {run.positions.get(order.symbol, 0)} held is an {derived}"
             )
         if order.currency == PENCE_CURRENCY:
-            return [Reason(Code.CURRENCY_UNSUPPORTED, PENCE_MESSAGE)], derived, lambda: None
+            return [Reason(Code.CURRENCY_UNSUPPORTED, PENCE_MESSAGE)], derived, lambda: None, None
         if derived == "exit":
             held_currency = run.currencies[order.symbol]
             if order.currency != held_currency:
@@ -452,24 +524,18 @@ def _check(raw: Any, run: _Running, limits: RiskLimits) -> tuple[list[Reason], s
                     f"position in {order.symbol}"
                 )
             reasons, apply = _check_exit(order, run)
-        else:
-            base = limits.base_currency
-            if order.currency != base:
-                detail = f"entry currency {order.currency} is not the base currency {base}"
-                return [Reason(Code.CURRENCY_UNSUPPORTED, detail)], derived, lambda: None
-            if run.money_problems:
-                detail = f"entries are blocked: {'; '.join(run.money_problems)}"
-                return [Reason(Code.INVALID_ACCOUNT, detail)], derived, lambda: None
-            if run.foreign:
-                detail = (
-                    f"entries are blocked while the account holds non-{base} items "
-                    f"({'; '.join(run.foreign)}) until FX conversion is supported"
-                )
-                return [Reason(Code.CURRENCY_UNSUPPORTED, detail)], derived, lambda: None
-            reasons, apply = _check_entry(order, run, limits)
+            return reasons, derived, apply, None
+        conv = run.convs.get(order.currency)
+        missing = _rate_missing(order, run, limits)
+        if conv is None or missing is not None:
+            return [missing], derived, lambda: None, None
+        if run.money_problems:
+            detail = f"entries are blocked: {'; '.join(run.money_problems)}"
+            return [Reason(Code.INVALID_ACCOUNT, detail)], derived, lambda: None, None
+        reasons, apply = _check_entry(order, run, limits, conv)
+        return reasons, derived, apply, conv.source
     except _Malformed as exc:
-        return [Reason(Code.MALFORMED, str(exc))], None, lambda: None
-    return reasons, derived, apply
+        return [Reason(Code.MALFORMED, str(exc))], None, lambda: None, None
 
 
 def _safe_hash(fn: Callable[[Any], str], value: Any) -> str:
@@ -495,6 +561,7 @@ def _log(verdict: Verdict, raw: Any) -> None:
                 "order_hash": verdict.order_hash,
                 "limits_hash": verdict.limits_hash,
                 "account_hash": verdict.account_hash,
+                "fx_rate": None if verdict.fx_rate is None else canonical(verdict.fx_rate),
                 "created_at": verdict.created_at.isoformat(),
                 "order": order_repr,
             },
@@ -528,7 +595,7 @@ def evaluate(
             setup_errors.append(Reason(Code.INVALID_LIMITS, "; ".join(problems)))
     if not setup_errors:
         try:
-            run = _init_running(account, limits)
+            run = _init_running(account, limits, now)
         except _InvalidAccount as exc:
             setup_errors.append(Reason(Code.INVALID_ACCOUNT, str(exc)))
         except Exception as exc:
@@ -538,11 +605,12 @@ def evaluate(
     for index, raw in enumerate(orders):
         o_hash = _safe_hash(order_hash, raw)
         derived: str | None = None
+        rate_used = None
         if setup_errors or run is None:
             reasons = list(setup_errors)
         else:
             try:
-                reasons, derived, apply = _check(raw, run, limits)
+                reasons, derived, apply, rate_used = _check(raw, run, limits)
             except Exception as exc:
                 reasons = [Reason(Code.INTERNAL_ERROR, f"{type(exc).__name__}: {exc}")]
             else:
@@ -564,6 +632,7 @@ def evaluate(
             account_hash=a_hash,
             created_at=now,
             derived_intent=derived,
+            fx_rate=rate_used,
         )
         _log(verdict, raw)
         verdicts.append(verdict)

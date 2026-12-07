@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from finaethrex.analyst.stub import STUB_MODEL
-from finaethrex.api.equity import EquityNote, equity_note
+from finaethrex.api.equity import EquityNote, equity_note, has_rate
 from finaethrex.api.evidence import EvidenceView, cited_evidence
 from finaethrex.risk import Decision, Order, Position
 from finaethrex.store import (
@@ -438,9 +438,10 @@ def foreign_reason(
     p: Position, base: str, source: AccountSnapshot | None = None, newer: bool = False
 ) -> str:
     return (
-        f"{_flagged_in(source, newer)}Held in {p.currency}, not {base}: it cannot be valued "
-        f"without FX, so it is left out of the equity used for risk, and the risk gate "
-        f"blocks every new entry while it is held. It can still be exited."
+        f"{_flagged_in(source, newer)}Held in {p.currency}, not {base}, and there was no "
+        f"fresh {base}{p.currency} rate: it is counted as zero in the equity used for risk, "
+        f"and new entries in {p.currency} are blocked until a fresh run or a data refresh. "
+        f"It can still be exited."
     )
 
 
@@ -497,7 +498,12 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
             )
             listed.add(p.symbol)
     for p in () if flagged is None else flagged.positions:
-        if p.currency != flagged.currency and p.symbol not in listed and p.symbol in held:
+        if (
+            p.currency != flagged.currency
+            and not has_rate(flagged, p.currency)
+            and p.symbol not in listed
+            and p.symbol in held
+        ):
             items.append(
                 AttentionItem(
                     symbol=p.symbol,

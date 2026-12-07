@@ -136,9 +136,19 @@ class Scenario:
     as_of: date = AS_OF
     now: datetime = NOW
 
-    def buy(self, symbol: str, confidence: str = "0.8", combined: Any = 0.5, *, bars=None):
+    def buy(
+        self,
+        symbol: str,
+        confidence: str = "0.8",
+        combined: Any = 0.5,
+        *,
+        bars=None,
+        currency: str = "GBP",
+    ):
         scores = {} if combined is None else {"combined": combined}
-        c = self.store.add_candidate(self.run.id, symbol, "GBP", scores, NOW - timedelta(hours=2))
+        c = self.store.add_candidate(
+            self.run.id, symbol, currency, scores, NOW - timedelta(hours=2)
+        )
         self.bars[symbol] = flat() if bars is None else bars
         return _outcome(self.store, c.id, "new", "agreed", "buy", confidence)
 
@@ -147,8 +157,15 @@ class Scenario:
         self.bars[symbol] = flat()
         return _outcome(self.store, c.id, "new", outcome, verdict, "0.9")
 
-    def review(self, symbol: str, outcome: str = "agreed", verdict: str | None = "sell"):
-        c = self.store.add_candidate(self.run.id, symbol, "GBP", {}, NOW, origin="held")
+    def review(
+        self,
+        symbol: str,
+        outcome: str = "agreed",
+        verdict: str | None = "sell",
+        *,
+        currency: str = "GBP",
+    ):
+        c = self.store.add_candidate(self.run.id, symbol, currency, {}, NOW, origin="held")
         return _outcome(self.store, c.id, "review", outcome, verdict, "0.8")
 
     def propose(self, **changes):

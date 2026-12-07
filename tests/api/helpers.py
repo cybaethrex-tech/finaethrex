@@ -105,13 +105,15 @@ def add_snapshot(store: Store, cash: str, positions: tuple[Position, ...], taken
     )
 
 
-def add_entry(store: Store, symbol: str, now: datetime) -> int:
+def add_entry(
+    store: Store, symbol: str, now: datetime, *, currency: str = "GBP", fx_rates=()
+) -> int:
     """A second priced entry like ACME's (995 at 10.05, stop 9.05, target 12.05), in a run
     of its own, with a PASS verdict from the real gate on a flat 100000 account."""
     from finaethrex.risk import AccountState
 
     run = store.start_run(now - timedelta(minutes=5))
-    c = store.add_candidate(run.id, symbol, "GBP", {"combined": 0.6}, now - timedelta(minutes=4))
+    c = store.add_candidate(run.id, symbol, currency, {"combined": 0.6}, now - timedelta(minutes=4))
     a = store.add_analysis(
         c.id,
         model="claude-opus-5-5",
@@ -135,7 +137,7 @@ def add_entry(store: Store, symbol: str, now: datetime) -> int:
         intent="entry",
         qty=995,
         instrument="equity",
-        currency="GBP",
+        currency=currency,
         entry_price=Decimal("10.05"),
         stop=Decimal("9.05"),
         target=Decimal("12.05"),
@@ -149,7 +151,7 @@ def add_entry(store: Store, symbol: str, now: datetime) -> int:
         atr=Decimal("0.50"),
         proposer_config_hash="cd" * 32,
     )
-    flat = AccountState(Decimal(100000), (), Decimal(100000), Decimal(0))
+    flat = AccountState(Decimal(100000), (), Decimal(100000), Decimal(0), fx_rates=fx_rates)
     (verdict,) = evaluate([order], flat, LIMITS, now=now - timedelta(minutes=1))
     store.add_risk_verdict(p.id, verdict)
     store.finish_run(run.id, "succeeded", now - timedelta(seconds=30))

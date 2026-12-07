@@ -598,10 +598,10 @@ def test_order_and_equivalent_mapping_hash_the_same():
 def test_exception_while_checking_blocks_that_order_only(flat, limits, monkeypatch):
     real = gate_module._check_entry
 
-    def boom(order, run, lim):
+    def boom(order, run, lim, conv):
         if order.symbol == "BOOM":
             raise ZeroDivisionError("simulated")
-        return real(order, run, lim)
+        return real(order, run, lim, conv)
 
     monkeypatch.setattr(gate_module, "_check_entry", boom)
     before, failed, after = run_gate([entry("AAA"), entry("BOOM"), entry("CCC")], flat, limits)
@@ -615,8 +615,8 @@ def test_exception_while_checking_blocks_that_order_only(flat, limits, monkeypat
 def test_exception_while_applying_blocks_rest_of_batch(flat, limits, monkeypatch):
     real = gate_module._check_entry
 
-    def half_apply(order, run, lim):
-        reasons, apply = real(order, run, lim)
+    def half_apply(order, run, lim, conv):
+        reasons, apply = real(order, run, lim, conv)
         if order.symbol != "BOOM":
             return reasons, apply
 
@@ -635,7 +635,7 @@ def test_exception_while_applying_blocks_rest_of_batch(flat, limits, monkeypatch
 
 
 def test_exception_building_account_blocks_everything(flat, limits, monkeypatch):
-    def boom(account, lim):
+    def boom(account, lim, now):
         raise KeyError("simulated")
 
     monkeypatch.setattr(gate_module, "_init_running", boom)

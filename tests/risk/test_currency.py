@@ -1,4 +1,8 @@
-"""Currency rules: entries in the base currency only; exits in their position's currency."""
+"""Currency rules without exchange rates in the account (with them: test_fx_gate.py).
+
+An entry in another currency needs a fresh rate, so without one it is blocked. A foreign
+holding without a rate counts as zero, like a stale price, and blocks nothing in pounds.
+Exits pass in their position's currency, rate or no rate."""
 
 from dataclasses import replace
 from decimal import Decimal
@@ -27,10 +31,10 @@ def test_gbp_entry_passes(flat, limits):
     assert verdict.passed, verdict.reasons
 
 
-def test_usd_entry_blocks(flat, limits):
+def test_usd_entry_without_a_rate_blocks(flat, limits):
     [verdict] = run_gate([entry(currency="USD")], flat, limits)
-    only_code(verdict, Code.CURRENCY_UNSUPPORTED)
-    assert "USD" in verdict.reasons[0].detail
+    only_code(verdict, Code.FX_RATE_MISSING)
+    assert "no GBPUSD rate" in verdict.reasons[0].detail
 
 
 def test_gbx_entry_blocks_with_pence_message(flat, limits):
@@ -58,7 +62,9 @@ def test_usd_positions_own_exit_passes(with_usd, limits):
     assert verdict.derived_intent == "exit"
 
 
-def test_entry_in_same_batch_as_foreign_exits_is_blocked(with_usd, limits):
+def test_a_gbp_entry_passes_beside_a_usd_holding_without_a_rate(with_usd, limits):
+    """The USD holding counts as zero in equity, like a stale price; nothing in pounds
+    needs its rate."""
     gbp_exit, usd_exit, gbp_entry = run_gate(
         [exit_order("AAPL", 100), exit_order("SPY", 10, currency="USD"), entry("XYZ")],
         with_usd,
@@ -66,15 +72,7 @@ def test_entry_in_same_batch_as_foreign_exits_is_blocked(with_usd, limits):
     )
     assert gbp_exit.passed, gbp_exit.reasons
     assert usd_exit.passed, usd_exit.reasons
-    only_code(gbp_entry, Code.CURRENCY_UNSUPPORTED)
-    assert "SPY in USD" in gbp_entry.reasons[0].detail
-
-
-def test_entry_passes_once_foreign_position_is_gone(with_usd, invested, limits):
-    [blocked] = run_gate([entry("XYZ")], with_usd, limits)
-    [passed] = run_gate([entry("XYZ")], invested, limits)
-    only_code(blocked, Code.CURRENCY_UNSUPPORTED)
-    assert passed.passed, passed.reasons
+    assert gbp_entry.passed, gbp_entry.reasons
 
 
 @pytest.mark.parametrize(("symbol", "currency"), [("AAPL", "USD"), ("SPY", "GBP"), ("SPY", "EUR")])
@@ -84,13 +82,22 @@ def test_exit_currency_must_match_its_position(with_usd, limits, symbol, currenc
     assert "does not match" in verdict.reasons[0].detail
 
 
-def test_foreign_placed_order_blocks_entries_but_not_exits(invested, limits):
+def test_a_usd_order_placed_today_without_a_rate_blocks_entries_but_not_exits(invested, limits):
+    """Its loss at the stop cannot be counted in pounds, so the daily loss budget is
+    unknown."""
     usd_order = entry("SPY", currency="USD")
     account = replace(invested, placed_today=(usd_order,), placed_this_week=(usd_order,))
     gbp_exit, gbp_entry = run_gate([exit_order("MSFT", 50), entry("XYZ")], account, limits)
     assert gbp_exit.passed, gbp_exit.reasons
-    only_code(gbp_entry, Code.CURRENCY_UNSUPPORTED)
+    only_code(gbp_entry, Code.FX_RATE_MISSING)
     assert "placed order SPY in USD" in gbp_entry.reasons[0].detail
+
+
+def test_a_usd_order_placed_earlier_in_the_week_needs_no_rate(invested, limits):
+    """It only counts towards the weekly entry cap."""
+    account = replace(invested, placed_this_week=(entry("SPY", currency="USD"),))
+    [verdict] = run_gate([entry("XYZ")], account, limits)
+    assert verdict.passed, verdict.reasons
 
 
 def test_exit_passes_when_only_foreign_holdings_and_no_cash(flat, limits):
@@ -99,7 +106,7 @@ def test_exit_passes_when_only_foreign_holdings_and_no_cash(flat, limits):
         [exit_order("SPY", 10, currency="USD"), entry("XYZ")], account, limits
     )
     assert exit_verdict.passed, exit_verdict.reasons
-    only_code(entry_verdict, Code.CURRENCY_UNSUPPORTED)
+    only_code(entry_verdict, Code.INVALID_ACCOUNT)  # no cash, and the USD counts as zero
 
 
 @pytest.mark.parametrize("currency", ["gbp", "US", None, 826])

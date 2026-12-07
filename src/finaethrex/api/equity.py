@@ -1,9 +1,10 @@
 """The equity used for risk, and every holding it leaves out.
 
 A holding counts as zero in the equity used for risk when its price is stale, when the
-data source has no price for it, or when it is held in another currency (it cannot be
-valued without currency conversion). Every page that shows equity lists all three,
-from the same snapshot the equity came from.
+data source has no price for it, or when it is held in another currency for which the
+run had no fresh exchange rate (the snapshot keeps exactly the rates its equity was
+counted with). Every page that shows equity lists all three, from the same snapshot the
+equity came from.
 """
 
 from __future__ import annotations
@@ -37,12 +38,18 @@ class Uncounted:
         ]
 
 
+def has_rate(snapshot: AccountSnapshot, currency: str) -> bool:
+    """Whether the snapshot's equity counted holdings in ``currency`` (it had a fresh
+    rate from the account's currency to it)."""
+    return f"{snapshot.currency}{currency}" in {r.pair for r in snapshot.fx_rates}
+
+
 def uncounted(snapshot: AccountSnapshot | None) -> tuple[Uncounted, ...]:
     if snapshot is None:
         return ()
     out = []
     for p in snapshot.positions:
-        if p.currency != snapshot.currency:
+        if p.currency != snapshot.currency and not has_rate(snapshot, p.currency):
             out.append(Uncounted("foreign", p))
         elif p.stale and p.price_date is None:
             out.append(Uncounted("unpriced", p))

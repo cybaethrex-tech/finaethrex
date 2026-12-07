@@ -43,6 +43,10 @@ def test_defaults_load_as_decimal(limits):
         allow_options=False,
         verdict_max_age_seconds=60,
         base_currency="GBP",
+        max_rate_age_weekdays=3,
+        fx_rate_margin_pct=Decimal(2),
+        fx_conversion_cost_pct=Decimal("0.25"),
+        max_foreign_exposure_pct=Decimal(30),
     )
     assert isinstance(limits.max_loss_per_trade_pct, Decimal)
 
@@ -113,6 +117,14 @@ HARD_BOUND_CASES = [
     ("max_new_trades_per_week", "50", "51", "exceeds hard ceiling 50"),
     ("verdict_max_age_seconds", "1", "0", "is below hard floor 1"),
     ("verdict_max_age_seconds", "300", "301", "exceeds hard ceiling 300"),
+    ("fx_rate_margin_pct", "1", "0.99", "is below hard floor 1"),
+    ("fx_rate_margin_pct", "10", "10.1", "exceeds hard ceiling 10"),
+    ("fx_conversion_cost_pct", "0", "-0.01", "is below hard floor 0"),
+    ("fx_conversion_cost_pct", "2", "2.01", "exceeds hard ceiling 2"),
+    ("max_foreign_exposure_pct", "0", "-1", "is below hard floor 0"),
+    ("max_foreign_exposure_pct", "60", "60.5", "exceeds hard ceiling 60"),
+    ("max_rate_age_weekdays", "1", "0", "is below hard floor 1"),
+    ("max_rate_age_weekdays", "10", "11", "exceeds hard ceiling 10"),
 ]
 
 
@@ -143,7 +155,14 @@ def test_bad_base_currency_is_rejected(tmp_path, value, message):
 
 
 def test_missing_new_keys_are_rejected(tmp_path):
-    for key in ("verdict_max_age_seconds", "base_currency"):
+    for key in (
+        "verdict_max_age_seconds",
+        "base_currency",
+        "max_rate_age_weekdays",
+        "fx_rate_margin_pct",
+        "fx_conversion_cost_pct",
+        "max_foreign_exposure_pct",
+    ):
         with pytest.raises(RiskConfigError, match=f"missing keys: {key}"):
             load_limits(write(tmp_path, without(key)))
 

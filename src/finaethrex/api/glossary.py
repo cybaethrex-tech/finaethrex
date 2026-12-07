@@ -81,8 +81,9 @@ GLOSSARY: dict[str, tuple[str, str]] = {
     ),
     "foreign_currency": (
         "Another currency",
-        "A holding not in pounds cannot be valued without currency conversion, so it "
-        "counts as zero and the risk gate blocks every new entry while it is held.",
+        "A holding not in pounds is valued at the run's exchange rate, at the least it "
+        "would fetch. Without a fresh rate it cannot be valued: it counts as zero, and new "
+        "entries in that currency are blocked until a fresh run or a data refresh.",
     ),
     "daily_loss_budget": (
         "Daily loss budget",
