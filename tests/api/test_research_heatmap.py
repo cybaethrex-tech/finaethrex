@@ -150,7 +150,11 @@ def test_the_holiday_calendar_is_the_maps_own_market():
     [
         ("0.0", "day", "heat-flat"),
         ("0.1", "day", "heat-up-1"),
+        ("0.9", "day", "heat-up-1"),
+        ("1.0", "day", "heat-up-2"),  # an edge takes the stronger shade
         ("1.3", "day", "heat-up-2"),
+        ("2.4", "day", "heat-up-2"),
+        ("2.5", "day", "heat-up-3"),
         ("3.0", "day", "heat-up-3"),
         ("4.9", "day", "heat-up-3"),  # the darkest only from the legend's "5% or more"
         ("5.0", "day", "heat-up-4"),
@@ -158,6 +162,8 @@ def test_the_holiday_calendar_is_the_maps_own_market():
         ("-0.2", "day", "heat-down-1"),
         ("-4.9", "day", "heat-down-3"),
         ("-5.0", "day", "heat-down-4"),
+        ("-1.9", "week", "heat-down-1"),
+        ("-2.0", "week", "heat-down-2"),
         ("-5.0", "week", "heat-down-3"),
         ("-9.9", "week", "heat-down-3"),
         ("-10.0", "week", "heat-down-4"),
@@ -174,11 +180,104 @@ def test_the_change_always_carries_a_sign():
     assert heatmap.pct_text(D("0.0")) == "±0.0%"
 
 
-def test_labels_are_hidden_on_small_tiles():
-    assert heatmap._label(200, 100, "ACME", "+1.2%", (30, 22)) == (30, True)
-    assert heatmap._label(60, 22, "ACME", "+1.2%", (30, 22, 12)) == (12, False)
-    assert heatmap._label(20, 20, "ACME", "+1.2%", (30, 22, 12)) == (0, False)
-    assert heatmap._label(300, 20, "AAPL.US", "+1.2%", (12,)) == (12, False)
+def test_labels_scale_with_the_tile_and_are_hidden_on_the_smallest():
+    big = heatmap._label(300, 200, "ACME", "+1.2%", 28)
+    mid = heatmap._label(90, 60, "ACME", "+1.2%", 28)
+    assert big == (28, 20)  # the cap, with the change under it
+    assert mid[0] < big[0] and mid[1] > 0  # smaller, in proportion to the tile
+    size, pct = heatmap._label(60, 28, "ACME", "+1.2%", 28)
+    assert size >= heatmap.MIN_FONT and pct == 0  # the symbol alone
+    assert heatmap._label(20, 20, "ACME", "+1.2%", 28) == (0, 0)
+    assert heatmap._label(50, 300, "AAPL.US", "+1.2%", 28) == (0, 0)  # too narrow for it
+
+
+def fits(t: heatmap.Tile) -> bool:
+    """The tile's labels, at the estimated widths, stay inside it with room to spare."""
+    pad = 2 * heatmap.PAD
+    if not t.size:
+        return not t.pct_size
+    lines = t.size + (t.size * 0.25 + t.pct_size if t.pct_size else 0)
+    return (
+        len(t.text) * t.size * heatmap.SANS + pad <= t.w
+        and len(t.pct) * t.pct_size * heatmap.MONO + pad <= t.w
+        and lines + pad <= t.h
+        and t.y <= t.sym_y - t.size / 2
+        and (t.pct_y if t.pct_size else t.sym_y) + (t.pct_size or t.size) / 2 <= t.y + t.h + 0.01
+        and heatmap.MIN_FONT <= t.size <= 28
+        and (not t.pct_size or t.pct_size >= heatmap.MIN_PCT)
+    )
+
+
+def test_labels_never_exceed_their_tile():
+    caps = [str(int(3e12 / (i + 1) ** 1.3)) for i in range(160)]
+    names = ["W" * (1 + i % 6) + ".US" for i in range(160)]  # wide letters, long and short
+    entries = [
+        company(n, US, "USD", cap=c, closes=[100] * 10 + [100, 100 + i % 23 - 11])
+        for i, (n, c) in enumerate(zip(names, caps, strict=True))
+    ]
+    h = heatmap.build(entries, AS_OF, "day")
+    tiles = [t for g in h.groups for layout in (g.wide, g.narrow) for t in layout.tiles]
+    assert any(t.pct_size for t in tiles) and any(t.size and not t.pct_size for t in tiles)
+    assert any(not t.size for t in tiles)
+    assert all(fits(t) for t in tiles), [t for t in tiles if not fits(t)][:3]
+
+
+def test_us_labels_drop_the_suffix_but_names_and_links_keep_it():
+    h = heatmap.build([company("ACME.US", US, "USD"), company("BT.A")], AS_OF, "day")
+    uk, us = h.groups
+    assert (us.wide.tiles[0].symbol, us.wide.tiles[0].text) == ("ACME.US", "ACME")
+    assert us.wide.tiles[0].label.startswith("ACME.US, ACME.US plc:")
+    assert uk.wide.tiles[0].text == "BT.A"
+    # the market is the data source's, not the suffix's: a London line keeps its text
+    assert heatmap.shown(company("ODD.US", UK, "GBP")) == "ODD.US"
+
+
+def test_each_map_says_how_many_rose_fell_and_held_and_the_median():
+    moves = {"A": [100, 103], "B": [100, 101], "C": [100, 100], "D": [100, 98], "E": [100, 99.5]}
+    entries = [company(s, closes=c) for s, c in moves.items()]
+    g = heatmap.build(entries, AS_OF, "day").groups[0]
+    assert (g.rising, g.falling, g.unchanged, g.median) == (2, 2, 1, "±0.0%")
+    g = heatmap.build(entries[:4], AS_OF, "day").groups[0]  # +3, +1, 0, -2: (0 + 1) / 2
+    assert (g.rising, g.falling, g.unchanged, g.median) == (2, 1, 1, "+0.5%")
+    g = heatmap.build([company("D", closes=[100, 98]), company("E", closes=[100, 99.9])],
+                      AS_OF, "day").groups[0]  # fmt: skip
+    assert g.median == "−1.1%"  # -1.05, half away from zero
+
+
+@pytest.mark.parametrize("period", heatmap.PERIODS)
+def test_the_legend_prints_exactly_the_band_edges(period):
+    scale = heatmap.legend(period)
+    assert [cls for cls, _ in scale] == [
+        *(f"heat-down-{n}" for n in (4, 3, 2, 1)), "heat-flat",
+        *(f"heat-up-{n}" for n in (1, 2, 3, 4)),
+    ]  # fmt: skip
+    step = D("0.1")
+    for i, (cls, edge) in enumerate(scale):
+        if not edge or cls == "heat-flat":
+            continue
+        value = D(edge.replace("−", "-").removesuffix("%"))
+        if value > 0:  # the edge starts this shade; just under it is the one to its left
+            assert heatmap.band(value, period) == cls
+            assert heatmap.band(value - step, period) == scale[i - 1][0]
+        else:  # the edge belongs to the stronger shade, on its left
+            assert heatmap.band(value, period) == scale[i - 1][0]
+            assert heatmap.band(value + step, period) == cls
+    assert dict(scale)["heat-flat"] == "0%" and heatmap.band(D(0), period) == "heat-flat"
+    assert scale[-1][1] == f"+{heatmap.CAP_PCT[period]}%"
+
+
+def test_maps_of_a_few_companies_are_compact_strips_sharing_a_row():
+    entries = [*(company(f"G{i}") for i in range(5)), company("U", currency="USD"),
+               company("E", currency="EUR"), company("X.US", US, "USD")]  # fmt: skip
+    h = heatmap.build(entries, AS_OF, "day")
+    assert [[(g.currency, g.compact) for g in row] for row in h.rows] == [
+        [("GBP", False)],
+        [("EUR", True), ("USD", True)],
+        [("USD", True)],  # another market's: its own row
+    ]
+    big, small = h.groups[0], h.groups[1]
+    assert small.wide.height < big.wide.height and small.wide.width < big.wide.width
+    assert small.narrow.height < big.narrow.height
 
 
 def test_market_values_read_short():
@@ -357,11 +456,11 @@ def card(text: str) -> str:
 def maps(text: str) -> dict[str, list[str]]:
     """Each map's heading -> the symbols of its wide drawing's tiles, in order."""
     out = {}
-    for fig in re.findall(r'<figure class="heat-group">(.*?)</figure>', card(text), re.S):
+    for fig in re.findall(r'<figure class="heat-group[^"]*">(.*?)</figure>', card(text), re.S):
         title = re.search(r'class="heat-title"[^>]*>(.*?)<span class="tab-count">', fig, re.S)
         heading = html.unescape(re.sub(r"<.*?>", "", title.group(1))).strip()
         wide = fig[fig.index("heat-wide") : fig.index("heat-narrow")]
-        out[heading] = re.findall(r'<a href="/symbols/([^"]+)" class="heat-tile"', wide)
+        out[heading] = re.findall(r'<a href="/symbols/([^"]+)" class="heat-tile ', wide)
     return out
 
 
@@ -388,9 +487,14 @@ def test_tiles_link_to_their_symbol_and_are_named(page):
         "ACME, Acme: market value £2.00bn (published 1 Aug 2026), up 5.8% since the close "
         "of 26 Nov 2026"
     )
-    assert f'<a href="/symbols/ACME" class="heat-tile" aria-label="{name}"><title>{name}' in text
+    assert (
+        f'<a href="/symbols/ACME" class="heat-tile heat-up-4" aria-label="{name}" '
+        'data-symbol="ACME" data-name="Acme" data-value="£2.00bn GBP · published 1 Aug 2026" '
+        'data-pct="+5.8%" data-move="over the last trading day to 27 Nov 2026">'
+        f"<title>{name}"
+    ) in text
     assert ">+5.8%</text>" in text and ">−2.0%</text>" in text and ">±0.0%</text>" in text
-    assert 'class="heat-up-4"' in text and 'class="heat-down-2"' in text
+    assert 'class="heat-tile heat-down-2"' in text
     assert "Change over the last trading day to 27 Nov 2026" in text
     assert "style=" not in text and "<script" not in text
 
@@ -471,3 +575,45 @@ def test_a_broken_data_source_draws_no_map(store, error):
         login(c)
         text = c.get("/research?run=1").text
     assert "heat-tile" not in text and "No heatmap." in text
+
+
+def test_us_tiles_read_without_the_suffix_and_small_maps_are_compact(page):
+    text = html.unescape(card(page()))
+    assert ">GRIT</text>" in text and ">GRIT.US</text>" not in text
+    link = '<a href="/symbols/GRIT.US" class="heat-tile heat-up-4" aria-label="GRIT.US, Grit:'
+    assert link in text
+    rows = re.findall(r'<div class="heat-row">(.*?)</figure></div>', text, re.S)
+    assert [re.findall(r'<a href="/symbols/([^"]+)" class="heat-tile ', r) for r in rows] == [
+        ["ACME", "BOLT", "ACME", "BOLT", "CALM", "CALM"],  # each map's wide and narrow drawing
+        ["GRIT.US", "GRIT.US"],
+    ]
+    assert text.count('<figure class="heat-group heat-compact">') == 3
+
+
+def test_each_map_heads_with_its_counts_and_median(page):
+    text = html.unescape(card(page()))
+    found = re.findall(r'<span class="heat-summary">(.*?)</span></span>\n', text, re.S)
+    summaries = [re.sub(r"<.*?>|\s+", " ", s).split() for s in found]
+    assert [" ".join(s) for s in summaries] == [
+        "▲ 1 rising ▼ 1 falling median +1.9%",  # ACME +5.8, BOLT −2.0
+        "▲ 0 rising ▼ 0 falling 1 unchanged median ±0.0%",  # CALM
+        "▲ 1 rising ▼ 0 falling median +12.5%",  # GRIT.US
+    ]
+
+
+def test_the_legend_shows_the_edges_under_a_graded_scale(page):
+    day = html.unescape(card(page()))
+    assert re.findall(r'<li class="heat-[\w-]+"><span>(.*?)</span></li>', day) == [
+        "",
+        "−5%",
+        "−2.5%",
+        "−1%",
+        "0%",
+        "",
+        "+1%",
+        "+2.5%",
+        "+5%",
+    ]
+    assert "Down 5% or more" in day and "Up 5% or more" in day
+    week = html.unescape(card(page("&heat=week")))
+    assert '<li class="heat-up-4"><span>+10%</span></li>' in week

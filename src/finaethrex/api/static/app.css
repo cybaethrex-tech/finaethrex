@@ -39,18 +39,28 @@
   --glow: rgb(124 92 255 / 0.28); /* the hover glow and the top bar's light */
   --live-bg: #e6e9ed; /* LIVE: inverted, loud by contrast, not by colour */
   --live-text: #0f1215;
-  /* the heatmap's tiles: flat grey, then four steps each way to the full teal or coral;
-     white text on every one */
-  --heat-text: #ffffff;
-  --heat-flat: #3d4550;
-  --heat-up-1: #1e4a40;
-  --heat-up-2: #1a5e4b;
-  --heat-up-3: #137255;
-  --heat-up-4: #0b8158;
-  --heat-down-1: #523842;
-  --heat-down-2: #70303e;
-  --heat-down-3: #8e2a3c;
-  --heat-down-4: #ad2339;
+  /* the heatmap's tiles: a dark neutral at no change, easing through four steps each
+     way to a deep teal (gains) or coral (losses), calm near zero and saturated only at
+     the extremes; --heat-ink-* is the text on each, tested for 4.5:1 */
+  --heat-flat: #262c33;
+  --heat-up-1: #1f3833;
+  --heat-up-2: #1c4b40;
+  --heat-up-3: #176150;
+  --heat-up-4: #0f7a5e;
+  --heat-down-1: #382a30;
+  --heat-down-2: #4e2d37;
+  --heat-down-3: #6c3140;
+  --heat-down-4: #973744;
+  --heat-ink-flat: #eef1f4;
+  --heat-ink-up-1: #eef1f4;
+  --heat-ink-up-2: #eef1f4;
+  --heat-ink-up-3: #ffffff;
+  --heat-ink-up-4: #ffffff;
+  --heat-ink-down-1: #eef1f4;
+  --heat-ink-down-2: #eef1f4;
+  --heat-ink-down-3: #ffffff;
+  --heat-ink-down-4: #ffffff;
+  --heat-edge: rgb(255 255 255 / 0.06); /* a tile's faint inner light */
 }
 
 :root[data-theme="light"] {
@@ -80,16 +90,25 @@
   --glow: rgb(91 63 214 / 0.18);
   --live-bg: #14181d;
   --live-text: #ffffff;
-  --heat-text: #ffffff;
-  --heat-flat: #626c78;
-  --heat-up-1: #4f7a6c;
-  --heat-up-2: #3a7865;
-  --heat-up-3: #1f7a5c;
-  --heat-up-4: #0a7552;
-  --heat-down-1: #85626a;
-  --heat-down-2: #96505d;
-  --heat-down-3: #a63a4c;
-  --heat-down-4: #b3263c;
+  --heat-flat: #e6e9ed;
+  --heat-up-1: #d9eee5;
+  --heat-up-2: #b2dcca;
+  --heat-up-3: #7ec3a7;
+  --heat-up-4: #0d6e51;
+  --heat-down-1: #f6e2e5;
+  --heat-down-2: #edbdc4;
+  --heat-down-3: #e0939f;
+  --heat-down-4: #9c2e3f;
+  --heat-ink-flat: #14181d;
+  --heat-ink-up-1: #14181d;
+  --heat-ink-up-2: #14181d;
+  --heat-ink-up-3: #14181d;
+  --heat-ink-up-4: #ffffff;
+  --heat-ink-down-1: #14181d;
+  --heat-ink-down-2: #14181d;
+  --heat-ink-down-3: #14181d;
+  --heat-ink-down-4: #ffffff;
+  --heat-edge: rgb(255 255 255 / 0.4);
 }
 
 :root {
@@ -573,38 +592,61 @@ table.research thead th { white-space: normal; }
 .research-group .flag { width: 21px; height: 14px; }
 .narrow-note { display: none; }
 /* the market heatmap: one map per market and currency; the wide drawing, or on a phone
-   the narrow one; tiles keep a 1px gap of the card's surface between them */
+   the narrow one. Tiles sit on the page's background with an even 2px gap, each with a
+   faint inner light; a band class sets the tile's fill and its text's ink. */
 .heat-card { margin-bottom: var(--s4); }
 .heat-head { align-items: center; flex-wrap: wrap; margin-bottom: var(--s2); }
 .heat-head .view-toggle { margin: 0; }
 .heat-intro { max-width: 90ch; margin-bottom: var(--s3); }
-.heat-group { margin: 0 0 var(--s4); }
-.heat-caption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s1) var(--s3); margin-bottom: var(--s2); }
+.heat-group { margin: 0 0 var(--s4); min-width: 0; }
+.heat-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 0 var(--s4); }
+.heat-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1) var(--s3); margin-bottom: var(--s2); }
 .heat-title { display: inline-flex; align-items: center; gap: var(--s2); font-weight: 600; }
 .heat-title .flag { width: 21px; height: 14px; }
-.heat-svg { display: block; width: 100%; height: auto; }
+.heat-summary { display: inline-flex; flex-wrap: wrap; gap: 0 var(--s3); font-size: var(--fs-1); color: var(--text-muted); }
+.heat-summary .num { color: var(--text); font-family: var(--mono); }
+.heat-rise { color: var(--pos); }
+.heat-fall { color: var(--neg); }
+.heat-caption .chart-asof { margin-left: auto; }
+.heat-svg { display: block; width: 100%; height: auto; background: var(--bg); border-radius: 6px; overflow: hidden; }
 .heat-narrow { display: none; }
 .heat-tile { text-decoration: none; }
-.heat-tile rect { transition: opacity 0.15s ease; }
-.heat-tile:hover rect { opacity: 0.85; }
+.heat-tile rect { fill: var(--heat-fill); stroke: var(--heat-edge); stroke-width: 1px; }
+.heat-tile:hover rect { stroke: var(--text); stroke-width: 1.5px; }
 .heat-tile:focus { outline: none; }
-.heat-tile:focus-visible rect { stroke: var(--text); stroke-width: 2px; }
-.heat-sym, .heat-pct { fill: var(--heat-text); font-family: var(--sans); pointer-events: none; }
+.heat-tile:focus-visible rect { stroke: var(--accent); stroke-width: 3px; }
+.heat-sym, .heat-pct { fill: var(--heat-ink); pointer-events: none; }
+.heat-sym { font-family: var(--sans); font-weight: 700; letter-spacing: 0.01em; }
+.heat-pct { font-family: var(--mono); font-weight: 500; letter-spacing: -0.03em; }
 .heat-skip { position: absolute; left: -9999px; }
 .heat-skip:focus { left: var(--s4); top: var(--s2); z-index: 2; background: var(--surface); padding: var(--s1) var(--s2); border: 1px solid var(--accent); }
-.heat-sym { font-weight: 700; }
-.heat-pct { font-family: var(--mono); }
-.heat-flat { fill: var(--heat-flat); }
-.heat-up-1 { fill: var(--heat-up-1); }
-.heat-up-2 { fill: var(--heat-up-2); }
-.heat-up-3 { fill: var(--heat-up-3); }
-.heat-up-4 { fill: var(--heat-up-4); }
-.heat-down-1 { fill: var(--heat-down-1); }
-.heat-down-2 { fill: var(--heat-down-2); }
-.heat-down-3 { fill: var(--heat-down-3); }
-.heat-down-4 { fill: var(--heat-down-4); }
-.heat-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); font-size: var(--fs-1); color: var(--text-muted); }
-.heat-legend svg { width: 180px; height: 12px; }
+.heat-flat { --heat-fill: var(--heat-flat); --heat-ink: var(--heat-ink-flat); }
+.heat-up-1 { --heat-fill: var(--heat-up-1); --heat-ink: var(--heat-ink-up-1); }
+.heat-up-2 { --heat-fill: var(--heat-up-2); --heat-ink: var(--heat-ink-up-2); }
+.heat-up-3 { --heat-fill: var(--heat-up-3); --heat-ink: var(--heat-ink-up-3); }
+.heat-up-4 { --heat-fill: var(--heat-up-4); --heat-ink: var(--heat-ink-up-4); }
+.heat-down-1 { --heat-fill: var(--heat-down-1); --heat-ink: var(--heat-ink-down-1); }
+.heat-down-2 { --heat-fill: var(--heat-down-2); --heat-ink: var(--heat-ink-down-2); }
+.heat-down-3 { --heat-fill: var(--heat-down-3); --heat-ink: var(--heat-ink-down-3); }
+.heat-down-4 { --heat-fill: var(--heat-down-4); --heat-ink: var(--heat-ink-down-4); }
+/* the scale: one swatch per shade, each step's starting change at its left edge */
+.heat-legend { font-size: var(--fs-1); color: var(--text-muted); margin-top: var(--s2); }
+.heat-legend p { margin: var(--s2) 0 0; }
+.heat-ends { display: flex; justify-content: space-between; margin-bottom: var(--s1); }
+.heat-scale { list-style: none; margin: 0; padding: 0 0 18px; display: grid; grid-template-columns: repeat(4, 1fr) 0.5fr repeat(4, 1fr); gap: 2px; }
+.heat-scale li { position: relative; height: 10px; background: var(--heat-fill); }
+.heat-scale li:first-child { border-radius: 5px 0 0 5px; }
+.heat-scale li:last-child { border-radius: 0 5px 5px 0; }
+.heat-scale span { position: absolute; top: 14px; left: -1px; transform: translateX(-50%); font-family: var(--mono); white-space: nowrap; }
+.heat-scale .heat-flat span { left: 50%; }
+/* the detail card app.js shows on a tile's hover or focus, placed by a transform */
+.heat-tip { position: fixed; left: 0; top: 0; z-index: 20; max-width: 340px; padding: var(--s2) var(--s3); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: 0 8px 24px rgb(0 0 0 / 0.35); font-size: var(--fs-1); color: var(--text-muted); pointer-events: none; }
+.heat-tip[hidden] { display: none; }
+.heat-tip strong { display: block; color: var(--text); font-size: var(--fs-2); }
+.heat-tip p { margin: 2px 0 0; }
+.heat-tip p span { font-family: var(--mono); font-weight: 600; color: var(--text); }
+.heat-tip p .heat-rise { color: var(--pos); }
+.heat-tip p .heat-fall { color: var(--neg); }
 
 /* timelines */
 .timeline { list-style: none; display: grid; gap: var(--s3); }
@@ -812,6 +854,8 @@ table.data.movers-table th, table.data.movers-table td { padding-left: var(--s2)
   .narrow-note { display: block; }
   .heat-wide { display: none; }
   .heat-narrow { display: block; }
+  .heat-row { grid-template-columns: minmax(0, 1fr); }
+  .heat-caption .chart-asof { margin-left: 0; }
   .filters .field, .filters input[type="search"] { min-width: 0; flex: 1 1 140px; }
 }
 

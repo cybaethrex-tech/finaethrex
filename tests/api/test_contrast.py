@@ -67,15 +67,40 @@ def test_ui_parts_meet_3_to_1(name):
     assert not failures, failures
 
 
-HEAT = ("heat-flat", *(f"heat-{d}-{n}" for d in ("up", "down") for n in range(1, 5)))
+HEAT = ("flat", *(f"{d}-{n}" for d in ("up", "down") for n in range(1, 5)))
 
 
 @pytest.mark.parametrize("name", THEMES)
 def test_heatmap_tile_text_meets_aa_on_every_tile_colour(name):
+    """Each shade's own ink (white on the deep ones; in the light theme, near black on
+    the pale ones) against that shade, both themes."""
     t = THEMES[name]
-    failures = [(fill, round(ratio(t["heat-text"], t[fill]), 2)) for fill in HEAT
-                if ratio(t["heat-text"], t[fill]) < 4.5]  # fmt: skip
+    pairs = [(t[f"heat-ink-{b}"], t[f"heat-{b}"], b) for b in HEAT]
+    failures = [(b, round(ratio(fg, bg), 2)) for fg, bg, b in pairs if ratio(fg, bg) < 4.5]
     assert not failures, failures
+
+
+@pytest.mark.parametrize("name", THEMES)
+def test_heatmap_shades_step_evenly_away_from_flat(name):
+    """Calm near zero, strongest at the cap: each step up or down moves further from the
+    flat shade's lightness, so the scale reads in order."""
+    t = THEMES[name]
+    flat = luminance(t["heat-flat"])
+    for d in ("up", "down"):
+        gaps = [abs(luminance(t[f"heat-{d}-{n}"]) - flat) for n in range(1, 5)]
+        assert gaps == sorted(gaps) and len(set(gaps)) == 4, (d, gaps)
+
+
+def test_heatmap_rules_use_only_contrast_tested_colours():
+    """The tiles, the scale and the detail card: every colour is a token, never a
+    literal (the card's shadow aside), and the tile text is the band's tested ink."""
+    rules = re.findall(r"(\.heat-[^{]*)\{([^}]*)\}", CSS)
+    assert rules
+    for selector, body in rules:
+        props = re.findall(r"(?<![-\w])(fill|stroke|color|background)\s*:\s*([^;]+)", body)
+        for prop, value in props:
+            assert "#" not in value and "rgb" not in value, (selector, prop, value)
+    assert re.search(r"\.heat-sym, \.heat-pct \{ fill: var\(--heat-ink\);", CSS)
 
 
 def test_both_themes_define_the_same_tokens():
