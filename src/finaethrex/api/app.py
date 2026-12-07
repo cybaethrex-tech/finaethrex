@@ -351,8 +351,14 @@ def create_app(
     # middleware ---------------------------------------------------------------------
 
     @app.middleware("http")
+    async def retry_listings(request: Request, call_next):
+        """Display only: a failed universe read is tried again on each request. Kept out of
+        the guard middleware, which handles sessions."""
+        listings.retry()
+        return await call_next(request)
+
+    @app.middleware("http")
     async def guard(request: Request, call_next):
-        listings.retry()  # a failed universe read is tried again on each request
         session = deps.sessions.get(request.cookies.get(SESSION_COOKIE))
         request.state.session = session
         path = request.url.path
