@@ -22,23 +22,23 @@
   <nav class="sidebar" aria-label="Main">
     <a class="brand" href="/">{{ logo() }}<span><strong>Tradaethrex</strong><small>Research workspace</small></span></a>
     <ul class="nav">
-      {% for href, label, match in [
-          ("/", "Home", path == "/"),
-          ("/proposals", "Recommendations", path.startswith("/proposals")),
-          ("/research", "Research", path == "/research" or path.startswith("/symbols/")),
-          ("/portfolio", "Portfolio", path == "/portfolio"),
-          ("/performance", "Performance", path == "/performance"),
-          ("/activity", "Activity", path == "/activity"),
-          ("/attention", "Needs attention", path == "/attention"),
+      {% for href, label, glyph, match in [
+          ("/", "Home", "overview", path == "/"),
+          ("/proposals", "Recommendations", "proposals", path.startswith("/proposals")),
+          ("/research", "Research", "search", path == "/research" or path.startswith("/symbols/")),
+          ("/portfolio", "Portfolio", "pie", path == "/portfolio"),
+          ("/performance", "Performance", "trend", path == "/performance"),
+          ("/activity", "Activity", "history", path == "/activity"),
+          ("/attention", "Needs attention", "attention", path == "/attention"),
       ] %}
-      <li><a href="{{ href }}"{{ ' aria-current=page' if match else '' }}>{{ label }}</a></li>
+      <li><a href="{{ href }}"{{ ' aria-current=page' if match else '' }}>{{ icon(glyph) }}<span>{{ label }}</span></a></li>
       {% endfor %}
     </ul>
     <div class="sidebar-foot">
       {% if session %}
       <form method="post" action="/logout">
         <input type="hidden" name="csrf_token" value="{{ csrf }}">
-        <button type="submit" class="nav-button">Log out</button>
+        <button type="submit" class="nav-button">{{ icon("logout") }}<span>Log out</span></button>
       </form>
       {% elif no_token %}
       <p class="sidebar-note">Read-only</p>

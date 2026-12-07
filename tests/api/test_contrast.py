@@ -34,15 +34,21 @@ def ratio(a: str, b: str) -> float:
     return (la + 0.05) / (lb + 0.05)
 
 
+# The sign-in page's accents, adjusted per theme: teal gain, coral loss, gold, violet (the
+# primary accent), and cyan and pink for chart series. Each wash is the faint tint a
+# gradient or glow fades from, so text over it is checked as if the wash were solid.
+ACCENTS = ("teal", "coral", "gold", "violet", "cyan", "pink")
+WASHES = ("wash-violet", "wash-teal", "wash-coral", "wash-gold")
+BACKGROUNDS = ("bg", "surface", "surface-alt", *WASHES)
 TEXT_PAIRS = [
     (fg, bg)
-    for fg in ("text", "text-muted", "accent", "pos", "neg")
-    for bg in ("bg", "surface", "surface-alt")
+    for fg in ("text", "text-muted", "accent", "pos", "neg", *ACCENTS)
+    for bg in BACKGROUNDS
 ] + [("accent-text", "accent"), ("live-text", "live-bg")]
-UI_PAIRS = [  # meter fills and the over-limit fill against their track
+UI_PAIRS = [  # meter fills, the over-limit fill, sparklines and series against their ground
     ("accent", "surface-alt"),
     ("neg", "surface-alt"),
-]
+] + [(fg, bg) for fg in ACCENTS for bg in ("surface", "surface-alt", *WASHES)]
 
 
 @pytest.mark.parametrize("name", THEMES)
@@ -63,12 +69,80 @@ def test_ui_parts_meet_3_to_1(name):
 
 def test_both_themes_define_the_same_tokens():
     assert set(THEMES["dark"]) == set(THEMES["light"])
-    assert {"bg", "surface", "text", "text-muted", "accent", "pos", "neg"} <= set(THEMES["dark"])
+    core = {"bg", "surface", "text", "text-muted", "accent", "pos", "neg"}
+    assert core | set(ACCENTS) | set(WASHES) <= set(THEMES["dark"])
 
 
-def test_the_page_has_no_gradients_glows_or_outside_assets():
-    for banned in ("gradient", "box-shadow", "text-shadow", "@import", "url(", "@font-face"):
+@pytest.mark.parametrize("name", THEMES)
+def test_gain_and_loss_are_the_teal_and_coral_and_the_accent_is_violet(name):
+    t = THEMES[name]
+    assert (t["pos"], t["neg"], t["accent"]) == (t["teal"], t["coral"], t["violet"])
+
+
+def test_the_page_uses_no_outside_assets_and_no_text_glow():
+    # Gradients and box-shadow glows are allowed on cards and the top bar; nothing may
+    # load from outside the stylesheet (not even a data: URI), and text never glows.
+    for banned in ("@import", "@font-face", "url(", "text-shadow", "filter:"):
         assert banned not in CSS, banned
+
+
+# Motion: brief, once, transform and opacity only, and off under reduced motion.
+REDUCED = "@media (prefers-reduced-motion: reduce)"
+PLAIN = re.sub(r"/\*.*?\*/", "", CSS, flags=re.S)
+
+
+def keyframes() -> dict[str, str]:
+    return dict(re.findall(r"@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*[^{}]*)\}", PLAIN))
+
+
+def rules() -> list[tuple[str, str]]:
+    """(selector, body) for every rule outside @keyframes and the reduced-motion block."""
+    css = re.sub(r"@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", PLAIN)
+    css = css[: css.index(REDUCED)]
+    css = re.sub(r"@media[^{]*\{", "", css)
+    return [(sel.strip(), body) for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)]
+
+
+def test_keyframes_move_only_transform_and_opacity():
+    frames = keyframes()
+    assert frames
+    for name, body in frames.items():
+        props = set(re.findall(r"([\w-]+)\s*:", body))
+        assert props and props <= {"transform", "opacity"}, (name, props)
+
+
+def test_transitions_move_only_transform_and_opacity_and_briefly():
+    found = 0
+    for selector, body in rules():
+        for value in re.findall(r"(?<![-\w])transition:\s*([^;]+)", body):
+            found += 1
+            props = {part.split()[0] for part in value.split(",")}
+            assert props <= {"transform", "opacity"}, (selector, value)
+            for seconds in re.findall(r"(\d*\.?\d+)s\b", value):
+                assert float(seconds) <= 0.3, (selector, value)
+    assert found
+    assert "transition-property" not in PLAIN
+
+
+def test_no_animation_loops_and_each_is_brief():
+    assert "infinite" not in PLAIN
+    assert not re.search(r"animation-(name|iteration-count)", PLAIN)
+    started = 0
+    for selector, body in rules():
+        for value in re.findall(r"(?<![-\w])animation:\s*([^;]+)", body):
+            if value.strip() == "none":
+                continue
+            started += 1
+            assert re.search(r"\b(" + "|".join(keyframes()) + r")\b", value), (selector, value)
+            seconds = [float(s) for s in re.findall(r"(\d*\.?\d+)s\b", value)]
+            assert seconds and sum(seconds) <= 0.6, (selector, value)
+    assert started
+
+
+def test_reduced_motion_turns_every_animation_and_transition_off():
+    block = PLAIN[PLAIN.index(REDUCED) :]
+    assert re.search(r"\*,\s*\*::before,\s*\*::after\s*\{[^}]*animation: none !important", block)
+    assert re.search(r"\{[^}]*transition: none !important", block)
 
 
 # The sign-in page (login.css): dark in both themes, text over a colourful scene. Each

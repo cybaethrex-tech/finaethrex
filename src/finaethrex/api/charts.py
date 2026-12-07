@@ -268,6 +268,39 @@ def equity_curve(points: Sequence[Point], currency: str = "GBP", benchmark=None)
     )
 
 
+SPARK_W, SPARK_H, SPARK_PAD = 100, 28, 2  # the sparkline's viewBox; it has no axis
+
+
+@dataclass(frozen=True)
+class Spark:
+    points: str  # the line, "x,y x,y ..."
+    area: str  # the line closed down to the baseline, for a faint fill under it
+    count: int  # how many recorded values it joins
+
+
+def sparkline(points: Sequence[Point]) -> Spark | None:
+    """A small trend line through recorded values, oldest first, placed by time. No
+    numbers and no axis: the tile beside it carries the figure. Fewer than two values
+    draw nothing, so a line is never invented from one."""
+    if len(points) < 2:
+        return None
+    t0, t1 = points[0].when.timestamp(), points[-1].when.timestamp()
+    vals = [float(p.value) for p in points]
+    lo, hi = min(vals), max(vals)
+
+    def x(p: Point) -> float:
+        return round((p.when.timestamp() - t0) / ((t1 - t0) or 1) * SPARK_W, 2)
+
+    def y(v: float) -> float:
+        if hi == lo:
+            return SPARK_H / 2
+        return round(SPARK_H - SPARK_PAD - (v - lo) / (hi - lo) * (SPARK_H - 2 * SPARK_PAD), 2)
+
+    line = " ".join(f"{x(p)},{y(v)}" for p, v in zip(points, vals, strict=True))
+    area = f"{line} {x(points[-1])},{SPARK_H} 0,{SPARK_H}"
+    return Spark(line, area, len(points))
+
+
 @dataclass(frozen=True)
 class Bar_:
     label: str
