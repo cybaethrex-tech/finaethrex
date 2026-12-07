@@ -138,6 +138,11 @@ finaethrex-dashboard --db finaethrex.db # http://127.0.0.1:8000
 python scripts/dashboard_demo.py --db /tmp/finaethrex-demo.db   # seeded demo run
 ```
 
+Behind an HTTPS reverse proxy (e.g. Caddy) on the same machine, keep the dashboard on
+127.0.0.1 and give the public address: `--public-url https://finaethrex.example.com`.
+That host is then allowed, every form post must come from exactly that https origin,
+the cookies are marked Secure, and the token is required.
+
 Live mode needs both `live_trading = true` in `config/trading.toml` and
 `LIVE_TRADING_ENABLED=true`; anything else is paper. The dashboard only displays it.
 

@@ -22,9 +22,11 @@ from finaethrex.api.app import create_app
 from finaethrex.api.clock import Clock, SystemClock
 from finaethrex.api.data_source import DashboardDataSource
 from finaethrex.api.security import (
+    TOKEN_ENV,
     DashboardConfigError,
     allowed_hosts,
     check_bind,
+    check_public_url,
     token_from_env,
 )
 from finaethrex.proposer import load_config as load_proposer_config
@@ -41,10 +43,18 @@ def build(
     environ: Mapping[str, str],
     clock: Clock,
     data_dir: Path | None = None,
+    public_url: str | None = None,
 ) -> FastAPI:
     """Check the settings, open the store and build the app. Raises on a bad setting."""
     token = token_from_env(environ)
     check_bind(host, token)
+    if public_url is not None:
+        check_public_url(public_url)
+        if token is None:
+            raise DashboardConfigError(
+                f"--public-url needs {TOKEN_ENV} set: the portal must not be readable by "
+                "anyone who finds the address"
+            )
     mode = load_trading_mode(config_dir / "trading.toml", environ)
     limits = load_limits(config_dir / "risk_limits.toml")
     proposer = load_proposer_config(config_dir / "proposer.toml", limits)
@@ -61,6 +71,7 @@ def build(
         allowed_hosts=allowed_hosts(host),
         data=None if data_dir is None else DashboardDataSource(data_dir),
         db_path=db,
+        public_url=public_url,
     )
 
 
@@ -76,6 +87,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="the data source, for company names and price charts (e.g. sample_data)",
     )
+    parser.add_argument(
+        "--public-url",
+        default=None,
+        help="https://host an HTTPS reverse proxy serves the dashboard at; needs the token",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
@@ -86,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
             environ=os.environ,
             clock=SystemClock(),
             data_dir=args.data_dir,
+            public_url=args.public_url,
         )
     except (DashboardConfigError, TradingModeError) as exc:
         print(f"dashboard not started: {exc}", file=sys.stderr)

@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import re
 import secrets
 from collections import deque
 from dataclasses import dataclass
@@ -77,6 +78,37 @@ def check_bind(host: str, token: str | None) -> None:
         raise DashboardConfigError(
             f"refusing to listen on {host}: a non-loopback address needs {TOKEN_ENV} set"
         )
+
+
+HOSTNAME_RE = re.compile(
+    r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*"
+)
+
+
+def check_public_url(url: str) -> str:
+    """The public address behind an HTTPS reverse proxy: exactly ``https://host[:port]``,
+    nothing more. Raises DashboardConfigError otherwise."""
+    parts = urlsplit(url)
+    try:
+        port_ok = parts.port is None or 0 < parts.port < 65536
+    except ValueError:
+        port_ok = False
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or not HOSTNAME_RE.fullmatch(parts.hostname)
+        or parts.username is not None
+        or parts.password is not None
+        or parts.path
+        or parts.query
+        or parts.fragment
+        or url.endswith(("?", "#"))
+        or not port_ok
+    ):
+        raise DashboardConfigError(
+            f"--public-url must be just https://host or https://host:port, got {url!r}"
+        )
+    return url
 
 
 def allowed_hosts(host: str) -> list[str]:

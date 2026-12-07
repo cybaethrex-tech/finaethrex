@@ -17,7 +17,7 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -197,8 +197,16 @@ def create_app(
     allowed_hosts: list[str] | tuple[str, ...] = LOOPBACK_HOSTS,
     data: DataProvider | None = None,
     db_path: str | None = None,
+    public_url: str | None = None,
 ) -> FastAPI:
-    """Build the app around an open store. The caller owns the connection."""
+    """Build the app around an open store. The caller owns the connection.
+
+    ``public_url`` (``https://host``) is the address an HTTPS reverse proxy serves the app
+    at: that host is allowed, a form post addressed to it must come from exactly that
+    origin, and cookies are marked Secure."""
+    proxy = None if public_url is None else urlsplit(public_url)
+    if proxy is not None:
+        allowed_hosts = [*allowed_hosts, proxy.hostname]
     if store.allow_live != mode.live:
         raise ValueError("Store(allow_live=...) must come from the trading mode")
     deps = Deps(store, limits, mode, account, clock, Sessions(token, clock), data, db_path)
@@ -282,11 +290,12 @@ def create_app(
                 return page_error(
                     request, 403, f"Read-only: {TOKEN_ENV} is not set, so nothing can change."
                 )
+            host = request.headers.get("host")
+            # Behind the proxy the app is reached over plain http, but the browser's page
+            # was https: a post addressed to the public host must come from its https page.
+            scheme = "https" if proxy is not None and host == proxy.netloc else request.url.scheme
             if not same_origin(
-                request.headers.get("origin"),
-                request.headers.get("referer"),
-                request.headers.get("host"),
-                request.url.scheme,
+                request.headers.get("origin"), request.headers.get("referer"), host, scheme
             ):
                 return page_error(request, 403, "Refused: the request did not come from this site.")
             if session is None and path != "/login":
@@ -346,7 +355,13 @@ def create_app(
         response = render(request, "login.html", title="Log in", login_nonce=nonce)
         if nonce:
             response.set_cookie(
-                LOGIN_COOKIE, nonce, max_age=600, httponly=True, samesite="strict", path="/login"
+                LOGIN_COOKIE,
+                nonce,
+                max_age=600,
+                httponly=True,
+                samesite="strict",
+                path="/login",
+                secure=proxy is not None,
             )
         return response
 
@@ -375,6 +390,7 @@ def create_app(
             httponly=True,
             samesite="strict",
             path="/",
+            secure=proxy is not None,
         )
         response.delete_cookie(LOGIN_COOKIE, path="/login")
         return response
