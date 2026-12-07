@@ -307,8 +307,10 @@ def test_one_failed_universe_read_does_not_blank_the_movers_for_the_day(store, t
         login(c)  # the sign-in page reads nothing from the source
         first = c.get("/").text
         second = c.get("/").text
-    assert "<caption>" not in panel(first)
-    assert ranked(second, "Biggest rises") == ["GRIT.US", "ACME"]
+    p = panel(first)
+    assert "<caption>" not in p and "No movers." in p
+    assert "could not be read" in p and "lists none" not in p
+    assert ranked(second, "Biggest rises") == ["GRIT.US", "ACME"]  # the next request
     assert '<span class="listed-code" aria-hidden="true">UK</span>' in second
 
 
@@ -320,8 +322,21 @@ def test_a_source_that_keeps_failing_is_asked_again_each_request(store, tmp_path
         for _ in range(3):
             p = panel(c.get("/").text)
             assert "No movers." in p and "could not be read" in p
+            assert "lists none" not in p
             reads.append(source.reads)
-    assert reads[1] > reads[0] and reads[2] > reads[1]
+    # asked again on every request, and only once on each
+    assert [b - a for a, b in zip([0, *reads], reads, strict=False)] == [1, 1, 1]
+
+
+def test_a_source_that_lists_none_of_the_symbols_says_so(store, tmp_path):  # noqa: F811
+    other = {"symbols": {"ZZZ": entry("Zed", "GBP", "LSE")}}
+    root = write_dir(tmp_path / "md", manifest=other, bars={"ZZZ": csv([1] * 16)}, fundamentals={})
+    source = FlakyUniverse(root, failures=0)
+    with make_client(store, FixedClock(NOW), data=source) as c:
+        login(c)
+        p = panel(c.get("/").text)
+    assert "The data source lists none of the symbols." in p
+    assert "could not be read" not in p and source.reads == 1
 
 
 def test_run_universe_skips_entries_without_a_symbol():

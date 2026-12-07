@@ -574,6 +574,9 @@ def research(
 # Home's top movers -------------------------------------------------------------------------
 
 
+COULD_NOT_READ_MOVERS = "The data source could not be read for the movers."
+
+
 def run_universe(store: Store, run_id: int) -> list[str]:
     """A run's universe as its screen recorded it, scored then excluded, then any held
     candidate the screen did not list. An entry without a symbol is skipped."""
@@ -624,11 +627,11 @@ def _home_movers(
     source = _Guarded(provider)
     places = {s: listing(s) if listing is not None else UNKNOWN for s in symbols}
     listed = [s for s in symbols if places[s].known]
-    if not listed:  # the listings read as unknown when the universe could not be read
-        source.ask("the universe", lambda p: p.universe(today))
-        if not source.failed:
-            return movers.Movers(period, problem="The data source lists none of the symbols.")
-    found = source.ask("bars", lambda p: p.bars(listed, today)) if listed else {}
+    if getattr(listing, "failed", False):  # every symbol unknown: the read failed
+        return movers.Movers(period, problem=COULD_NOT_READ_MOVERS)
+    if not listed:
+        return movers.Movers(period, problem="The data source lists none of the symbols.")
+    found = source.ask("bars", lambda p: p.bars(listed, today))
     entries = [
         heatmap.Entry(
             s,
@@ -641,7 +644,7 @@ def _home_movers(
         for s in listed
     ]
     if source.failed:
-        return movers.Movers(period, problem="The data source could not be read for the movers.")
+        return movers.Movers(period, problem=COULD_NOT_READ_MOVERS)
     return replace(movers.build(entries, today, period, calendars), asked=len(symbols))
 
 

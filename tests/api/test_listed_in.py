@@ -230,11 +230,12 @@ class Flaky(Fake):
 def test_a_failed_universe_read_is_not_cached():
     source = Flaky([inst("ACME", "LSE")], failures=1)
     find = lookup(source)
-    assert find("ACME") is UNKNOWN  # the read failed: unknown for this request
+    assert find("ACME") is UNKNOWN and find.failed  # unknown for this request
     find.retry()  # the next request
     assert find("ACME") == LISTINGS["LSE"]  # asked again, and it works
     find.retry()
     assert find("ACME") == LISTINGS["LSE"] and source.calls == 2  # then cached
+    assert not find.failed
 
 
 def test_a_source_that_keeps_failing_is_asked_once_per_request():

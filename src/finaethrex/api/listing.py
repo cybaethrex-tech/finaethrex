@@ -64,6 +64,12 @@ class Listings:
         self._cache: tuple[Any, date, Mapping[str, str]] | None = None
         self._failed = False  # the last read failed: kept only until retry()
 
+    @property
+    def failed(self) -> bool:
+        """The universe read failed in this request: every symbol reads as unknown
+        because the source could not be read, not because it lists none of them."""
+        return self._failed
+
     def retry(self) -> None:
         """Called at the start of each request: after a failed read, read again."""
         if self._failed:
