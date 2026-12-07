@@ -1,3 +1,5 @@
+{% from "_icons.html" import tile_icon %}
+{% from "_charts.html" import sparkline %}
 {#- The workspace's components, each built once. Every value they print is autoescaped;
     none of them places text in a script, style or URL context except a validated
     symbol, which is URL-encoded. Numbers use the format filters (api/format.py). -#}
@@ -60,15 +62,21 @@
 </div>
 {%- endmacro %}
 
+{#- A tile's accent says what it is: teal or coral only for a signed gain or loss, whose
+    sign is in the text; violet for everything else. The sparkline is drawn only from a
+    recorded history (tile.spark), never for a tile without one. -#}
 {% macro stat_tile(tile, currency="GBP", as_of=None) -%}
-<div class="tile">
-  <dt>{{ term(tile.term) }}</dt>
+{%- set tone = (tile.value | tone) if tile.kind == "signed_money" and tile.value is not none else "" -%}
+<div class="tile tile-{{ {'pos': 'teal', 'neg': 'coral'}.get(tone, 'violet') }}">
+  <dt>{{ tile_icon(tile.term) }}{{ term(tile.term) }}</dt>
   <dd>
     {%- if tile.value is none -%}{{ missing(tile.reason) }}
     {%- elif tile.kind == "signed_money" -%}<span class="tile-value">{{ pnl(tile.value, currency) }}</span>
     {%- else -%}<span class="tile-value num">{{ tile.value | money(currency) }}</span>
     {%- endif -%}
+    {%- if tile.spark %}{{ sparkline(tile.spark) }}{% endif -%}
   </dd>
+  {% if tile.spark %}<span class="tile-stamp">Line: the last {{ tile.spark.count }} snapshots</span>{% endif %}
   {% if as_of %}<span class="tile-stamp">as of {{ as_of }}</span>{% endif %}
 </div>
 {%- endmacro %}

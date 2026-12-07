@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_ui.html" import card, empty, missing, pnl, symbol, term %}
 {% from "_charts.html" import chart_frame %}
+{% from "_icons.html" import tile_icon %}
 {% block subtitle %}<p class="subtitle">How the account has done, and what happened to the price after every buy the analyst agreed on. Past results do not predict future results.</p>{% endblock %}
 {% block content %}
 {% set pf = perf %}
@@ -8,7 +9,7 @@
   {% call card("Equity against the benchmark", span=12, id="equity") %}{{ chart_frame(pf.curve, "equity") }}{% endcall %}
   <dl class="tiles span-12 tiles-4" aria-label="Closed trades">
     {% for s in pf.stats %}
-    <div class="tile"><dt>{{ s.label }}</dt><dd>{% if s.value is none %}{{ missing(s.reason) }}{% else %}<span class="tile-value num">{{ s.value }}</span>{% endif %}</dd></div>
+    <div class="tile tile-violet"><dt>{{ tile_icon(s.label) }}{{ s.label }}</dt><dd>{% if s.value is none %}{{ missing(s.reason) }}{% else %}<span class="tile-value num">{{ s.value }}</span>{% endif %}</dd></div>
     {% endfor %}
   </dl>
   {% call card("After each agreed buy", span=12, id="buys", aside="price change from the run's as-of date to " ~ (pf.latest_as_of | day)) %}

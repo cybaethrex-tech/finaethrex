@@ -16,8 +16,8 @@ from decimal import Decimal
 from typing import Any
 
 from finaethrex.account import AccountProvider, AccountUnavailable
+from finaethrex.api import charts, queries
 from finaethrex.api import format as fmt
-from finaethrex.api import queries
 from finaethrex.api.equity import EquityNote, equity_note, uncounted
 from finaethrex.data import DataError, DataProvider
 from finaethrex.risk import Decision, RiskLimits
@@ -318,6 +318,36 @@ class Tile:
     kind: str = "money"  # "money" or "signed_money"
     reason: str | None = None
     note: str | None = None
+    spark: charts.Spark | None = None  # the recorded history, when there is one
+
+
+SPARK_SNAPSHOTS = 30  # the newest snapshots a tile's sparkline joins
+
+
+def home_tiles_history(store: Store) -> dict[str, charts.Spark]:
+    """A sparkline per account tile that has a recorded history: equity, cash and
+    invested (equity less cash) at each of the newest snapshots in the latest snapshot's
+    currency. Profit or loss has no stored history, so it gets none."""
+    rows = store.conn.execute(
+        "SELECT taken_at, currency, cash, equity FROM account_snapshots"
+        " ORDER BY taken_at DESC, id DESC LIMIT ?",
+        (SPARK_SNAPSHOTS,),
+    ).fetchall()
+    if not rows:
+        return {}
+    currency = rows[0][1]
+    snaps = [
+        (datetime.fromisoformat(t), Decimal(cash), Decimal(equity))
+        for t, c, cash, equity in reversed(rows)
+        if c == currency
+    ]
+    series = {
+        "equity_used_for_risk": [charts.Point(t, e) for t, _, e in snaps],
+        "cash": [charts.Point(t, c) for t, c, _ in snaps],
+        "invested": [charts.Point(t, e - c) for t, c, e in snaps],
+    }
+    sparks = {term: charts.sparkline(points) for term, points in series.items()}
+    return {term: spark for term, spark in sparks.items() if spark is not None}
 
 
 @dataclass(frozen=True)
@@ -727,10 +757,13 @@ def home(
                 total_reason = mixed_reason(figures, snapshot.currency, signed=True)
             else:
                 total = figures.get(snapshot.currency, Decimal(0))
+        history = home_tiles_history(store)
         tiles = [
-            Tile("equity_used_for_risk", snapshot.equity),
-            Tile("cash", snapshot.cash),
-            Tile("invested", invested),
+            Tile(
+                "equity_used_for_risk", snapshot.equity, spark=history.get("equity_used_for_risk")
+            ),
+            Tile("cash", snapshot.cash, spark=history.get("cash")),
+            Tile("invested", invested, spark=history.get("invested")),
             Tile("pnl_today", None, "signed_money", TODAY_UNKNOWN),
             Tile("pnl_total", total, "signed_money", total_reason),
         ]

@@ -65,3 +65,8 @@
 <figure class="chart"><figcaption><span class="chart-title">{{ title }}</span></figcaption>
 <div class="empty-state chart-empty"><p>No chart.</p><p class="muted">{{ reason }}</p></div></figure>
 {%- endmacro %}
+
+{#- A tile's trend line: shape only, no numbers or axis; the tile carries the figure. -#}
+{% macro sparkline(s) -%}
+<svg class="spark" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path class="spark-area" d="M{{ s.area }}Z"/><polyline class="spark-line" points="{{ s.points }}"/></svg>
+{%- endmacro %}
