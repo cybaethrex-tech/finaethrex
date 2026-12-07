@@ -17,6 +17,9 @@ TEMPLATE_TAGS = {
     "select", "option", "aside", "footer", "blockquote", "small", "caption",
     "figure", "figcaption", "polyline", "line", "text",
     "svg", "path", "rect", "circle", "ellipse",
+    # the sign-in page's scene and world-markets strip
+    "g", "defs", "lineargradient", "radialgradient", "stop", "clippath", "filter",
+    "fegaussianblur", "time",
 }  # fmt: skip
 
 

@@ -1,0 +1,345 @@
+/* Tradaethrex sign-in page: a dark, colourful trading scene beside a frosted sign-in
+   card. Linked from login.html only; app.css still supplies the base, the mode banner
+   and the focus ring. Dark in both themes: .lg-page sets its own colours, so the app's
+   light theme never reaches the scene.
+
+   Rules (tests/api/test_brand_login.py checks them):
+   - no outside assets: no imports, no web fonts, no outside files or images;
+   - animation only on transform and opacity, slow, and none at all under
+     prefers-reduced-motion (every animated class is listed in the block at the end);
+   - the form never waits for an animation: nothing in the card is animated;
+   - text sits on a backing dark enough for WCAG AA over the brightest glow
+     (tests/api/test_contrast.py reads the tokens below). */
+
+.lg-page {
+  color-scheme: dark;
+  /* the scene */
+  --lg-base-1: #050818;
+  --lg-base-2: #0a1036;
+  --lg-base-3: #1a0e44;
+  --lg-glow-1: rgb(124 58 237 / 0.42); /* violet */
+  --lg-glow-2: rgb(37 99 235 / 0.36); /* blue */
+  --lg-glow-3: rgb(219 39 119 / 0.24); /* pink */
+  /* text and backings */
+  --lg-ink: #f5f7ff;
+  --lg-ink-2: #c4cbe8;
+  --lg-panel: rgb(9 13 38 / 0.8); /* market cards, the feature row */
+  --lg-card: rgb(13 17 46 / 0.84); /* the sign-in card */
+  --lg-field: #070a22;
+  --lg-edge: #626ca6; /* a field's edge: 3:1 against the field and the card */
+  --lg-line: rgb(255 255 255 / 0.12);
+  --lg-green: #3df5a6;
+  --lg-red: #ff5c7c;
+  --lg-violet: #7c5cff;
+  --lg-cyan: #22d3ee;
+  /* the app's tokens, dark, for the shared banner and focus ring */
+  --bg: #070a22;
+  --surface: #0d112e;
+  --surface-alt: #141a3e;
+  --border: #2a3160;
+  --border-strong: #646ea8;
+  --text: #f5f7ff;
+  --text-muted: #c4cbe8;
+  --accent: #9db4ff;
+  --accent-text: #070a22;
+  --live-bg: #f5f7ff;
+  --live-text: #070a22;
+
+  position: relative;
+  min-height: 100vh;
+  margin: 0;
+  overflow-x: hidden;
+  color: var(--lg-ink);
+  background: linear-gradient(135deg, var(--lg-base-1) 0%, var(--lg-base-2) 48%, var(--lg-base-3) 100%);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* background: glows and a floor grid ------------------------------------------------- */
+.lg-sky { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.lg-glow { position: absolute; border-radius: 50%; will-change: transform; }
+.lg-glow-1 {
+  width: 900px; height: 900px; left: -260px; top: -320px;
+  background: radial-gradient(closest-side, var(--lg-glow-1), transparent);
+  animation: lg-drift-1 70s ease-in-out infinite alternate;
+}
+.lg-glow-2 {
+  width: 820px; height: 820px; left: 32%; top: 34%;
+  background: radial-gradient(closest-side, var(--lg-glow-2), transparent);
+  animation: lg-drift-2 85s ease-in-out infinite alternate;
+}
+.lg-glow-3 {
+  width: 820px; height: 820px; right: -260px; top: 4%;
+  background: radial-gradient(closest-side, var(--lg-glow-3), transparent);
+  animation: lg-drift-3 60s ease-in-out infinite alternate;
+}
+@keyframes lg-drift-1 { to { transform: translate3d(140px, 90px, 0) scale(1.08); } }
+@keyframes lg-drift-2 { to { transform: translate3d(-160px, -70px, 0) scale(0.94); } }
+@keyframes lg-drift-3 { to { transform: translate3d(-120px, 120px, 0) scale(1.1); } }
+.lg-floor { position: absolute; left: 0; bottom: 0; width: 60%; height: 42%; }
+.lg-defs { position: absolute; width: 0; height: 0; }
+.lg-page .live-bar { position: relative; z-index: 2; } /* above the scene's glows */
+
+/* layout: scene on the left (60%), card on the right ---------------------------------- */
+.lg-split {
+  position: relative; z-index: 1; min-height: 100vh;
+  display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  grid-template-rows: auto minmax(340px, 1fr) auto auto;
+}
+.lg-head, .lg-stage, .lg-markets, .lg-features { grid-column: 1; }
+.lg-head { grid-row: 1; padding: 36px 40px 0; }
+.lg-stage { grid-row: 2; position: relative; margin: 44px 40px 26px; }
+.lg-markets { grid-row: 3; padding: 0 40px; }
+.lg-features { grid-row: 4; }
+.lg-main {
+  grid-column: 2; grid-row: 1 / -1; display: grid; place-items: center; padding: 48px;
+  background: rgb(3 5 18 / 0.38); border-left: 1px solid var(--lg-line);
+}
+
+/* wordmark and tagline */
+.lg-wordmark {
+  display: flex; align-items: center; gap: 12px; margin: 0;
+  font-size: 28px; line-height: 36px; font-weight: 700; letter-spacing: -0.01em; color: var(--lg-ink);
+}
+.lg-wordmark .logo { width: 34px; height: 34px; }
+.lg-page .logo-bg { fill: var(--lg-violet); }
+.lg-page .logo-line { stroke: #ffffff; }
+.lg-page .logo-dot { fill: #ffffff; }
+.lg-statement { margin: 6px 0 0 46px; font-size: 15px; line-height: 22px; color: var(--lg-ink-2); }
+
+/* the chart board -------------------------------------------------------------------- */
+.lg-board {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  padding: 14px 18px 12px; border-radius: 20px;
+  background: linear-gradient(160deg, rgb(20 26 70 / 0.72), rgb(8 11 34 / 0.78));
+  border: 1px solid var(--lg-line);
+  box-shadow: 0 40px 80px -20px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(124 92 255 / 0.08), 0 0 60px -10px rgb(124 92 255 / 0.35);
+}
+.lg-board-bar { display: flex; justify-content: flex-start; gap: 18px; align-items: center; height: 16px; margin-bottom: 8px; }
+.lg-dots, .lg-seg { display: flex; gap: 6px; }
+.lg-dots span { width: 9px; height: 9px; border-radius: 50%; background: rgb(255 255 255 / 0.16); }
+.lg-dots span:first-child { background: #ff5f7a; }
+.lg-dots span:nth-child(2) { background: #f7c948; }
+.lg-dots span:nth-child(3) { background: #3df5a6; }
+.lg-seg { padding: 3px; border-radius: 8px; background: rgb(255 255 255 / 0.05); }
+.lg-seg span { width: 26px; height: 8px; border-radius: 4px; background: rgb(255 255 255 / 0.1); }
+.lg-seg .on { background: linear-gradient(90deg, var(--lg-violet), var(--lg-cyan)); }
+.lg-chart { display: block; flex: 1; width: 100%; min-height: 0; overflow: visible; }
+.lg-gridlines rect { fill: rgb(170 180 255 / 0.07); }
+.lg-volume rect.up { fill: rgb(31 207 154 / 0.22); }
+.lg-volume rect.down { fill: rgb(242 86 107 / 0.22); }
+.lg-candle.up rect { fill: #1fcf9a; }
+.lg-candle.down rect { fill: #f2566b; }
+.lg-ma-glow { fill: none; stroke: #a78bfa; stroke-width: 6; opacity: 0.45; }
+.lg-ma { fill: none; stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
+.lg-marker line { stroke: rgb(31 207 154 / 0.7); stroke-width: 1; stroke-dasharray: 3 4; }
+.lg-marker circle { fill: #1fcf9a; stroke: rgb(31 207 154 / 0.3); stroke-width: 4; }
+
+/* draw-in, once: a clip that grows from the left */
+.lg-wipe { animation: lg-wipe 1.8s cubic-bezier(0.3, 0.7, 0.2, 1) 0.15s both; }
+@keyframes lg-wipe { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.lg-marker { animation: lg-fade 0.6s ease-out 1.7s both; }
+@keyframes lg-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* the last candles tick gently */
+.lg-tick { transform-box: fill-box; transform-origin: 50% 100%; }
+.lg-tick-1 { animation: lg-tick-a 3.4s ease-in-out 2s infinite alternate; }
+.lg-tick-2 { animation: lg-tick-b 2.8s ease-in-out 2.3s infinite alternate; }
+.lg-tick-3 { animation: lg-tick-a 2.2s ease-in-out 2.6s infinite alternate; }
+@keyframes lg-tick-a { to { transform: translateY(-2px) scaleY(1.06); } }
+@keyframes lg-tick-b { to { transform: translateY(1px) scaleY(0.95); } }
+
+/* glass mini-cards: shapes only */
+.lg-mini {
+  position: absolute; padding: 10px 12px; border-radius: 14px;
+  background: linear-gradient(150deg, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.04));
+  border: 1px solid rgb(255 255 255 / 0.18);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  box-shadow: 0 18px 40px -12px rgb(0 0 0 / 0.55);
+  animation: lg-hover 9s ease-in-out infinite alternate;
+}
+.lg-mini svg { display: block; }
+.lg-mini-lines { display: grid; gap: 5px; margin-bottom: 8px; }
+.lg-mini-lines span { display: block; height: 5px; border-radius: 3px; background: rgb(255 255 255 / 0.22); }
+.lg-mini-lines span:first-child { width: 56px; background: rgb(255 255 255 / 0.4); }
+.lg-mini-lines span + span { width: 36px; }
+.lg-mini-bars { top: -26px; left: 38%; width: 148px; }
+.lg-mini-bars svg { width: 124px; height: 58px; }
+.lg-bar-0 { fill: #7c5cff; }
+.lg-bar-1 { fill: #22d3ee; }
+.lg-bar-2 { fill: #c084fc; }
+.lg-mini-donut { right: -14px; bottom: -18px; display: flex; align-items: center; gap: 12px; animation-duration: 11s; animation-delay: -4s; }
+.lg-mini-donut svg { width: 60px; height: 60px; }
+.lg-mini-donut .lg-mini-lines { margin: 0; }
+.lg-donut-track, .lg-donut-a, .lg-donut-b, .lg-donut-c { fill: none; stroke-width: 9; }
+.lg-donut-track { stroke: rgb(255 255 255 / 0.08); }
+.lg-donut-a { stroke: #7c5cff; }
+.lg-donut-b { stroke: #22d3ee; }
+.lg-donut-c { stroke: #f472b6; }
+.lg-mini-spark { left: 28px; bottom: -16px; width: 172px; animation-duration: 10s; animation-delay: -6s; }
+.lg-mini-spark svg { width: 146px; height: 44px; }
+.lg-spark { fill: none; stroke: #3df5a6; stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.lg-spark-fill { fill: rgb(61 245 166 / 0.16); }
+@keyframes lg-hover { to { transform: translateY(-8px); } }
+
+/* coins: float at different depths, bob and turn slowly ------------------------------ */
+.lg-coinbox { position: absolute; z-index: 2; }
+.lg-coin { display: block; width: 100%; height: 100%; }
+.lg-coin-float, .lg-coin-spin { width: 100%; height: 100%; }
+.lg-coin-float { animation: lg-bob 7s ease-in-out infinite alternate; }
+.lg-coin-spin { animation: lg-turn 12s ease-in-out infinite alternate; }
+.lg-coin-shadow {
+  position: absolute; left: 12%; right: 12%; bottom: -26%; height: 18%; border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(0 0 0 / 0.55), transparent);
+  animation: lg-shadow 7s ease-in-out infinite alternate;
+}
+@keyframes lg-bob { from { transform: translateY(6px); } to { transform: translateY(-10px); } }
+@keyframes lg-turn {
+  from { transform: perspective(500px) rotateY(-28deg) rotate(-8deg); }
+  to { transform: perspective(500px) rotateY(24deg) rotate(6deg); }
+}
+@keyframes lg-shadow { from { transform: scale(1); opacity: 1; } to { transform: scale(0.8); opacity: 0.6; } }
+.lg-coin-dollar { width: 118px; height: 118px; right: 44px; top: -62px; }
+.lg-coin-pound { width: 92px; height: 92px; left: -26px; top: 24%; }
+.lg-coin-pound .lg-coin-float, .lg-coin-pound .lg-coin-shadow { animation-duration: 8.5s; animation-delay: -3s; }
+.lg-coin-pound .lg-coin-spin { animation-duration: 14s; animation-delay: -5s; }
+.lg-far { z-index: 0; opacity: 0.8; filter: blur(1.2px); }
+.lg-coin-euro { width: 58px; height: 58px; left: 30%; top: 13%; }
+.lg-coin-euro .lg-coin-float, .lg-coin-euro .lg-coin-shadow { animation-duration: 9.5s; animation-delay: -2s; }
+.lg-coin-euro .lg-coin-spin { animation-duration: 16s; animation-delay: -9s; }
+.lg-coin-yen { width: 66px; height: 66px; right: 168px; bottom: 15%; }
+.lg-coin-yen .lg-coin-float, .lg-coin-yen .lg-coin-shadow { animation-duration: 10.5s; animation-delay: -6s; }
+.lg-coin-yen .lg-coin-spin { animation-duration: 13s; animation-delay: -2s; }
+.lg-mill-gold { stroke: #9a6512; opacity: 0.55; }
+.lg-edge-gold { stroke: #8a5a0f; }
+.lg-ring-gold { stroke: #fff1b8; opacity: 0.55; }
+.lg-low-gold { stroke: #7a4c08; }
+.lg-high-gold { stroke: #fff6d0; }
+.lg-mill-silver { stroke: #5d6676; opacity: 0.55; }
+.lg-edge-silver { stroke: #5a6372; }
+.lg-ring-silver { stroke: #ffffff; opacity: 0.6; }
+.lg-low-silver { stroke: #4a5361; }
+.lg-high-silver { stroke: #ffffff; }
+
+/* world markets ---------------------------------------------------------------------- */
+.lg-markets-title {
+  display: flex; align-items: baseline; gap: 12px; margin: 0 0 10px;
+  font-size: 13px; line-height: 18px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--lg-ink);
+}
+.lg-markets-note { font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--lg-ink-2); }
+.lg-market-list { list-style: none; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.lg-market {
+  display: grid; gap: 4px; align-content: start; padding: 10px; border-radius: 12px;
+  background: var(--lg-panel); border: 1px solid var(--lg-line);
+}
+.lg-market.is-open { border-color: rgb(61 245 166 / 0.4); box-shadow: 0 0 24px -8px rgb(61 245 166 / 0.45); }
+.lg-market-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.lg-flag { flex: none; width: 21px; height: 14px; border-radius: 2px; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.2); }
+.lg-market-city { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--lg-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lg-market-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 18px; }
+.lg-market-name { font-size: 11px; line-height: 16px; letter-spacing: 0.04em; color: var(--lg-ink-2); }
+.lg-market-time { font-size: 18px; line-height: 24px; font-weight: 600; color: var(--lg-ink); }
+.lg-hours { font-size: 11px; line-height: 15px; color: var(--lg-ink-2); font-family: var(--sans); }
+.lg-hours span { display: block; }
+.lg-pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 0 7px; border-radius: 999px;
+  font-size: 10px; line-height: 16px; font-weight: 700; letter-spacing: 0.06em;
+  color: var(--lg-ink-2); background: rgb(255 255 255 / 0.08);
+}
+.is-open .lg-pill { color: var(--lg-green); background: rgb(61 245 166 / 0.12); }
+.lg-live-dot { position: relative; width: 6px; height: 6px; border-radius: 50%; background: var(--lg-green); }
+.lg-live-dot::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--lg-green);
+  animation: lg-pulse 2.4s ease-out infinite;
+}
+@keyframes lg-pulse { from { transform: scale(1); opacity: 0.7; } to { transform: scale(3); opacity: 0; } }
+
+/* the three features */
+.lg-features {
+  list-style: none; display: flex; flex-wrap: wrap; gap: 10px 28px;
+  margin: 16px 40px 28px; padding: 12px 18px; border-radius: 12px;
+  background: var(--lg-panel); border: 1px solid var(--lg-line);
+}
+.lg-features li { display: flex; align-items: center; gap: 10px; font-size: 14px; line-height: 20px; color: var(--lg-ink); }
+.lg-feature-icon {
+  width: 30px; height: 30px; padding: 6px; border-radius: 9px; color: #ffffff;
+  background: linear-gradient(135deg, var(--lg-violet), #2563eb);
+}
+
+/* the sign-in card ------------------------------------------------------------------- */
+.lg-card {
+  width: 100%; max-width: 420px; display: grid; gap: 22px; padding: 32px;
+  border-radius: 22px; background: var(--lg-card); border: 1px solid rgb(255 255 255 / 0.14);
+  -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px);
+  box-shadow: 0 30px 80px -20px rgb(0 0 0 / 0.7), 0 0 80px -20px rgb(124 92 255 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+.lg-cardtop {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding-bottom: 16px; border-bottom: 1px solid var(--lg-line); font-size: 12px; line-height: 16px;
+}
+.lg-cardtop .banner { align-items: center; flex-wrap: wrap; }
+.lg-date { color: var(--lg-ink-2); white-space: nowrap; }
+.lg-title { font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -0.01em; color: var(--lg-ink); }
+.lg-text { margin: 0; }
+.lg-form { display: grid; gap: 18px; }
+.lg-field { display: grid; gap: 7px; }
+.lg-field label { font-size: 13px; line-height: 16px; font-weight: 600; color: var(--lg-ink); }
+.lg-form input {
+  height: 48px; padding: 0 14px; font: inherit; font-size: 16px; color: var(--lg-ink);
+  background: var(--lg-field); border: 1px solid var(--lg-edge); border-radius: 10px;
+}
+.lg-form input:hover { border-color: #7a85c2; }
+.lg-form input:focus { border-color: var(--accent); }
+.lg-form .lg-code { font-family: var(--mono); font-variant-numeric: tabular-nums; letter-spacing: 0.4em; }
+.lg-hint { margin: 0; font-size: 12px; line-height: 16px; color: var(--lg-ink-2); }
+.lg-msg {
+  padding: 10px 14px; border-radius: 10px; border: 1px solid rgb(255 92 124 / 0.5);
+  border-left: 3px solid var(--lg-red); background: #2a0f25; color: var(--lg-ink);
+}
+.lg-msg.ok { border-color: rgb(61 245 166 / 0.5); border-left-color: var(--lg-green); background: #0b2a2a; }
+.lg-msg p { margin: 0; }
+.lg-submit {
+  display: flex; align-items: center; justify-content: center; width: 100%; height: 50px;
+  font: inherit; font-size: 16px; font-weight: 700; color: #ffffff; text-decoration: none;
+  background: linear-gradient(135deg, #6a3df0 0%, #2a5bea 100%); border: 0; border-radius: 12px;
+  box-shadow: 0 12px 28px -10px rgb(106 61 240 / 0.8), inset 0 1px 0 rgb(255 255 255 / 0.2);
+  cursor: pointer; transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.lg-submit:hover { background: linear-gradient(135deg, #7a50ff 0%, #3567f2 100%); }
+.lg-submit:active { transform: translateY(1px) scale(0.99); background: linear-gradient(135deg, #5a2fd8 0%, #224fd0 100%); }
+.lg-note { margin: 0; font-size: 12px; line-height: 17px; color: var(--lg-ink-2); }
+
+/* narrower screens -------------------------------------------------------------------- */
+@media (max-width: 1279px) {
+  .lg-market-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 899px) {
+  .lg-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; align-content: start; }
+  .lg-head, .lg-stage, .lg-main, .lg-markets, .lg-features { grid-column: 1; grid-row: auto; }
+  .lg-head { padding: 18px 20px 0; }
+  .lg-wordmark { font-size: 22px; line-height: 28px; gap: 10px; }
+  .lg-wordmark .logo { width: 28px; height: 28px; }
+  .lg-statement { margin: 2px 0 0 38px; font-size: 13px; line-height: 18px; }
+  .lg-stage { height: 176px; margin: 14px 20px 10px; }
+  .lg-board { right: 0; padding: 8px 10px 6px; border-radius: 14px; }
+  .lg-board-bar { display: none; }
+  .lg-mini { display: none; }
+  .lg-coin-dollar { width: 62px; height: 62px; right: 34%; top: -20px; }
+  .lg-coin-pound { width: 50px; height: 50px; left: -10px; top: auto; bottom: 4px; }
+  .lg-coin-euro, .lg-coin-yen { display: none; }
+  .lg-main { padding: 6px 12px 16px; background: none; border: 0; }
+  .lg-card { max-width: 520px; padding: 22px 20px; gap: 18px; }
+  .lg-markets { padding: 8px 20px 0; }
+  .lg-markets-title { flex-wrap: wrap; gap: 2px 10px; }
+  .lg-market-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lg-features { margin: 14px 20px 24px; flex-direction: column; }
+  .lg-floor { width: 100%; height: 30%; }
+}
+
+/* reduced motion: every animated class stops (a test checks each one is listed). */
+@media (prefers-reduced-motion: reduce) {
+  .lg-glow-1, .lg-glow-2, .lg-glow-3, .lg-wipe, .lg-marker, .lg-tick-1, .lg-tick-2, .lg-tick-3,
+  .lg-mini, .lg-coin-float, .lg-coin-spin, .lg-coin-shadow, .lg-live-dot::after, .lg-submit {
+    animation: none; transition: none;
+  }
+}

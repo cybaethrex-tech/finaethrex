@@ -33,6 +33,9 @@ from finaethrex.api.security import (
 )
 from finaethrex.proposer import load_config as load_proposer_config
 from finaethrex.risk import load_limits
+from finaethrex.screener import ScreenerConfigError
+from finaethrex.screener import load_config as load_screener_config
+from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.store import Store, connect, migrate
 from finaethrex.trading_mode import TradingModeError, load_trading_mode
 
@@ -72,6 +75,7 @@ def build(
     mode = load_trading_mode(config_dir / "trading.toml", environ)
     limits = load_limits(config_dir / "risk_limits.toml")
     proposer = load_proposer_config(config_dir / "proposer.toml", limits)
+    market_calendars = _market_calendars(config_dir / "screener.toml")
     conn = connect(db, check_same_thread=False)
     migrate(conn, clock.now())
     store = Store(conn, allow_live=mode.live)
@@ -88,7 +92,20 @@ def build(
         public_url=public_url,
         read_only=read_only,
         login_account=login_account,
+        market_calendars=market_calendars,
     )
+
+
+def _market_calendars(path: Path) -> dict[str, TradingCalendar] | None:
+    """The LSE and US holiday lists, for the sign-in page's world-markets strip only.
+    Display-only, so a bad or missing file does not stop the dashboard: the strip then
+    makes no open or closed claim."""
+    try:
+        screener = load_screener_config(path)
+    except ScreenerConfigError as exc:
+        logger.warning("world markets strip shows hours only: %s", exc)
+        return None
+    return {market: screener.calendar_for(market) for market in ("LSE", "US")}
 
 
 def main(argv: list[str] | None = None) -> int:
