@@ -34,10 +34,11 @@ quality = 0.20
 volatility = 0.20
 
 [calendar]
-# London Stock Exchange closures (England and Wales bank holidays). Keep this list
-# covering the full history window: a bar dated on a listed holiday is rejected as bad
-# data, and a missing holiday only shows up as a one-day gap.
-holidays = [
+# One list per market. Keep each covering the full history window: a bar dated on a
+# listed holiday is rejected as bad data, and a missing holiday only shows up as a
+# one-day gap.
+# London Stock Exchange closures (England and Wales bank holidays).
+lse_holidays = [
     2024-12-25, 2024-12-26,
     2025-01-01, 2025-04-18, 2025-04-21, 2025-05-05, 2025-05-26, 2025-08-25,
     2025-12-25, 2025-12-26,
@@ -45,4 +46,17 @@ holidays = [
     2026-12-25, 2026-12-28,
     2027-01-01, 2027-03-26, 2027-03-29, 2027-05-03, 2027-05-31, 2027-08-30,
     2027-12-27, 2027-12-28,
+]
+# NYSE and Nasdaq full-day closures (early closes are ordinary sessions here).
+# 2026-2027 checked against nyse.com/markets/hours-calendars on 2026-12-07; 2024-2025
+# from NYSE's published calendars, including the 2025-01-09 national day of mourning.
+us_holidays = [
+    2024-01-01, 2024-01-15, 2024-02-19, 2024-03-29, 2024-05-27, 2024-06-19,
+    2024-07-04, 2024-09-02, 2024-11-28, 2024-12-25,
+    2025-01-01, 2025-01-09, 2025-01-20, 2025-02-17, 2025-04-18, 2025-05-26,
+    2025-06-19, 2025-07-04, 2025-09-01, 2025-11-27, 2025-12-25,
+    2026-01-01, 2026-01-19, 2026-02-16, 2026-04-03, 2026-05-25, 2026-06-19,
+    2026-07-03, 2026-09-07, 2026-11-26, 2026-12-25,
+    2027-01-01, 2027-01-18, 2027-02-15, 2027-03-26, 2027-05-31, 2027-06-18,
+    2027-07-05, 2027-09-06, 2027-11-25, 2027-12-24,
 ]

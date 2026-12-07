@@ -95,9 +95,9 @@ def test_trend_conditions_rank_before_distance():
     # close just below sma200 (about -7%) but sma50 far above it (about +43%)
     rolling_over = [Decimal(10)] * 150 + [Decimal(40)] * 100 + [Decimal(24)] * 10
     universe_ = [
-        Instrument("UP", "GBP", series(up), ()),
-        Instrument("BARELY", "GBP", series(barely), ()),
-        Instrument("ROLL", "GBP", series(rolling_over), ()),
+        Instrument("UP", "GBP", series(up), (), market="LSE"),
+        Instrument("BARELY", "GBP", series(barely), (), market="LSE"),
+        Instrument("ROLL", "GBP", series(rolling_over), (), market="LSE"),
     ]
     s = scored(screen(universe_, AS_OF, config()))
 
@@ -273,7 +273,7 @@ def test_to_dict_is_json_safe_and_complete(result):
 
 def test_negative_zero_is_normalised():
     flat = [Decimal(10)] * 260
-    result = screen([Instrument("FLAT", "GBP", series(flat), ())], AS_OF, config())
+    result = screen([Instrument("FLAT", "GBP", series(flat), (), market="LSE")], AS_OF, config())
     raw = result.scored[0].raw
     assert raw.momentum_return == 0.0
     assert str(raw.close_vs_sma_long) == "0.0"
@@ -319,7 +319,7 @@ def test_a_huge_market_cap_does_not_crash_the_screen():
 def test_a_huge_traded_value_does_not_crash_the_screen():
     """close * volume can pass the precision even when the close itself does not."""
     closes = [Decimal("1E+25")] * 300
-    inst = Instrument("BIG", "GBP", series(closes, volume=10**7), ())
+    inst = Instrument("BIG", "GBP", series(closes, volume=10**7), (), market="LSE")
     raw = scored(screen([inst], AS_OF, config()))["BIG"].raw
     assert raw.median_traded_value == Decimal("1E+32")
     assert raw.median_traded_value.as_tuple().exponent == 0
@@ -339,8 +339,11 @@ def test_returns_use_the_dividend_adjusted_close_and_trend_and_levels_the_traded
         for i, d in enumerate(days)
     )  # fmt: skip
     flat = series([Decimal(10)] * 300)
-    s = scored(screen([Instrument("DIV", "GBP", bars, ()), Instrument("FLAT", "GBP", flat, ())],
-                      AS_OF, config()))  # fmt: skip
+    pair = [
+        Instrument("DIV", "GBP", bars, (), market="LSE"),
+        Instrument("FLAT", "GBP", flat, (), market="LSE"),
+    ]
+    s = scored(screen(pair, AS_OF, config()))
     div, plain = s["DIV"].raw, s["FLAT"].raw
     assert div.momentum_return > 0 and plain.momentum_return == 0
     assert div.trend_conditions_met == plain.trend_conditions_met == 0
@@ -379,8 +382,12 @@ def test_a_redownload_with_one_more_dividend_leaves_every_trend_value_unchanged(
             out.append(Bar(d, c, c, c, c, adj, 1_000_000))
         return tuple(out)
 
-    before = scored(screen([Instrument("X", "GBP", bars(None), ())], AS_OF, config()))["X"]
-    after = scored(screen([Instrument("X", "GBP", bars(280), ())], AS_OF, config()))["X"]
+    before = scored(
+        screen([Instrument("X", "GBP", bars(None), (), market="LSE")], AS_OF, config())
+    )["X"]
+    after = scored(screen([Instrument("X", "GBP", bars(280), (), market="LSE")], AS_OF, config()))[
+        "X"
+    ]
     for name in TREND_FIELDS:
         assert getattr(after.raw, name) == getattr(before.raw, name), name
     assert after.raw.realised_volatility != before.raw.realised_volatility  # returns do
@@ -389,8 +396,14 @@ def test_a_redownload_with_one_more_dividend_leaves_every_trend_value_unchanged(
 def test_the_raw_values_say_when_no_debt_was_assumed():
     f = Fundamentals(date(2026, 3, 1), Decimal("0.1"), Decimal(0), None, debt_assumed_zero=True)
     insts = [
-        Instrument("A", "GBP", series([Decimal(10)] * 300), (f,)),
-        Instrument("B", "GBP", series([Decimal(10)] * 300), (replace(f, debt_assumed_zero=False),)),
+        Instrument("A", "GBP", series([Decimal(10)] * 300), (f,), market="LSE"),
+        Instrument(
+            "B",
+            "GBP",
+            series([Decimal(10)] * 300),
+            (replace(f, debt_assumed_zero=False),),
+            market="LSE",
+        ),
     ]
     s = scored(screen(insts, AS_OF, config()))
     assert s["A"].raw.debt_assumed_zero is True and s["B"].raw.debt_assumed_zero is False
@@ -401,7 +414,7 @@ def test_the_raw_values_say_when_no_debt_was_assumed():
 @pytest.mark.parametrize(("de", "flag"), [(Decimal("0.4"), True), (None, True), (Decimal(0), 1)])
 def test_a_debt_assumption_that_does_not_fit_is_bad_data(de, flag):
     f = Fundamentals(date(2026, 3, 1), Decimal("0.1"), de, None, debt_assumed_zero=flag)
-    inst = Instrument("A", "GBP", series([Decimal(10)] * 300), (f,))
+    inst = Instrument("A", "GBP", series([Decimal(10)] * 300), (f,), market="LSE")
     result = screen([inst], AS_OF, config(max_bad_data_pct=Decimal(100)))
     (e,) = result.excluded
     assert e.code.value == "bad_data" and "debt_assumed_zero" in e.detail

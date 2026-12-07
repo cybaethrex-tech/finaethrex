@@ -31,4 +31,4 @@ def test_test_config_matches_production_apart_from_top_n_and_holidays():
     assert prod.weights == test.weights
     assert prod.base_currency == test.base_currency
     assert prod.max_bad_data_pct == test.max_bad_data_pct
-    assert set(test.holidays) <= set(prod.holidays)
+    assert set(test.lse_holidays) <= set(prod.lse_holidays)

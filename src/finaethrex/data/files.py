@@ -55,6 +55,7 @@ from typing import Any
 from finaethrex.analyst.models import EvidenceItem, EvidenceKind, FundamentalsSnapshot
 from finaethrex.data.fx import RateRow, check_pair
 from finaethrex.data.provider import DataError
+from finaethrex.markets import MarketError, check_listing
 from finaethrex.risk.gate import SYMBOL_RE
 from finaethrex.screener.models import Bar, Fundamentals, Instrument
 
@@ -96,6 +97,7 @@ class SymbolData:
     symbol: str
     name: str
     currency: str
+    market: str
     bars: tuple[Bar, ...]
     fundamentals: tuple[_Fundamentals, ...]
     evidence: tuple[EvidenceItem, ...]
@@ -352,13 +354,19 @@ def load_directory(root: Path) -> dict[str, SymbolData]:
         where = f"{root / MANIFEST} {symbol}"
         if not isinstance(symbol, str) or not SYMBOL_RE.fullmatch(symbol):
             raise DataError(f"{where}: not a valid symbol")
-        entry = _exact_keys(entries[symbol], {"name", "currency"}, where)
+        entry = _exact_keys(entries[symbol], {"name", "currency", "market"}, where)
         if not isinstance(entry["name"], str) or not entry["name"].strip():
             raise DataError(f"{where}.name must be a non-empty string")
+        currency = check_currency(entry["currency"], f"{where}.currency")
+        try:
+            check_listing(symbol, entry["market"], currency, where)
+        except MarketError as exc:
+            raise DataError(str(exc)) from None
         out[symbol] = SymbolData(
             symbol=symbol,
             name=entry["name"],
-            currency=check_currency(entry["currency"], f"{where}.currency"),
+            currency=currency,
+            market=entry["market"],
             bars=read_bars(root / BARS_DIR / f"{symbol}.csv"),
             fundamentals=read_fundamentals(funds.get(symbol, []), f"{funds_path} {symbol}"),
             evidence=read_evidence(root / EVIDENCE_DIR / f"{symbol}.json"),
@@ -412,6 +420,7 @@ class FileDataProvider:
                     symbol=s.symbol,
                     name=s.name,
                     currency=s.currency,
+                    market=s.market,
                     bars=tuple(b for b in s.bars if b.date <= as_of),
                     fundamentals=tuple(f for f in s.fundamentals if f.published_on <= as_of),
                     evidence=tuple(e for e in s.evidence if e.published_at < cutoff),
@@ -440,21 +449,38 @@ class FileDataProvider:
             raise DataError(f"{symbol} is not in {self.root / MANIFEST}")
         return data[symbol].name
 
-    def universe(self, as_of: date) -> tuple[Instrument, ...]:
-        return tuple(
-            Instrument(
-                symbol=s.symbol,
-                currency=s.currency,
-                bars=s.bars,
-                fundamentals=tuple(
-                    Fundamentals(
-                        f.published_on, f.roe, f.debt_to_equity, f.market_cap, f.debt_assumed_zero
-                    )
-                    for f in s.fundamentals
-                ),
+    def universe(
+        self, as_of: date, *, market_dates: Mapping[str, date] | None = None
+    ) -> tuple[Instrument, ...]:
+        dates = dict(market_dates or {})
+        for market, day in dates.items():
+            if isinstance(day, datetime) or not isinstance(day, date) or day > as_of:
+                raise DataError(
+                    f"the {market} date {day!r} must be a date, not after the run's as_of {as_of}"
+                )
+        out = []
+        for s in self._known(as_of).values():
+            day = dates.get(s.market, as_of)
+            out.append(
+                Instrument(
+                    symbol=s.symbol,
+                    currency=s.currency,
+                    market=s.market,
+                    bars=tuple(b for b in s.bars if b.date <= day),
+                    fundamentals=tuple(
+                        Fundamentals(
+                            f.published_on,
+                            f.roe,
+                            f.debt_to_equity,
+                            f.market_cap,
+                            f.debt_assumed_zero,
+                        )
+                        for f in s.fundamentals
+                        if f.published_on <= day
+                    ),
+                )
             )
-            for s in self._known(as_of).values()
-        )
+        return tuple(out)
 
     def bars(self, symbols: Iterable[str], as_of: date) -> dict[str, tuple[Bar, ...]]:
         return {symbol: self._symbol(symbol, as_of).bars for symbol in symbols}

@@ -87,6 +87,7 @@ class Instrument:
     currency: str
     bars: tuple[Bar, ...]
     fundamentals: tuple[Fundamentals, ...] = ()
+    market: str = field(kw_only=True)  # "LSE" or "US", set by the data layer (see markets)
 
 
 class ExclusionCode(StrEnum):

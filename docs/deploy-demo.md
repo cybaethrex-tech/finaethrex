@@ -89,6 +89,11 @@ ssh -i <key>.pem ubuntu@<server-ip> '
 The dashboard migrates the copy to the current schema when it starts. Your own
 database is not touched.
 
+`market_data` must come from an importer that writes each symbol's market (US market
+data, PR #24 on): an older folder is refused by the loader with "is missing market".
+Import again first: `python -m finaethrex.data.importer --universe ftse100 --universe us
+--out market_data --replace`.
+
 ## 5. Account
 
 One login: a username, a password, and a 6-digit code from Google Authenticator. Set

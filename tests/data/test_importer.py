@@ -28,12 +28,19 @@ from finaethrex.data.importer.yahoo import convert, convert_rates
 from finaethrex.data.provider import DataError
 from finaethrex.data.quality import QualityCounts, QualityReport, read_quality, summary_line
 from finaethrex.screener import TradingCalendar
+from finaethrex.screener import load_config as load_screener_config
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "importer"
 FETCHED = date(2026, 11, 3)
 CALENDAR = TradingCalendar([date(2026, 12, 25)])
-VOD = UniverseEntry("VOD", "Vodafone Group", {"yfinance": "VOD.L"})
-CPG = UniverseEntry("CPG", "Compass Group", {"yfinance": "CPG.L"})
+US_CALENDAR = TradingCalendar(
+    load_screener_config(
+        Path(__file__).parents[1] / "fixtures" / "screener" / "screener.toml"
+    ).us_holidays
+)
+CALENDARS = {"LSE": CALENDAR, "US": US_CALENDAR}
+VOD = UniverseEntry("VOD", "Vodafone Group", "LSE", {"yfinance": "VOD.L"})
+CPG = UniverseEntry("CPG", "Compass Group", "LSE", {"yfinance": "CPG.L"})
 
 
 def raw(name: str) -> dict:
@@ -45,7 +52,7 @@ def raw(name: str) -> dict:
 
 def test_pence_are_converted_to_pounds():
     r = raw("vod")
-    d = convert(VOD, r, FETCHED, CALENDAR)
+    d = convert(VOD, r, FETCHED, CALENDARS)
     assert d.currency == "GBP"
     first = r["history"][0]
     bar = next(b for b in d.bars if b["date"] == first["date"])
@@ -58,7 +65,7 @@ def test_pence_are_converted_to_pounds():
 
 def test_a_line_quoted_in_dollars_stays_in_dollars():
     r = raw("cpg")
-    d = convert(CPG, r, FETCHED, CALENDAR)
+    d = convert(CPG, r, FETCHED, CALENDARS)
     assert d.currency == "USD"
     first = r["history"][0]
     assert (
@@ -68,7 +75,7 @@ def test_a_line_quoted_in_dollars_stays_in_dollars():
 
 
 def test_prices_are_plain_decimal_text():
-    d = convert(VOD, raw("vod"), FETCHED, CALENDAR)
+    d = convert(VOD, raw("vod"), FETCHED, CALENDARS)
     for b in d.bars:
         for k in ("open", "high", "low", "close"):
             assert "e" not in b[k].lower() and Decimal(b[k]) > 0
@@ -87,7 +94,7 @@ def test_unusable_bars_are_dropped_and_counted():
         {**good, "date": "2026-09-28", "open": -1.0},
     ]
     calendar = TradingCalendar([date(2026, 8, 31)])
-    d = convert(VOD, r, FETCHED, calendar)
+    d = convert(VOD, r, FETCHED, {"LSE": calendar})
     dates = [b["date"] for b in d.bars]
     for bad in ("2026-11-03", "2026-09-26", "2026-08-31", "2026-09-28", "2026-09-29", "2026-09-30"):
         assert bad not in dates
@@ -99,13 +106,13 @@ def test_fundamentals_become_known_four_months_and_seven_days_after_the_period()
     """No publication date from Yahoo: period_end + 4 calendar months + 7 days, and never
     after the day they were downloaded."""
     r = raw("vod")
-    d = convert(VOD, r, FETCHED, CALENDAR)
+    d = convert(VOD, r, FETCHED, CALENDARS)
     by_period = {f["period_end"]: f["published_on"] for f in d.fundamentals}
     assert by_period["2025-03-31"] == "2025-08-07"  # 31 Jul + 7 days
     r["balance_sheet"]["2025-09-30"] = r["balance_sheet"]["2025-03-31"]
     r["balance_sheet"]["2024-10-31"] = r["balance_sheet"]["2025-03-31"]
     by_period = {
-        f["period_end"]: f["published_on"] for f in convert(VOD, r, FETCHED, CALENDAR).fundamentals
+        f["period_end"]: f["published_on"] for f in convert(VOD, r, FETCHED, CALENDARS).fundamentals
     }
     assert by_period["2025-09-30"] == "2026-02-06"  # 30 Jan + 7 days
     assert by_period["2024-10-31"] == "2025-03-07"  # 28 Feb (no 31st) + 7 days
@@ -114,7 +121,7 @@ def test_fundamentals_become_known_four_months_and_seven_days_after_the_period()
 def test_fundamentals_downloaded_before_the_rule_date_are_dated_the_download_day():
     r = raw("vod")  # a half-year that ended five weeks before the download
     r["balance_sheet"]["2026-09-30"] = r["balance_sheet"]["2026-03-31"]
-    latest = convert(VOD, r, FETCHED, CALENDAR).fundamentals[-1]
+    latest = convert(VOD, r, FETCHED, CALENDARS).fundamentals[-1]
     assert latest["period_end"] == "2026-09-30" and latest["published_on"] == "2026-11-03"
 
 
@@ -122,7 +129,7 @@ def test_a_real_publication_date_from_the_source_is_used():
     r = raw("vod")
     r["published"] = {"2025-03-31": "2025-05-20"}
     by_period = {
-        f["period_end"]: f["published_on"] for f in convert(VOD, r, FETCHED, CALENDAR).fundamentals
+        f["period_end"]: f["published_on"] for f in convert(VOD, r, FETCHED, CALENDARS).fundamentals
     }
     assert by_period["2025-03-31"] == "2025-05-20"
 
@@ -132,7 +139,7 @@ def test_fundamentals_are_ratios_from_the_statements():
     period = sorted(r["balance_sheet"])[-1]
     b, i = r["balance_sheet"][period], r["income_stmt"][period]
     f = next(
-        x for x in convert(VOD, r, FETCHED, CALENDAR).fundamentals if x["period_end"] == period
+        x for x in convert(VOD, r, FETCHED, CALENDARS).fundamentals if x["period_end"] == period
     )
     equity = Decimal(str(b["Stockholders Equity"]))
     expected_de = Decimal(str(b["Total Debt"])) / equity
@@ -142,7 +149,7 @@ def test_fundamentals_are_ratios_from_the_statements():
 
 
 def test_market_cap_is_left_out_without_a_close_by_publication():
-    d = convert(VOD, raw("vod"), FETCHED, CALENDAR)
+    d = convert(VOD, raw("vod"), FETCHED, CALENDARS)
     first_bar = d.bars[0]["date"]
     for f in d.fundamentals:
         if f["published_on"] < first_bar:
@@ -150,7 +157,7 @@ def test_market_cap_is_left_out_without_a_close_by_publication():
 
 
 def test_news_becomes_dated_evidence_with_unique_ids():
-    d = convert(VOD, raw("vod"), FETCHED, CALENDAR)
+    d = convert(VOD, raw("vod"), FETCHED, CALENDARS)
     assert len(d.evidence) == 3
     ids = [e["id"] for e in d.evidence]
     assert len(set(ids)) == 3 and all(i.startswith("VOD-yf-") for i in ids)
@@ -164,7 +171,7 @@ def test_news_after_the_fetch_day_or_without_a_date_is_left_out():
     r = raw("vod")
     r["news"][0]["published"] = "2026-11-04T09:00:00Z"
     r["news"][1]["published"] = None
-    assert len(convert(VOD, r, FETCHED, CALENDAR).evidence) == 1
+    assert len(convert(VOD, r, FETCHED, CALENDARS).evidence) == 1
 
 
 @pytest.mark.parametrize("currency", [None, "", "POUNDS"])
@@ -172,14 +179,14 @@ def test_a_response_without_a_usable_currency_is_refused(currency):
     r = raw("vod")
     r["info"]["currency"] = currency
     with pytest.raises(SourceError):
-        convert(VOD, r, FETCHED, CALENDAR)
+        convert(VOD, r, FETCHED, CALENDARS)
 
 
 def test_a_response_with_no_usable_prices_is_refused():
     r = raw("vod")
     r["history"] = []
     with pytest.raises(SourceError, match="no usable daily prices"):
-        convert(VOD, r, FETCHED, CALENDAR)
+        convert(VOD, r, FETCHED, CALENDARS)
 
 
 # writing ---------------------------------------------------------------------------------
@@ -187,8 +194,8 @@ def test_a_response_with_no_usable_prices_is_refused():
 
 def downloads() -> list[Download]:
     return [
-        convert(VOD, raw("vod"), FETCHED, CALENDAR),
-        convert(CPG, raw("cpg"), FETCHED, CALENDAR),
+        convert(VOD, raw("vod"), FETCHED, CALENDARS),
+        convert(CPG, raw("cpg"), FETCHED, CALENDARS),
     ]
 
 
@@ -287,14 +294,14 @@ def test_an_earlier_runs_leftover_copy_is_never_deleted(tmp_path):
 
 def test_an_unknown_provider_is_refused():
     with pytest.raises(SourceError, match="unknown provider"):
-        make_source("nope", {}, CALENDAR)
+        make_source("nope", {}, CALENDARS)
 
 
 def test_a_provider_without_its_key_is_refused_naming_the_variable(monkeypatch):
     monkeypatch.setitem(SOURCES, "paid", (lambda env, cal: object(), ("PAID_API_KEY",)))
     with pytest.raises(SourceError, match="PAID_API_KEY"):
-        make_source("paid", {}, CALENDAR)
-    assert make_source("paid", {"PAID_API_KEY": "k"}, CALENDAR) is not None
+        make_source("paid", {}, CALENDARS)
+    assert make_source("paid", {"PAID_API_KEY": "k"}, CALENDARS) is not None
 
 
 class Fake:
@@ -308,7 +315,7 @@ class Fake:
     def fetch(self, entry, start, end):
         if entry.symbol in self.fail:
             raise SourceError(f"{entry.symbol}: not today")
-        return convert(entry, raw(entry.symbol.lower()), FETCHED, CALENDAR)
+        return convert(entry, raw(entry.symbol.lower()), FETCHED, CALENDARS)
 
     def fetch_rates(self, pair, start, end):  # the CPG fixture is priced in USD
         return convert_rates(pair, raw("gbpusd"), FETCHED)
@@ -317,7 +324,9 @@ class Fake:
 def run_cli(monkeypatch, tmp_path, fake, *extra):
     monkeypatch.setitem(SOURCES, "fake", (lambda env, cal: fake, ()))
     universe = tmp_path / "u.csv"
-    universe.write_text("symbol,name,fake\nVOD,Vodafone Group,VOD.L\nCPG,Compass Group,CPG.L\n")
+    universe.write_text(
+        "symbol,name,market,fake\nVOD,Vodafone Group,LSE,VOD.L\nCPG,Compass Group,LSE,CPG.L\n"
+    )
     out, err = io.StringIO(), io.StringIO()
     args = ["--provider", "fake", "--universe", str(universe), "--out", str(tmp_path / "md")]
     code = cli.main([*args, *extra], {}, out=out, err=err, sleep=lambda s: None)
@@ -362,7 +371,7 @@ def test_bars_carry_the_traded_close_and_the_dividend_adjusted_close_in_pounds()
     r = raw("vod")
     first = r["history"][0]
     assert first["adj_close"] != first["close"]  # Yahoo's Adj Close, recorded beside Close
-    bar = next(b for b in convert(VOD, r, FETCHED, CALENDAR).bars if b["date"] == first["date"])
+    bar = next(b for b in convert(VOD, r, FETCHED, CALENDARS).bars if b["date"] == first["date"])
     pounds = lambda x: (Decimal(str(x)) / 100).quantize(Decimal("0.0001")).normalize()  # noqa: E731
     assert Decimal(bar["close"]) == pounds(first["close"])
     assert Decimal(bar["adj_close"]) == pounds(first["adj_close"])
@@ -372,7 +381,7 @@ def test_a_bar_without_a_usable_adjusted_close_is_dropped():
     r = raw("vod")
     r["history"][0]["adj_close"] = None
     r["history"][1]["adj_close"] = -1.0
-    d = convert(VOD, r, FETCHED, CALENDAR)
+    d = convert(VOD, r, FETCHED, CALENDARS)
     assert r["history"][0]["date"] not in [b["date"] for b in d.bars]
     assert d.dropped_bars == 2
 
@@ -391,7 +400,9 @@ def test_negative_equity_never_gives_a_quality_figure(debt, net, de):
     period = sorted(r["balance_sheet"])[-1]
     r["balance_sheet"][period].update({"Stockholders Equity": -500.0, "Total Debt": debt})
     r["income_stmt"][period] = {"Net Income Common Stockholders": net}
-    rows = [x for x in convert(VOD, r, FETCHED, CALENDAR).fundamentals if x["period_end"] == period]
+    rows = [
+        x for x in convert(VOD, r, FETCHED, CALENDARS).fundamentals if x["period_end"] == period
+    ]
     if de is None:  # nothing to write but a market cap, and no close by then: no row at all
         assert all(x["roe"] is None and x["debt_to_equity"] is None for x in rows)
     else:
@@ -403,17 +414,19 @@ def test_zero_equity_gives_no_ratios():
     r = raw("vod")
     period = sorted(r["balance_sheet"])[-1]
     r["balance_sheet"][period]["Stockholders Equity"] = 0.0
-    f = [x for x in convert(VOD, r, FETCHED, CALENDAR).fundamentals if x["period_end"] == period]
+    f = [x for x in convert(VOD, r, FETCHED, CALENDARS).fundamentals if x["period_end"] == period]
     assert not f or (f[0]["roe"] is None and f[0]["debt_to_equity"] is None)
 
 
 def _latest(r, period):
-    (f,) = [x for x in convert(VOD, r, FETCHED, CALENDAR).fundamentals if x["period_end"] == period]
+    (f,) = [
+        x for x in convert(VOD, r, FETCHED, CALENDARS).fundamentals if x["period_end"] == period
+    ]
     return f
 
 
 def _close_on(r, day: str) -> Decimal:
-    bars = convert(VOD, r, FETCHED, CALENDAR).bars
+    bars = convert(VOD, r, FETCHED, CALENDARS).bars
     return Decimal([b for b in bars if b["date"] <= day][-1]["close"])
 
 
@@ -499,14 +512,14 @@ def test_a_debt_row_with_no_value_is_missing_not_zero():
 def test_no_debt_is_never_assumed_without_positive_equity(equity):
     r, period = _no_debt_row("Communication Services")
     r["balance_sheet"][period]["Stockholders Equity"] = equity
-    rows = [x for x in convert(VOD, r, FETCHED, CALENDAR).fundamentals
+    rows = [x for x in convert(VOD, r, FETCHED, CALENDARS).fundamentals
             if x["period_end"] == period]  # fmt: skip
     assert all(x["debt_to_equity"] is None and "debt_assumed_zero" not in x for x in rows)
 
 
 def test_the_assumption_is_written_and_read_back(tmp_path):
     r, period = _no_debt_row("Communication Services")
-    d = convert(VOD, r, FETCHED, CALENDAR)
+    d = convert(VOD, r, FETCHED, CALENDARS)
     write_directory([d], tmp_path / "md", replace=False)
     provider = FileDataProvider(tmp_path / "md")
     as_of = date(2026, 10, 30)
@@ -662,8 +675,8 @@ def test_repaired_bars_are_counted():
     r = raw("vod")
     r["history"][3]["repaired"] = True
     r["history"][5]["repaired"] = True
-    assert convert(VOD, r, FETCHED, CALENDAR).repaired_bars == 2
-    assert convert(VOD, raw("vod"), FETCHED, CALENDAR).repaired_bars == 0
+    assert convert(VOD, r, FETCHED, CALENDARS).repaired_bars == 2
+    assert convert(VOD, raw("vod"), FETCHED, CALENDARS).repaired_bars == 0
 
 
 # one bad item never fails the download -----------------------------------------------------
@@ -672,7 +685,7 @@ def test_repaired_bars_are_counted():
 def test_a_story_with_a_blank_source_gets_the_providers_name():
     r = raw("vod")
     r["news"][0]["source"] = "   "
-    d = convert(VOD, r, FETCHED, CALENDAR)
+    d = convert(VOD, r, FETCHED, CALENDARS)
     assert {e["source"] for e in d.evidence} == {"Test Wire", "Yahoo Finance"}
 
 
@@ -682,7 +695,7 @@ def test_a_story_with_a_blank_source_gets_the_providers_name():
 def test_a_malformed_story_is_skipped_with_its_reason(bad):
     r = raw("vod")
     r["news"].append(bad)
-    d = convert(VOD, r, FETCHED, CALENDAR)
+    d = convert(VOD, r, FETCHED, CALENDARS)
     assert len(d.evidence) == 3
     assert len(d.skipped) == 1 and d.skipped[0].startswith("news item 4:")
 
@@ -740,11 +753,12 @@ def test_the_report_records_every_skipped_symbol_and_item(monkeypatch, tmp_path)
         def fetch(self, entry, start, end):
             r = raw(entry.symbol.lower())
             r["news"].append("a string")
-            return convert(entry, r, FETCHED, CALENDAR)
+            return convert(entry, r, FETCHED, CALENDARS)
 
     universe = tmp_path / "u.csv"
     universe.write_text(
-        "symbol,name,fake\nVOD,Vodafone Group,VOD.L\nCPG,Compass Group,CPG.L\nXXX,Nobody,X.L\n"
+        "symbol,name,market,fake\n"
+        "VOD,Vodafone Group,LSE,VOD.L\nCPG,Compass Group,LSE,CPG.L\nXXX,Nobody,LSE,X.L\n"
     )
 
     class Missing(OneBadStory):
@@ -790,7 +804,7 @@ def _move(d: Download, i: int, factor: str) -> Download:
 )
 def test_a_one_day_move_over_the_limit_fails_the_symbol(factor, ok):
     """Bar 10 jumps by ``factor`` on top of its own day's move (about 1-2%)."""
-    d = _move(convert(VOD, raw("vod"), FETCHED, CALENDAR), 10, factor)
+    d = _move(convert(VOD, raw("vod"), FETCHED, CALENDARS), 10, factor)
     if ok:
         check_moves(d, Decimal(60))
     else:
@@ -801,7 +815,7 @@ def test_a_one_day_move_over_the_limit_fails_the_symbol(factor, ok):
 def test_a_jump_on_a_split_date_means_the_split_adjustment_is_missing():
     """Yahoo's history is already split-adjusted, so a correct split leaves no jump on its
     date. A jump over the limit there means every earlier bar is in the wrong units."""
-    d = _move(convert(VOD, raw("vod"), FETCHED, CALENDAR), 10, "0.1")
+    d = _move(convert(VOD, raw("vod"), FETCHED, CALENDARS), 10, "0.1")
     on_split = replace(d, split_dates=[d.bars[10]["date"]])
     with pytest.raises(SourceError, match=r"on a split date: the split adjustment is missing"):
         check_moves(on_split, Decimal(60))
@@ -811,7 +825,7 @@ def test_a_jump_on_a_split_date_means_the_split_adjustment_is_missing():
 
 def test_an_adjusted_split_passes():
     """A split Yahoo adjusted for: no jump in the bars, so nothing to refuse."""
-    d = convert(VOD, raw("vod"), FETCHED, CALENDAR)
+    d = convert(VOD, raw("vod"), FETCHED, CALENDARS)
     check_moves(replace(d, split_dates=[d.bars[10]["date"]]), Decimal(60))
 
 
@@ -875,7 +889,7 @@ def test_the_failed_pct_bounds_are_accepted(monkeypatch, tmp_path, ok):
 def test_a_story_the_analyst_would_refuse_is_skipped_at_import(change, reason):
     r = raw("vod")
     r["news"][0].update(change)
-    d = convert(VOD, r, FETCHED, CALENDAR)
+    d = convert(VOD, r, FETCHED, CALENDARS)
     assert len(d.evidence) == 2
     (skip,) = d.skipped
     assert skip.startswith("news item 1:") and reason in skip
@@ -890,7 +904,7 @@ def test_only_the_newest_stories_the_analyst_accepts_are_kept():
         dict(template, id=f"story{i:03d}", published=f"2026-10-{1 + i // 2:02d}T0{i % 2}:00:00Z")
         for i in range(MAX_EVIDENCE_ITEMS + 5)
     ]
-    d = convert(VOD, r, FETCHED, CALENDAR)
+    d = convert(VOD, r, FETCHED, CALENDARS)
     assert len(d.evidence) == MAX_EVIDENCE_ITEMS
     assert min(e["published_at"] for e in d.evidence) > "2026-10-03"
     assert len(d.skipped) == 5 and all("more than" in x for x in d.skipped)
@@ -922,7 +936,7 @@ def test_the_quality_report_counts_every_kind_of_problem(monkeypatch, tmp_path):
             else:
                 r["splits"] = None  # unknown: a market cap that had a close is left out
                 r["published"] = {"2025-09-30": "2026-10-05"}
-            return convert(entry, r, FETCHED, CALENDAR)
+            return convert(entry, r, FETCHED, CALENDARS)
 
     code, out, _ = run_cli(monkeypatch, tmp_path, Busy())
     assert code == 0

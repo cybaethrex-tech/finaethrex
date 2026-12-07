@@ -26,8 +26,11 @@ class DataError(ValueError):
 
 
 class DataProvider(Protocol):
-    def universe(self, as_of: date) -> tuple[Instrument, ...]:
-        """Every instrument, with its bars and fundamentals known on ``as_of``."""
+    def universe(
+        self, as_of: date, *, market_dates: Mapping[str, date] | None = None
+    ) -> tuple[Instrument, ...]:
+        """Every instrument, with its bars and fundamentals known on ``as_of``, or on its
+        market's date in ``market_dates`` (never after ``as_of``) when one is given."""
         ...
 
     def name(self, symbol: str) -> str:

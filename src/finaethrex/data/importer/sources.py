@@ -22,10 +22,15 @@ class SourceError(RuntimeError):
     """The source could not supply usable data for one symbol."""
 
 
+class Throttled(SourceError):
+    """The source refused the request for sending too many: counted in the report."""
+
+
 @dataclass(frozen=True)
 class UniverseEntry:
-    symbol: str  # the platform's own symbol, e.g. "VOD" or "BT.A"
+    symbol: str  # the platform's own symbol, e.g. "VOD", "BT.A" or "BA.US"
     name: str
+    market: str  # "LSE" or "US" (see finaethrex.markets)
     tickers: Mapping[str, str]  # provider name -> that provider's ticker, e.g. "VOD.L"
 
 
@@ -35,6 +40,7 @@ class Download:
 
     symbol: str
     name: str
+    market: str  # from the universe file
     currency: str  # ISO code of the prices below; never GBX
     bars: list[dict[str, str]]  # date, open, high, low, close, adj_close, volume as text
     fundamentals: list[dict[str, str | None]] = field(default_factory=list)
@@ -73,10 +79,10 @@ class Source(Protocol):
 SourceFactory = Callable[[Mapping[str, str], Any], Source]
 
 
-def _yahoo(environ: Mapping[str, str], calendar: Any) -> Source:
+def _yahoo(environ: Mapping[str, str], calendars: Any) -> Source:
     from finaethrex.data.importer.yahoo import YahooSource
 
-    return YahooSource(calendar)
+    return YahooSource(calendars)
 
 
 # name -> (factory, environment variables it needs). A paid provider adds a line here,
@@ -86,12 +92,13 @@ SOURCES: dict[str, tuple[SourceFactory, tuple[str, ...]]] = {
 }
 
 
-def make_source(name: str, environ: Mapping[str, str], calendar: Any) -> Source:
-    """The named source. Raises SourceError naming any missing key variable."""
+def make_source(name: str, environ: Mapping[str, str], calendars: Any) -> Source:
+    """The named source; ``calendars`` maps each market to its trading calendar. Raises
+    SourceError naming any missing key variable."""
     if name not in SOURCES:
         raise SourceError(f"unknown provider {name!r}; available: {', '.join(sorted(SOURCES))}")
     factory, needs = SOURCES[name]
     missing = [v for v in needs if not environ.get(v)]
     if missing:
         raise SourceError(f"provider {name} needs {', '.join(missing)} set in the environment")
-    return factory(environ, calendar)
+    return factory(environ, calendars)

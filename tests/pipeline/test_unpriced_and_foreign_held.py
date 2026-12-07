@@ -24,7 +24,7 @@ from tests.pipeline.helpers import CASH, CONFIGS, SAMPLE, T0, new_store, run
 
 GONE = Position("GONE", 100, Decimal("5.00"), "GBP")  # not in the sample manifest
 NEWQ = Position("NEWQ", 50, Decimal("9.00"), "GBP")  # first bar 2026-04-30
-QXDL = Position("QXDL", 10, Decimal("21.00"), "USD")  # listed and priced in USD
+QXDL = Position("QXDL.US", 10, Decimal("21.00"), "USD")  # listed and priced in USD
 
 
 def holding(*positions: Position):
@@ -142,7 +142,7 @@ def test_a_foreign_holding_does_not_stop_the_run(foreign, no_rate):
 def test_with_a_fresh_rate_it_counts_at_the_least_it_would_fetch(foreign):
     snap = foreign.snapshot_for_run(1)
     (p,) = snap.positions
-    assert (p.symbol, p.qty, p.currency) == ("QXDL", 10, "USD")
+    assert (p.symbol, p.qty, p.currency) == ("QXDL.US", 10, "USD")
     assert p.price_date == date(2026, 11, 27)  # marked in its own currency
     (rate,) = snap.fx_rates
     conv = Conversion.at(rate, CONFIGS.limits)
@@ -151,7 +151,7 @@ def test_with_a_fresh_rate_it_counts_at_the_least_it_would_fetch(foreign):
 
 
 def test_with_a_fresh_rate_it_needs_no_attention_and_entries_pass(foreign):
-    assert "QXDL" not in {i.symbol for i in queries.needs_attention(foreign, 1)}
+    assert "QXDL.US" not in {i.symbol for i in queries.needs_attention(foreign, 1)}
     assert entries_not_held_back_by_currency(foreign)
     assert exit_passes(foreign, QXDL)
 
@@ -160,7 +160,7 @@ def test_without_a_rate_it_counts_as_zero_and_needs_attention(no_rate):
     snap = no_rate.snapshot_for_run(1)
     assert snap.fx_rates == () and snap.equity == CASH
     assert [u.kind for u in uncounted(snap)] == ["foreign"]
-    item = {i.symbol: i for i in queries.needs_attention(no_rate, 1)}["QXDL"]
+    item = {i.symbol: i for i in queries.needs_attention(no_rate, 1)}["QXDL.US"]
     assert item.held_qty == 10
     assert "no fresh GBPUSD rate" in item.failure_reason
     assert "counted as zero" in item.failure_reason

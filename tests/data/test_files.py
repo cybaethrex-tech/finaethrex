@@ -110,12 +110,12 @@ def test_unknown_symbol(tmp_path):
 
 @pytest.mark.parametrize("currency", ["GBX", "GBp", "gbx"])
 def test_pence_is_rejected(tmp_path, currency):
-    manifest = {"symbols": {"AAA": {"name": "Alpha", "currency": currency}}}
+    manifest = {"symbols": {"AAA": {"name": "Alpha", "currency": currency, "market": "LSE"}}}
     refused(tmp_path, "pence", manifest=manifest, fundamentals={})
 
 
 def test_currency_must_be_a_code(tmp_path):
-    manifest = {"symbols": {"AAA": {"name": "Alpha", "currency": "pounds"}}}
+    manifest = {"symbols": {"AAA": {"name": "Alpha", "currency": "pounds", "market": "LSE"}}}
     refused(tmp_path, "3-letter currency code", manifest=manifest, fundamentals={})
 
 
@@ -306,7 +306,7 @@ def test_unknown_evidence_kind_is_rejected(tmp_path):
 
 
 def test_invalid_symbol_in_manifest(tmp_path):
-    manifest = {"symbols": {"bad symbol": {"name": "Bad", "currency": "GBP"}}}
+    manifest = {"symbols": {"bad symbol": {"name": "Bad", "currency": "GBP", "market": "LSE"}}}
     root = write_dir(tmp_path / "data", manifest=manifest, fundamentals={})
     with pytest.raises(DataError, match="not a valid symbol"):
         FileDataProvider(root).universe(AS_OF)

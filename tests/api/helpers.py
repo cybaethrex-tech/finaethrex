@@ -27,7 +27,9 @@ SPEC = json.loads((FIXTURES / "api" / "run.json").read_text())
 LIMITS = load_limits(FIXTURES / "risk" / "limits_default.toml")
 PROPOSER = load_proposer_config(FIXTURES / "proposer" / "proposer.toml", LIMITS)
 ANALYST = load_analyst_config(FIXTURES / "analyst" / "analyst.toml")
-CALENDAR = TradingCalendar(load_screener_config(FIXTURES / "screener" / "screener.toml").holidays)
+CALENDAR = TradingCalendar(
+    load_screener_config(FIXTURES / "screener" / "screener.toml").lse_holidays
+)
 ZONE = ZoneInfo(PROPOSER.market_timezone)
 
 RUN_AT = datetime.fromisoformat(SPEC["now"])  # the run finished at 17:00 on Friday

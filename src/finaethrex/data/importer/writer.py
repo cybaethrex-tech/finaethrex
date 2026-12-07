@@ -98,7 +98,12 @@ def write_directory(
 def _write(downloads: list[Download], root: Path) -> None:
     (root / BARS_DIR).mkdir()
     (root / EVIDENCE_DIR).mkdir()
-    manifest = {"symbols": {d.symbol: {"name": d.name, "currency": d.currency} for d in downloads}}
+    manifest = {
+        "symbols": {
+            d.symbol: {"name": d.name, "currency": d.currency, "market": d.market}
+            for d in downloads
+        }
+    }
     _json(root / MANIFEST, manifest)
     _json(root / FUNDAMENTALS, {d.symbol: d.fundamentals for d in downloads if d.fundamentals})
     for d in downloads:

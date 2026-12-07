@@ -215,14 +215,16 @@ def test_mark_to_market_refuses_a_position_whose_currency_the_data_disagrees_wit
     GBP price would put a wrong figure into the equity every entry is sized against."""
     manifest = {
         "symbols": {
-            "AAA": {"name": "Alpha Example", "currency": "USD"},
-            "BBB": {"name": "Beta Example", "currency": "GBP"},
+            "AAA.US": {"name": "Alpha Example", "currency": "USD", "market": "US"},
+            "BBB": {"name": "Beta Example", "currency": "GBP", "market": "LSE"},
         }
     }
-    p = FileDataProvider(write_dir(tmp_path / "d", manifest=manifest))
-    with pytest.raises(DataError, match="AAA is held in GBP but the data source prices it in USD"):
+    p = FileDataProvider(write_dir(tmp_path / "d", manifest=manifest, fundamentals={}))
+    with pytest.raises(
+        DataError, match=r"AAA\.US is held in GBP but the data source prices it in USD"
+    ):
         mark_to_market(
-            [Position("AAA", 10, Decimal("1.00"), "GBP")], p, AS_OF, CALENDAR, max_stale=5
+            [Position("AAA.US", 10, Decimal("1.00"), "GBP")], p, AS_OF, CALENDAR, max_stale=5
         )
     (marked,) = mark_to_market(
         [Position("BBB", 10, Decimal("1.00"), "GBP")], p, AS_OF, CALENDAR, max_stale=5

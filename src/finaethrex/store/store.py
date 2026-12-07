@@ -9,6 +9,7 @@ Timestamps are always passed in by the caller: the store never reads the clock.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
@@ -16,6 +17,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from finaethrex.markets import BASE_MARKET, MARKETS
 from finaethrex.risk import (
     Code,
     Decision,
@@ -139,6 +141,7 @@ def _pipeline_run(r: sqlite3.Row) -> PipelineRun:
         r["data_dir"],
         bool(r["rerun"]),
         decode_ts(r["created_at"]),
+        {m: decode_date(d) for m, d in json.loads(r["market_dates_json"]).items()},
     )
 
 
@@ -569,12 +572,23 @@ class Store:
         data_dir: str,
         rerun: bool,
         created_at: datetime,
+        market_dates: Mapping[str, date] | None = None,
     ) -> PipelineRun:
-        """Record how the pipeline started a run (at most one per run)."""
+        """Record how the pipeline started a run (at most one per run), with the date
+        each market other than London was read as of."""
         if analyst not in ("live", "stub"):
             raise StoreError(f"analyst must be 'live' or 'stub', got {analyst!r}")
         if not isinstance(rerun, bool):
             raise StoreError("rerun must be a bool")
+        dates = {}
+        for market, day in (market_dates or {}).items():
+            if market not in MARKETS or market == BASE_MARKET:
+                raise StoreError(f"unknown market {market!r}: one of {', '.join(MARKETS)}")
+            if isinstance(day, datetime) or not isinstance(day, date) or day > as_of:
+                raise StoreError(
+                    f"the {market} date {day!r} must be a date, not after the run's as_of {as_of}"
+                )
+            dates[market] = encode_date(day, f"market_dates.{market}")
         row_id = self._insert(
             "pipeline_runs",
             {
@@ -584,9 +598,21 @@ class Store:
                 "data_dir": _text(data_dir, "data_dir"),
                 "rerun": int(rerun),
                 "created_at": self._encode(encode_ts, created_at, "created_at"),
+                "market_dates_json": json.dumps(dates, sort_keys=True),
             },
         )
         return _pipeline_run(self._get("pipeline_runs", row_id))
+
+    def market_dates_for(self, as_of: date) -> dict[str, date] | None:
+        """The market dates of the latest succeeded pipeline run for ``as_of``, which a
+        rerun reads again; None when no run for it has succeeded."""
+        row = _row(
+            self.conn,
+            "SELECT p.* FROM runs r JOIN pipeline_runs p ON p.run_id = r.id"
+            " WHERE p.as_of = ? AND r.status = 'succeeded' ORDER BY r.id DESC LIMIT 1",
+            (self._encode(encode_date, as_of, "as_of"),),
+        )
+        return None if row is None else _pipeline_run(row).market_dates
 
     def get_pipeline_run(self, run_id: int) -> PipelineRun | None:
         """None for a run the pipeline did not start (a seeded demo run, a test run)."""

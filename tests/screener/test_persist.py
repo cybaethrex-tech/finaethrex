@@ -97,8 +97,8 @@ def test_the_config_is_logged_with_the_result(store, result):
     assert canonical_hash(logged) == screen_run.config_hash == config().config_hash()
     eligibility = logged["fields"]["eligibility"]["fields"]
     assert eligibility["min_price"] == {"decimal": str(config().eligibility.min_price)}
-    holidays = logged["fields"]["holidays"]["seq"]
-    assert len(holidays) == len(config().holidays)
+    holidays = logged["fields"]["lse_holidays"]["seq"]
+    assert len(holidays) == len(config().lse_holidays)
 
 
 def test_a_result_whose_config_does_not_match_its_hash_is_refused(store, result):

@@ -23,8 +23,8 @@ def test_repo_config_loads():
     assert c.top_n == 40
     assert c.eligibility.min_price == Decimal("0.10")
     assert c.eligibility.min_median_traded_value == Decimal(500000)
-    assert c.holidays == tuple(sorted(c.holidays))
-    assert all(type(d) is date for d in c.holidays)
+    assert c.lse_holidays == tuple(sorted(c.lse_holidays))
+    assert all(type(d) is date for d in c.lse_holidays)
 
 
 def test_weights_are_normalised():
@@ -58,7 +58,7 @@ def test_invalid_toml(tmp_path):
         (lambda d: d.update(extra=1), "config: unknown keys: extra"),
         (lambda d: d["eligibility"].pop("min_price"), "eligibility: missing keys: min_price"),
         (lambda d: d["weights"].update(value=1), "weights: unknown keys: value"),
-        (lambda d: d["calendar"].update(holidays="2026-12-25"), "list of dates"),
+        (lambda d: d["calendar"].update(lse_holidays="2026-12-25"), "list of dates"),
         (lambda d: d.update(eligibility=3), "eligibility must be a table"),
     ],
 )
@@ -96,9 +96,9 @@ def test_integer_money_values_become_decimal():
         ({"scoring__momentum_skip": 251}, "momentum_skip must be less than"),
         ({"eligibility__min_history_bars": 200}, "below momentum_lookback"),
         ({"scoring__vol_window": 252}, r"below vol_window \+ 1"),
-        ({"holidays": (date(2026, 12, 26),)}, "2026-12-26 is a weekend day"),
-        ({"holidays": (date(2026, 12, 25),) * 2}, "duplicates"),
-        ({"holidays": (datetime(2026, 12, 25),)}, "must be a date"),
+        ({"lse_holidays": (date(2026, 12, 26),)}, "2026-12-26 is a weekend day"),
+        ({"lse_holidays": (date(2026, 12, 25),) * 2}, "duplicates"),
+        ({"lse_holidays": (datetime(2026, 12, 25),)}, "must be a date"),
     ],
 )
 def test_value_errors(changes, message):
@@ -131,7 +131,7 @@ def test_config_hash_is_stable_and_sensitive():
         config(top_n=6),
         config(eligibility__min_price=Decimal("0.1")),  # same value, different digits
         config(weights__trend=Decimal("0.26")),
-        config(holidays=c.holidays[:-1]),
+        config(lse_holidays=c.lse_holidays[:-1]),
     ]
     hashes = {c.config_hash()} | {x.config_hash() for x in changed}
     assert len(hashes) == 1 + len(changed)

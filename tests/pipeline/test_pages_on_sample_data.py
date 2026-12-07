@@ -47,7 +47,7 @@ PAGES = [
     "/research",
     "/research?q=velkora",
     "/symbols/VELK",
-    "/symbols/QXDL",
+    "/symbols/QXDL.US",
     "/portfolio",
     "/performance",
     "/activity",

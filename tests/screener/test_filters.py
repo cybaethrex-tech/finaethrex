@@ -66,7 +66,11 @@ def test_edge_fixtures_sit_exactly_on_the_boundary():
 def test_first_failing_filter_is_the_reason():
     """A USD instrument that is also short, stale and cheap is excluded for currency."""
     bad_everything = Instrument(
-        "MULTI", "USD", series([Decimal("0.10")] * 10, end=date(2026, 10, 1)), ()
+        "MULTI",
+        "USD",
+        series([Decimal("0.10")] * 10, end=date(2026, 10, 1)),
+        (),
+        market="LSE",
     )
     result = screen([*universe(), bad_everything], AS_OF, config())
     assert excluded(result)["MULTI"].code is ExclusionCode.CURRENCY
@@ -74,8 +78,8 @@ def test_first_failing_filter_is_the_reason():
 
 def test_no_bars_on_or_before_as_of_is_insufficient_history():
     early = replace(by_symbol("MOMO"), symbol="EARLY")
-    holidays = (date(2023, 12, 25), date(2024, 1, 1), *config().holidays)
-    result = screen([*universe(), early], date(2024, 1, 2), config(holidays=holidays))
+    holidays = (date(2023, 12, 25), date(2024, 1, 1), *config().lse_holidays)
+    result = screen([*universe(), early], date(2024, 1, 2), config(lse_holidays=holidays))
     e = excluded(result)["EARLY"]
     assert (e.code, e.value) == (ExclusionCode.HISTORY, 0)
 
@@ -84,8 +88,8 @@ def test_staleness_counts_trading_days_not_calendar_days():
     """A last bar on Thu 24 Dec is 1 trading day old on Tue 29 Dec over Christmas."""
     cal_config = config(eligibility__max_stale_trading_days=1)
     closes = [Decimal(10)] * 260
-    inst = Instrument("XMAS", "GBP", series(closes, end=date(2026, 12, 24)), ())
-    other = Instrument("OTHER", "GBP", series(closes, end=date(2026, 12, 29)), ())
+    inst = Instrument("XMAS", "GBP", series(closes, end=date(2026, 12, 24)), (), market="LSE")
+    other = Instrument("OTHER", "GBP", series(closes, end=date(2026, 12, 29)), (), market="LSE")
     result = screen([inst, other], date(2026, 12, 29), cal_config)
     assert {s.symbol for s in result.scored} == {"XMAS", "OTHER"}
 
@@ -95,7 +99,7 @@ def test_gaps_before_the_lookback_window_are_ignored():
     closes = [Decimal(10)] * 400
     bars = list(series(closes))
     del bars[20:40]  # 20 missing trading days, ~1.5 years before as_of
-    inst = Instrument("OLDGAP", "GBP", tuple(bars), ())
+    inst = Instrument("OLDGAP", "GBP", tuple(bars), (), market="LSE")
     result = screen([inst], AS_OF, config())
     assert [s.symbol for s in result.scored] == ["OLDGAP"]
 
@@ -108,7 +112,7 @@ def test_gaps_before_the_lookback_window_are_ignored():
 def test_price_and_liquidity_boundaries_are_inclusive():
     closes = [Decimal("0.10")] * 260
     # close 0.10 * volume 5000000 = exactly the minimum traded value.
-    inst = Instrument("EDGE", "GBP", series(closes, volume=5_000_000), ())
+    inst = Instrument("EDGE", "GBP", series(closes, volume=5_000_000), (), market="LSE")
     assert [s.symbol for s in screen([inst], AS_OF, config()).scored] == ["EDGE"]
 
     cheaper = replace(inst, bars=series([Decimal("0.09")] * 260, volume=6_000_000))
@@ -122,7 +126,7 @@ def test_median_not_mean_traded_value():
     """One huge day does not make an illiquid instrument liquid."""
     bars = list(series([Decimal(10)] * 260, volume=1_000))
     bars[-1] = replace(bars[-1], volume=10_000_000_000)
-    inst = Instrument("SPIKE", "GBP", tuple(bars), ())
+    inst = Instrument("SPIKE", "GBP", tuple(bars), (), market="LSE")
     e = excluded(screen([inst], AS_OF, config()))["SPIKE"]
     assert (e.code, e.value) == (ExclusionCode.LIQUIDITY, Decimal(10_000))
 
@@ -134,7 +138,7 @@ def _gap_across_window_start(before: int, inside: int) -> Instrument:
     i = days.index(start)
     bars = list(series([Decimal(10)] * 400))
     del bars[i - before : i + inside]
-    return Instrument("EDGE", "GBP", tuple(bars), ())
+    return Instrument("EDGE", "GBP", tuple(bars), (), market="LSE")
 
 
 def test_a_gap_crossing_the_window_start_counts_only_its_days_inside():

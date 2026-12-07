@@ -60,6 +60,7 @@ def _instrument(item: dict[str, Any]) -> Instrument:
         item["currency"],
         bars,
         tuple(_fundamentals(f) for f in item["fundamentals"]),
+        market="LSE",
     )
 
 
@@ -75,7 +76,7 @@ def by_symbol(symbol: str) -> Instrument:
 
 
 def calendar() -> TradingCalendar:
-    return TradingCalendar(load_config(CONFIG).holidays)
+    return TradingCalendar(load_config(CONFIG).lse_holidays)
 
 
 def flat_bar(day: date, close: Decimal | str, volume: int = 1_000_000) -> Bar:

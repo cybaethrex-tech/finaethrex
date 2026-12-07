@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from finaethrex.risk.hashing import canonical
+from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.screener.models import COMPONENTS
 
 CURRENCY_RE = re.compile(r"[A-Z]{3}")
@@ -71,7 +72,8 @@ class ScreenerConfig:
     eligibility: Eligibility
     scoring: Scoring
     weights: Weights
-    holidays: tuple[date, ...]
+    lse_holidays: tuple[date, ...]  # London Stock Exchange closures
+    us_holidays: tuple[date, ...]  # NYSE and Nasdaq closures
 
     def __post_init__(self) -> None:
         errors = self.validate()
@@ -146,17 +148,24 @@ class ScreenerConfig:
             if e.min_history_bars < bars:
                 errors.append(f"min_history_bars {e.min_history_bars} is below {what} ({bars})")
 
-        if not isinstance(self.holidays, tuple):
-            errors.append("holidays must be a tuple of dates")
-        else:
-            for day in self.holidays:
+        for name in ("lse_holidays", "us_holidays"):
+            days = getattr(self, name)
+            if not isinstance(days, tuple):
+                errors.append(f"{name} must be a tuple of dates")
+                continue
+            for day in days:
                 if isinstance(day, datetime) or not isinstance(day, date):
-                    errors.append(f"holiday {day!r} must be a date (YYYY-MM-DD)")
+                    errors.append(f"{name}: holiday {day!r} must be a date (YYYY-MM-DD)")
                 elif day.weekday() >= 5:
-                    errors.append(f"holiday {day} is a weekend day")
-            if len(set(self.holidays)) != len(self.holidays):
-                errors.append("holidays contains duplicates")
+                    errors.append(f"{name}: holiday {day} is a weekend day")
+            if len(set(days)) != len(days):
+                errors.append(f"{name} contains duplicates")
         return errors
+
+    def calendar_for(self, market: str) -> TradingCalendar:
+        """The trading calendar of ``market`` ("LSE" or "US"); KeyError for another."""
+        days = {"LSE": self.lse_holidays, "US": self.us_holidays}[market]
+        return TradingCalendar(days)
 
     def canonical(self) -> dict[str, Any]:
         """The exact config as type-tagged JSON: what is hashed, and what is logged."""
@@ -182,10 +191,10 @@ class ScreenerConfig:
                 "calendar",
             },
         )
-        calendar = _exact_keys(top["calendar"], "calendar", {"holidays"})
-        holidays = calendar["holidays"]
-        if not isinstance(holidays, list):
-            raise ScreenerConfigError("calendar.holidays must be a list of dates")
+        calendar = _exact_keys(top["calendar"], "calendar", {"lse_holidays", "us_holidays"})
+        for name in ("lse_holidays", "us_holidays"):
+            if not isinstance(calendar[name], list):
+                raise ScreenerConfigError(f"calendar.{name} must be a list of dates")
         return cls(
             base_currency=top["base_currency"],
             top_n=top["top_n"],
@@ -194,7 +203,8 @@ class ScreenerConfig:
             eligibility=_table(Eligibility, top["eligibility"], "eligibility"),
             scoring=_table(Scoring, top["scoring"], "scoring"),
             weights=_table(Weights, top["weights"], "weights"),
-            holidays=tuple(sorted(holidays, key=_sort_key)),
+            lse_holidays=tuple(sorted(calendar["lse_holidays"], key=_sort_key)),
+            us_holidays=tuple(sorted(calendar["us_holidays"], key=_sort_key)),
         )
 
 

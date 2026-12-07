@@ -63,7 +63,7 @@ def test_full_weekly_run_on_the_sample_data(store):
     excluded = {e["symbol"]: e["code"] for e in screen.result["excluded"]}
     assert excluded == {
         "NEWQ": "insufficient_history",
-        "QXDL": "currency",
+        "QXDL.US": "currency",
         "VELK": "stale",
         "ZOMB": "illiquid",
     }
@@ -214,7 +214,9 @@ def test_a_failure_to_finish_leaves_proposals_that_cannot_be_approved(store, mon
 def test_bad_data_fails_the_run_at_the_universe_step(store, tmp_path):
     data = tmp_path / "data"
     data.mkdir()
-    (data / "manifest.json").write_text('{"symbols": {"AAA": {"name": "A", "currency": "GBX"}}}')
+    (data / "manifest.json").write_text(
+        '{"symbols": {"AAA": {"name": "A", "currency": "GBX", "market": "LSE"}}}'
+    )
     (data / "stub_verdicts.json").write_text("{}")
     with pytest.raises(StepFailed) as info:
         run(store, data=data)

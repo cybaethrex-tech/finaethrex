@@ -31,13 +31,15 @@ cp .env.example .env   # then fill in values
 
 ```bash
 pip install -e ".[yfinance]"
-python -m finaethrex.data.importer --universe ftse100 --out market_data      # about 2 minutes
+python -m finaethrex.data.importer --universe ftse100 --universe us --out market_data
+# about 2 minutes for the FTSE 100, 3 to 5 more for the 167 US companies
 python -m finaethrex.pipeline weekly --analyst live --data market_data --db finaethrex.db
 ```
 
 The importer downloads two years of daily prices, four years of annual statements and
 recent news for each symbol in `config/universes/<name>.csv`, and writes the data
-directory the pipeline reads. It is the only part of the platform that fetches market
+directory the pipeline reads. At the end it prints how long the download took and how
+many symbols the provider throttled. It is the only part of the platform that fetches market
 data; nothing else goes to the network for it, and the tests use saved responses.
 
 - **Provider.** Only `yfinance` (free) exists so far. It is an unofficial Yahoo scraper:
@@ -45,6 +47,16 @@ data; nothing else goes to the network for it, and the tests use saved responses
   terms restrict automated use. A paid provider is one class in
   `src/finaethrex/data/importer/` plus one line in `SOURCES`; its API key goes in `.env`
   and is chosen with `--provider`.
+- **Markets.** Each universe file's rows are `symbol,name,market,<provider tickers>`;
+  `market` is `LSE` or `US`. `ftse100` is London; `us` is the S&P 100 and Nasdaq-100
+  together (members on the date in the file's header: companies that left before are not
+  there). US symbols end in `.US` (`BA` is BAE Systems, `BA.US` Boeing); the market is
+  stored as its own field, and the suffix is only checked against it. Each market has
+  its own holidays in `config/screener.toml` and its own data date: a run reads London as
+  of its `as_of`, and the US as of its last session on or before that day that has also
+  finished in New York (kept with the run, and reused by `--rerun`). At least
+  `min_as_of_coverage_pct` of each market's shares must have a price on its own date.
+  US shares are loaded but not screened yet: they are not priced in `base_currency`.
 - **Pence.** London prices quoted in pence are converted to pounds. Lines quoted in other
   currencies (on the FTSE 100: Compass and IHG in USD, Metlen in EUR) keep their
   currency, and the screener leaves them out because they are not in `base_currency`.
@@ -52,9 +64,10 @@ data; nothing else goes to the network for it, and the tests use saved responses
   and `adj_close`, the close adjusted for dividends too. Entries, stops, targets, ATR,
   position values, traded value, charts and the screener's trend use the traded prices;
   only the screener's momentum and volatility returns use `adj_close`.
-- **No look-ahead.** A period's figures become known 4 calendar months plus 7 days after
-  the period ends, unless the source gives a real publication date (Yahoo gives none),
-  and never later than the download day.
+- **No look-ahead.** A London company's figures become known 4 calendar months plus 7
+  days after the period ends; a US company's 90 days after (the slowest 10-K deadline,
+  taken for every company). Unless the source gives a real publication date (Yahoo
+  gives none), and never later than the download day.
 - **Negative equity.** Equity at or below zero never gives an ROE, and debt-to-equity is
   kept only as its true negative value, so quality is missing for that company.
 - **No debt row.** Yahoo usually omits the debt line for a company with no debt. With

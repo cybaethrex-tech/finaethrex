@@ -1,0 +1,171 @@
+# S&P 100 (Wikipedia, as of 2026-09-21) and Nasdaq-100 (Wikipedia list, as of
+# 2026-10-22), taken 2026-12-07. Today's members only: companies that left either index
+# before are not here (survivorship bias in any backtest).
+symbol,name,market,yfinance
+AAPL.US,Apple Inc.,US,AAPL
+ABBV.US,AbbVie,US,ABBV
+ABNB.US,Airbnb,US,ABNB
+ABT.US,Abbott Laboratories,US,ABT
+ACN.US,Accenture,US,ACN
+ADBE.US,Adobe Inc.,US,ADBE
+ADI.US,Analog Devices,US,ADI
+ADP.US,Automatic Data Processing,US,ADP
+ADSK.US,Autodesk,US,ADSK
+AEP.US,American Electric Power,US,AEP
+ALAB.US,Astera Labs,US,ALAB
+ALNY.US,Alnylam Pharmaceuticals,US,ALNY
+AMAT.US,Applied Materials,US,AMAT
+AMD.US,Advanced Micro Devices,US,AMD
+AMGN.US,Amgen,US,AMGN
+AMT.US,American Tower,US,AMT
+AMZN.US,Amazon,US,AMZN
+ANET.US,Arista Networks,US,ANET
+APP.US,AppLovin,US,APP
+ARM.US,Arm Holdings,US,ARM
+ASML.US,ASML Holding,US,ASML
+AVGO.US,Broadcom,US,AVGO
+AXON.US,Axon Enterprise,US,AXON
+AXP.US,American Express,US,AXP
+BA.US,Boeing,US,BA
+BAC.US,Bank of America,US,BAC
+BKNG.US,Booking Holdings,US,BKNG
+BKR.US,Baker Hughes,US,BKR
+BLK.US,BlackRock,US,BLK
+BMY.US,Bristol Myers Squibb,US,BMY
+BNY.US,BNY Mellon,US,BNY
+BRK.B.US,Berkshire Hathaway (Class B),US,BRK-B
+C.US,Citigroup,US,C
+CAT.US,Caterpillar Inc.,US,CAT
+CCEP.US,Coca-Cola Europacific Partners,US,CCEP
+CDNS.US,Cadence Design Systems,US,CDNS
+CEG.US,Constellation Energy,US,CEG
+CMCSA.US,Comcast,US,CMCSA
+COF.US,Capital One,US,COF
+COP.US,ConocoPhillips,US,COP
+COST.US,Costco,US,COST
+CPRT.US,Copart,US,CPRT
+CRM.US,Salesforce,US,CRM
+CRWD.US,CrowdStrike,US,CRWD
+CRWV.US,CoreWeave,US,CRWV
+CSCO.US,Cisco,US,CSCO
+CSX.US,CSX Corporation,US,CSX
+CTAS.US,Cintas,US,CTAS
+CVS.US,CVS Health,US,CVS
+CVX.US,Chevron Corporation,US,CVX
+DASH.US,DoorDash,US,DASH
+DDOG.US,Datadog,US,DDOG
+DE.US,Deere & Company,US,DE
+DELL.US,Dell Technologies,US,DELL
+DHR.US,Danaher Corporation,US,DHR
+DIS.US,Walt Disney Company (The),US,DIS
+DUK.US,Duke Energy,US,DUK
+DXCM.US,DexCom,US,DXCM
+EMR.US,Emerson Electric,US,EMR
+EXC.US,Exelon,US,EXC
+FANG.US,Diamondback Energy,US,FANG
+FAST.US,Fastenal,US,FAST
+FDX.US,FedEx,US,FDX
+FER.US,Ferrovial,US,FER
+FTNT.US,Fortinet,US,FTNT
+GD.US,General Dynamics,US,GD
+GE.US,GE Aerospace,US,GE
+GEHC.US,GE HealthCare,US,GEHC
+GEV.US,GE Vernova,US,GEV
+GILD.US,Gilead Sciences,US,GILD
+GM.US,General Motors,US,GM
+GOOG.US,Alphabet Inc. (Class C),US,GOOG
+GOOGL.US,Alphabet Inc. (Class A),US,GOOGL
+GS.US,Goldman Sachs,US,GS
+HD.US,Home Depot,US,HD
+HON.US,Honeywell Technologies,US,HON
+HONA.US,Honeywell Aerospace,US,HONA
+IBM.US,IBM,US,IBM
+IDXX.US,Idexx Laboratories,US,IDXX
+INTC.US,Intel,US,INTC
+INTU.US,Intuit,US,INTU
+ISRG.US,Intuitive Surgical,US,ISRG
+JNJ.US,Johnson & Johnson,US,JNJ
+JPM.US,JPMorgan Chase,US,JPM
+KDP.US,Keurig Dr Pepper,US,KDP
+KLAC.US,KLA Corporation,US,KLAC
+KO.US,Coca-Cola Company (The),US,KO
+LIN.US,Linde plc,US,LIN
+LITE.US,Lumentum,US,LITE
+LLY.US,Eli Lilly and Company,US,LLY
+LMT.US,Lockheed Martin,US,LMT
+LOW.US,Lowe's,US,LOW
+LRCX.US,Lam Research,US,LRCX
+MA.US,Mastercard,US,MA
+MAR.US,Marriott International,US,MAR
+MCD.US,McDonald's,US,MCD
+MCHP.US,Microchip Technology,US,MCHP
+MDLZ.US,Mondelēz International,US,MDLZ
+MDT.US,Medtronic,US,MDT
+MELI.US,Mercado Libre,US,MELI
+META.US,Meta Platforms,US,META
+MMM.US,3M,US,MMM
+MNST.US,Monster Beverage,US,MNST
+MO.US,Altria,US,MO
+MPWR.US,Monolithic Power Systems,US,MPWR
+MRK.US,Merck & Co.,US,MRK
+MRNA.US,Moderna,US,MRNA
+MRVL.US,Marvell Technology,US,MRVL
+MS.US,Morgan Stanley,US,MS
+MSFT.US,Microsoft,US,MSFT
+MSTR.US,MicroStrategy,US,MSTR
+MU.US,Micron Technology,US,MU
+NBIS.US,Nebius Group,US,NBIS
+NEE.US,NextEra Energy,US,NEE
+NFLX.US,"Netflix, Inc.",US,NFLX
+NOW.US,ServiceNow,US,NOW
+NVDA.US,Nvidia,US,NVDA
+NXPI.US,NXP Semiconductors,US,NXPI
+ODFL.US,Old Dominion Freight Line,US,ODFL
+ORCL.US,Oracle Corporation,US,ORCL
+ORLY.US,O'Reilly Automotive,US,ORLY
+PANW.US,Palo Alto Networks,US,PANW
+PAYX.US,Paychex,US,PAYX
+PCAR.US,Paccar,US,PCAR
+PDD.US,PDD Holdings,US,PDD
+PEP.US,PepsiCo,US,PEP
+PFE.US,Pfizer,US,PFE
+PG.US,Procter & Gamble,US,PG
+PLTR.US,Palantir Technologies,US,PLTR
+PM.US,Philip Morris International,US,PM
+PYPL.US,PayPal,US,PYPL
+QCOM.US,Qualcomm,US,QCOM
+REGN.US,Regeneron Pharmaceuticals,US,REGN
+RKLB.US,Rocket Lab,US,RKLB
+ROP.US,Roper Technologies,US,ROP
+ROST.US,Ross Stores,US,ROST
+RTX.US,RTX Corporation,US,RTX
+SBUX.US,Starbucks,US,SBUX
+SCHW.US,Charles Schwab Corporation,US,SCHW
+SHOP.US,Shopify,US,SHOP
+SNDK.US,Sandisk,US,SNDK
+SNPS.US,Synopsys,US,SNPS
+SO.US,Southern Company,US,SO
+SPCX.US,SpaceX,US,SPCX
+STX.US,Seagate Technology,US,STX
+T.US,AT&T,US,T
+TER.US,Teradyne,US,TER
+TMO.US,Thermo Fisher Scientific,US,TMO
+TMUS.US,T-Mobile US,US,TMUS
+TRI.US,Thomson Reuters,US,TRI
+TSLA.US,"Tesla, Inc.",US,TSLA
+TTWO.US,Take-Two Interactive,US,TTWO
+TXN.US,Texas Instruments,US,TXN
+UBER.US,Uber,US,UBER
+UNH.US,UnitedHealth Group,US,UNH
+UNP.US,Union Pacific Corporation,US,UNP
+UPS.US,United Parcel Service,US,UPS
+USB.US,U.S. Bancorp,US,USB
+V.US,Visa Inc.,US,V
+VRTX.US,Vertex Pharmaceuticals,US,VRTX
+VZ.US,Verizon,US,VZ
+WDAY.US,"Workday, Inc.",US,WDAY
+WDC.US,Western Digital,US,WDC
+WFC.US,Wells Fargo,US,WFC
+WMT.US,Walmart,US,WMT
+XEL.US,Xcel Energy,US,XEL
+XOM.US,ExxonMobil,US,XOM

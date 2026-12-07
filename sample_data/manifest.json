@@ -2,122 +2,152 @@
   "symbols": {
     "BLMX": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Bellamix Foods"
     },
     "BRKZ": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Brakza Housebuilders"
     },
     "CRWX": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Corwex Logistics"
     },
     "CYLD": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Cyldra Water"
     },
     "DRVQ": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Dravequin Chemicals"
     },
     "FLMB": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Flambury Leisure"
     },
     "FYRN": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Fyrnace Industries"
     },
     "GLTH": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Galtheon Mining"
     },
     "GRVN": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Gravenor Shipping"
     },
     "HMBQ": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Hambrique Brewing"
     },
     "HRVZ": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Harvezzo Retail"
     },
     "JSPR": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Jasperine Bank"
     },
     "KNTO": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Kentoro Software"
     },
     "MDNA": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Medanor Utilities"
     },
     "NEWQ": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Newquell Labs"
     },
     "NRVQ": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Norvique Energy"
     },
     "ORBX": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Orbexa Robotics"
     },
     "OSKV": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Oskiva Telecom"
     },
     "PLNQ": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Plenquist Pharma"
     },
     "PXTR": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Paxtera Property"
     },
     "QVRN": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Quarvenna Holdings"
     },
-    "QXDL": {
+    "QXDL.US": {
       "currency": "USD",
+      "market": "US",
       "name": "Quixdale Instruments"
     },
     "SNTV": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Santevo Biotech"
     },
     "SVRD": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Savrida Insurance"
     },
     "TLMZ": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Talmuz Media"
     },
     "TRYD": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Tryddon Engineering"
     },
     "ULNX": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Ulnexa Healthcare"
     },
     "VELK": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Velkora Metals"
     },
     "WNDL": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Windle Aerospace"
     },
     "ZOMB": {
       "currency": "GBP",
+      "market": "LSE",
       "name": "Zombra Textiles"
     }
   }

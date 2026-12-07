@@ -39,7 +39,7 @@ Nothing here reads the system clock: ``clock`` is passed in.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -51,6 +51,7 @@ from finaethrex.analyst import load_config as load_analyst_config
 from finaethrex.analyst.stub import STUB_MODEL, StubClient, stub_config
 from finaethrex.data import DataProvider, build_subjects, mark_to_market
 from finaethrex.data.fx import FxRate, MissingRate, mark_rates
+from finaethrex.markets import BASE_MARKET, MARKETS, market_date
 from finaethrex.pipeline.config import PipelineConfig, load_pipeline_config
 from finaethrex.proposer import ProposerConfig, ProposerSummary, propose
 from finaethrex.proposer import load_config as load_proposer_config
@@ -126,7 +127,7 @@ class Configs:
 
     @property
     def calendar(self) -> TradingCalendar:
-        return TradingCalendar(self.screener.holidays)
+        return TradingCalendar(self.screener.lse_holidays)
 
 
 @dataclass
@@ -165,6 +166,8 @@ def check_as_of_prices(
     as_of: date,
     calendar: TradingCalendar,
     min_pct: Decimal,
+    *,
+    market: str = BASE_MARKET,
 ) -> None:
     """Raise PipelineRefused unless ``as_of`` is a trading day and at least ``min_pct``
     percent of ``universe`` has a bar dated exactly ``as_of``."""
@@ -172,10 +175,43 @@ def check_as_of_prices(
     total = len(universe)
     priced = sum(1 for i in universe if i.bars and i.bars[-1].date == as_of)
     if total == 0 or Decimal(priced) * 100 < min_pct * total:
+        which = "prices" if market == BASE_MARKET else f"{market} prices"
         raise PipelineRefused(
-            f"prices for {day_text(as_of)} are not in the data yet: {priced} of {total} "
+            f"{which} for {day_text(as_of)} are not in the data yet: {priced} of {total} "
             f"symbols have a bar for that date (at least {min_pct}% needed)"
         )
+
+
+def check_prices_by_market(
+    universe: tuple[Instrument, ...] | list[Instrument],
+    dates: Mapping[str, date],
+    calendars: Mapping[str, TradingCalendar],
+    min_pct: Decimal,
+) -> None:
+    """:func:`check_as_of_prices` for each market on its own date: one market's shares
+    never make up for another's missing prices. London is always checked; another
+    market only when the universe has shares in it."""
+    by_market: dict[str, list[Instrument]] = {BASE_MARKET: []}
+    for instrument in universe:
+        by_market.setdefault(instrument.market, []).append(instrument)
+    for market, instruments in sorted(by_market.items(), key=lambda kv: kv[0] != BASE_MARKET):
+        if market not in dates:
+            continue  # an unknown market: its shares are bad data in the screen step
+        check_as_of_prices(instruments, dates[market], calendars[market], min_pct, market=market)
+
+
+def market_dates(
+    as_of: date, configs: Configs, now: datetime, kept: Mapping[str, date] | None
+) -> dict[str, date]:
+    """The date each market other than London is read as of in a run for ``as_of``:
+    ``kept`` (an earlier run's, for a rerun) when there is one, else worked out now."""
+    if kept:
+        return dict(kept)
+    return {
+        m: market_date(m, as_of, configs.screener.calendar_for(m), now)
+        for m in MARKETS
+        if m != BASE_MARKET
+    }
 
 
 def describe_error(exc: BaseException) -> str:
@@ -241,6 +277,7 @@ class WeeklyRun:
         self.clock = clock
         self.result: WeeklyResult | None = None
         self.preloaded: tuple[Instrument, ...] | None = None
+        self.market_dates: dict[str, date] = {}  # set when the run starts
 
     @property
     def run_id(self) -> int:
@@ -250,10 +287,15 @@ class WeeklyRun:
         if self.preloaded is not None:  # loaded and checked before the run started
             self.result.universe = self.preloaded
             return
-        self.result.universe = self.provider.universe(self.as_of)
+        self.result.universe = self.provider.universe(self.as_of, market_dates=self.market_dates)
 
     def screen(self) -> None:
-        result = screen(self.result.universe, self.as_of, self.configs.screener)
+        result = screen(
+            self.result.universe,
+            self.as_of,
+            self.configs.screener,
+            market_dates=self.market_dates,
+        )
         record_screen(self.store, self.run_id, result, self.clock())
         self.result.screen = result
 
@@ -356,14 +398,14 @@ class WeeklyRun:
             )
         check_trading_day(self.as_of, self.configs.calendar)
         try:
-            universe = tuple(self.provider.universe(self.as_of))
+            universe = tuple(self.provider.universe(self.as_of, market_dates=self.market_dates))
         except Exception as exc:
             logger.info("data not loaded before start (%s): the universe step will fail", exc)
             return
-        check_as_of_prices(
+        check_prices_by_market(
             universe,
-            self.as_of,
-            self.configs.calendar,
+            {BASE_MARKET: self.as_of, **self.market_dates},
+            {m: self.configs.screener.calendar_for(m) for m in MARKETS},
             self.configs.pipeline.min_as_of_coverage_pct,
         )
         self.preloaded = universe
@@ -371,6 +413,8 @@ class WeeklyRun:
     def start(self, *, data_dir: str, rerun: bool) -> Run:
         now = self.clock()
         today = now.astimezone(self.configs.proposer.zone).date()
+        kept = self.store.market_dates_for(self.as_of) if rerun else None
+        self.market_dates = market_dates(self.as_of, self.configs, now, kept)
         self.check_data(today)
         with self.store.transaction():
             check_can_start(self.store, self.as_of, rerun=rerun, today=today)
@@ -382,6 +426,7 @@ class WeeklyRun:
                 data_dir=data_dir,
                 rerun=rerun,
                 created_at=self.clock(),
+                market_dates=self.market_dates,
             )
         self.result = WeeklyResult(run=run)
         return run

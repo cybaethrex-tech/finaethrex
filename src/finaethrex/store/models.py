@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -73,6 +73,9 @@ class PipelineRun:
     data_dir: str
     rerun: bool
     created_at: datetime
+    # The date each market other than London was read as of; empty for a run recorded
+    # before markets, which read London only. Not hashed: compare runs by id.
+    market_dates: dict[str, date] = field(default_factory=dict, hash=False)
 
     @property
     def stub(self) -> bool:
