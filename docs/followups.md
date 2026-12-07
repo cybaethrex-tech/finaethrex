@@ -106,8 +106,11 @@ Rated below important. One line each.
 
 ## From the review of PR #30 (dashboard palette)
 
-- The tile sparkline's note "Line: the last N snapshots" can hide a gap: `home_tiles_history` takes the newest 30 snapshots, then keeps only those in the latest currency, so points weeks apart can be joined as one line (`api/workspace.py:480`). Name the currency in the note, or stop at the first snapshot in another currency.
-- Snapshots that all share one `taken_at` draw the sparkline as a vertical stroke at the left edge: `(t1 - t0) or 1` puts every x at 0 (`api/charts.py:30`). Return None, or space the points by index.
-- The sparkline's viewBox is hard-coded as `0 0 100 28` in `_charts.html:320`, apart from `SPARK_W`/`SPARK_H` in charts.py; pass the size on `Spark`.
+- The tile sparkline's note "Line: the last N snapshots" can hide a gap: `home_tiles_history` takes the newest 30 snapshots, then keeps only those in the latest currency, so points weeks apart can be joined as one line (`home_tiles_history` in `api/workspace.py`). Name the currency in the note, or stop at the first snapshot in another currency.
+- Snapshots that all share one `taken_at` draw the sparkline as a vertical stroke at the left edge: `(t1 - t0) or 1` puts every x at 0 (`sparkline` in `api/charts.py`). Return None, or space the points by index.
+- The sparkline's viewBox is hard-coded as `0 0 100 28` in the `sparkline` macro in `_charts.html`, apart from `SPARK_W`/`SPARK_H` in charts.py; pass the size on `Spark`.
 - The motion guards in `tests/api/test_contrast.py` (`rules()`) cut the stylesheet at the reduced-motion block, so any rule placed after it goes unchecked. Remove only the block itself.
 - Pre-existing: Portfolio's "If every stop were hit" shows "+£0.00" when nothing is held; the symbol page's 50-day and 200-day line-end labels overlap.
+- Gradients and glows are no longer limited by a guard: a test could assert they appear only on the named selectors (cards, tiles, top bar, sidebar, card headers).
+- The tile stamps ("as of", "Line: the last N snapshots") sit in a `<div>` inside the `<dl class="tiles">`, outside its `dt`/`dd`: invalid, and a screen reader may not tie them to the tile. Move them into the `dd` (`_ui.html`, `stat_tile`).
+- Performance tiles pick their icon by display label, falling back silently to "overview"; key them by a stable id, or test that every label has its own icon (`_icons.html`, `TILE_ICONS`).
