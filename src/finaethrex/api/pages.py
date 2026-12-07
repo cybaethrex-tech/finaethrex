@@ -324,47 +324,49 @@ def country_key(listing: Listing) -> str:
     return listing.short.lower() if listing.known else UNKNOWN_KEY
 
 
-def _listed_currency(provider: DataProvider | None, symbol: str) -> str | None:
-    if provider is None:
-        return None
-    try:
-        return provider.currency(symbol)
-    except DataError:
-        return None
-    except Exception as exc:  # a display aid: never stop the page
-        logger.error("data source failed for a currency: %s", type(exc).__name__)
-        return None
+class _Guarded:
+    """The data source for one Research page. Only symbols it lists (their listing is
+    known: one cached universe read) are asked about, and after its first failure it is
+    not asked again on this page, so an unreadable directory is not re-read per row."""
 
+    def __init__(self, provider: DataProvider | None) -> None:
+        self.provider = provider
 
-def _trend(provider: DataProvider | None, symbol: str, as_of: date | None) -> charts.Trend | None:
-    """The row's sparkline from the data source's closes up to the run's as_of: one
-    lookup per symbol, which the provider answers from its cached as_of cut."""
-    if provider is None or as_of is None:
-        return None
-    try:
-        bars = provider.bars([symbol], as_of).get(symbol, ())
-    except DataError:
-        return None
-    except Exception as exc:
-        logger.error("data source failed for bars: %s", type(exc).__name__)
-        return None
-    return charts.close_trend(bars)
+    def ask(self, what: str, call: Callable[[DataProvider], Any]) -> Any:
+        if self.provider is None:
+            return None
+        try:
+            return call(self.provider)
+        except Exception as exc:  # a display aid: never stop the page
+            logger.error("data source failed for %s: %s", what, type(exc).__name__)
+            self.provider = None
+            return None
 
 
 def _place(
     rows: list[ResearchRow],
-    provider: DataProvider | None,
+    source: _Guarded,
     listing: Callable[[str], Listing] | None,
 ) -> list[ResearchRow]:
-    """Each row with where it is listed and its currency, from the data source."""
-    return [
-        replace(
-            r,
-            listing=listing(r.symbol) if listing is not None else UNKNOWN,
-            currency=_listed_currency(provider, r.symbol),
+    """Each row with where it is listed and, for a listed symbol, its currency."""
+    out = []
+    for r in rows:
+        where = listing(r.symbol) if listing is not None else UNKNOWN
+        currency = (
+            source.ask("a currency", lambda p, s=r.symbol: p.currency(s)) if where.known else None
         )
-        for r in rows
-    ]
+        out.append(replace(r, listing=where, currency=currency))
+    return out
+
+
+def _trends(rows: list[ResearchRow], source: _Guarded, as_of: date | None) -> list[ResearchRow]:
+    """Each listed row's sparkline from the data source's closes up to the run's as_of,
+    in one bars lookup for all of them, answered from the provider's cached as_of cut."""
+    wanted = [r.symbol for r in rows if r.listing.known]
+    found = {}
+    if wanted and as_of is not None:
+        found = source.ask("bars", lambda p: p.bars(wanted, as_of)) or {}
+    return [replace(r, trend=charts.close_trend(found.get(r.symbol, ()), as_of)) for r in rows]
 
 
 def research(
@@ -476,7 +478,8 @@ def research(
                 )
             )
             listed.add(c.symbol)
-    rows = _place(rows, provider, listing)
+    source = _Guarded(provider)
+    rows = _place(rows, source, listing)
     total = len(rows)
     counts = {s: sum(1 for r in rows if r.status == s) for s in STATUSES}
     # Every country we have display text for, and unknown; each currency present, and
@@ -505,7 +508,7 @@ def research(
         currency = ""
     rows, sort, direction = workspace.sort_rows(rows, RESEARCH_SORT, sort, direction)
     as_of = workspace.run_as_of(store, run.id)
-    rows = [replace(r, trend=_trend(provider, r.symbol, as_of)) for r in rows]
+    rows = _trends(rows, source, as_of)
     groups = []
     if view == "grouped":
         for _key, (c, _n) in countries.items():

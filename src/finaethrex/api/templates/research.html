@@ -56,7 +56,7 @@
 <div class="card">
 <div class="table-scroll">
 <table class="data research">
-  <caption class="sr-only">The universe of run #{{ res.run.id }}{% if g is not none %} listed in {{ g.country }}{% endif %}, sortable by the column headers</caption>
+  <caption class="sr-only">The universe of run #{{ res.run.id }}{% if g is not none %}{{ ' listed in ' ~ g.country if g.known else ' whose listing is unknown' }}{% endif %}, sortable by the column headers</caption>
   <thead><tr>
     {% for label, key, numeric, help_term in [
         ("Rank", "rank", True, none), ("Symbol", "symbol", False, none),
@@ -74,7 +74,7 @@
   <tr>
     <td class="num">{{ r.rank if r.rank is not none else "—" }}</td>
     <th scope="row">{{ symbol(r.symbol) }}{% if r.held %} {{ badge("neutral", "held") }}{% endif %}</th>
-    <td class="trend-cell">{% if r.trend %}<span class="row-trend trend-{{ r.trend.direction }}">{{ sparkline(r.trend.spark) }}<span class="trend-mark" aria-hidden="true">{{ {"up": "▲", "down": "▼"}.get(r.trend.direction, "■") }}</span><span class="sr-only">{{ r.trend.text }}</span></span>{% else %}<span aria-hidden="true">—</span><span class="sr-only">No trend: fewer than 63 daily closes</span>{% endif %}</td>
+    <td class="trend-cell">{% if r.trend %}<span class="row-trend trend-{{ r.trend.direction }}">{{ sparkline(r.trend.spark) }}<span class="trend-mark" aria-hidden="true">{{ {"up": "▲", "down": "▼"}.get(r.trend.direction, "■") }}</span><span class="sr-only">{{ r.trend.text }}</span></span>{% else %}<span aria-hidden="true">—</span><span class="sr-only">No price trend available</span>{% endif %}</td>
     <td>{{ r.name or "—" }}</td>
     <td class="num">{{ "%.2f" | format(r.combined) if r.combined is not none else "—" }}</td>
     {% for c in ("momentum", "trend", "quality", "volatility") %}<td class="num">{{ "%.2f" | format(r.components[c]) if c in r.components else "—" }}{% if c == "quality" and r.debt_assumed_zero %}<span class="cell-sub">no debt row: counted as 0{{ help("debt_assumed_zero") }}</span>{% endif %}</td>{% endfor %}

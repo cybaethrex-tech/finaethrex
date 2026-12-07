@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from finaethrex.api import format as fmt
@@ -302,6 +302,13 @@ def sparkline(points: Sequence[Point]) -> Spark | None:
 
 
 TREND_BARS = 63  # about three months of trading days: a table row's trend window
+TREND_LATE_WEEKDAYS = 5  # the newest close may be this many weekdays before the run's as_of
+TREND_SPAN_DAYS = 100  # and the oldest of the window this many calendar days before it
+
+
+def _weekdays_between(start: date, end: date) -> int:
+    """Weekdays after ``start`` up to and including ``end``."""
+    return sum(1 for i in range(1, (end - start).days + 1) if (start + timedelta(i)).weekday() < 5)
 
 
 @dataclass(frozen=True)
@@ -322,12 +329,19 @@ class Trend:
         return f"{self.direction} {fmt.pct(abs(self.change_pct), 1)} {span}"
 
 
-def close_trend(bars: Sequence[Bar], window: int = TREND_BARS) -> Trend | None:
+def close_trend(bars: Sequence[Bar], as_of: date | None, window: int = TREND_BARS) -> Trend | None:
     """The trend of the newest ``window`` closes (bars oldest first, already cut at the
-    run's as_of by the provider). Fewer bars, or a first close not above zero, draw
-    nothing: a shorter line would not cover the window its words name."""
+    run's as_of by the provider). Nothing is drawn, so the words "over 3 months" up to the
+    run are never wrong, when: there are fewer closes; the last is more than
+    ``TREND_LATE_WEEKDAYS`` weekdays before as_of; the first is more than
+    ``TREND_SPAN_DAYS`` days before it (closes missing in between); or the first close is
+    not above zero."""
     recent = list(bars)[-window:]
-    if window < 2 or len(recent) < window or recent[0].close <= 0:
+    if as_of is None or window < 2 or len(recent) < window or recent[0].close <= 0:
+        return None
+    if _weekdays_between(recent[-1].date, as_of) > TREND_LATE_WEEKDAYS:
+        return None
+    if (as_of - recent[0].date).days > TREND_SPAN_DAYS:
         return None
     points = [Point(datetime.combine(b.date, datetime.min.time()), b.close) for b in recent]
     spark = sparkline(points)

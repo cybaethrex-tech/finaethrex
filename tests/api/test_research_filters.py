@@ -16,6 +16,7 @@ import pytest
 
 from finaethrex.api import FixedClock, charts
 from finaethrex.api.data_source import DashboardDataSource
+from finaethrex.data.provider import DataError
 from finaethrex.screener.models import Bar
 from tests.api import helpers
 from tests.api.helpers import NOW, login, make_client
@@ -292,7 +293,7 @@ def test_a_flat_row_says_flat(page):
 def test_too_few_closes_or_none_get_a_dash(page):
     for sym in ("CALM", "FOGG.US"):  # 30 closes; not in the data source
         r = row(page(), sym)
-        assert "row-trend" not in r and "No trend: fewer than 63 daily closes" in r
+        assert "row-trend" not in r and "No price trend available" in r
 
 
 def test_the_line_draws_the_closes_without_numbers(page):
@@ -303,38 +304,111 @@ def test_the_line_draws_the_closes_without_numbers(page):
     assert len(re.search(r'points="([^"]+)"', spark).group(1).split()) == charts.TREND_BARS
 
 
-def test_one_bars_lookup_per_symbol_shown(page, data):
-    text = page()
-    shown = symbols(text)
-    assert sorted(s for call in data.bars_calls for s in call) == sorted(shown)
+def test_one_bars_lookup_for_the_listed_symbols_shown(page, data):
+    page()
+    assert [sorted(c) for c in data.bars_calls] == [sorted(UK | US)]
     data.bars_calls.clear()
     page("&country=us")
-    assert sorted(s for call in data.bars_calls for s in call) == sorted(US)
+    assert [sorted(c) for c in data.bars_calls] == [sorted(US)]
+
+
+class Broken:
+    """A data source whose every call fails, as an unreadable directory does. It counts
+    the calls but name's: the company name was looked up per row before this page had
+    filters, and is not this change's to count."""
+
+    def __init__(self, error):
+        self.error = error
+        self.calls = 0
+
+    def _fail(self, *args, **kwargs):
+        self.calls += 1
+        raise self.error
+
+    universe = currency = bars = fundamentals = evidence = fx_rates = _fail
+
+    def name(self, symbol):
+        raise self.error
+
+
+def store_with_rows(n: int):
+    """The seeded run with ``n`` more scored, not selected symbols."""
+    spec = copy.deepcopy(helpers.SPEC)
+    spec["screen"]["scored"] += [
+        {"symbol": f"X{i:03}", "rank": 10 + i, "selected": False, "combined": 0.1} for i in range(n)
+    ]
+    original = helpers.SPEC
+    helpers.SPEC = spec
+    try:
+        return helpers.seeded_store()
+    finally:
+        helpers.SPEC = original
+
+
+@pytest.mark.parametrize("error", [DataError("bad manifest"), OSError("disk")])
+def test_a_broken_data_source_is_asked_a_few_times_not_per_row(error):
+    store = store_with_rows(100)
+    source = Broken(error)
+    with make_client(store, FixedClock(NOW), data=source) as c:
+        login(c)
+        source.calls = 0
+        text = c.get("/research?run=1").text
+    store.conn.close()
+    rows = symbols(text)
+    assert len(rows) > 100
+    assert source.calls <= 3, source.calls  # not two per row
+    assert "row-trend" not in text
+    assert text.count("No price trend available") == len(rows)
+    assert options(text, "country")[-1][1] == f"Unknown ({len(rows)})"
+    assert options(text, "currency")[-1][1] == f"Unknown ({len(rows)})"
 
 
 # the geometry
 
 
-def bars(closes):
-    days = weekdays_to(AS_OF, len(closes))
+def bars(closes, end=AS_OF):
+    days = weekdays_to(end, len(closes))
     return [Bar(d, c, c, c, c, c, 1000) for d, c in zip(days, closes, strict=True)]
 
 
+def trend(closes, end=AS_OF, as_of=AS_OF):
+    return charts.close_trend(bars(closes, end), as_of)
+
+
 def test_close_trend_needs_the_whole_window():
-    assert charts.close_trend(bars(line("1", "2", 62))) is None
-    assert charts.close_trend(bars(line("1", "2", 63))) is not None
+    assert trend(line("1", "2", 62)) is None
+    assert trend(line("1", "2", 63)) is not None
+
+
+def test_close_trend_ending_a_few_days_before_the_run_is_drawn():
+    # a holiday or two: the last close five weekdays before as_of still counts
+    assert trend(line("1", "2"), end=AS_OF - timedelta(days=7)) is not None
+
+
+def test_close_trend_that_ended_long_before_the_run_is_not_drawn():
+    # the last close in June, the run in November: not "the last 3 months"
+    assert trend(line("1", "2"), end=date(2026, 6, 30)) is None
+    assert trend(line("1", "2"), end=AS_OF - timedelta(days=8)) is None  # 6 weekdays
+
+
+def test_close_trend_whose_63_closes_span_far_more_than_3_months_is_not_drawn():
+    # 63 closes up to as_of, but with weeks missing: they reach back half a year
+    spread = [b for i, b in enumerate(bars(line("1", "2", 126))) if i % 2 == 0 or i > 120]
+    spread = spread[-charts.TREND_BARS :]
+    assert spread[-1].date == AS_OF and (AS_OF - spread[0].date).days > 100
+    assert charts.close_trend(spread, AS_OF) is None
 
 
 def test_close_trend_uses_the_newest_window_only():
-    t = charts.close_trend(bars([Decimal("1")] * 10 + line("4.00", "3.00")))
+    t = trend([Decimal("1")] * 10 + line("4.00", "3.00"))
     assert (t.direction, t.change_pct) == ("down", Decimal("-25.0"))
     assert t.text == "down 25.0% over 3 months (63 trading days)"
 
 
 def test_close_trend_without_a_positive_first_close_is_none():
-    assert charts.close_trend(bars([Decimal("0")] + line("1", "2", 62))) is None
+    assert trend([Decimal("0")] + line("1", "2", 62)) is None
 
 
 def test_a_change_that_rounds_to_zero_is_flat():
-    t = charts.close_trend(bars(line("100.00", "100.04")))
+    t = trend(line("100.00", "100.04"))
     assert t.direction == "flat" and t.text.startswith("flat")
