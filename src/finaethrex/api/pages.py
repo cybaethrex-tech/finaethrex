@@ -576,12 +576,13 @@ def research(
 
 def run_universe(store: Store, run_id: int) -> list[str]:
     """A run's universe as its screen recorded it, scored then excluded, then any held
-    candidate the screen did not list."""
+    candidate the screen did not list. An entry without a symbol is skipped."""
     screen = queries.screen_run(store, run_id)
     result = screen.result if screen is not None and isinstance(screen.result, dict) else {}
-    out = [s["symbol"] for s in (*result.get("scored", []), *result.get("excluded", []))]
+    entries = [*(result.get("scored") or []), *(result.get("excluded") or [])]
+    out = [e.get("symbol") for e in entries if isinstance(e, dict)]
     out += [c.symbol for c in store.get_candidates(run_id) if c.origin == "held"]
-    return list(dict.fromkeys(out))
+    return list(dict.fromkeys(s for s in out if isinstance(s, str) and s))
 
 
 def home_movers(
@@ -593,8 +594,24 @@ def home_movers(
     calendars: Mapping[str, TradingCalendar] | None = None,
 ) -> movers.Movers:
     """The top movers among the latest successful run's universe and the symbols held,
-    from the data source's closes up to ``today``."""
+    from the data source's closes up to ``today``. Any unexpected error costs the
+    panel, with a reason, never the page."""
     period = period if period in heatmap.PERIODS else "day"
+    try:
+        return _home_movers(store, provider, listing, today, period, calendars)
+    except Exception as exc:  # a display aid: never stop Home
+        logger.error("top movers failed: %s", type(exc).__name__)
+        return movers.Movers(period, problem="The top movers could not be worked out.")
+
+
+def _home_movers(
+    store: Store,
+    provider: DataProvider | None,
+    listing: Callable[[str], Listing] | None,
+    today: date,
+    period: str,
+    calendars: Mapping[str, TradingCalendar] | None,
+) -> movers.Movers:
     if provider is None:
         return movers.Movers(period, problem=NO_DATA)
     run_id = store.latest_succeeded_run_id()

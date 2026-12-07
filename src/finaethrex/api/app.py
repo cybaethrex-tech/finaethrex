@@ -352,6 +352,7 @@ def create_app(
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        listings.retry()  # a failed universe read is tried again on each request
         session = deps.sessions.get(request.cookies.get(SESSION_COOKIE))
         request.state.session = session
         path = request.url.path

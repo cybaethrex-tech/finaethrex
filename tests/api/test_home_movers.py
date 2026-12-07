@@ -273,3 +273,83 @@ def test_the_narrow_navigation_keeps_its_own_height():
     assert "grid-template-rows: auto 1fr" in shell  # spare height goes below the content
     assert "height: auto" in sidebar and "align-content: flex-start" in sidebar
     assert "min-height" not in sidebar
+
+
+# failures
+
+
+class FlakyUniverse(DashboardDataSource):
+    """The data directory, whose universe read fails ``failures`` times first."""
+
+    def __init__(self, root, failures):
+        super().__init__(root)
+        self.failures = failures
+        self.reads = 0
+
+    def universe(self, as_of):
+        self.reads += 1
+        if self.failures:
+            self.failures -= 1
+            raise OSError("brief")
+        return super().universe(as_of)
+
+
+def flaky_client(store, tmp_path, failures):  # noqa: F811
+    bars = {"HELD": csv([100] * 16), **BARS}
+    root = write_dir(tmp_path / "md", manifest=HELD_MANIFEST, bars=bars, fundamentals=FUND)
+    source = FlakyUniverse(root, failures)
+    return source, make_client(store, FixedClock(NOW), data=source)
+
+
+def test_one_failed_universe_read_does_not_blank_the_movers_for_the_day(store, tmp_path):  # noqa: F811
+    source, c = flaky_client(store, tmp_path, failures=1)
+    with c:
+        login(c)  # the sign-in page reads nothing from the source
+        first = c.get("/").text
+        second = c.get("/").text
+    assert "<caption>" not in panel(first)
+    assert ranked(second, "Biggest rises") == ["GRIT.US", "ACME"]
+    assert '<span class="listed-code" aria-hidden="true">UK</span>' in second
+
+
+def test_a_source_that_keeps_failing_is_asked_again_each_request(store, tmp_path):  # noqa: F811
+    source, c = flaky_client(store, tmp_path, failures=10**6)
+    with c:
+        login(c)
+        reads = []
+        for _ in range(3):
+            p = panel(c.get("/").text)
+            assert "No movers." in p and "could not be read" in p
+            reads.append(source.reads)
+    assert reads[1] > reads[0] and reads[2] > reads[1]
+
+
+def test_run_universe_skips_entries_without_a_symbol():
+    """A stored screen result is never changed, so a fake store hands one over."""
+    from types import SimpleNamespace
+
+    from finaethrex.api import pages
+
+    result = {
+        "scored": [{"symbol": "ACME"}, {"rank": 2}, "not a dict", {"symbol": None}],
+        "excluded": [{"symbol": "BOLT"}, {"symbol": ""}, {"symbol": "ACME"}],
+    }
+    fake = SimpleNamespace(
+        get_screen_run=lambda run_id: SimpleNamespace(result=result),
+        get_candidates=lambda run_id: [SimpleNamespace(symbol="HLDA", origin="held")],
+    )
+    assert pages.run_universe(fake, 1) == ["ACME", "BOLT", "HLDA"]
+
+
+def test_an_unexpected_error_shows_the_panels_reason(store, tmp_path, monkeypatch):  # noqa: F811
+    from finaethrex.api import pages
+
+    def boom(*a, **k):
+        raise KeyError("symbol")
+
+    monkeypatch.setattr(pages, "run_universe", boom)
+    with client(store, tmp_path) as c:
+        login(c)
+        r = c.get("/")
+    assert r.status_code == 200
+    assert "could not be worked out" in panel(r.text)
