@@ -76,6 +76,7 @@ class ClosedTrade:
     qty: int
     pnl: Decimal  # after fees on both sides
     closed_at: datetime
+    currency: str = "GBP"  # the fills' currency: the pnl is in it
 
 
 @dataclass
@@ -126,7 +127,7 @@ def cost_basis(store: Store) -> CostBasis:
         # only the matched part is a closed trade, and a sell that matched none is not one.
         matched = fill.qty - remaining
         if matched:
-            closed.append(ClosedTrade(order.symbol, matched, pnl, fill.filled_at))
+            closed.append(ClosedTrade(order.symbol, matched, pnl, fill.filled_at, fill.currency))
     return CostBasis(bool(fills), dict(books), tuple(closed))
 
 
@@ -172,6 +173,40 @@ class PositionRow:
         if self.target is None or self.kind == "unpriced":
             return None
         return (self.target / self.last_price - 1) * HUNDRED
+
+
+# money in more than one currency ---------------------------------------------------------------
+
+# Without an exchange rate, amounts in different currencies are never added together: a
+# figure totals only the account's (base) currency, and when others are present it is
+# withheld, with each currency's own figure in the reason. Converting at a rate, with the
+# rate and its date shown, is for a later change.
+CURRENCY_NOUNS = {"GBP": "pounds", "USD": "US dollars", "EUR": "euros"}
+CURRENCY_ADJECTIVES = {"GBP": "pound", "USD": "US dollar", "EUR": "euro"}
+
+
+def by_currency(amounts) -> dict[str, list[Decimal]]:
+    """``(currency, amount)`` pairs grouped by currency, in order of first appearance."""
+    out: dict[str, list[Decimal]] = {}
+    for currency, amount in amounts:
+        out.setdefault(currency, []).append(amount)
+    return out
+
+
+def mixed_reason(
+    figures: dict[str, Decimal], base: str, what: str = "amounts", signed: bool = False
+) -> str:
+    """Why a total of ``figures`` (one per currency) is not shown, with each one apart:
+    "Not added up: includes US dollar amounts: not added to pounds. By currency: ..."."""
+    others = sorted(c for c in figures if c != base)
+    named = " and ".join(CURRENCY_ADJECTIVES.get(c, c) for c in others)
+    show = fmt.signed_money if signed else fmt.money
+    order = ([base] if base in figures else []) + others
+    parts = ", ".join(f"{show(figures[c], c)} in {CURRENCY_NOUNS.get(c, c)}" for c in order)
+    return (
+        f"Not added up: includes {named} {what}: not added to "
+        f"{CURRENCY_NOUNS.get(base, base)} without an exchange rate. By currency: {parts}."
+    )
 
 
 def symbol_name(provider: DataProvider | None, symbol: str) -> str | None:
@@ -649,7 +684,8 @@ def home(
     if snapshot is not None:
         invested = snapshot.equity - snapshot.cash
         basis = cost_basis(store)
-        unrealised = [r.pnl for r in rows if r.kind == "counted"]
+        counted = [r for r in rows if r.kind == "counted"]
+        unrealised = [r.pnl for r in counted]
         left_out = [_left_out(r, snapshot.currency) for r in rows if r.kind != "counted"]
         total = total_reason = None
         if left_out:
@@ -663,8 +699,15 @@ def home(
         elif any(p is None for p in unrealised):
             total_reason = "Not every counted holding has a cost from its fills."
         else:
-            realised = sum((b.realised for b in basis.books.values()), Decimal(0))
-            total = sum(unrealised, Decimal(0)) + realised
+            # Unrealised per holding and realised per closed trade, each in its own
+            # currency: a closed $50 gain is never £50.
+            amounts = [(r.currency, r.pnl) for r in counted]
+            amounts += [(t.currency, t.pnl) for t in basis.closed]
+            figures = {c: sum(v, Decimal(0)) for c, v in by_currency(amounts).items()}
+            if set(figures) - {snapshot.currency}:
+                total_reason = mixed_reason(figures, snapshot.currency, signed=True)
+            else:
+                total = figures.get(snapshot.currency, Decimal(0))
         tiles = [
             Tile("equity_used_for_risk", snapshot.equity),
             Tile("cash", snapshot.cash),

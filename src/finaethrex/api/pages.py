@@ -570,6 +570,9 @@ class Portfolio:
     loss_reason: str | None
     loss_pct: Decimal | None
     curve: charts.Frame
+    # Counted holdings in another currency: not in the allocation chart, whose shares
+    # are of the equity in the account's currency.
+    not_charted: tuple[workspace.PositionRow, ...] = ()
 
 
 def snapshots(store: Store) -> list:
@@ -598,20 +601,43 @@ def portfolio(
     note = equity_note(snapshot)
     alloc = None
     loss = reason = pct = None
+    not_charted: tuple[workspace.PositionRow, ...] = ()
     if snapshot is not None:
-        counted = [(r.symbol, r.value) for r in rows if r.kind == "counted" and r.value is not None]
-        alloc = charts.allocation(counted, snapshot.cash, snapshot.equity, snapshot.currency)
+        base = snapshot.currency
         counted_rows = [r for r in rows if r.kind == "counted"]
+        # A holding counted at an exchange rate is valued in its own currency here: it
+        # is not drawn as a share of the equity, which is in the account's currency.
+        charted = [(r.symbol, r.value) for r in counted_rows if r.currency == base]
+        not_charted = tuple(r for r in counted_rows if r.currency != base)
+        alloc = charts.allocation(charted, snapshot.cash, snapshot.equity, base)
         if not counted_rows:
             loss, reason = Decimal(0), None
         elif any(r.stop is None for r in counted_rows):
             reason = next(r.levels_reason for r in counted_rows if r.stop is None)
         else:
-            loss = sum(((r.last_price - r.stop) * r.qty for r in counted_rows), Decimal(0))
-            pct = loss / snapshot.equity * 100 if snapshot.equity else None
+            figures = {
+                c: sum(v, Decimal(0))
+                for c, v in workspace.by_currency(
+                    (r.currency, (r.last_price - r.stop) * r.qty) for r in counted_rows
+                ).items()
+            }
+            if set(figures) - {base}:
+                reason = workspace.mixed_reason(figures, base)
+            else:
+                loss = figures[base]
+                pct = loss / snapshot.equity * 100 if snapshot.equity else None
     points, currency = equity_points(store)
     return Portfolio(
-        note, rows, sort, direction, alloc, loss, reason, pct, charts.equity_curve(points, currency)
+        note,
+        rows,
+        sort,
+        direction,
+        alloc,
+        loss,
+        reason,
+        pct,
+        charts.equity_curve(points, currency),
+        not_charted,
     )
 
 
@@ -676,20 +702,33 @@ def performance(store: Store, provider: DataProvider | None) -> Performance:
     )
     if not basis.has_fills:
         short = f"{short} {workspace.NO_FILLS}"
-    wins = [t.pnl for t in closed if t.pnl > 0]
-    losses = [t.pnl for t in closed if t.pnl <= 0]
+    wins = [t for t in closed if t.pnl > 0]
+    losses = [t for t in closed if t.pnl <= 0]
 
     def stat(label, value):
         return Stat(label, value if enough else None, None if enough else short)
 
+    def average(label, trades, show):
+        """The average in the account's currency; withheld, with each currency's own
+        average, when trades in another currency are among them."""
+        if not trades:
+            return stat(label, fmt.MISSING)
+        groups = workspace.by_currency((t.currency, t.pnl) for t in trades)
+        figures = {c: sum(v, Decimal(0)) / len(v) for c, v in groups.items()}
+        if set(figures) - {currency}:
+            if not enough:
+                return stat(label, None)
+            reason = workspace.mixed_reason(
+                figures, currency, "trades", signed=show is not fmt.money
+            )
+            return Stat(label, None, reason)
+        return stat(label, show(figures[currency], currency))
+
     stats = (
         Stat("Closed trades", f"{n:,}"),
         stat("Win rate", fmt.pct(Decimal(len(wins)) / n * 100) if n else None),
-        stat("Average win", fmt.money(sum(wins) / len(wins), currency) if wins else fmt.MISSING),
-        stat(
-            "Average loss",
-            fmt.signed_money(sum(losses) / len(losses), currency) if losses else fmt.MISSING,
-        ),
+        average("Average win", wins, fmt.money),
+        average("Average loss", losses, fmt.signed_money),
     )
     # 'Now' is the newest as_of of any run, not only the latest successful one: a failed
     # run's buys may be newer than that, and must never be measured backwards.

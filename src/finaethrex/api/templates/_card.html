@@ -90,7 +90,7 @@
       <div><dt>Quantity</dt><dd>{{ o.qty }}</dd></div>
       <div><dt>Cost</dt><dd>{{ v.cost | money(o.currency) }}</dd></div>
       {% if p.atr is not none %}<div><dt>{{ term("atr", "ATR") }}</dt><dd>{{ p.atr | money(o.currency) }}</dd></div>{% endif %}
-      <div class="wide risk"><dt>{{ term("loss_at_stop") }}</dt><dd>{{ v.loss_at_stop | money(o.currency) }}{% if v.loss_pct is not none %} ({{ v.loss_pct | pct }} of {{ v.equity | money(o.currency) }} {{ "equity used for risk" if uncounted else "equity" }}){% endif %}</dd></div>
+      <div class="wide risk"><dt>{{ term("loss_at_stop") }}</dt><dd>{{ v.loss_at_stop | money(o.currency) }}{% if v.loss_pct is not none %} ({{ v.loss_pct | pct }} of {{ v.equity | money(v.equity_currency) }} {{ "equity used for risk" if uncounted else "equity" }}){% elif v.equity is not none and v.equity_currency and v.equity_currency != o.currency %} <span class="muted">(not a share of the {{ v.equity | money(v.equity_currency) }} equity: {{ currency_noun(o.currency) }} are not compared with {{ currency_noun(v.equity_currency) }} without an exchange rate)</span>{% endif %}</dd></div>
     </dl>
     {% if show_note %}{{ equity_note(v.note) }}{% endif %}
     {% endif %}

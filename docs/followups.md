@@ -9,13 +9,13 @@ Rated important by review, but outside the lines of the final fix round and outs
 guarded areas (approve, reject, manual exit, login and sessions, the risk gate, sizing,
 paper/live mode), so they did not block the merge. Fix these before other follow-ups.
 
-- PR #15: Home's Total profit or loss and Performance's average win and loss add realised P&L across currencies: books are per symbol, not per currency, so a closed $50 gain counts as £50 (`api/workspace.py:654`, `api/pages.py:676-688`). Add only the base currency's realised P&L, otherwise withhold the figure with a reason.
 - PR #15: Portfolio's "If every stop were hit" can show a gain: `(last_price - stop) * qty` is negative for a holding already below its stop and cancels real losses; "Loss if stopped" has the same formula (`api/pages.py:608`, `portfolio.html:35`). Floor each loss at zero or flag a holding already through its stop.
 - PR #15: Home and Portfolio show the stop and target of a trade that is fully closed, and say "No fills recorded" for a symbol that has fills: `_Book.stop/target` are not cleared when the lots reach zero (`api/workspace.py:210`).
 - One helper for the latest verdict: ProposalView.latest and the four risk_verdicts[-1] reads in decisions.py should all go through queries.latest_verdict, as its own small PR with a test that the approve path follows the shared rule.
 - PR #17 review (pre-existing, also on main): an answer with a number like `1E+99999999999999999999` makes `json.loads(parse_float=Decimal)` raise `decimal.InvalidOperation`, which `answer_faults` does not catch, so one answer ends the whole analyst run (`analyst/schema.py:162`). Catch it and return an unparseable fault.
 - PR #17 review (pre-existing, also on main): an answer of deeply nested brackets makes `json.loads` raise `RecursionError`, which nothing catches, so one answer ends the whole analyst run (`analyst/schema.py:152`). Catch it and return an unparseable fault.
 - PR #16: the quality report's repair count is blunt: yfinance marks every bar before a dividend it corrects, so a real price repair is hidden among rebuilt dividend adjustments (`data/importer/yahoo.py`, `data/quality.py`). Count price repairs and dividend repairs separately, or compute the dividend-adjusted series ourselves from traded prices and dividends so repair is only needed for prices. One history request per symbol is kept on purpose: a second one raises the chance of throttling, and a throttled symbol is skipped.
+- A genuine one-day move over the limit excludes a symbol for the whole lookback. Add a reviewed-moves list in config (symbol, date, note) that the guard accepts, so a verified real move doesn't keep a company out for two years. (Found on the first US import, 2026-12-07: MRNA.US, +177% on 2026-08-19.)
 
 ## Other follow-ups
 
@@ -85,3 +85,8 @@ Rated below important. One line each.
 
 - `DashboardDataSource.universe` (`api/data_source.py`) doesn't take the `market_dates` keyword that the `DataProvider` contract now has. Nothing calls it that way yet; add it, passing it through to `self.current.universe`, before anything does.
 - `load_universe` numbers its errors from the file's lines, but the CSV reader skips blank lines (and joins quoted multi-line fields), so after a blank line the line numbers in error messages are off. Number from `reader.line_num`, or drop blank lines from the count too.
+
+## From the review of PR #26 (mixed-currency display)
+
+- A proposal whose run has a proposer record but no saved snapshot now shows its loss at the stop with no "% of equity" and no reason: `equity_currency` comes from the snapshot only (`api/queries.py:291`). Take the currency from the proposer record too, or say why the share is missing.
+- The largest-position meter leaves out holdings counted at an exchange rate, so it can understate the largest position; and `api/demo.py:244` adds the demo holdings whatever their currency (all pounds today). Both wait for the conversion PR.
