@@ -22,3 +22,11 @@ verdict_max_age_seconds = 60
 
 # Orders, positions, cash and P&L must all be in this currency. GBX (pence) is rejected.
 base_currency = "GBP"
+
+# Foreign currencies: a rate older than this many weekdays at the time of a check is
+# expired; the margin for rate moves; the broker's charge per conversion; the most of
+# equity that may be held in other currencies.
+max_rate_age_weekdays = 3
+fx_rate_margin_pct = 2
+fx_conversion_cost_pct = 0.25
+max_foreign_exposure_pct = 30

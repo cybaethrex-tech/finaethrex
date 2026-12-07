@@ -79,6 +79,7 @@ class SnapshotAccountProvider:
             pnl_today=Decimal(0),
             placed_today=self.store.orders_sent_between(day_start, day_end),
             placed_this_week=self.store.orders_sent_between(week_start, week_end),
+            fx_rates=snap.fx_rates,  # the run's rates; the gate ages them to ``now``
         )
 
     def describe(self) -> str:

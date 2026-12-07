@@ -8,7 +8,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
-from finaethrex.risk import Decision, Order, Position, Reason
+from finaethrex.risk import Decision, ExchangeRate, Order, Position, Reason
 
 
 class RunStatus(StrEnum):
@@ -221,6 +221,7 @@ class RiskVerdictRecord:
     limits_hash: str
     account_hash: str
     created_at: datetime
+    fx_rate: ExchangeRate | None = None  # the rate an entry in another currency was valued at
 
 
 @dataclass(frozen=True)
@@ -278,6 +279,7 @@ class AccountSnapshot:
     cash: Decimal
     equity: Decimal
     positions: tuple[Position, ...]
+    fx_rates: tuple[ExchangeRate, ...] = ()  # the rates the run took, as of its as_of
 
 
 @dataclass(frozen=True)

@@ -16,11 +16,12 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from finaethrex.data.provider import DataError
+from finaethrex.risk.fx import weekdays_after  # one weekday counter, the gate's
 
 if TYPE_CHECKING:
     from finaethrex.data.provider import DataProvider
@@ -81,18 +82,6 @@ def check_pair(pair: object, where: str) -> tuple[str, str]:
     if base == quote:
         raise DataError(f"{where}: the pair {pair} names the same currency twice")
     return base, quote
-
-
-def weekdays_after(earlier: date, later: date) -> int:
-    """Weekdays after ``earlier``, up to and including ``later``."""
-    if later <= earlier:
-        return 0
-    full_weeks, extra = divmod((later - earlier).days, 7)
-    count = full_weeks * 5
-    for i in range(1, extra + 1):
-        if (earlier + timedelta(days=i)).weekday() < 5:
-            count += 1
-    return count
 
 
 def mark_rate(rows: Sequence[RateRow], pair: str, as_of: date, *, max_age: int) -> FxRate | None:

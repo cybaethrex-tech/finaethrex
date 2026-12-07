@@ -19,10 +19,18 @@ PCT_FIELDS = (
     "max_position_pct",
     "min_cash_buffer_pct",
     "max_daily_loss_pct",
+    "fx_rate_margin_pct",
+    "fx_conversion_cost_pct",
+    "max_foreign_exposure_pct",
 )
 RATIO_FIELDS = ("min_reward_risk",)
 DECIMAL_FIELDS = PCT_FIELDS + RATIO_FIELDS
-INT_FIELDS = ("max_open_positions", "max_new_trades_per_week", "verdict_max_age_seconds")
+INT_FIELDS = (
+    "max_open_positions",
+    "max_new_trades_per_week",
+    "verdict_max_age_seconds",
+    "max_rate_age_weekdays",
+)
 FLAG_FIELDS = ("allow_short", "allow_margin", "allow_options")
 
 # Hard bounds the config can never move past: (floor, ceiling); None means unbounded.
@@ -35,6 +43,10 @@ HARD_BOUNDS: dict[str, tuple[Decimal | int, Decimal | int | None]] = {
     "max_open_positions": (1, 50),
     "max_new_trades_per_week": (1, 50),
     "verdict_max_age_seconds": (1, 300),
+    "max_rate_age_weekdays": (1, 10),
+    "fx_rate_margin_pct": (Decimal(1), Decimal(10)),
+    "fx_conversion_cost_pct": (Decimal(0), Decimal(2)),
+    "max_foreign_exposure_pct": (Decimal(0), Decimal(60)),
 }
 
 CURRENCY_RE = re.compile(r"[A-Z]{3}")
@@ -62,6 +74,13 @@ class RiskLimits:
     allow_options: bool
     verdict_max_age_seconds: int
     base_currency: str
+    # Another currency (see risk.fx): a rate older than this many weekdays at the time
+    # of a check has expired; the margin for rate moves; the broker's charge on each
+    # conversion; the most of equity that may be held in other currencies.
+    max_rate_age_weekdays: int
+    fx_rate_margin_pct: Decimal
+    fx_conversion_cost_pct: Decimal
+    max_foreign_exposure_pct: Decimal
 
     def __post_init__(self) -> None:
         errors = self.validate()

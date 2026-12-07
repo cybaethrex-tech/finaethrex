@@ -57,6 +57,17 @@ class Position:
 
 
 @dataclass(frozen=True)
+class ExchangeRate:
+    """How many units of the quote currency one unit of the base buys, on ``date``:
+    ``ExchangeRate("GBPUSD", Decimal("1.25"), day)`` means one pound buys $1.25. The gate
+    judges its age at the time of each check (see risk.fx)."""
+
+    pair: str
+    rate: Decimal
+    date: date
+
+
+@dataclass(frozen=True)
 class AccountState:
     """Account snapshot the gate checks against.
 
@@ -71,6 +82,9 @@ class AccountState:
     pnl_today: Decimal
     placed_today: tuple[Order, ...] = ()
     placed_this_week: tuple[Order, ...] = ()
+    # Rates from the base currency to each other currency held or traded, as taken by
+    # the run. Part of the account, so a verdict's account hash is bound to them.
+    fx_rates: tuple[ExchangeRate, ...] = ()
 
 
 class Decision(StrEnum):
@@ -98,6 +112,8 @@ class Code(StrEnum):
     OPTIONS_DISABLED = "OPTIONS_DISABLED"
     OPTIONS_UNSUPPORTED = "OPTIONS_UNSUPPORTED"
     CURRENCY_UNSUPPORTED = "CURRENCY_UNSUPPORTED"
+    FX_RATE_MISSING = "FX_RATE_MISSING"  # no fresh rate to value an entry in pounds
+    FOREIGN_EXPOSURE = "FOREIGN_EXPOSURE"
     INVALID_ACCOUNT = "INVALID_ACCOUNT"
     INVALID_LIMITS = "INVALID_LIMITS"
     INTERNAL_ERROR = "INTERNAL_ERROR"
@@ -127,6 +143,7 @@ class Verdict:
     account_hash: str
     created_at: datetime
     derived_intent: str | None
+    fx_rate: ExchangeRate | None = None  # the rate an entry in another currency was valued at
 
     @property
     def passed(self) -> bool:

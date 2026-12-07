@@ -40,6 +40,7 @@ from finaethrex.proposer.models import (
 )
 from finaethrex.proposer.pricing import EntryPrices, limit_price, plain, stop_price, target_price
 from finaethrex.risk import AccountState, Order, RiskLimits, evaluate, size_position
+from finaethrex.risk.fx import conversions, equity_for_risk, foreign_exposure
 from finaethrex.screener import Bar, TradingCalendar
 from finaethrex.store import Analysis, RunStatus, Store
 
@@ -56,20 +57,6 @@ class _Planned:
     analysis: Analysis
     order: Order
     prices: EntryPrices | None
-
-
-def gate_equity(account: AccountState, limits: RiskLimits) -> Decimal:
-    """Equity as the gate measures it: cash plus base-currency positions at their last
-    price, with stale positions counted as zero. Sizing against the same figure keeps
-    sizing and the gate in step."""
-    return account.cash + sum(
-        (
-            p.last_price * p.qty
-            for p in account.positions
-            if p.currency == limits.base_currency and not p.stale
-        ),
-        Decimal(0),
-    )
 
 
 def capacity(account: AccountState, limits: RiskLimits) -> tuple[int, str]:
@@ -285,7 +272,10 @@ def propose(
     eligible.sort(key=lambda item: _rank_key(*item))
 
     room, binding = capacity(account, limits)
-    equity = gate_equity(account, limits)
+    # The gate's own figures (risk.fx), so sizing and the gate stay in step.
+    equity = equity_for_risk(account, limits, now)
+    convs, rate_problems = conversions(account.fx_rates, limits, now)
+    exposure = foreign_exposure(account, limits, now)
     if account.cash < 0 or equity <= 0:
         # The gate blocks every entry on such an account, but no exit: selling is how
         # it is put right. So entries are skipped and the exits above still go ahead.
@@ -305,13 +295,31 @@ def propose(
         if not known.get(a.symbol):
             skip(a, SkipReason.NO_BARS, f"no bars on or before as_of for {a.symbol}")
             continue
+        currency = store.get_candidate(a.candidate_id).currency
+        foreign = currency != limits.base_currency
+        pair = f"{limits.base_currency}{currency}"
+        if currency not in convs:
+            detail = rate_problems.get(currency) or f"no {pair} rate in the account"
+            skip(a, SkipReason.FX_RATE_MISSING, detail)
+            continue
+        if foreign and exposure is None:
+            detail = "foreign exposure cannot be measured: a foreign holding has no fresh rate"
+            skip(a, SkipReason.FX_RATE_MISSING, detail)
+            continue
         try:
             prices = price_entry(known[a.symbol], config, calendar, as_of)
         except _Skipped as exc:
             skip(a, exc.reason, exc.detail)
             continue
+        conv = convs[currency]
         qty = size_position(
-            entry=prices.limit, stop=prices.stop, equity=equity, cash=cash, limits=limits
+            entry=prices.limit,
+            stop=prices.stop,
+            equity=equity,
+            cash=cash,
+            limits=limits,
+            conversion=conv if foreign else None,
+            foreign_exposure=exposure if foreign else None,
         )
         if qty == 0:
             skip(
@@ -321,20 +329,21 @@ def propose(
                 f"equity {equity}, cash left {cash}",
             )
             continue
-        candidate = store.get_candidate(a.candidate_id)
         order = Order(
             symbol=a.symbol,
             side="buy",
             intent="entry",
             qty=qty,
             instrument="equity",
-            currency=candidate.currency,
+            currency=currency,
             entry_price=prices.limit,
             stop=prices.stop,
             target=prices.target,
         )
         planned.append(_Planned(a, order, prices))
-        cash -= qty * prices.limit
+        cash -= conv.paid_max(prices.limit) * qty  # as the gate debits it
+        if foreign:
+            exposure += conv.value_max(prices.limit) * qty
         entries += 1
 
     # The gate sees the whole batch at once; then everything is written together.

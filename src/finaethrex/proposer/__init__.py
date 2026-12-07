@@ -23,7 +23,7 @@ from finaethrex.proposer.models import (
     SkipReason,
 )
 from finaethrex.proposer.pricing import EntryPrices, limit_price, stop_price, target_price
-from finaethrex.proposer.proposer import capacity, gate_equity, price_entry, propose
+from finaethrex.proposer.proposer import capacity, price_entry, propose
 
 __all__ = [
     "BadBars",
@@ -38,7 +38,6 @@ __all__ = [
     "average_true_range",
     "capacity",
     "cut",
-    "gate_equity",
     "limit_price",
     "load_config",
     "price_entry",

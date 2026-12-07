@@ -6,32 +6,27 @@ import io
 from datetime import date
 from decimal import Decimal
 
-import pytest
-
 from finaethrex.data import FileDataProvider
 from finaethrex.data.fx import MissingRate, mark_rates
-from finaethrex.pipeline import PipelineConfig, PipelineConfigError, load_pipeline_config
 from finaethrex.pipeline.__main__ import _report_rates
 from tests.data.helpers import RATES_HEADER, write_dir
-from tests.pipeline.helpers import AS_OF, ROOT, SAMPLE, new_store, run
+from tests.pipeline.helpers import AS_OF, CONFIGS, ROOT, SAMPLE, new_store, run
 from tests.pipeline.test_cli import weekly
 
 
-def test_the_committed_config_and_the_default_allow_3_weekdays(tmp_path):
-    assert load_pipeline_config(ROOT / "config" / "pipeline.toml").max_rate_age_weekdays == 3
-    assert PipelineConfig().max_rate_age_weekdays == 3
+def test_the_rate_age_limit_is_the_risk_limit():
+    """One limit, which the gate enforces at every check; the run marks rates with it."""
+    assert CONFIGS.limits.max_rate_age_weekdays == 3
+    assert "max_rate_age_weekdays" not in (ROOT / "config" / "pipeline.toml").read_text()
 
 
-@pytest.mark.parametrize(
-    "text",
-    ["max_rate_age_weekdays = 0", "max_rate_age_weekdays = 11", "max_rate_age_weekdays = 2.5",
-     "max_rate_age_weekdays = true", 'max_rate_age_weekdays = "3"'],
-)  # fmt: skip
-def test_a_bad_rate_age_is_refused(tmp_path, text):
-    path = tmp_path / "pipeline.toml"
-    path.write_text(text)
-    with pytest.raises(PipelineConfigError, match="max_rate_age_weekdays"):
-        load_pipeline_config(path)
+def test_the_run_keeps_its_rates_with_the_snapshot():
+    store = new_store()
+    run(store)
+    (rate,) = store.snapshot_for_run(1).fx_rates
+    marked = FileDataProvider(SAMPLE).fx_rates("GBPUSD", AS_OF)[-1]
+    assert (rate.pair, rate.rate, rate.date) == ("GBPUSD", marked.rate, AS_OF)
+    store.conn.close()
 
 
 def test_the_sample_data_has_a_gbpusd_rate_on_every_weekday():

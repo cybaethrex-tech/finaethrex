@@ -16,7 +16,16 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from finaethrex.risk import Code, Decision, Order, Position, Reason, Verdict, order_hash
+from finaethrex.risk import (
+    Code,
+    Decision,
+    ExchangeRate,
+    Order,
+    Position,
+    Reason,
+    Verdict,
+    order_hash,
+)
 from finaethrex.store.codec import (
     CodecError,
     decode_date,
@@ -270,6 +279,11 @@ def _verdict(r: sqlite3.Row) -> RiskVerdictRecord:
         limits_hash=r["limits_hash"],
         account_hash=r["account_hash"],
         created_at=decode_ts(r["created_at"]),
+        fx_rate=None
+        if r["fx_pair"] is None
+        else ExchangeRate(
+            r["fx_pair"], decode_decimal(r["fx_rate"]), decode_date(r["fx_rate_date"])
+        ),
     )
 
 
@@ -346,6 +360,10 @@ def _snapshot_record(r: sqlite3.Row) -> AccountSnapshot:
         decode_decimal(r["cash"]),
         decode_decimal(r["equity"]),
         positions,
+        tuple(
+            ExchangeRate(x["pair"], x["rate"], decode_date(x["date"]))
+            for x in decode_json(r["fx_rates_json"])
+        ),
     )
 
 
@@ -977,6 +995,9 @@ class Store:
         if not isinstance(verdict, Verdict):
             raise StoreError("verdict must be a finaethrex.risk.Verdict")
         reasons = [{"code": Code(r.code).value, "detail": str(r.detail)} for r in verdict.reasons]
+        fx = verdict.fx_rate
+        if fx is not None and not isinstance(fx, ExchangeRate):
+            raise StoreError("verdict.fx_rate must be a finaethrex.risk.ExchangeRate")
         row_id = self._insert(
             "risk_verdicts",
             {
@@ -988,6 +1009,13 @@ class Store:
                 "limits_hash": verdict.limits_hash,
                 "account_hash": verdict.account_hash,
                 "created_at": self._encode(encode_ts, verdict.created_at, "verdict.created_at"),
+                "fx_pair": None if fx is None else _text(fx.pair, "verdict.fx_rate.pair"),
+                "fx_rate": None
+                if fx is None
+                else self._encode(encode_decimal, fx.rate, "verdict.fx_rate.rate"),
+                "fx_rate_date": None
+                if fx is None
+                else self._encode(encode_date, fx.date, "verdict.fx_rate.date"),
             },
         )
         return _verdict(self._get("risk_verdicts", row_id))
@@ -1115,7 +1143,19 @@ class Store:
         equity: Decimal,
         positions: Iterable[Position],
         run_id: int | None = None,
+        fx_rates: Iterable[ExchangeRate] = (),
     ) -> AccountSnapshot:
+        rates = []
+        for i, r in enumerate(fx_rates):
+            if not isinstance(r, ExchangeRate) or not isinstance(r.rate, Decimal):
+                raise StoreError(f"fx_rates[{i}] must be an ExchangeRate with a Decimal rate")
+            rates.append(
+                {
+                    "pair": _text(r.pair, f"fx_rates[{i}].pair"),
+                    "rate": r.rate,
+                    "date": self._encode(encode_date, r.date, f"fx_rates[{i}].date"),
+                }
+            )
         items = []
         for i, p in enumerate(positions):
             if not isinstance(p, Position):
@@ -1152,6 +1192,7 @@ class Store:
                 "cash": self._encode(encode_decimal, cash, "cash"),
                 "equity": self._encode(encode_decimal, equity, "equity"),
                 "positions_json": self._encode(encode_json, items, "positions"),
+                "fx_rates_json": self._encode(encode_json, rates, "fx_rates"),
             },
         )
         return _snapshot_record(self._get("account_snapshots", row_id))

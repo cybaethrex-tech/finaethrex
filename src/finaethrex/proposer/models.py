@@ -31,6 +31,7 @@ class SkipReason(StrEnum):
     STOP_NOT_POSITIVE = "stop_not_positive"
     SIZE_ZERO = "size_zero"
     ACCOUNT_NOT_FUNDED = "account_not_funded"  # negative cash, or equity at or below zero
+    FX_RATE_MISSING = "fx_rate_missing"  # another currency with no fresh rate in the account
     # an agreed sell that is not proposed
     NOT_HELD = "not_held"
 

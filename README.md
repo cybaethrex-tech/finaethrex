@@ -119,8 +119,13 @@ of the universe must have a bar dated that day, or the run is refused before it 
 `--starting-cash` is needed only until the first account snapshot.
 The run marks the exchange rate for every other currency in the universe or the
 holdings at its last value on or before as_of, and prints it with its date. A rate more
-than `max_rate_age_weekdays` (config/pipeline.toml, 3 by default) weekdays old is
+than `max_rate_age_weekdays` (config/risk_limits.toml, 3 by default) weekdays old is
 stale. Weekdays, not trading days: currencies trade on exchange holidays.
+The rates go into the run's account snapshot. The risk gate values an entry in another
+currency at that rate, conservatively (`fx_rate_margin_pct`, `fx_conversion_cost_pct`),
+and caps foreign holdings at `max_foreign_exposure_pct` of equity. At Approve it uses
+the same stored rate but ages it to the moment of the click: once it is too old the
+entry is blocked until a fresh run or a data refresh. Exits never need a rate.
 A second run for an as_of that already succeeded needs `--rerun`. If a step fails, the
 run is recorded as failed with the step and error, and nothing from it can be approved.
 `sample_data/` is invented (`python scripts/make_sample_data.py` regenerates it).

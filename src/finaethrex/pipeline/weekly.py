@@ -13,7 +13,8 @@ Steps, in order (``STEPS``):
 4. **packs**: mark each held position at its last close on or before as_of, flagging
    it stale when that close is older than the screener's staleness limit. Mark the
    exchange rate for each currency other than the base that the universe or a holding
-   uses, flagging it stale when it is older than ``max_rate_age_weekdays``. Build an
+   uses, flagging it stale when it is older than ``max_rate_age_weekdays`` (a risk
+   limit: the gate ages the same rate again at each later check). Build an
    evidence pack for each selected candidate and each held position that is not stale.
 5. **analyst**: run the analyst over them (two agreeing calls per symbol).
 6. **snapshot**: record the account for this run: cash, and the positions as marked in
@@ -39,7 +40,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -53,7 +54,8 @@ from finaethrex.data.fx import FxRate, MissingRate, mark_rates
 from finaethrex.pipeline.config import PipelineConfig, load_pipeline_config
 from finaethrex.proposer import ProposerConfig, ProposerSummary, propose
 from finaethrex.proposer import load_config as load_proposer_config
-from finaethrex.risk import Position, RiskLimits, load_limits
+from finaethrex.risk import ExchangeRate, Position, RiskLimits, equity_for_risk, load_limits
+from finaethrex.risk.fx import conversions
 from finaethrex.screener import (
     Instrument,
     ScreenerConfig,
@@ -270,7 +272,7 @@ class WeeklyRun:
             self.configs.limits.base_currency,
             [i.currency for i in self.result.universe] + [p.currency for p in held],
             self.as_of,
-            max_age=self.configs.pipeline.max_rate_age_weekdays,
+            max_age=self.configs.limits.max_rate_age_weekdays,
         )
         # A stale holding is not sent to the analyst: its view would rest on old
         # prices. It is listed under Needs attention from the snapshot instead.
@@ -300,14 +302,21 @@ class WeeklyRun:
         positions = self.result.held  # marked once, in the packs step
         if sorted(p.symbol for p in positions) != sorted(p.symbol for p in state.positions):
             raise ValueError("the held positions changed between the packs and snapshot steps")
-        # The equity used for risk: a stale holding counts as zero (see risk.Position),
-        # and so does one in another currency, which cannot be valued without FX. Both
-        # are recorded, listed under Needs attention, and can be exited; the gate blocks
-        # entries while a foreign holding exists.
-        equity = state.cash + sum(
-            (p.last_price * p.qty for p in positions if not p.stale and p.currency == currency),
-            Decimal(0),
+        # The rates the equity is counted with go with the snapshot: those the gate
+        # takes as fresh now. A later approval re-checks against the same rate, aged to
+        # the time of that check. A holding whose rate is not here counted as zero.
+        marked_rates = tuple(
+            ExchangeRate(r.pair, r.rate, r.date)
+            for r in self.result.rates.values()
+            if isinstance(r, FxRate)
         )
+        convs, _ = conversions(marked_rates, self.configs.limits, now)
+        rates = tuple(r for r in marked_rates if r.pair[3:] in convs)
+        # The equity used for risk, as the gate measures it (risk.fx): a stale holding,
+        # or one in a currency without a fresh rate, counts as zero; one with a fresh
+        # rate counts at the least it would fetch. All are recorded and can be exited.
+        marked = replace(state, positions=positions, fx_rates=rates)
+        equity = equity_for_risk(marked, self.configs.limits, now)
         self.result.snapshot = self.store.add_snapshot(
             taken_at=now,
             currency=currency,
@@ -315,6 +324,7 @@ class WeeklyRun:
             equity=equity,
             positions=positions,
             run_id=self.run_id,
+            fx_rates=rates,
         )
 
     def proposer(self) -> None:
