@@ -122,3 +122,11 @@ Rated below important. One line each.
 - A failed lookup is cached for the rest of the day, so one transient error shows "unknown" for every symbol until midnight UTC (`api/listing.py`). Don't cache failures.
 - Screen readers read the hidden "Listed in …" text as part of headings (attention) and table row headers; keep it out of `h2`/`th` or use `aria-describedby` (`_ui.html`, `symbol`).
 - On Activity fill entries the flag follows the price ("… at $12.30 [flag] US") and reads as a price marker; put it beside the symbol (`activity.html`).
+
+## From the review of PR #33 (Research filters and price lines)
+
+- One failed data-source call on the Research page makes `_Guarded` stop asking for the rest of the page, so one bad symbol's `currency()` leaves every later row "Unknown" and drops every price line (`api/pages.py`). Stop only on errors that mean the directory is unreadable, or guard currency and bars separately.
+- The company name is still looked up once per row through `workspace.symbol_name`, so an unreadable data directory is re-read once per row on Research; the same guard could cover it.
+- `Trend.text` always says "3 months (63 trading days)" whatever `window` `close_trend` was called with (`api/charts.py`). Store the window on `Trend`, or drop the parameter.
+- On phones the Status header (the only Status sort link) and the Rank header are hidden, so the table can't be sorted by status there (`app.css`, `table.research`).
+- The empty-state hint says "Try another search or status"; mention country and currency too (`research.html`).
