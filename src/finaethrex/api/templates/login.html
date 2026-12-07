@@ -10,9 +10,19 @@
   {% else %}
   <form method="post" action="/login" class="stack">
     <input type="hidden" name="login_nonce" value="{{ login_nonce }}">
+    {% if account_login %}
+    <label for="username">Username</label>
+    <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <label for="code">6-digit code</label>
+    <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required>
+    <p class="hint">The code Google Authenticator shows for Finaethrex now.</p>
+    {% else %}
     <label for="token">Dashboard token</label>
     <input id="token" name="token" type="password" autocomplete="current-password" required>
     <p class="hint">The value of {{ token_env }} on the machine running the dashboard: paste the token itself, not the name or path of a file that holds it.</p>
+    {% endif %}
     <button type="submit" class="btn btn-primary">{{ icon("lock") }}<span>Log in</span></button>
   </form>
   {% endif %}

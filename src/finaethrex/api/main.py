@@ -20,6 +20,7 @@ from fastapi import FastAPI
 from finaethrex.account import SnapshotAccountProvider
 from finaethrex.api.app import create_app
 from finaethrex.api.clock import Clock, SystemClock
+from finaethrex.api.credentials import account_from_env
 from finaethrex.api.data_source import DashboardDataSource
 from finaethrex.api.security import (
     TOKEN_ENV,
@@ -35,6 +36,8 @@ from finaethrex.risk import load_limits
 from finaethrex.store import Store, connect, migrate
 from finaethrex.trading_mode import TradingModeError, load_trading_mode
 
+logger = logging.getLogger(__name__)
+
 
 def build(
     *,
@@ -48,8 +51,12 @@ def build(
     read_only: bool = False,
 ) -> FastAPI:
     """Check the settings, open the store and build the app. Raises on a bad setting."""
+    login_account = account_from_env(environ)
     token = token_from_env(environ)
-    check_bind(host, token)
+    if login_account is not None and token is not None:
+        logger.warning("%s is ignored: an account is configured", TOKEN_ENV)
+        token = None
+    check_bind(host, token, has_account=login_account is not None)
     if public_url is not None:
         check_public_url(public_url)
         if not is_loopback(host):
@@ -57,10 +64,10 @@ def build(
                 f"--public-url needs the dashboard on 127.0.0.1, behind the proxy, not on "
                 f"{host}: otherwise it is reachable over plain http, skipping the proxy"
             )
-        if token is None:
+        if token is None and login_account is None:
             raise DashboardConfigError(
-                f"--public-url needs {TOKEN_ENV} set: the portal must not be readable by "
-                "anyone who finds the address"
+                f"--public-url needs an account (python -m finaethrex.api.enrol) or {TOKEN_ENV} "
+                "set: the portal must not be readable by anyone who finds the address"
             )
     mode = load_trading_mode(config_dir / "trading.toml", environ)
     limits = load_limits(config_dir / "risk_limits.toml")
@@ -80,6 +87,7 @@ def build(
         db_path=db,
         public_url=public_url,
         read_only=read_only,
+        login_account=login_account,
     )
 
 
