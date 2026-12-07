@@ -775,6 +775,7 @@ class Event:
     href: str
     link: str
     status: str = ""  # a badge kind
+    symbol: str | None = None  # the share it is about, shown with where it is listed
 
 
 def activity(store: Store, kind: str = "") -> tuple[list[Event], str]:
@@ -840,6 +841,7 @@ def activity(store: Store, kind: str = "") -> tuple[list[Event], str]:
                     f"/proposals/{pid}/trace",
                     "Full trace",
                     "ok" if word == "Approved" else "neutral",
+                    o.symbol,
                 )
             )
     if kind in ("", "order", "fill"):
@@ -856,6 +858,7 @@ def activity(store: Store, kind: str = "") -> tuple[list[Event], str]:
                         f"/proposals/{pid}/trace",
                         "Full trace",
                         "info",
+                        o.symbol,
                     )
                 )
             if kind in ("", "fill"):
@@ -870,6 +873,7 @@ def activity(store: Store, kind: str = "") -> tuple[list[Event], str]:
                             f"/proposals/{pid}/trace",
                             "Full trace",
                             "neutral",
+                            o.symbol,
                         )
                     )
     events.sort(key=lambda e: e.when, reverse=True)

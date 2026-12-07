@@ -1,5 +1,6 @@
 {% from "_icons.html" import tile_icon %}
 {% from "_charts.html" import sparkline %}
+{% from "_flags.html" import listed_short %}
 {#- The workspace's components, each built once. Every value they print is autoescaped;
     none of them places text in a script, style or URL context except a validated
     symbol, which is URL-encoded. Numbers use the format filters (api/format.py). -#}
@@ -17,8 +18,9 @@
 <span class="missing"><span class="missing-mark" aria-hidden="true">—</span><span class="missing-reason">{{ reason }}</span></span>
 {%- endmacro %}
 
-{% macro symbol(sym) -%}
-<a class="sym num" href="/symbols/{{ sym | urlencode }}">{{ sym }}</a>
+{#- listed: False where the full "Listed in" label is shown beside it instead. -#}
+{% macro symbol(sym, listed=True) -%}
+<a class="sym num" href="/symbols/{{ sym | urlencode }}">{{ sym }}</a>{% if listed %} {{ listed_short(sym) }}{% endif %}
 {%- endmacro %}
 
 {#- kind: pass, block, ok, warn, info, neutral, stub, live. The word is always shown:

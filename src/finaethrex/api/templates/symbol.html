@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% from "_ui.html" import badge, card, empty, equity_note, help, missing, pnl, symbol, term, verdict_badge %}
 {% from "_charts.html" import chart_frame, chart_missing %}
+{% from "_flags.html" import listed_in %}
 {% block crumbs %}<p class="crumbs"><a href="/research">Research</a> / {{ sv.symbol }}</p>{% endblock %}
 {% block heading %}{{ sv.symbol }}{% if sv.name %} <span class="muted">· {{ sv.name }}</span>{% endif %}{% endblock %}
-{% block subtitle %}<p class="subtitle">Its prices, the screener's scores across runs, every verdict from the analyst, every proposal, and the position if held.</p>{% endblock %}
+{% block subtitle %}<p class="page-listed">{{ listed_in(sv.symbol) }}</p><p class="subtitle">Its prices, the screener's scores across runs, every verdict from the analyst, every proposal, and the position if held.</p>{% endblock %}
 {% block content %}
 <div class="grid">
   {% call card("Price", span=12, id="price") %}

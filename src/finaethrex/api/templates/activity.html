@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import badge, empty %}
+{% from "_flags.html" import listed_short %}
 {% block subtitle %}<p class="subtitle">Runs, decisions, orders and fills, newest first. Each links to its full record.</p>{% endblock %}
 {% block content %}
 <nav class="tabs" aria-label="Activity by type">
@@ -13,7 +14,7 @@
   <li class="tl-item">
     <span class="tl-when num">{{ e.when | stamp }}</span>
     <span class="tl-kind">{{ badge(e.status or "neutral", e.kind) }}</span>
-    <span class="tl-body"><strong>{{ e.title }}</strong>{% if e.detail %} <span class="muted">{{ e.detail }}</span>{% endif %}</span>
+    <span class="tl-body"><strong>{{ e.title }}</strong>{% if e.symbol %} {{ listed_short(e.symbol) }}{% endif %}{% if e.detail %} <span class="muted">{{ e.detail }}</span>{% endif %}</span>
     <a class="tl-link" href="{{ e.href }}">{{ e.link }}</a>
   </li>
   {% endfor %}

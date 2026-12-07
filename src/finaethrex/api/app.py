@@ -35,6 +35,7 @@ from finaethrex.api import format as fmt
 from finaethrex.api.clock import Clock
 from finaethrex.api.decisions import BadText, Result, clean_text
 from finaethrex.api.glossary import GLOSSARY
+from finaethrex.api.listing import Listings
 from finaethrex.api.login_account import Account
 from finaethrex.api.login_art import market_art
 from finaethrex.api.security import (
@@ -249,6 +250,9 @@ def create_app(
         store, limits, mode, account, clock, Sessions(token, clock, login_account), data, db_path
     )
     env = _environment()
+    # Where each symbol is listed, from the data source's stored markets (display only).
+    # It reads deps.data as the page left it: every page refreshes the source first.
+    env.globals["listing"] = Listings(lambda: deps.data, clock)
     # One request at a time touches the store. Re-entrant: render() reads the store for
     # the top bar, and is also called from inside a handler's ``with lock``.
     lock = threading.RLock()

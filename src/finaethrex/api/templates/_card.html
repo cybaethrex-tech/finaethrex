@@ -1,6 +1,7 @@
 {% from "_ui.html" import badge, equity_note, help, missing, symbol, term, verdict_badge %}
 {% from "_charts.html" import bars_chart, chart_frame, chart_missing %}
 {% from "_icons.html" import icon, status_icon %}
+{% from "_flags.html" import listed_in %}
 {#- One proposal: header; price chart and scores beside the analyst's case; the numbers
     strip; the risk gate with every reason in plain English and its verdict history; and
     the decision controls. The approve, reject and re-check forms are unchanged: the
@@ -14,7 +15,8 @@
 <article class="card rec is-{{ 'blocked' if v.blocked else 'pass' }}" id="proposal-{{ p.id }}" aria-labelledby="proposal-{{ p.id }}-title">
   <header class="rec-head">
     <div class="rec-title">
-      <h2 id="proposal-{{ p.id }}-title">{{ symbol(o.symbol) }}{% if c.name %} <span class="rec-name">{{ c.name }}</span>{% endif %}</h2>
+      <h2 id="proposal-{{ p.id }}-title">{{ symbol(o.symbol, listed=False) }}{% if c.name %} <span class="rec-name">{{ c.name }}</span>{% endif %}</h2>
+      <p class="rec-listed">{{ listed_in(o.symbol) }}</p>
       <div class="rec-meta">
         {{ badge("neutral", o.side | upper) }}
         {{ badge("neutral", o.intent) }}

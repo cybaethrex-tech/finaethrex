@@ -114,3 +114,11 @@ Rated below important. One line each.
 - Gradients and glows are no longer limited by a guard: a test could assert they appear only on the named selectors (cards, tiles, top bar, sidebar, card headers).
 - The tile stamps ("as of", "Line: the last N snapshots") sit in a `<div>` inside the `<dl class="tiles">`, outside its `dt`/`dd`: invalid, and a screen reader may not tie them to the tile. Move them into the `dd` (`_ui.html`, `stat_tile`).
 - Performance tiles pick their icon by display label, falling back silently to "overview"; key them by a stable id, or test that every label has its own icon (`_icons.html`, `TILE_ICONS`).
+
+## From the review of PR #31 (Listed in)
+
+- `Listings.markets()` calls `source.universe(today)` just to read each instrument's market: that builds a whole `today` cut, which pushes a run date's cut out of the data source's four-cut cache and copies every symbol's bars (`api/listing.py`). Read the markets from the loaded manifest instead.
+- `/activity`, `/attention` and `/proposals/{pid}/trace` don't refresh the data source before drawing listings, so a newly imported symbol can show "unknown" there until another page refreshes it; the comment in `api/app.py` saying every page refreshes is wrong.
+- A failed lookup is cached for the rest of the day, so one transient error shows "unknown" for every symbol until midnight UTC (`api/listing.py`). Don't cache failures.
+- Screen readers read the hidden "Listed in …" text as part of headings (attention) and table row headers; keep it out of `h2`/`th` or use `aria-describedby` (`_ui.html`, `symbol`).
+- On Activity fill entries the flag follows the price ("… at $12.30 [flag] US") and reads as a price marker; put it beside the symbol (`activity.html`).
