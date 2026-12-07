@@ -1,4 +1,4 @@
-// Finaethrex dashboard: the only script. It reads nothing from the page's text and
+// Tradaethrex dashboard: the only script. It reads nothing from the page's text and
 // writes no HTML. It does two things:
 // 1. The theme: dark by default, light on request, remembered in this browser only
 //    (localStorage). Loaded in <head> without defer, so the theme is set before the

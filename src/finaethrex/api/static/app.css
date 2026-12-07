@@ -1,4 +1,4 @@
-/* Finaethrex workspace. A calm institutional terminal: neutral greys, one accent.
+/* Tradaethrex workspace. A calm institutional terminal: neutral greys, one accent.
    Green and red mean profit and loss, or PASS and BLOCK, and never appear without a
    sign, word or mark beside them. No external fonts or assets: the CSP allows 'self'.
    No inline style anywhere: bar lengths are SVG attributes, colours are classes.
@@ -518,9 +518,6 @@ label, .label { font-size: var(--fs-1); color: var(--text-muted); font-weight: 6
 .searchbar { display: flex; gap: var(--s2); align-items: center; margin-bottom: var(--s4); }
 .searchbar input { max-width: 240px; }
 .field { display: grid; gap: var(--s1); }
-.login-card { max-width: 420px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s5); }
-.login-brand { display: flex; gap: var(--s3); align-items: center; margin-bottom: var(--s4); }
-.login-brand span { display: block; font-size: var(--fs-1); }
 .gate { display: grid; gap: var(--s2); }
 .badge-warning { border-color: var(--border-strong); }
 
@@ -558,4 +555,100 @@ label, .label { font-size: var(--fs-1); color: var(--text-muted); font-weight: 6
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
+}
+
+/* Login: a market panel beside the form. The panel is always dark, like a trading
+   screen, whatever the theme; its figures are invented (login_art.py). */
+.login-page { min-height: 100vh; background: var(--bg); }
+.login-split { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(360px, 1fr); min-height: 100vh; }
+.market-panel {
+  position: relative; overflow: hidden; display: flex; flex-direction: column; gap: var(--s5);
+  padding: var(--s6) var(--s6) var(--s5);
+  color: #e6e9ed;
+  background: #0b1422;
+  border-right: 1px solid rgba(159, 179, 200, 0.14);
+}
+.market-brand { display: flex; gap: var(--s3); align-items: center; }
+.market-brand .logo { width: 42px; height: 42px; }
+.market-brand strong { display: block; font-size: 26px; letter-spacing: 0.02em; }
+.market-brand span { display: block; font-size: var(--fs-2); color: #9fb3c8; }
+
+.ticker {
+  overflow: hidden; border-block: 1px solid rgba(159, 179, 200, 0.18); padding: var(--s2) 0;
+}
+.ticker-track { display: inline-flex; gap: var(--s6); white-space: nowrap; animation: ticker 38s linear infinite; }
+.quote { font-size: var(--fs-2); color: #c9d5e2; }
+.quote-name { color: #8ea3b9; font-weight: 600; }
+.quote-change.up { color: #4cc38a; }
+.quote-change.down { color: #ff7b72; }
+@keyframes ticker { to { transform: translateX(-50%); } }
+
+.market-stage {
+  position: relative; flex: 1; min-height: 240px; border-radius: 14px;
+  background: #08111c; border: 1px solid rgba(159, 179, 200, 0.14);
+}
+.market-chart { position: absolute; inset: var(--s4); width: calc(100% - 2 * var(--s4)); height: calc(100% - 2 * var(--s4)); }
+.gridline { stroke: rgba(159, 179, 200, 0.12); stroke-dasharray: 3 6; }
+.wick { stroke-width: 1.4; }
+.wick.up, .candle.up { stroke: #4cc38a; fill: #4cc38a; }
+.wick.down, .candle.down { stroke: #ff7b72; fill: #ff7b72; }
+.candle { fill-opacity: 0.85; }
+.wick, .candle { animation: rise 1.2s ease-out both; }
+.ma-line { fill: none; stroke: #6aa6ff; stroke-width: 2.6; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 2.4s 0.4s ease-out forwards; }
+.area { fill: #6aa6ff; fill-opacity: 0; animation: fade 1.2s 1.6s ease-out forwards; }
+.last-dot { fill: #6aa6ff; }
+.last-ring { fill: none; stroke: #6aa6ff; stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: pulse 2s ease-out infinite; }
+@keyframes rise { from { opacity: 0; } to { opacity: 1; } }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes fade { to { fill-opacity: 0.12; } }
+@keyframes pulse { from { transform: scale(0.6); opacity: 0.9; } to { transform: scale(2.2); opacity: 0; } }
+
+.fx-glyph { position: absolute; font-weight: 700; color: rgba(159, 200, 255, 0.10); pointer-events: none; animation: drift 14s ease-in-out infinite alternate; }
+.fx-glyph.g1 { left: 6%; top: 10%; font-size: 92px; }
+.fx-glyph.g2 { left: 34%; top: 52%; font-size: 120px; animation-delay: -3s; color: rgba(76, 195, 138, 0.09); }
+.fx-glyph.g3 { left: 62%; top: 8%; font-size: 70px; animation-delay: -6s; }
+.fx-glyph.g4 { left: 82%; top: 46%; font-size: 84px; animation-delay: -9s; color: rgba(76, 195, 138, 0.08); }
+.fx-glyph.g5 { left: 48%; top: 22%; font-size: 54px; animation-delay: -2s; }
+.fx-glyph.g6 { left: 14%; top: 62%; font-size: 64px; animation-delay: -11s; }
+@keyframes drift { from { transform: translateY(0) rotate(-6deg); } to { transform: translateY(-26px) rotate(6deg); } }
+
+.fx-badges { display: flex; flex-wrap: wrap; gap: var(--s3); }
+.fx-badge {
+  display: inline-flex; align-items: center; gap: var(--s2); padding: 6px 14px 6px 6px; border-radius: 999px;
+  font-size: var(--fs-2); color: #c9d5e2; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(159, 179, 200, 0.18);
+}
+.fx-badge strong {
+  display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+  color: #08111c; background: #e3b955; font-size: 14px;
+}
+.pillars { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s4); }
+.pillars li { display: flex; gap: var(--s2); color: #9fb3c8; font-size: var(--fs-2); }
+.pillars .icon { flex: none; color: #6aa6ff; margin-top: 2px; }
+.pillars strong { display: block; color: #e6e9ed; font-size: var(--fs-3); }
+.illustrative { margin: 0; font-size: var(--fs-1); color: #6f8296; }
+
+.login-side { display: flex; flex-direction: column; justify-content: center; align-items: center; padding: var(--s6) var(--s5); gap: var(--s5); }
+.login-box { width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: var(--s3); }
+.login-box h1 { margin: var(--s2) 0 0; font-size: 28px; }
+.login-box .muted { margin: 0 0 var(--s2); }
+.login-form input { font-size: var(--fs-4); padding: 10px 12px; }
+.code-input { font-family: var(--mono); letter-spacing: 0.3em; text-align: center; }
+.login-form .hint { display: flex; gap: var(--s2); align-items: flex-start; }
+.btn-login { justify-content: center; padding: 11px 16px; font-size: var(--fs-4); margin-top: var(--s2); }
+.demo-note { font-size: var(--fs-2); color: var(--text-muted); margin: 0; }
+.login-foot { font-size: var(--fs-1); color: var(--text-muted); text-align: center; max-width: 380px; }
+
+@media (max-width: 1023px) {
+  .login-split { grid-template-columns: minmax(0, 1fr); }
+  .market-panel { padding: var(--s5); gap: var(--s4); }
+  .market-stage { min-height: 180px; }
+  .pillars { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 599px) {
+  .market-stage, .fx-badges, .pillars { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ticker-track, .fx-glyph, .last-ring, .wick, .candle { animation: none; }
+  .ma-line { animation: none; stroke-dashoffset: 0; }
+  .area { animation: none; fill-opacity: 0.12; }
 }

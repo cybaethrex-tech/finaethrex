@@ -92,7 +92,7 @@ def build(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Finaethrex review dashboard")
+    parser = argparse.ArgumentParser(description="Tradaethrex review dashboard")
     parser.add_argument("--db", default="finaethrex.db", help="SQLite database file")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)

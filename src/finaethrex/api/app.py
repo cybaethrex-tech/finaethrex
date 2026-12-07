@@ -35,6 +35,7 @@ from finaethrex.api.clock import Clock
 from finaethrex.api.decisions import BadText, Result, clean_text
 from finaethrex.api.glossary import GLOSSARY
 from finaethrex.api.login_account import Account
+from finaethrex.api.login_art import market_art
 from finaethrex.api.security import (
     CLIENT_HEADER,
     LOGIN_COOKIE,
@@ -407,7 +408,9 @@ def create_app(
             nonce = request.cookies.get(LOGIN_COOKIE) or ""
             if not NONCE_RE.fullmatch(nonce):
                 nonce = secrets.token_urlsafe(24)
-        response = render(request, "login.html", title="Log in", login_nonce=nonce)
+        response = render(
+            request, "login.html", title="Log in", login_nonce=nonce, market_art=market_art()
+        )
         if nonce:
             response.set_cookie(
                 LOGIN_COOKIE,
