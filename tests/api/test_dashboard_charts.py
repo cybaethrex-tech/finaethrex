@@ -269,3 +269,44 @@ def test_research_and_symbol_pages_show_score_bars_with_numbers(client):
         bar = r'<span class="score band-\w+">.*?<span class="score-num">([\d.]+)</span>'
         bars = re.findall(bar, text, re.S)
         assert bars, page
+
+
+def big_bars() -> list[Bar]:
+    """wavy_bars scaled to prices over £1,000, so labels read like 'Target £1,234.56'."""
+    k = Decimal(100)
+    return [replace(b, open=b.open * k, high=b.high * k, low=b.low * k, close=b.close * k,
+                    adj_close=b.adj_close * k) for b in wavy_bars()]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "bars, levels",
+    [
+        (wavy_bars, ("16.18", "15.68", "16.28")),
+        (big_bars, ("1234.56", "1198.40", "1276.99")),
+    ],
+)
+@pytest.mark.parametrize("width", [charts.PRICE_W, charts.CARD_W])
+def test_every_level_label_and_the_tag_fit_inside_the_drawing(bars, levels, width):
+    named = [(n, Decimal(v)) for n, v in zip(("Limit", "Stop", "Target"), levels, strict=True)]
+    frame = charts.price_chart("FIXT", bars(), AS_OF, "GBP", named, width)
+    for drawing in (frame, frame.narrow):
+        assert len(drawing.levels) == 4
+        for lv in drawing.levels:
+            end = (drawing.right + 2 + lv.tag_w if lv.tag_w
+                   else drawing.right + 6 + len(lv.label) * charts.MONO_W)  # fmt: skip
+            assert end <= drawing.width, (drawing.width, lv.label)
+
+
+def test_level_labels_stay_above_the_volume_band():
+    # levels crowded at the bottom of the price area: labels push up, not into the volume
+    bars = wavy_bars()
+    low = min(b.low for b in bars[-charts.YEAR_BARS :])
+    near = [("Limit", low), ("Stop", low - Decimal("0.01")), ("Target", low + Decimal("0.01"))]
+    frame = charts.price_chart("FIXT", bars, AS_OF, "GBP", near)
+    for drawing in (frame, frame.narrow):
+        band_top = min(v.y for v in drawing.volume)
+        placed = sorted(drawing.levels, key=lambda lv: lv.label_y)
+        assert placed[-1].label_y + 8 <= band_top
+        for a, b in zip(placed, placed[1:], strict=False):
+            gap = charts.TAG_GAP if a.tag_w or b.tag_w else charts.LABEL_GAP
+            assert round(b.label_y - a.label_y, 2) >= gap

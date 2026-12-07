@@ -64,17 +64,25 @@ LABEL_GAP = 13  # px between level labels, so close levels stay readable
 TAG_GAP = 18  # px from the last-close tag (a 16px box) to the label beside it
 
 
-def spread_labels(levels: Sequence[Level]) -> tuple[Level, ...]:
+def _gap(a: Level, b: Level) -> float:
+    return TAG_GAP if a.tag_w or b.tag_w else LABEL_GAP
+
+
+def spread_labels(levels: Sequence[Level], lowest: float | None = None) -> tuple[Level, ...]:
     """Each level's line stays at its price; its label moves just enough that no two
-    labels overlap."""
+    labels overlap. With ``lowest``, no label sits below it (the top of the volume
+    band): the bottom labels are pushed back up, keeping their gaps."""
     placed: list[Level] = []
     for lv in sorted(levels, key=lambda lv: lv.y):
-        y = lv.y
-        if placed:
-            prev = placed[-1]
-            gap = TAG_GAP if lv.tag_w or prev.tag_w else LABEL_GAP
-            y = max(y, prev.label_y + gap)
+        y = lv.y if not placed else max(lv.y, placed[-1].label_y + _gap(placed[-1], lv))
         placed.append(replace(lv, label_y=round(y, 2)))
+    if lowest is not None:
+        cap = lowest
+        for i in range(len(placed) - 1, -1, -1):
+            if i < len(placed) - 1:
+                cap = placed[i + 1].label_y - _gap(placed[i], placed[i + 1])
+            if placed[i].label_y > cap:
+                placed[i] = replace(placed[i], label_y=round(cap, 2))
     return tuple(placed)
 
 
@@ -231,11 +239,16 @@ def _price_frame(
     width: int,
     height: int,
     left: int,
-    right: int,
+    margin: int,
     every: int,
 ) -> Frame:
-    """One drawing of the price chart: candles, volume, the averages and the levels."""
+    """One drawing of the price chart: candles, volume, the averages and the levels.
+    The right margin is at least ``margin`` and wide enough for the longest label."""
     top, bottom = TOP, height - BOTTOM
+    tag = fmt.money(shown[-1].close, currency)
+    texts = [f"{name} {fmt.money(v, currency)}" for name, v in level_values]
+    need = max([len(t) * MONO_W + 6 for t in texts] + [len(tag) * MONO_W + 10])
+    right = width - max(margin, math.ceil(need))
     ohlc = [has_ohlc(b) for b in shown]
     top_volume = max((_volume(b) for b in shown), default=0)
     band = round((bottom - top) * VOLUME_SHARE) if top_volume else 0
@@ -301,10 +314,9 @@ def _price_frame(
             series.append(Series("", cls, f"{n_days}-day average", pts[-1][1], smooth(pts)))
 
     last = shown[-1].close
-    tag = fmt.money(last, currency)
     lvl = [
-        Level(y(float(v)), f"level-{name.lower()}", f"{name} {fmt.money(v, currency)}")
-        for name, v in level_values
+        Level(y(float(v)), f"level-{name.lower()}", text)
+        for (name, v), text in zip(level_values, texts, strict=True)
     ]
     lvl.append(Level(y(float(last)), "level-last", tag, tag_w=round(len(tag) * MONO_W + 8, 1)))
     legend = []
@@ -329,7 +341,7 @@ def _price_frame(
         y_ticks=tuple(Tick(y(v), _money_tick(v, step, currency)) for v in y_vals),
         x_ticks=_month_ticks([b.date for b in shown], x, every),
         series=tuple(series),
-        levels=spread_labels(lvl),
+        levels=spread_labels(lvl, price_bottom - 8),
         y_label=f"Price ({currency})",
         candles=tuple(candles),
         volume=tuple(volume),
@@ -357,13 +369,13 @@ def price_chart(
     long = moving_average(closes, LONG)
     level_values = [(name, v) for name, v in levels if isinstance(v, Decimal)]
 
-    def drawing(count: int, width: int, height: int, left: int, right: int, every: int):
+    def drawing(count: int, width: int, height: int, left: int, margin: int, every: int):
         k = max(0, len(bars) - count)
         return _price_frame(bars[k:], short[k:], long[k:], level_values, currency,
-                            width, height, left, right, every)  # fmt: skip
+                            width, height, left, margin, every)  # fmt: skip
 
-    wide = drawing(YEAR_BARS, width, round(width * PRICE_ASPECT), PRICE_LEFT, width - RIGHT, 3)
-    narrow = drawing(NARROW_BARS, NARROW_W, NARROW_H, NARROW_LEFT, NARROW_W - NARROW_RIGHT, 1)
+    wide = drawing(YEAR_BARS, width, round(width * PRICE_ASPECT), PRICE_LEFT, RIGHT, 3)
+    narrow = drawing(NARROW_BARS, NARROW_W, NARROW_H, NARROW_LEFT, NARROW_RIGHT, 1)
     shown = bars[max(0, len(bars) - YEAR_BARS) :]
     ss, ls = short[-1], long[-1]
     notes = [
