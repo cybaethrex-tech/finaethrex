@@ -57,16 +57,20 @@ def cookie(response, name):
     return match.group(1)
 
 
-def log_in(client, token=TOKEN, visitor=None):
-    """Log in as the browser would; ``visitor`` is the address Caddy forwards."""
-    forwarded = {} if visitor is None else {"X-Forwarded-For": visitor}
-    page = client.get("/login", headers=forwarded)
+def log_in(client, token=TOKEN, visitor=None, sent=None):
+    """Log in as the browser would. ``visitor`` is the address the proxy sets in
+    X-Real-IP (Caddy: ``header_up X-Real-IP {remote_host}``); ``sent`` is any header the
+    visitor wrote itself."""
+    headers = dict(sent or {})
+    if visitor is not None:
+        headers["X-Real-IP"] = visitor
+    page = client.get("/login", headers=headers)
     assert page.status_code == 200, page.status_code
     nonce = cookie(page, LOGIN_COOKIE)
     return client.post(
         "/login",
         data={"login_nonce": nonce, "token": token},
-        headers={"Cookie": f"{LOGIN_COOKIE}={nonce}", **forwarded},
+        headers={"Cookie": f"{LOGIN_COOKIE}={nonce}", **headers},
     )
 
 
@@ -199,20 +203,127 @@ def test_the_locked_visitor_gets_in_again_after_the_lockout(store, clock):
         assert log_in(client, visitor="203.0.113.9").headers["location"] == "/"
 
 
-def test_a_forwarded_address_is_ignored_unless_it_comes_from_the_proxy(store, clock):
-    """A visitor reaching the app directly cannot pick its own address to dodge the count."""
-    with proxied(store, clock, peer="192.0.2.50") as client:
-        for i in range(5):
-            log_in(client, "wrong-token-wrong-token", visitor=f"203.0.113.{i}")
-        assert failed(log_in(client, visitor="198.51.100.7"))
+WRONG = "wrong-token-wrong-token"
 
 
-def test_the_proxy_s_own_entry_is_the_one_counted(store, clock):
-    """Caddy appends the real address last; anything a visitor wrote before it is ignored."""
+def test_a_header_the_visitor_sends_cannot_dodge_the_count(store, clock):
+    """Through the proxy the count follows X-Real-IP, which Caddy sets; a visitor's own
+    X-Forwarded-For, however it changes, is never read."""
     with proxied(store, clock) as client:
         for i in range(5):
-            log_in(client, "wrong-token-wrong-token", visitor=f"10.0.0.{i}, 203.0.113.9")
-        assert failed(log_in(client, visitor="10.9.9.9, 203.0.113.9"))
+            spoof = {"X-Forwarded-For": f"10.0.0.{i}"}
+            log_in(client, WRONG, visitor="203.0.113.9", sent=spoof)
+        assert failed(log_in(client, visitor="203.0.113.9", sent={"X-Forwarded-For": "10.9.9.9"}))
+
+
+def test_a_header_the_visitor_sends_cannot_reset_the_count(store, clock):
+    with proxied(store, clock) as client:
+        for _ in range(4):
+            log_in(client, WRONG, visitor="203.0.113.9")
+        log_in(client, WRONG, visitor="203.0.113.9", sent={"X-Forwarded-For": "198.51.100.7"})
+        assert failed(log_in(client, visitor="203.0.113.9"))
+
+
+def test_a_request_reaching_the_app_directly_is_counted_by_its_connection(store, clock):
+    """Not from the proxy on 127.0.0.1: any client address it claims is ignored."""
+    with proxied(store, clock, peer="192.0.2.50") as client:
+        for i in range(5):
+            log_in(client, WRONG, visitor=f"203.0.113.{i}")
+        assert failed(log_in(client, visitor="198.51.100.7"))
+    with proxied(store, clock, peer="192.0.2.51") as other:
+        assert other_ok(log_in(other))
+
+
+def other_ok(response) -> bool:
+    return response.headers["location"] == "/"
+
+
+def test_from_the_proxy_without_an_address_counts_as_the_proxy_itself(store, clock):
+    with proxied(store, clock) as client:
+        for _ in range(5):
+            log_in(client, WRONG)
+        assert failed(log_in(client))
+        assert other_ok(log_in(client, visitor="198.51.100.7"))
+
+
+def test_two_client_addresses_from_the_proxy_are_not_trusted(store, clock):
+    """Caddy sets exactly one; two means the header did not come from it alone."""
+    with proxied(store, clock) as client:
+        for i in range(5):
+            headers = [("X-Real-IP", f"203.0.113.{i}"), ("X-Real-IP", "198.51.100.1")]
+            page = client.get("/login")
+            nonce = cookie(page, LOGIN_COOKIE)
+            client.post(
+                "/login",
+                data={"login_nonce": nonce, "token": WRONG},
+                headers=[("Cookie", f"{LOGIN_COOKIE}={nonce}"), *headers],
+            )
+        assert failed(log_in(client))  # all five were counted as the proxy itself
+
+
+def test_many_addresses_failing_slow_every_login(store, clock):
+    """Past 50 failures in 10 minutes across all visitors, one attempt is let through
+    every 10 seconds, whoever makes it; the right token then still gets in."""
+    from datetime import timedelta
+
+    with proxied(store, clock) as client:
+        for i in range(50):
+            assert failed(log_in(client, WRONG, visitor=f"203.0.{i // 4}.{i % 4}"))
+        first = log_in(client, visitor="198.51.100.7")
+        assert first.headers["location"] == "/login?result=login_slowed"
+        clock.set(clock.now() + timedelta(seconds=11))
+        assert other_ok(log_in(client, visitor="198.51.100.7"))
+        assert log_in(client, WRONG, visitor="198.51.100.8").headers["location"] == (
+            "/login?result=login_slowed"
+        )
+
+
+def test_below_the_ceiling_logins_are_not_slowed(store, clock):
+    with proxied(store, clock) as client:
+        for i in range(49):
+            log_in(client, WRONG, visitor=f"203.0.{i // 4}.{i % 4}")
+        assert other_ok(log_in(client, visitor="198.51.100.7"))
+
+
+def test_the_ceiling_forgets_failures_after_10_minutes(store, clock):
+    from datetime import timedelta
+
+    with proxied(store, clock) as client:
+        for i in range(50):
+            log_in(client, WRONG, visitor=f"203.0.{i // 4}.{i % 4}")
+        clock.set(clock.now() + timedelta(minutes=11))
+        assert other_ok(log_in(client, visitor="198.51.100.7"))
+
+
+def test_the_slowed_message_is_shown(store, clock):
+    with proxied(store, clock) as client:
+        for i in range(50):
+            log_in(client, WRONG, visitor=f"203.0.{i // 4}.{i % 4}")
+        page = client.get("/login?result=login_slowed")
+        assert "Too many failed logins" in page.text
+
+
+def test_a_public_url_needs_a_token_in_create_app_too(store, clock):
+    from finaethrex.account import SnapshotAccountProvider
+
+    with pytest.raises(DashboardConfigError, match="DASHBOARD_TOKEN"):
+        create_app(
+            store,
+            limits=LIMITS,
+            mode=PAPER,
+            account=SnapshotAccountProvider(store, ZONE),
+            clock=clock,
+            token=None,
+            public_url=PUBLIC,
+        )
+
+
+def test_on_loopback_with_a_public_url_the_cookie_is_not_secure(store, clock):
+    """Reached through an SSH tunnel at http://127.0.0.1, the login must still work."""
+    with proxied(store, clock, host="127.0.0.1", origin="http://127.0.0.1") as client:
+        response = log_in(client)
+        assert other_ok(response)
+        assert "Secure" not in response.headers["set-cookie"]
 
 
 def test_logout_clears_the_secure_cookie_with_matching_attributes(store, clock):

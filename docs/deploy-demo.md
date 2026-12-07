@@ -1,0 +1,184 @@
+# Hosting the read-only demo
+
+How to put the dashboard on a small server so people can look at the real platform:
+the latest runs, proposals, risk verdicts and traces. It runs with `--read-only`, so
+nothing can be approved, rejected or exited, and it is paper trading only. Nothing on
+the server runs the analyst or talks to a broker.
+
+```
+browser ──https──▶ Caddy (:443, certificate, sets X-Real-IP) ──http──▶ dashboard (127.0.0.1:8000)
+```
+
+Placeholders: `<host>` is the demo's hostname (e.g. `demo.example.com`), `<server-ip>`
+its static IP, `<your-ip>` the address you administer it from, `<key>.pem` the SSH key.
+
+## 1. Server
+
+- AWS Lightsail instance, Ubuntu 24.04 LTS, 1 GB RAM (the dashboard needs about 100 MB;
+  512 MB can run out of memory during `pip install`).
+- Attach a static IP.
+- Firewall, IPv4 and IPv6 (Lightsail keeps a separate rule list for each):
+
+  | Port | Allow from |
+  | --- | --- |
+  | 22 (SSH) | `<your-ip>/32` only: **Restrict to IP address** on the SSH rule |
+  | 80, 443 | everyone, or the office's ranges if viewers are only there |
+  | 8000 | nobody: no rule |
+
+  Limiting 80 and 443 to office ranges stops Caddy getting and renewing its certificate:
+  Let's Encrypt checks the domain from the internet. Keep them open to everyone, or set
+  Caddy up for a DNS challenge first.
+- DNS: an A record from `<host>` to `<server-ip>`. Check: `getent hosts <host>`.
+
+## 2. Base setup
+
+```bash
+ssh -i <key>.pem ubuntu@<server-ip>
+sudo apt-get update && sudo apt-get -y upgrade
+sudo apt-get install -y python3.12-venv unattended-upgrades
+
+# Automatic security updates, with a reboot at 04:00 UTC when one needs it.
+sudo dpkg-reconfigure -f noninteractive unattended-upgrades
+echo 'Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "04:00";' | sudo tee /etc/apt/apt.conf.d/52finaethrex-reboot
+cat /etc/apt/apt.conf.d/20auto-upgrades       # both lines must say "1"
+sudo unattended-upgrade --dry-run --debug 2>&1 | tail -3
+
+# Caddy, from its official repository: https://caddyserver.com/docs/install
+sudo useradd --system --create-home --home-dir /opt/finaethrex --shell /usr/sbin/nologin finaethrex
+sudo install -d -m 700 /etc/finaethrex
+sudo install -d -o finaethrex -g finaethrex -m 750 /opt/finaethrex/data
+```
+
+## 3. Code
+
+From your machine, the merged `main`, with no GitHub credentials on the server:
+
+```bash
+git archive --format=tar.gz --prefix=app/ origin/main > /tmp/finaethrex-app.tgz
+scp -i <key>.pem /tmp/finaethrex-app.tgz ubuntu@<server-ip>:/tmp/
+ssh -i <key>.pem ubuntu@<server-ip> '
+  sudo rm -rf /opt/finaethrex/app && sudo tar -C /opt/finaethrex -xzf /tmp/finaethrex-app.tgz
+  sudo chown -R finaethrex:finaethrex /opt/finaethrex/app && rm /tmp/finaethrex-app.tgz
+  cd /opt/finaethrex/app && sudo -u finaethrex python3.12 -m venv .venv
+  sudo -u finaethrex .venv/bin/pip install -q .'
+```
+
+Only the app is installed: not `[dev]`, not `[yfinance]` (the importer is not run here).
+
+## 4. Data
+
+The database is copied with SQLite's backup, which includes changes still in its
+write-ahead log; a plain `cp` of a database in use can miss them.
+
+```bash
+python -c 'import sqlite3; s = sqlite3.connect("file:finaethrex-real.db?mode=ro", uri=True); d = sqlite3.connect("/tmp/finaethrex.db"); s.backup(d); d.execute("pragma journal_mode=delete"); print(d.execute("pragma integrity_check").fetchone())'
+tar -czf /tmp/market_data.tgz market_data
+scp -i <key>.pem /tmp/finaethrex.db /tmp/market_data.tgz ubuntu@<server-ip>:/tmp/
+ssh -i <key>.pem ubuntu@<server-ip> '
+  sudo install -o finaethrex -g finaethrex -m 640 /tmp/finaethrex.db /opt/finaethrex/data/
+  sudo tar -C /opt/finaethrex/data -xzf /tmp/market_data.tgz
+  sudo chown -R finaethrex:finaethrex /opt/finaethrex/data && rm /tmp/finaethrex.db /tmp/market_data.tgz'
+```
+
+The dashboard migrates the copy to the current schema when it starts. Your own
+database is not touched.
+
+## 5. Token
+
+Generated on the server, readable only by root, never in the repository or a log:
+
+```bash
+printf 'FINAETHREX_DASHBOARD_TOKEN=%s\n' "$(openssl rand -hex 24)" | sudo tee /etc/finaethrex/env >/dev/null
+sudo chmod 600 /etc/finaethrex/env
+sudo cat /etc/finaethrex/env    # to log in: paste the value after the =
+```
+
+No `ANTHROPIC_API_KEY`, and no `LIVE_TRADING_ENABLED`, on this server.
+
+## 6. Service
+
+`/etc/systemd/system/finaethrex.service`:
+
+```ini
+[Unit]
+Description=Finaethrex dashboard (read-only demo, paper trading)
+After=network.target
+
+[Service]
+User=finaethrex
+Group=finaethrex
+WorkingDirectory=/opt/finaethrex/app
+EnvironmentFile=/etc/finaethrex/env
+ExecStart=/opt/finaethrex/app/.venv/bin/finaethrex-dashboard --read-only \
+  --db /opt/finaethrex/data/finaethrex.db --data-dir /opt/finaethrex/data/market_data \
+  --host 127.0.0.1 --port 8000 --public-url https://<host>
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/finaethrex/data
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now finaethrex
+systemctl status finaethrex --no-pager
+```
+
+## 7. HTTPS
+
+`/etc/caddy/Caddyfile`:
+
+```
+<host> {
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy 127.0.0.1:8000 {
+		header_up X-Real-IP {remote_host}
+	}
+}
+```
+
+`header_up X-Real-IP {remote_host}` replaces any X-Real-IP a visitor sends with the
+address the connection really came from. The dashboard counts failed logins by that
+value, and reads it only from requests that come from 127.0.0.1; it never reads
+X-Forwarded-For. Without this line every visitor counts as the proxy, and five wrong
+tokens from anyone lock everyone out for five minutes.
+
+```bash
+sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+```
+
+Caddy gets and renews the certificate itself, once DNS points at the server.
+
+## 8. Check
+
+```bash
+curl -sI https://<host>/login | head -1                    # HTTP/2 200
+curl -s -o /dev/null -w '%{http_code}\n' http://<server-ip>:8000/   # 000: not reachable
+journalctl -u finaethrex -n 20 --no-pager
+```
+
+In a browser: log in with the token. The top bar says **Read-only demo**, and no
+proposal shows Approve or Reject.
+
+## 9. Updating
+
+Code: repeat step 3, then `sudo systemctl restart finaethrex`. Data: repeat step 4 with
+the service stopped (`sudo systemctl stop finaethrex` first, `start` after).
+
+## 10. Teardown
+
+1. In Lightsail: take a snapshot only if the demo will be needed again, then **delete
+   the instance**. The database copy and the token go with it.
+2. **Release the static IP**: an unattached static IP is billed.
+3. Delete any snapshots you no longer need.
+4. Remove the A record for `<host>` at the DNS provider, so the name does not point at
+   an address AWS may give to someone else.
+5. On your machine: remove the server from `~/.ssh/known_hosts`
+   (`ssh-keygen -R <server-ip>`) and delete the SSH key if it was made for the demo.

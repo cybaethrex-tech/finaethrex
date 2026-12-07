@@ -140,8 +140,11 @@ python scripts/dashboard_demo.py --db /tmp/finaethrex-demo.db   # seeded demo ru
 
 Behind an HTTPS reverse proxy (e.g. Caddy) on the same machine, keep the dashboard on
 127.0.0.1 and give the public address: `--public-url https://finaethrex.example.com`.
-That host is then allowed, every form post must come from exactly that https origin,
-the cookies are marked Secure, and the token is required.
+That host is then allowed, a form post addressed to it must come from its https origin,
+cookies set on it are marked Secure, and the token is required. Failed logins are
+counted per visitor, by the address the proxy sets in `X-Real-IP`; many failures across
+all visitors slow every login. `--read-only` refuses every change but logging in and
+out, and hides the controls: for a demo. Hosting one: [docs/deploy-demo.md](docs/deploy-demo.md).
 
 Live mode needs both `live_trading = true` in `config/trading.toml` and
 `LIVE_TRADING_ENABLED=true`; anything else is paper. The dashboard only displays it.

@@ -62,6 +62,7 @@ def make_client(
     token: str | None = TOKEN,
     mode: TradingMode = PAPER,
     data=None,
+    read_only: bool = False,
 ) -> TestClient:
     app = create_app(
         store,
@@ -71,6 +72,7 @@ def make_client(
         clock=clock,
         token=token,
         data=data,
+        read_only=read_only,
     )
     return TestClient(app, base_url=BASE, headers={"Origin": BASE}, follow_redirects=False)
 

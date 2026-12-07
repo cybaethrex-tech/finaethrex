@@ -45,6 +45,7 @@ def build(
     clock: Clock,
     data_dir: Path | None = None,
     public_url: str | None = None,
+    read_only: bool = False,
 ) -> FastAPI:
     """Check the settings, open the store and build the app. Raises on a bad setting."""
     token = token_from_env(environ)
@@ -78,6 +79,7 @@ def build(
         data=None if data_dir is None else DashboardDataSource(data_dir),
         db_path=db,
         public_url=public_url,
+        read_only=read_only,
     )
 
 
@@ -98,6 +100,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="https://host an HTTPS reverse proxy serves the dashboard at; needs the token",
     )
+    parser.add_argument(
+        "--read-only",
+        action="store_true",
+        help="a demo: refuse every change but logging in and out, and hide the controls",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
@@ -109,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
             clock=SystemClock(),
             data_dir=args.data_dir,
             public_url=args.public_url,
+            read_only=args.read_only,
         )
     except (DashboardConfigError, TradingModeError) as exc:
         print(f"dashboard not started: {exc}", file=sys.stderr)

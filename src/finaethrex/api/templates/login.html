@@ -4,7 +4,7 @@
 {% block content %}
 <section class="login-card">
   <div class="login-brand">{{ logo() }}<div><strong>Finaethrex</strong><span class="muted">Weekly review dashboard</span></div></div>
-  {% if read_only %}
+  {% if no_token %}
   <p>No token is configured. The dashboard is read-only.</p>
   <a class="btn btn-primary" href="/">Open Home</a>
   {% else %}

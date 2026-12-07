@@ -7,6 +7,7 @@ There is no route that changes the trading mode; the banner only shows it.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import re
@@ -34,6 +35,7 @@ from finaethrex.api.clock import Clock
 from finaethrex.api.decisions import BadText, Result, clean_text
 from finaethrex.api.glossary import GLOSSARY
 from finaethrex.api.security import (
+    CLIENT_HEADER,
     LOGIN_COOKIE,
     LOOPBACK_HOSTS,
     SECURITY_HEADERS,
@@ -41,6 +43,7 @@ from finaethrex.api.security import (
     SESSION_TTL,
     TOKEN_ENV,
     BadForm,
+    DashboardConfigError,
     Sessions,
     check_public_url,
     is_loopback,
@@ -123,6 +126,10 @@ MESSAGES: dict[str, tuple[str, str]] = {
     ),
     "bad_form": ("error", "The form could not be read. Reload the page and try again."),
     "login_failed": ("error", "Wrong token, or too many attempts. Wait and try again."),
+    "login_slowed": (
+        "error",
+        "Too many failed logins: logins are slowed for everyone. Wait 10 seconds and try again.",
+    ),
     "logged_out": ("ok", "Logged out."),
 }
 
@@ -200,12 +207,20 @@ def create_app(
     data: DataProvider | None = None,
     db_path: str | None = None,
     public_url: str | None = None,
+    read_only: bool = False,
 ) -> FastAPI:
     """Build the app around an open store. The caller owns the connection.
 
     ``public_url`` (``https://host``) is the address an HTTPS reverse proxy serves the app
     at: that host is allowed, a form post addressed to it must come from exactly that
-    origin, and cookies are marked Secure."""
+    origin, and cookies set on it are marked Secure. It needs the token.
+
+    ``read_only`` (a demo): every state-changing request but logging in and out is
+    refused, and the controls that make them are not shown."""
+    if public_url is not None and token is None:
+        raise DashboardConfigError(
+            f"--public-url needs {TOKEN_ENV} set: the portal must not be readable by anyone"
+        )
     proxy = None if public_url is None else urlsplit(check_public_url(public_url))
     if proxy is not None:
         allowed_hosts = [*allowed_hosts, proxy.hostname]
@@ -217,15 +232,26 @@ def create_app(
     # the top bar, and is also called from inside a handler's ``with lock``.
     lock = threading.RLock()
 
-    cookie_flags = {"secure": proxy is not None, "httponly": True, "samesite": "strict"}
+    def via_proxy(request: Request) -> bool:
+        """Addressed to the public host: the browser's page is https."""
+        return proxy is not None and request.headers.get("host") == proxy.netloc
+
+    def cookie_flags(request: Request) -> dict[str, Any]:
+        return {"secure": via_proxy(request), "httponly": True, "samesite": "strict"}
 
     def visitor(request: Request) -> str:
-        """Who is logging in, for counting failures: the address the proxy forwards when
-        the request comes from the proxy on this machine, else the direct peer."""
+        """Who is logging in, for counting failures. From the proxy on this machine, the
+        one address it set in CLIENT_HEADER; anything else (a direct request, no header,
+        two of them, not an address) counts under the connection's own address. Headers
+        a visitor can write, such as X-Forwarded-For, are never read."""
         peer = request.client.host if request.client else ""
-        forwarded = request.headers.get("x-forwarded-for")
-        if proxy is not None and forwarded and is_loopback(peer):
-            return forwarded.split(",")[-1].strip()  # the entry the proxy appended
+        if proxy is not None and is_loopback(peer):
+            values = request.headers.getlist(CLIENT_HEADER)
+            if len(values) == 1:
+                try:
+                    return str(ipaddress.ip_address(values[0].strip()))
+                except ValueError:
+                    pass
         return peer
 
     def data_source() -> DataProvider | None:
@@ -263,7 +289,9 @@ def create_app(
             mode=deps.mode,
             session=session,
             csrf=session.csrf if session else "",
-            read_only=not deps.sessions.enabled,
+            read_only=read_only or not deps.sessions.enabled,
+            no_token=not deps.sessions.enabled,
+            demo=read_only,
             token_env=TOKEN_ENV,
             message=None if message is None else {"level": message[0], "text": message[1]},
             path=request.url.path,
@@ -303,10 +331,14 @@ def create_app(
                 return page_error(
                     request, 403, f"Read-only: {TOKEN_ENV} is not set, so nothing can change."
                 )
+            if read_only and path not in ("/login", "/logout"):
+                return page_error(
+                    request, 403, "Read-only demo: nothing can be approved, rejected or exited."
+                )
             host = request.headers.get("host")
             # Behind the proxy the app is reached over plain http, but the browser's page
             # was https: a post addressed to the public host must come from its https page.
-            scheme = "https" if proxy is not None and host == proxy.netloc else request.url.scheme
+            scheme = "https" if via_proxy(request) else request.url.scheme
             if not same_origin(
                 request.headers.get("origin"), request.headers.get("referer"), host, scheme
             ):
@@ -374,7 +406,7 @@ def create_app(
                 httponly=True,
                 samesite="strict",
                 path="/login",
-                secure=proxy is not None,
+                secure=via_proxy(request),
             )
         return response
 
@@ -393,8 +425,9 @@ def create_app(
             return page_error(request, 403, "Refused: the login form is stale. Reload it.")
         with lock:
             session = deps.sessions.login(form.get("token"), visitor(request))
+            refusal = deps.sessions.last_refusal
         if session is None:
-            return redirect("/login", result="login_failed")
+            return redirect("/login", result=f"login_{refusal}")
         response = redirect("/")
         response.set_cookie(
             SESSION_COOKIE,
@@ -403,9 +436,9 @@ def create_app(
             httponly=True,
             samesite="strict",
             path="/",
-            secure=proxy is not None,
+            secure=via_proxy(request),
         )
-        response.delete_cookie(LOGIN_COOKIE, path="/login", **cookie_flags)
+        response.delete_cookie(LOGIN_COOKIE, path="/login", **cookie_flags(request))
         return response
 
     @app.post("/logout")
@@ -415,7 +448,7 @@ def create_app(
             return form
         deps.sessions.logout(request.state.session.id)
         response = redirect("/login", result="logged_out")
-        response.delete_cookie(SESSION_COOKIE, path="/", **cookie_flags)
+        response.delete_cookie(SESSION_COOKIE, path="/", **cookie_flags(request))
         return response
 
     # pages ----------------------------------------------------------------------------

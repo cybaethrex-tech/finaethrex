@@ -32,7 +32,15 @@ SESSION_TTL = timedelta(hours=12)
 MAX_FAILURES = 5
 FAILURE_WINDOW = timedelta(minutes=5)
 LOCKOUT = timedelta(minutes=5)
-MAX_TRACKED_VISITORS = 10_000  # failure counts kept at once; the oldest go first
+MAX_TRACKED_VISITORS = 10_000  # failure counts and lockouts kept at once; oldest go first
+# Across all visitors: past this many failures in the window, one login attempt is let
+# through every SLOWED_INTERVAL, whoever makes it, so many addresses cannot guess freely.
+GLOBAL_FAILURES = 50
+GLOBAL_WINDOW = timedelta(minutes=10)
+SLOWED_INTERVAL = timedelta(seconds=10)
+# The visitor's address as the local proxy sets it (Caddy: header_up X-Real-IP
+# {remote_host}, which replaces anything the visitor sent). Read only from 127.0.0.1.
+CLIENT_HEADER = "x-real-ip"
 MAX_FORM_BYTES = 16_384
 MAX_FORM_FIELDS = 10
 
@@ -150,7 +158,9 @@ class Sessions:
     """Server-side sessions. They live in memory: a restart logs everyone out.
 
     Failed logins are counted per visitor, so one visitor guessing cannot lock out
-    another. On loopback every visitor is the same address, as before."""
+    another; on loopback every visitor is the same address. Across all visitors, many
+    failures slow every login (GLOBAL_FAILURES), so many addresses cannot guess freely.
+    ``last_refusal`` says why the last login was refused: "failed" or "slowed"."""
 
     def __init__(self, token: str | None, clock: Clock) -> None:
         self._token = token
@@ -158,6 +168,9 @@ class Sessions:
         self._sessions: dict[str, Session] = {}
         self._failures: dict[str, deque[datetime]] = {}
         self._locked_until: dict[str, datetime] = {}
+        self._recent: deque[datetime] = deque()  # every failure, all visitors
+        self._next_attempt: datetime | None = None
+        self.last_refusal = "failed"
 
     @property
     def enabled(self) -> bool:
@@ -178,15 +191,36 @@ class Sessions:
                 del self._failures[v]
         while len(self._failures) > MAX_TRACKED_VISITORS:
             del self._failures[next(iter(self._failures))]
+        while len(self._locked_until) > MAX_TRACKED_VISITORS:
+            del self._locked_until[next(iter(self._locked_until))]
+        while self._recent and now - self._recent[0] > GLOBAL_WINDOW:
+            self._recent.popleft()
+
+    def _slowed(self, now: datetime) -> bool:
+        """Past the ceiling, whether this attempt comes too soon after the last one let
+        through; if not, it is let through and the next one must wait."""
+        if len(self._recent) < GLOBAL_FAILURES:
+            return False
+        if self._next_attempt is not None and now < self._next_attempt:
+            return True
+        self._next_attempt = now + SLOWED_INTERVAL
+        return False
 
     def login(self, presented: str | None, visitor: str = "") -> Session | None:
         """A new session if ``presented`` is the token; None otherwise or while this
         visitor is locked out."""
         now = self._clock.now()
         self._forget_old(now)
+        self.last_refusal = "failed"
         if self._token is None or self.locked(visitor):
             return None
+        if self._slowed(now):
+            self.last_refusal = "slowed"
+            return None
         if not same(presented, self._token):
+            self._recent.append(now)
+            if len(self._recent) == GLOBAL_FAILURES:  # the ceiling is reached: slow from now
+                self._next_attempt = now + SLOWED_INTERVAL
             times = self._failures.setdefault(visitor, deque())
             times.append(now)
             if len(times) >= MAX_FAILURES:

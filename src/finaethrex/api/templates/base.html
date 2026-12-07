@@ -15,7 +15,7 @@
 {% if mode.live %}
 <div class="live-bar" role="alert"><strong>LIVE</strong><span>Real orders, real money. Every order still needs the risk gate and your approval.</span></div>
 {% endif %}
-{% set nav_on = session or read_only %}
+{% set nav_on = session or no_token %}
 {% set run_flags = flags if flags else none %}
 <div class="shell{{ '' if nav_on else ' shell-bare' }}">
   {% if nav_on %}
@@ -40,7 +40,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf }}">
         <button type="submit" class="nav-button">Log out</button>
       </form>
-      {% elif read_only %}
+      {% elif no_token %}
       <p class="sidebar-note">Read-only</p>
       {% endif %}
     </div>
@@ -53,6 +53,7 @@
         <span class="banner-text">{{ mode.explanation }}</span>
       </div>
       <div class="topbar-facts">
+        {% if demo %}<span class="fact demo-badge">Read-only demo</span>{% endif %}
         {% if shell and shell.latest %}
         <span class="fact">{{ help("as_of") }}<span>Data as of <strong class="num">{{ shell.as_of | day }}</strong></span></span>
         <span class="fact"><span>Run <a href="/research?run={{ shell.latest.id }}">#{{ shell.latest.id }}</a></span> {{ run_badge(shell.latest) }}</span>
@@ -75,8 +76,10 @@
     {% if flags and flags.failure %}
     <p class="notice run-failed" id="run-failed">Run #{{ flags.run.id }} failed at step <strong>{{ flags.failure.step }}</strong>: {{ flags.failure.error }}. Nothing from it can be approved.</p>
     {% endif %}
-    {% if read_only %}
+    {% if no_token %}
     <p class="notice">Read-only: {{ token_env }} is not set, so no decision can be recorded.</p>
+    {% elif demo %}
+    <p class="notice">Read-only demo: everything can be viewed; nothing can be approved, rejected or exited.</p>
     {% endif %}
     <div class="page-head">
       <div>

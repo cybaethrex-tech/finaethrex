@@ -153,6 +153,7 @@ pre {
 .topbar-facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); font-size: var(--fs-1); }
 .fact { display: inline-flex; align-items: center; gap: var(--s1); color: var(--text-muted); }
 .fact strong { color: var(--text); }
+.demo-badge { color: var(--text); font-weight: 600; border: 1px solid var(--border); border-radius: 999px; padding: 2px var(--s2); }
 .theme-toggle {
   font: inherit; font-size: var(--fs-1); color: var(--text); background: var(--surface-alt);
   border: 1px solid var(--border); border-radius: var(--radius); padding: var(--s1) var(--s3); cursor: pointer;
