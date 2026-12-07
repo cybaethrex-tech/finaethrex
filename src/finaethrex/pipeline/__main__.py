@@ -38,6 +38,7 @@ from finaethrex.pipeline.weekly import (
     StepFailed,
     WeeklyResult,
     abandon,
+    day_text,
     default_as_of,
     run_weekly,
 )
@@ -115,6 +116,12 @@ def _report(result: WeeklyResult, analyst: str, out) -> None:
             f"excluded {len(result.screen.excluded)}",
             file=out,
         )
+    for currency, rate in result.rates.items():
+        if rate is None:
+            print(f"  rate for {currency}: none on or before as_of", file=out)
+            continue
+        stale = f" (stale: {rate.age} weekdays old)" if rate.stale else ""
+        print(f"  rate {rate.pair} {rate.rate} on {day_text(rate.date)}{stale}", file=out)
     if result.analyst is not None:
         a = result.analyst
         print(

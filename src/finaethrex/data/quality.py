@@ -17,13 +17,17 @@ Counts, for the download and for each symbol written:
   out because the split history was missing or unusable.
 * ``debt_assumed_zero``: fundamentals rows where a missing debt row counted as no debt.
 * ``news_skipped``: stories left out, each with its reason.
+
+And for each exchange rate written (``rates``, by pair): the number of daily rates, the
+number dropped (weekend, bad or repeated), and the date of the last one. A report
+written before rates were added has none.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -63,6 +67,13 @@ class SymbolQuality:
 
 
 @dataclass(frozen=True)
+class RateQuality:
+    rows: int
+    dropped: int
+    last: date
+
+
+@dataclass(frozen=True)
 class QualityReport:
     provider: str
     downloaded_on: date
@@ -71,6 +82,7 @@ class QualityReport:
     skipped_symbols: Mapping[str, str]
     totals: QualityCounts
     symbols: Mapping[str, SymbolQuality]
+    rates: Mapping[str, RateQuality] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -84,6 +96,10 @@ class QualityReport:
                 s: asdict(q) | {"skipped_items": list(q.skipped_items)}
                 for s, q in sorted(self.symbols.items())
             },
+            "rates": {
+                pair: {"rows": q.rows, "dropped": q.dropped, "last": q.last.isoformat()}
+                for pair, q in sorted(self.rates.items())
+            },
         }
 
 
@@ -93,8 +109,10 @@ def build_report(
     universe: int,
     downloads: Iterable[Any],
     skipped_symbols: Mapping[str, str],
+    rates: Iterable[Any] = (),
 ) -> QualityReport:
-    """The report for ``downloads`` (the written symbols, as importer Downloads)."""
+    """The report for ``downloads`` (the written symbols, as importer Downloads) and
+    ``rates`` (the written pairs, as importer RateDownloads)."""
     symbols = {
         d.symbol: SymbolQuality(
             bars_repaired=d.repaired_bars,
@@ -128,6 +146,10 @@ def build_report(
             news_skipped=total("news_skipped"),
         ),
         symbols=symbols,
+        rates={
+            r.pair: RateQuality(len(r.rows), r.dropped, date.fromisoformat(r.rows[-1]["date"]))
+            for r in rates
+        },
     )
 
 
@@ -145,6 +167,7 @@ def summary_line(r: QualityReport) -> str:
         f"{_n(t.market_caps_left_out, 'market cap', 'market caps')} left out, "
         f"{t.debt_assumed_zero} with debt assumed zero, "
         f"{_n(t.news_skipped, 'news item', 'news items')} skipped"
+        + "".join(f"; rates: {pair} to {q.last.isoformat()}" for pair, q in sorted(r.rates.items()))
     )
 
 
@@ -225,4 +248,17 @@ def _report(data: Any) -> QualityReport:
         },  # fmt: skip
         totals=QualityCounts(**_counts(QualityCounts, top["totals"], "totals")),
         symbols=symbols,
+        rates=_rates(top.get("rates", {})),  # absent from reports written before rates
     )
+
+
+def _rates(value: Any) -> dict[str, RateQuality]:
+    out = {}
+    for pair, q in _obj(value, (), "rates").items():
+        q = _obj(q, ("rows", "dropped", "last"), f"rates.{pair}")
+        out[_str(pair, "a pair")] = RateQuality(
+            rows=_int(q["rows"], f"rates.{pair}.rows"),
+            dropped=_int(q["dropped"], f"rates.{pair}.dropped"),
+            last=date.fromisoformat(_str(q["last"], f"rates.{pair}.last")),
+        )
+    return out

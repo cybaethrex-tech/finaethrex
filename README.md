@@ -74,6 +74,12 @@ data; nothing else goes to the network for it, and the tests use saved responses
   `--max-daily-move-pct` (60%) in one day is skipped whole: a dropped bar would leave a
   quiet gap, a skipped symbol is visible. A split date is no exception: Yahoo's history is
   already split-adjusted, so a jump on a split date means the adjustment is missing.
+- **Exchange rates.** A written symbol priced in another currency than the base
+  (`base_currency` in `config/risk_limits.toml`) brings that currency's daily rate into
+  `fx/<pair>.csv`, e.g. `fx/GBPUSD.csv` for dollars: how many dollars one pound buys, so
+  dollars ÷ rate = pounds. A rate that cannot be fetched, or that moves more than 10% in
+  a day, writes nothing, because the prices it values could not be counted. A universe
+  all in pounds fetches no rate.
 - **News the analyst would refuse.** Each story is checked with the analyst's own rules
   (id characters, source length, text) at import, and at most the newest 40 are kept, so
   one bad story never stops the analyst for the whole company.
@@ -108,6 +114,10 @@ before today on the screener's calendar. Any as_of must be a trading day whose p
 are in the data: at least `min_as_of_coverage_pct` (config/pipeline.toml, 80 by default)
 of the universe must have a bar dated that day, or the run is refused before it starts.
 `--starting-cash` is needed only until the first account snapshot.
+The run marks the exchange rate for every other currency in the universe or the
+holdings at its last value on or before as_of, and prints it with its date. A rate more
+than `max_rate_age_weekdays` (config/pipeline.toml, 3 by default) weekdays old is
+stale. Weekdays, not trading days: currencies trade on exchange holidays.
 A second run for an as_of that already succeeded needs `--rerun`. If a step fails, the
 run is recorded as failed with the step and error, and nothing from it can be approved.
 `sample_data/` is invented (`python scripts/make_sample_data.py` regenerates it).

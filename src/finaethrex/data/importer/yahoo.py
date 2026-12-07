@@ -54,12 +54,13 @@ from typing import Any
 
 from finaethrex.analyst.models import EvidenceItem, EvidenceKind
 from finaethrex.analyst.validate import MAX_EVIDENCE_ITEMS, evidence_item_fault
-from finaethrex.data.importer.sources import Download, SourceError, UniverseEntry
+from finaethrex.data.importer.sources import Download, RateDownload, SourceError, UniverseEntry
 
 PROVIDER = "yfinance"
 SOURCE_NAME = "Yahoo Finance"
 PENCE = {"GBp", "GBX", "GBx"}
 PRICE_PLACES = Decimal("0.0001")
+RATE_PLACES = Decimal("0.000001")
 RATIO_PLACES = Decimal("0.0001")
 PUBLICATION_MONTHS = 4
 PUBLICATION_DAYS = 7
@@ -130,6 +131,29 @@ def fetch_raw(ticker: str, start: date, end: date) -> dict[str, Any]:
             "news": [_story(n) for n in (t.news or [])],
         }
     except Exception as exc:  # yfinance and its frames fail in many ways; one symbol only
+        raise SourceError(f"{ticker}: yfinance failed: {type(exc).__name__}: {exc}") from None
+
+
+def fetch_raw_rates(pair: str, start: date, end: date) -> dict[str, Any]:
+    """Daily closes of Yahoo's ``<pair>=X`` (e.g. GBPUSD=X: dollars per pound), as
+    JSON-ready values. Network. Raises SourceError for anything it cannot read."""
+    try:
+        import yfinance as yf
+    except ImportError as exc:
+        raise SourceError(f'{exc.name} is not installed: pip install -e ".[yfinance]"') from None
+    ticker = f"{pair}=X"
+    try:
+        hist = yf.Ticker(ticker).history(
+            start=start.isoformat(), end=end.isoformat(), auto_adjust=False, raise_errors=True
+        )
+        return {
+            "ticker": ticker,
+            "history": [
+                {"date": idx.date().isoformat(), "close": _num(row["Close"])}
+                for idx, row in hist.iterrows()
+            ],
+        }
+    except Exception as exc:  # yfinance fails in many ways
         raise SourceError(f"{ticker}: yfinance failed: {type(exc).__name__}: {exc}") from None
 
 
@@ -440,6 +464,32 @@ def _evidence(symbol: str, news, fetched_on: date) -> tuple[list[dict], list[str
     return [story for _, story in out[extra:]], skipped
 
 
+def convert_rates(pair: str, raw: Mapping[str, Any], fetched_on: date) -> RateDownload:
+    """The data-directory form of one pair's raw response: weekdays before the fetch
+    day (its rate is not final), positive, one per day. Raises SourceError when no rate
+    is usable; a bad one is dropped and counted."""
+    rows, dropped = {}, 0
+    for row in raw.get("history") or []:
+        try:
+            day = date.fromisoformat(row["date"])
+            rate = _dec(row.get("close"))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            dropped += 1
+            continue
+        if day >= fetched_on or day.weekday() >= 5 or rate is None or rate <= 0 or day in rows:
+            dropped += 1
+            continue
+        try:
+            text = _plain(rate, RATE_PLACES)
+        except InvalidOperation:  # too many digits to hold at six places: not a rate
+            dropped += 1
+            continue
+        rows[day] = {"date": day.isoformat(), "rate": text}
+    if not rows:
+        raise SourceError(f"{raw.get('ticker')}: no usable daily rates")
+    return RateDownload(pair, [rows[d] for d in sorted(rows)], dropped)
+
+
 class YahooSource:
     name = PROVIDER
 
@@ -452,3 +502,6 @@ class YahooSource:
         if not ticker:
             raise SourceError(f"{entry.symbol}: no {PROVIDER} ticker in the universe file")
         return convert(entry, fetch_raw(ticker, start, end), self.today, self.calendar)
+
+    def fetch_rates(self, pair: str, start: date, end: date) -> RateDownload:
+        return convert_rates(pair, fetch_raw_rates(pair, start, end), self.today)

@@ -11,8 +11,11 @@ checks, is skipped; a story or bar that cannot be used is left out. Every skip a
 reason is printed. A symbol whose close moves more than ``--max-daily-move-pct`` percent
 in one day is skipped whole as bad data, on a split date too: the history is already
 split-adjusted, so a jump there means the adjustment is missing. Nothing is written
-only if more than ``--max-failed-pct`` percent of the universe failed. The output is
-checked with the pipeline's own loader before it replaces anything.
+only if more than ``--max-failed-pct`` percent of the universe failed, or if an exchange
+rate failed. A written symbol priced in another currency than the base brings that
+currency's rate (GBPUSD for dollars) into ``fx/``; a rate that moves more than 10% in a
+day is refused as bad data. The output is checked with the pipeline's own loader before
+it replaces anything.
 
 Every download writes ``quality.json`` (see :mod:`finaethrex.data.quality`) into the
 output and prints its summary line; the dashboard shows it on Home.
@@ -30,11 +33,16 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from finaethrex.data.importer.checks import DEFAULT_MAX_DAILY_MOVE_PCT, check_moves
+from finaethrex.data.importer.checks import (
+    DEFAULT_MAX_DAILY_MOVE_PCT,
+    check_moves,
+    check_rate_moves,
+)
 from finaethrex.data.importer.sources import SOURCES, SourceError, UniverseEntry, make_source
 from finaethrex.data.importer.writer import check_download, write_directory
 from finaethrex.data.provider import DataError
 from finaethrex.data.quality import REPAIRED, build_report, summary_line
+from finaethrex.risk.config import load_limits
 from finaethrex.screener import TradingCalendar
 from finaethrex.screener import load_config as load_screener_config
 
@@ -130,6 +138,7 @@ def main(
     try:
         entries = load_universe(universe_path(args.universe, args.config_dir))
         calendar = TradingCalendar(load_screener_config(args.config_dir / "screener.toml").holidays)
+        base = load_limits(args.config_dir / "risk_limits.toml").base_currency
         source = make_source(args.provider, environ, calendar)
     except (OSError, ValueError, SourceError) as exc:
         print(f"refused: {exc}", file=err)
@@ -172,7 +181,22 @@ def main(
             file=err,
         )
         return REFUSED
-    report = build_report(args.provider, end, len(entries), downloads, failed)
+    # A rate for every other currency a written symbol is priced in. Without it those
+    # prices cannot be valued, so a rate that cannot be fetched writes nothing: a
+    # replaced directory would otherwise lose the rate the previous download had.
+    rates = []
+    for pair in sorted({base + d.currency for d in downloads if d.currency != base}):
+        sleep(args.delay)
+        try:
+            r = source.fetch_rates(pair, start, end)
+            check_rate_moves(r)
+        except Exception as exc:  # any failure at all refuses the whole download
+            print(f"refused: the {pair} rate failed ({exc}); nothing written", file=err)
+            return REFUSED
+        rates.append(r)
+        dropped = f", {r.dropped} dropped" if r.dropped else ""
+        print(f"{pair}: {len(r.rows)} daily rates to {r.rows[-1]['date']}{dropped}", file=out)
+    report = build_report(args.provider, end, len(entries), downloads, failed, rates)
     try:
         n = write_directory(
             downloads,
@@ -180,6 +204,7 @@ def main(
             replace=args.replace,
             report=report.to_dict(),
             warn=lambda message: print(f"warning: {message}", file=err),
+            rates=rates,
         )
     except (DataError, OSError, ValueError) as exc:
         print(f"refused: the download did not pass the data checks: {exc}", file=err)

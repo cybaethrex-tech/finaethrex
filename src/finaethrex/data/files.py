@@ -11,6 +11,7 @@ Layout::
                           debt_to_equity "0": the filing had no debt row)
     evidence/QVRN.json   [{"id": "n1", "kind": "news", "source": "...",
                            "published_at": "2026-11-20T08:15:00+00:00", "text": "..."}]
+    fx/GBPUSD.csv        date,rate   (optional; one row per weekday: see data.fx)
 
 Every symbol in the manifest needs a bars file and an evidence file (which may hold an
 empty list); fundamentals are optional per symbol. A file for a symbol the manifest
@@ -26,12 +27,15 @@ the file (and row), and the provider returns nothing. Refused:
   infinity), a non-positive price, a bar whose high and low do not contain its open and
   close, a non-integer volume;
 * bars or fundamentals out of date order, or two on the same date;
-* unknown or missing keys, naive timestamps, duplicate evidence ids.
+* unknown or missing keys, naive timestamps, duplicate evidence ids;
+* in ``fx/``: a file not named for a currency pair, a rate that is not positive plain
+  decimal text, a rate dated on a weekend, rates out of date order or repeated.
 
-The as_of cut happens in one place, :meth:`FileDataProvider._known`, and every public
-method reads through it. Rows dated after ``as_of`` are dropped there, not rejected, so
-an earlier as_of can be re-run on the same directory. Evidence is cut by UTC day, as the
-analyst checks it: anything published before midnight UTC at the end of ``as_of``.
+The as_of cut happens in one place, :meth:`FileDataProvider._cut`, and every public
+method reads through it, exchange rates included. Rows dated after ``as_of`` are dropped
+there, not rejected, so an earlier as_of can be re-run on the same directory. Evidence is
+cut by UTC day, as the analyst checks it: anything published before midnight UTC at the
+end of ``as_of``.
 """
 
 from __future__ import annotations
@@ -47,6 +51,7 @@ from pathlib import Path
 from typing import Any
 
 from finaethrex.analyst.models import EvidenceItem, EvidenceKind, FundamentalsSnapshot
+from finaethrex.data.fx import RateRow, check_pair
 from finaethrex.data.provider import DataError
 from finaethrex.risk.gate import SYMBOL_RE
 from finaethrex.screener.models import Bar, Fundamentals, Instrument
@@ -55,6 +60,8 @@ MANIFEST = "manifest.json"
 FUNDAMENTALS = "fundamentals.json"
 BARS_DIR = "bars"
 EVIDENCE_DIR = "evidence"
+FX_DIR = "fx"
+RATES_HEADER = ["date", "rate"]
 BARS_HEADER = ["date", "open", "high", "low", "close", "adj_close", "volume"]
 FUNDAMENTAL_KEYS = {"published_on", "period_end", "roe", "debt_to_equity", "market_cap"}
 OPTIONAL_FUNDAMENTAL_KEYS = {"debt_assumed_zero"}
@@ -74,6 +81,12 @@ class _Fundamentals:
     debt_to_equity: Decimal | None
     market_cap: Decimal | None
     debt_assumed_zero: bool
+
+
+@dataclass(frozen=True)
+class _Cut:
+    symbols: dict[str, SymbolData]
+    rates: dict[str, tuple[RateRow, ...]]
 
 
 @dataclass(frozen=True)
@@ -202,6 +215,45 @@ def read_bars(path: Path) -> tuple[Bar, ...]:
     return tuple(bars)
 
 
+def read_rates(path: Path) -> tuple[RateRow, ...]:
+    """One pair's daily rates. Weekdays only, in date order, each a positive decimal."""
+    with path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.reader(handle)
+        header = next(reader, None)
+        if header != RATES_HEADER:
+            raise DataError(f"{path}: the header must be {','.join(RATES_HEADER)}, got {header}")
+        rows = []
+        for line, row in enumerate(reader, start=2):
+            where = f"{path} line {line}"
+            if len(row) != len(RATES_HEADER):
+                raise DataError(f"{where}: expected {len(RATES_HEADER)} fields, got {len(row)}")
+            day = _date(row[0], f"{where} date")
+            if day.weekday() >= 5:
+                raise DataError(f"{where}: {day} is a {day:%A}; rates are dated on weekdays")
+            rate = _decimal_text(row[1], f"{where} rate")
+            if rate <= 0:
+                raise DataError(f"{where} rate must be positive")
+            rows.append(RateRow(day, rate))
+    if not rows:
+        raise DataError(f"{path}: no rates")
+    _check_order([r.date for r in rows], str(path))
+    return tuple(rows)
+
+
+def load_rates(root: Path) -> dict[str, tuple[RateRow, ...]]:
+    """Every ``fx/<pair>.csv`` under ``root``; empty when there is no ``fx`` folder."""
+    folder = root / FX_DIR
+    if not folder.is_dir():
+        return {}
+    out = {}
+    for path in sorted(folder.iterdir()):
+        if path.suffix != ".csv":
+            raise DataError(f"{path}: not a rate file (fx/ holds <pair>.csv files only)")
+        check_pair(path.stem, str(path))
+        out[path.stem] = read_rates(path)
+    return out
+
+
 def read_fundamentals(value: Any, where: str) -> tuple[_Fundamentals, ...]:
     if not isinstance(value, list):
         raise DataError(f"{where} must be a list")
@@ -321,23 +373,29 @@ class FileDataProvider:
     def __init__(self, root: str | Path, *, max_cuts: int | None = None) -> None:
         self.root = Path(root)
         self._all: dict[str, SymbolData] | None = None
-        self._cuts: dict[date, dict[str, SymbolData]] = {}
+        self._rates: dict[str, tuple[RateRow, ...]] = {}
+        self._cuts: dict[date, _Cut] = {}
         self._max_cuts = max_cuts  # None: keep every cut (one pipeline run asks for one)
 
     def _load(self) -> dict[str, SymbolData]:
         if self._all is None:
-            self._all = load_directory(self.root)
+            symbols = load_directory(self.root)
+            self._rates = load_rates(self.root)
+            self._all = symbols
         return self._all
 
     def _known(self, as_of: date) -> dict[str, SymbolData]:
-        """The one as_of cut: every symbol as it was knowable on ``as_of``."""
+        return self._cut(as_of).symbols
+
+    def _cut(self, as_of: date) -> _Cut:
+        """The one as_of cut: every symbol and rate as it was knowable on ``as_of``."""
         if isinstance(as_of, datetime) or not isinstance(as_of, date):
             raise DataError("as_of must be a date")
         if as_of not in self._cuts:
             if self._max_cuts is not None and len(self._cuts) >= self._max_cuts:
                 del self._cuts[next(iter(self._cuts))]  # drop the oldest
             cutoff = _cutoff(as_of)
-            self._cuts[as_of] = {
+            symbols = {
                 symbol: SymbolData(
                     symbol=s.symbol,
                     name=s.name,
@@ -348,6 +406,11 @@ class FileDataProvider:
                 )
                 for symbol, s in self._load().items()
             }
+            rates = {
+                pair: tuple(r for r in rows if r.date <= as_of)
+                for pair, rows in self._rates.items()
+            }
+            self._cuts[as_of] = _Cut(symbols, rates)
         return self._cuts[as_of]
 
     def _symbol(self, symbol: str, as_of: date) -> SymbolData:
@@ -401,6 +464,10 @@ class FileDataProvider:
 
     def evidence(self, symbol: str, as_of: date) -> tuple[EvidenceItem, ...]:
         return self._symbol(symbol, as_of).evidence
+
+    def fx_rates(self, pair: str, as_of: date) -> tuple[RateRow, ...]:
+        check_pair(pair, "the pair asked for")
+        return self._cut(as_of).rates.get(pair, ())
 
     def currency(self, symbol: str) -> str:
         data = self._load()

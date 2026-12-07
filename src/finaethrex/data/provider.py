@@ -12,10 +12,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from datetime import date
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from finaethrex.analyst.models import EvidenceItem, FundamentalsSnapshot
 from finaethrex.screener.models import Bar, Instrument
+
+if TYPE_CHECKING:  # data.fx imports DataError from here
+    from finaethrex.data.fx import RateRow
 
 
 class DataError(ValueError):
@@ -45,4 +48,9 @@ class DataProvider(Protocol):
 
     def evidence(self, symbol: str, as_of: date) -> tuple[EvidenceItem, ...]:
         """Evidence items published on or before ``as_of`` (UTC day), oldest first."""
+        ...
+
+    def fx_rates(self, pair: str, as_of: date) -> tuple[RateRow, ...]:
+        """Daily rates for a pair such as GBPUSD dated on or before ``as_of``, oldest
+        first; empty when the source has none. Raises DataError for a malformed pair."""
         ...
