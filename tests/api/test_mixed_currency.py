@@ -18,6 +18,7 @@ from finaethrex.risk import ExchangeRate, Position
 from finaethrex.store.models import Fill, FillLeg, FillSide
 from tests.api.helpers import NOW, add_entry, login, make_client
 from tests.api.test_home import empty_store
+from tests.markets.helpers import markets_for
 
 RATE = ExchangeRate("GBPUSD", Decimal("1.25"), NOW.date())
 HLDA = Position("HLDA", 300, Decimal("20.00"), "GBP")  # cost 18.00, stop 17.00
@@ -39,6 +40,7 @@ def snapshot(store, positions):
         cash=Decimal(50000),
         equity=Decimal(57600),  # 50,000 + 6,000 + 2,000 / 1.25
         positions=positions,
+        markets=markets_for(positions, us=("AAPL.US",)),
         fx_rates=(RATE,),
     )
 
@@ -196,6 +198,7 @@ def run_at(store, monkeypatch, pid):
         cash=Decimal(100000),
         equity=Decimal(100000),
         positions=(),
+        markets={},
         fx_rates=(RATE,),
     )
     real = store.snapshot_for_run

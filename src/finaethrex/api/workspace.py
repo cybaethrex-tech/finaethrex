@@ -505,6 +505,33 @@ def actions(
                     "/attention",
                 )
             )
+    held = set() if snapshot is None else {p.symbol for p in snapshot.positions}
+    issues = {s: d for s, d in store.latest_holding_market_issues().items() if s in held}
+    if issues:
+        out.append(
+            Action(
+                "attention",
+                f"{_plural(len(issues), 'holding')} whose market needs checking",
+                " ".join(f"{detail.rstrip('.')}." for _, detail in sorted(issues.items())),
+                "/attention",
+            )
+        )
+    unmarked = tuple(
+        s for s in (() if snapshot is None else snapshot.without_market()) if s not in issues
+    )
+    if unmarked:
+        out.append(
+            Action(
+                "attention",
+                f"{_plural(len(unmarked), 'holding')} with no recorded market",
+                " ".join(
+                    f"{symbol} has no recorded market, so it cannot be priced on its "
+                    "market's calendar. It can still be exited."
+                    for symbol in unmarked
+                ),
+                "/attention",
+            )
+        )
     # Runs after the latest successful one, and the latest itself when none succeeded.
     unsettled = list(sh.newer)
     if sh.latest is not None and sh.latest.status is not RunStatus.SUCCEEDED:

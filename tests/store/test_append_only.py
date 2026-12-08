@@ -8,6 +8,7 @@ import pytest
 
 from finaethrex.risk import Position
 from finaethrex.store import Store, StoreError
+from tests.markets.helpers import markets_for
 from tests.store.helpers import T0, at, build_full, build_proposal
 
 APPEND_ONLY = [
@@ -68,6 +69,7 @@ def full(store: Store, conn: sqlite3.Connection) -> sqlite3.Connection:
         cash=Decimal("94998.75"),
         equity=Decimal("100001.25"),
         positions=[Position("XYZ", 50, Decimal("100.05"), "GBP")],
+        markets=markets_for([Position("XYZ", 50, Decimal("100.05"), "GBP")]),
     )
     return conn
 

@@ -26,6 +26,7 @@ from finaethrex.risk import (
 from finaethrex.screener.models import Instrument
 from tests.api.helpers import LIMITS, NOW, login, make_client
 from tests.api.test_home import empty_store
+from tests.markets.helpers import markets_for
 
 AZN = Position("AZN", 20, Decimal("145.00"), "GBP", price_date=NOW.date())
 HSBA = Position("HSBA", 300, Decimal("12.50"), "GBP", price_date=NOW.date())
@@ -185,6 +186,7 @@ def page(path, positions, rates=()):
         cash=CASH,
         equity=CASH,
         positions=positions,
+        markets=markets_for(positions, us=("AAPL.US",)),
         fx_rates=rates,
     )
     with make_client(store, FixedClock(NOW), data=Universe()) as client:

@@ -238,6 +238,19 @@ def propose(
         if position is None:
             skip(a, SkipReason.NOT_HELD, f"{a.symbol} is not held: nothing to sell")
             continue
+        # An exit takes its holding's market (0012); the store would refuse this one and
+        # with it every proposal of the run, so it is skipped instead.
+        in_snapshot, market = store.holding_market(a.symbol)
+        review_market = store.get_candidate(a.candidate_id).market
+        if in_snapshot and market != review_market:
+            recorded = "no recorded market" if market is None else f"the {market} market"
+            skip(
+                a,
+                SkipReason.HOLDING_MARKET_MISMATCH,
+                f"{a.symbol} is held with {recorded}, but its review is in {review_market}: "
+                "no exit proposed; a manual exit still works",
+            )
+            continue
         order = Order(
             symbol=a.symbol,
             side="sell",

@@ -7,6 +7,7 @@ import pytest
 
 from finaethrex.risk import Order, Position
 from finaethrex.store import StoreError
+from tests.markets.helpers import markets_for
 from tests.store.helpers import CHAIN, T0, at, build_proposal, fixture_order
 
 
@@ -134,6 +135,7 @@ def test_snapshot_round_trip(store):
         cash=Decimal("94998.75"),
         equity=Decimal("100001.25"),
         positions=positions,
+        markets=markets_for(positions),
         run_id=run.id,
     )
     assert snap.positions == tuple(positions)
@@ -157,6 +159,7 @@ def test_snapshot_round_trip_keeps_the_stale_flag_and_price_date(store):
         cash=Decimal("1000"),
         equity=Decimal("6002.50"),  # cash and the fresh position only
         positions=[stale, fresh],
+        markets=markets_for([stale, fresh]),
     )
     assert snap.positions == (stale, fresh)
     raw = store.conn.execute("SELECT positions_json FROM account_snapshots").fetchone()[0]
@@ -164,7 +167,9 @@ def test_snapshot_round_trip_keeps_the_stale_flag_and_price_date(store):
 
 
 def test_a_snapshot_written_without_the_stale_keys_reads_back_as_fresh(store):
-    """Snapshots from before the flag existed have no stale or price_date keys."""
+    """Snapshots from before the flag existed have no stale or price_date keys (nor a
+    market key: they predate 0012 too, so its trigger is dropped here)."""
+    store.conn.execute("DROP TRIGGER account_snapshots_position_markets")
     store.conn.execute(
         "INSERT INTO account_snapshots (taken_at, currency, cash, equity, positions_json)"
         " VALUES (?, 'GBP', '1', '11', ?)",
@@ -192,6 +197,7 @@ def test_snapshot_refuses_a_malformed_stale_flag_or_price_date(store, changes):
             cash=Decimal("1"),
             equity=Decimal("1"),
             positions=[position],
+            markets={"XYZ": "LSE"},
         )
 
 
@@ -204,6 +210,7 @@ def test_latest_snapshot(store):
             cash=Decimal(cash),
             equity=Decimal(cash),
             positions=(),
+            markets={},
         )
     assert store.latest_snapshot().cash == Decimal("3")
 
@@ -224,4 +231,5 @@ def test_snapshot_refuses_malformed_positions(store, position):
             cash=Decimal("1"),
             equity=Decimal("1"),
             positions=[position],
+            markets={"XYZ": "LSE"},
         )

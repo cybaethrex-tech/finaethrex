@@ -54,7 +54,7 @@ from typing import Any
 
 from finaethrex.analyst.models import EvidenceItem, EvidenceKind, FundamentalsSnapshot
 from finaethrex.data.fx import RateRow, check_pair
-from finaethrex.data.provider import DataError
+from finaethrex.data.provider import DataError, UnknownSymbol
 from finaethrex.markets import MarketError, check_listing
 from finaethrex.risk.gate import SYMBOL_RE
 from finaethrex.screener.models import Bar, Fundamentals, Instrument
@@ -437,7 +437,7 @@ class FileDataProvider:
     def _symbol(self, symbol: str, as_of: date) -> SymbolData:
         known = self._known(as_of)
         if symbol not in known:
-            raise DataError(f"{symbol} is not in {self.root / MANIFEST}")
+            raise UnknownSymbol(f"{symbol} is not in {self.root / MANIFEST}")
         return known[symbol]
 
     def symbols(self) -> tuple[str, ...]:
@@ -446,7 +446,7 @@ class FileDataProvider:
     def name(self, symbol: str) -> str:
         data = self._load()
         if symbol not in data:
-            raise DataError(f"{symbol} is not in {self.root / MANIFEST}")
+            raise UnknownSymbol(f"{symbol} is not in {self.root / MANIFEST}")
         return data[symbol].name
 
     def universe(
@@ -513,11 +513,11 @@ class FileDataProvider:
     def currency(self, symbol: str) -> str:
         data = self._load()
         if symbol not in data:
-            raise DataError(f"{symbol} is not in {self.root / MANIFEST}")
+            raise UnknownSymbol(f"{symbol} is not in {self.root / MANIFEST}")
         return data[symbol].currency
 
     def market(self, symbol: str) -> str:
         data = self._load()
         if symbol not in data:
-            raise DataError(f"{symbol} is not in {self.root / MANIFEST}")
+            raise UnknownSymbol(f"{symbol} is not in {self.root / MANIFEST}")
         return data[symbol].market

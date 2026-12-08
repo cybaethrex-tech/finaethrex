@@ -34,6 +34,8 @@ class SkipReason(StrEnum):
     FX_RATE_MISSING = "fx_rate_missing"  # another currency with no fresh rate in the account
     # an agreed sell that is not proposed
     NOT_HELD = "not_held"
+    # the holding's stored market is not its review's (none recorded): exit it by hand
+    HOLDING_MARKET_MISMATCH = "holding_market_mismatch"
 
 
 @dataclass(frozen=True)

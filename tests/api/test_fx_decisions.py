@@ -9,6 +9,7 @@ from decimal import Decimal
 from finaethrex.risk import Code, Decision, ExchangeRate, Position
 from finaethrex.store import ApprovalDecision
 from tests.api.helpers import NOW, add_entry, login, post
+from tests.markets.helpers import markets_for
 
 RATE = ExchangeRate("GBPUSD", Decimal("1.25"), NOW.date())  # a Friday
 SPY = Position("SPY", 10, Decimal("500"), "USD")
@@ -23,6 +24,7 @@ def snapshot_with(store, at, rates=(RATE,)):
         cash=Decimal(100000),
         equity=Decimal(100000),
         positions=tuple(held.values()),
+        markets=markets_for(tuple(held.values())),
         fx_rates=rates,
     )
 

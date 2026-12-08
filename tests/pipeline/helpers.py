@@ -54,12 +54,13 @@ def run(
     data: Path = SAMPLE,
     llm=None,
     analyst: str = "stub",
+    provider=None,
 ) -> WeeklyResult:
     clock = clock or Ticker()
     cash = None if store.latest_snapshot() is not None else starting_cash
     return run_weekly(
         store,
-        FileDataProvider(data),
+        provider or FileDataProvider(data),
         llm or stub_client(data),
         CONFIGS,
         PipelineAccount(store, ZONE, cash),

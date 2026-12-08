@@ -70,7 +70,7 @@ def proposal_row(store: Store, order, **values) -> dict:
 
 def test_the_migration_is_number_11_and_follows_market_dates():
     names = [(m.version, m.name) for m in load_migrations()]
-    assert names[PREVIOUS - 1 :] == [(10, "market_dates"), (11, "markets")]
+    assert names[PREVIOUS - 1 : PREVIOUS + 1] == [(10, "market_dates"), (11, "markets")]
 
 
 def test_the_markets_table_equals_the_python_markets(conn):
@@ -193,8 +193,8 @@ def test_the_migration_applies_to_a_copy_of_a_database_at_the_previous_number(tm
     copy_path = tmp_path / "copy.db"
     shutil.copy(old_path, copy_path)
     conn = connect(copy_path)
-    assert migrate(conn, T0) == (11,)
-    assert migrate(conn, T0) == ()  # applied once, its hash recorded and checked
+    assert migrate(conn, T0, load_migrations()[: PREVIOUS + 1]) == (11,)
+    assert migrate(conn, T0, load_migrations()[: PREVIOUS + 1]) == ()  # applied once, checked
     (sha,) = conn.execute("SELECT sha256 FROM schema_migrations WHERE version = 11").fetchone()
     assert sha == load_migrations()[10].sha256
 
@@ -380,8 +380,9 @@ def test_the_database_accepts_an_exit_whose_market_fits_or_is_unknown(
     insert(store.conn, "proposals", row)
 
 
-def test_an_exit_written_by_the_store_has_no_market_yet(store):
-    """PR 4.1b fills it from the holding; until then it is NULL, as the design says."""
+def test_an_exit_of_a_symbol_no_snapshot_holds_has_no_market(store):
+    """From 0012 the store fills an exit's market from its holding
+    (tests/store/test_holding_markets.py); with no snapshot there is none."""
     p = store.add_exit_proposal(exit_order("AAPL", 10), at(0), source="manual", reason="x")
     assert p.market is None
 

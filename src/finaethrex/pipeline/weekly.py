@@ -8,21 +8,27 @@ Steps, in order (``STEPS``):
    ``rerun``), or if a run
    for the same as_of has already succeeded (unless ``rerun``); otherwise start the run
    and record how it was started (as_of, live or stub analyst, data directory, rerun).
-2. **universe**: load every instrument from the data provider, cut at as_of.
+2. **universe**: load every instrument from the data provider, cut at as_of. Read the
+   market corrections, the previous snapshot's markets and the markets held shares were
+   bought in, once for the run, and screen each held share in its own market.
 3. **screen**: screen it and record the result and the selected candidates.
-4. **packs**: mark each held position at its last close on or before as_of, flagging
-   it stale when that close is older than the screener's staleness limit. Mark the
-   exchange rate for each currency other than the base that the universe or a holding
-   uses, flagging it stale when it is older than ``max_rate_age_weekdays`` (a risk
-   limit: the gate ages the same rate again at each later check). Build an
-   evidence pack for each selected candidate and each held position that is not stale.
+4. **packs**: stamp each held position with its market (its latest correction, else
+   the one the previous snapshot stored, else the one it was bought in, else the data
+   source's; a disagreement, a market that does not fit or a data-source failure is
+   noted and listed on Home, never fails the run) and mark it at its last close on or before
+   as_of, flagging it stale when that close is older than the screener's staleness
+   limit. Mark the exchange rate for each currency other than the base that the
+   universe or a holding uses, flagging it stale when it is older than
+   ``max_rate_age_weekdays`` (a risk limit: the gate ages the same rate again at each
+   later check). Build an evidence pack for each selected candidate and each held
+   position that is not stale and has a market.
 5. **analyst**: run the analyst over them (two agreeing calls per symbol).
-6. **snapshot**: record the account for this run: cash, and the positions as marked in
-   the packs step. Its equity is the equity used for risk: a stale or unpriced holding
-   keeps its last known price, for display, but counts as zero, and a holding in
-   another currency is recorded but left out (it cannot be valued without FX). Taken
-   before the proposer so it sizes against current prices, and so nothing that can
-   fail runs after proposals are written except finish.
+6. **snapshot**: record the account for this run: cash, and the positions as marked and
+   stamped in the packs step. Its equity is the equity used for risk: a stale or
+   unpriced holding keeps its last known price, for display, but counts as zero, and a
+   holding in another currency is recorded but left out (it cannot be valued without
+   FX). Taken before the proposer so it sizes against current prices, and so nothing
+   that can fail runs after proposals are written except finish.
 7. **proposer**: size, price, gate and log the proposals.
 8. **finish**: mark the run succeeded.
 
@@ -49,8 +55,16 @@ from finaethrex.account import AccountProvider
 from finaethrex.analyst import AnalystConfig, LLMClient, RunSummary, Subject, run_analyst
 from finaethrex.analyst import load_config as load_analyst_config
 from finaethrex.analyst.stub import STUB_MODEL, StubClient, stub_config
-from finaethrex.data import DataProvider, build_subjects, mark_to_market
+from finaethrex.data import (
+    DataProvider,
+    apply_holding_markets,
+    build_subjects,
+    holding_markets,
+    mark_to_market,
+    own_markets,
+)
 from finaethrex.data.fx import FxRate, MissingRate, mark_rates
+from finaethrex.data.provider import DataError, UnknownSymbol
 from finaethrex.markets import BASE_MARKET, MARKETS, market_date
 from finaethrex.pipeline.config import PipelineConfig, load_pipeline_config
 from finaethrex.proposer import ProposerConfig, ProposerSummary, propose
@@ -138,6 +152,13 @@ class WeeklyResult:
     screen: ScreenResult | None = None
     subjects: tuple[Subject, ...] = ()
     held: tuple[Position, ...] = ()  # held positions marked at as_of, stale ones flagged
+    markets: dict[str, str | None] = field(default_factory=dict)  # each holding's market
+    # Read once, in the universe step, and used by every later step of the run: the
+    # market corrections, the previous snapshot's markets, and the markets held shares
+    # were bought in. A correction recorded during the run applies from the next one.
+    corrections: dict[str, str] = field(default_factory=dict)
+    stored_markets: dict[str, str | None] = field(default_factory=dict)
+    bought_markets: dict[str, str] = field(default_factory=dict)
     rates: dict[str, FxRate | MissingRate] = field(default_factory=dict)  # by currency
     analyst: RunSummary | None = None
     snapshot: AccountSnapshot | None = None
@@ -292,9 +313,24 @@ class WeeklyRun:
 
     def universe(self) -> None:
         if self.preloaded is not None:  # loaded and checked before the run started
-            self.result.universe = self.preloaded
-            return
-        self.result.universe = self.provider.universe(self.as_of, market_dates=self.market_dates)
+            universe = self.preloaded
+        else:
+            universe = self.provider.universe(self.as_of, market_dates=self.market_dates)
+        # Each held share is screened in its own market (a correction, else the stored
+        # market, else the one it was bought in): if the screener picks it, it is then
+        # reviewed and sold in the holding's market. Read once for the whole run.
+        previous = self.store.latest_snapshot()
+        self.result.corrections = self.store.market_corrections()
+        self.result.stored_markets = {} if previous is None else dict(previous.markets)
+        self.result.bought_markets = self.store.bought_markets()
+        own = own_markets(
+            set(self.result.stored_markets) | set(self.result.bought_markets),
+            self.result.stored_markets,
+            self.result.corrections,
+            self.result.bought_markets,
+        )
+        self.result.universe, notes = apply_holding_markets(universe, own)
+        self.result.notes += notes
 
     def screen(self) -> None:
         result = screen(
@@ -309,12 +345,42 @@ class WeeklyRun:
 
     def packs(self) -> None:
         state = self.account.account_state(self.clock())
-        held = mark_to_market(
+        held = mark_to_market(  # first: a currency mismatch is the plainer error
             state.positions,
             self.provider,
             self.as_of,
             self.configs.calendar,
             max_stale=self.configs.screener.eligibility.max_stale_trading_days,
+        )
+        # Each holding keeps its own market (correction, stored, bought: as read in the
+        # universe step); only one without is stamped from the data source. Nothing
+        # here fails the run: a disputed or unfit market is noted and listed on Home.
+        self.result.markets, notes, issues = holding_markets(
+            state.positions,
+            self.provider,
+            self.result.stored_markets,
+            corrections=self.result.corrections,
+            bought=self.result.bought_markets,
+        )
+        # A holding the data source failed on is unpriced (one bad holding never fails
+        # the run, PR #13): keep the error itself in a note.
+        for p in held:
+            if p.price_date is None:
+                try:
+                    self.provider.currency(p.symbol)
+                except UnknownSymbol:
+                    pass
+                except DataError as exc:
+                    notes += (
+                        f"{p.symbol}: the data source failed on it ({exc}), so it is "
+                        "unpriced and counted as zero",
+                    )
+        # Every holding left without a market, stale ones too, as Home lists them.
+        unmarked = sorted({p.symbol for p in held if self.result.markets[p.symbol] is None})
+        self.result.notes += notes + tuple(
+            f"{symbol} has no recorded market, so it is not reviewed; it can still be "
+            "exited by hand"
+            for symbol in unmarked
         )
         self.result.held = held
         self.result.rates = mark_rates(
@@ -326,14 +392,26 @@ class WeeklyRun:
         )
         # A stale holding is not sent to the analyst: its view would rest on old
         # prices. It is listed under Needs attention from the snapshot instead.
+        skipped: list[str] = []
+
+        def skip(symbol: str, why: str) -> None:
+            issues[symbol] = why
+            skipped.append(why)
+
         self.result.subjects = build_subjects(
             self.store,
             self.run_id,
             self.provider,
             self.as_of,
             [p for p in held if not p.stale],
+            markets=self.result.markets,
             clock=self.clock,
+            on_skip=skip,
         )
+        self.result.notes += tuple(skipped)
+        now = self.clock()
+        for symbol, detail in sorted(issues.items()):
+            self.store.add_holding_market_issue(self.run_id, symbol, detail, now)
 
     def analyst(self) -> None:
         self.result.analyst = run_analyst(
@@ -373,6 +451,7 @@ class WeeklyRun:
             cash=state.cash,
             equity=equity,
             positions=positions,
+            markets=self.result.markets,
             run_id=self.run_id,
             fx_rates=rates,
         )

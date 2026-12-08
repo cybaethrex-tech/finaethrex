@@ -123,6 +123,8 @@ python -m finaethrex.pipeline weekly --analyst stub --data sample_data \
 python -m finaethrex.pipeline weekly --analyst live --data DIR --db finaethrex.db
 # close a run left open by a crash (refuses a run that has finished)
 python -m finaethrex.pipeline abandon --run ID --db finaethrex.db
+# put a holding's stored market right, with a reason (append-only, see below)
+finaethrex-correct-market --db finaethrex.db --symbol SYMBOL --market LSE --reason "..."
 ```
 
 `--analyst` has no default. `--as-of` defaults to the last trading day strictly
@@ -141,6 +143,25 @@ the same stored rate but ages it to the moment of the click: once it is too old 
 entry is blocked until a fresh run or a data refresh. Exits never need a rate.
 A second run for an as_of that already succeeded needs `--rerun`. If a step fails, the
 run is recorded as failed with the step and error, and nothing from it can be approved.
+Each holding carries its market in the account snapshot. A run uses the holding's own
+market: its latest correction, else the market stored in the snapshot, else the market
+of the proposal it was bought through; only a holding with none of these takes the data
+source's listing. Markets, corrections included, are read once, at the start of a run.
+One bad holding never fails the run. If the data source lists a holding in another
+market, the holding keeps its own (it is screened, reviewed and sold there), and the run
+notes the disagreement with the correction command and lists it on Home under Action
+needed. A recorded market that does not fit the symbol, or a data-source failure on a
+holding with no market of its own, leaves that holding without a market for the run:
+noted and listed, not reviewed. Snapshots are append-only, so the way to put a market
+right is `finaethrex-correct-market` (also `python -m finaethrex.store.correct_market`):
+it records one correction with the old and new market, the reason and who made it
+(`--who`, default the current user), and refuses a market that does not fit the symbol
+or the holding's currency, or a symbol not held in the account. Correct to the right
+market whichever side is wrong: a correction takes precedence over the data source. The
+next run uses the correction entered last, stamps the new snapshot with it, and, if the
+data source still disagrees, says so in a run note. Corrections are never edited or
+deleted. A holding with no recorded market is not reviewed by the analyst, the run notes
+it, Home lists it, and it can still be exited by hand.
 `sample_data/` is invented (`python scripts/make_sample_data.py` regenerates it).
 
 ## Dashboard

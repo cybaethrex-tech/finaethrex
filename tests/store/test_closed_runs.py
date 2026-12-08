@@ -52,6 +52,7 @@ def add_snapshot(store: Store, run_id: int | None):
         cash=Decimal("100"),
         equity=Decimal("100"),
         positions=(),
+        markets={},
         run_id=run_id,
     )
 

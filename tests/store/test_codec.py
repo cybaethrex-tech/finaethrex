@@ -123,6 +123,11 @@ def test_database_refuses_non_canonical_timestamps(conn, stamp):
 
 def test_database_allows_negative_cash(store):
     snap = store.add_snapshot(
-        taken_at=at(0), currency="GBP", cash=Decimal("-12.50"), equity=Decimal("0"), positions=()
+        taken_at=at(0),
+        currency="GBP",
+        cash=Decimal("-12.50"),
+        equity=Decimal("0"),
+        positions=(),
+        markets={},
     )
     assert str(snap.cash) == "-12.50"

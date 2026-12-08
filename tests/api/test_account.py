@@ -9,6 +9,7 @@ from finaethrex.account import AccountUnavailable, SnapshotAccountProvider, day_
 from finaethrex.risk import Position
 from finaethrex.store import Store, connect, migrate
 from tests.api.helpers import ZONE
+from tests.markets.helpers import markets_for
 from tests.store.helpers import build_approved, send
 
 
@@ -36,6 +37,7 @@ def test_the_state_comes_from_the_latest_snapshot(store):
             cash=Decimal(cash),
             equity=Decimal(cash) + 50,
             positions=pos,
+            markets=markets_for(pos),
         )
     state = SnapshotAccountProvider(store, ZONE).account_state(
         datetime(2026, 11, 23, 12, tzinfo=UTC)
@@ -53,6 +55,7 @@ def test_placed_orders_come_from_the_sent_orders(store):
         cash=Decimal("100000"),
         equity=Decimal("100000"),
         positions=(),
+        markets={},
     )
     chain = build_approved(store)  # store helpers run on Monday 2026-11-23 from 09:00
     send(store, chain)  # sent 09:06:51 on Monday

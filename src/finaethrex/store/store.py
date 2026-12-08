@@ -53,6 +53,7 @@ from finaethrex.store.models import (
     Fill,
     FillLeg,
     FillSide,
+    MarketCorrection,
     OrderEvent,
     OrderMode,
     OrderRecord,
@@ -344,7 +345,9 @@ def _fill(r: sqlite3.Row) -> Fill:
 
 def _snapshot_record(r: sqlite3.Row) -> AccountSnapshot:
     # Snapshots written before the stale flag existed have no stale, price_date or
-    # price_age keys: they read back as fresh, with the price's age unknown.
+    # price_age keys: they read back as fresh, with the price's age unknown. Those
+    # written before 0012 have no market key: their holdings read back with no market.
+    items = decode_json(r["positions_json"])
     positions = tuple(
         Position(
             p["symbol"],
@@ -355,7 +358,7 @@ def _snapshot_record(r: sqlite3.Row) -> AccountSnapshot:
             price_date=None if p.get("price_date") is None else decode_date(p["price_date"]),
             price_age=p.get("price_age"),
         )
-        for p in decode_json(r["positions_json"])
+        for p in items
     )
     return AccountSnapshot(
         r["id"],
@@ -369,6 +372,20 @@ def _snapshot_record(r: sqlite3.Row) -> AccountSnapshot:
             ExchangeRate(x["pair"], x["rate"], decode_date(x["date"]))
             for x in decode_json(r["fx_rates_json"])
         ),
+        {p["symbol"]: p.get("market") for p in items},
+    )
+
+
+def _correction(r: sqlite3.Row) -> MarketCorrection:
+    return MarketCorrection(
+        r["id"],
+        r["symbol"],
+        r["currency"],
+        r["old_market"],
+        r["new_market"],
+        r["reason"],
+        r["who"],
+        decode_ts(r["corrected_at"]),
     )
 
 
@@ -902,7 +919,8 @@ class Store:
 
         The proposer passes the inputs behind its prices; the database checks that they
         fit the proposal (migration 0005). The market is not an argument: it is copied
-        from the analysis's candidate, so no caller can pass a wrong one (0011)."""
+        from the analysis's candidate, so no caller can pass a wrong one (0011). For an
+        exit of a holding it must also be the holding's, which the candidate has (0012)."""
         analysis = self._get("analyses", _int(analysis_id, "analysis_id"))
         candidate = self._get("candidates", analysis["candidate_id"])
         if candidate["market"] is None:
@@ -915,6 +933,17 @@ class Store:
             raise StoreError(
                 f"order symbol {values['symbol']!r} does not match the analysis "
                 f"symbol {analysis['symbol']!r}"
+            )
+        held, market = (
+            self.holding_market(values["symbol"]) if values["intent"] == "exit" else (False, None)
+        )
+        if held and market != candidate["market"]:
+            # The review candidate takes the holding's market (held_candidate), so this
+            # means it was built from somewhere else: refuse rather than pick one.
+            where = "with no market" if market is None else f"in the {market} market"
+            raise StoreError(
+                f"{values['symbol']} is held {where}, but its candidate {candidate['id']} "
+                f"is in the {candidate['market']} market: an exit takes the holding's (0012)"
             )
         values.update(
             run_id=analysis["run_id"],
@@ -1000,6 +1029,11 @@ class Store:
         Only exits are allowed here; entries must always come from an analysis. ``reason``
         is required. ``run_id`` is optional, since a manual exit can happen outside a run.
         The risk gate still derives the real intent and blocks a disguised entry.
+
+        The market is not an argument: it is the holding's, in the latest snapshot (the
+        one the account provider reads), so no caller can leave it blank (0012). It is
+        None only for a holding with no recorded market, or a symbol not held (which
+        the gate blocks): exits are never refused for it.
         """
         source = _enum(ProposalSource, source, "source")
         if source is ProposalSource.ANALYSIS:
@@ -1016,9 +1050,22 @@ class Store:
             analysis_id=None,
             source=source.value,
             reason=reason,
+            market=self.holding_market(values["symbol"])[1],
         )
         row_id = self._insert("proposals", values)
         return _proposal(self._get("proposals", row_id))
+
+    def holding_market(self, symbol: str) -> tuple[bool, str | None]:
+        """Whether the latest snapshot holds ``symbol``, and the market stored with it.
+        The same snapshot and the same reading as the 0012 trigger."""
+        row = _row(
+            self.conn,
+            "SELECT positions_json FROM account_snapshots ORDER BY taken_at DESC, id DESC LIMIT 1",
+        )
+        for p in [] if row is None else decode_json(row["positions_json"]):
+            if p["symbol"] == symbol:
+                return True, p.get("market")
+        return False, None
 
     def _proposal_values(self, order: Order, created_at: datetime) -> dict[str, Any]:
         if not isinstance(order, Order):
@@ -1189,9 +1236,15 @@ class Store:
         cash: Decimal,
         equity: Decimal,
         positions: Iterable[Position],
+        markets: Mapping[str, str | None],
         run_id: int | None = None,
         fx_rates: Iterable[ExchangeRate] = (),
     ) -> AccountSnapshot:
+        """Record the account. ``markets`` gives each position's market, as the data
+        layer stamped it: an entry for every position, None only for a holding whose
+        market was never stamped and that the data source does not list (0012)."""
+        if not isinstance(markets, Mapping):
+            raise StoreError("markets must map each held symbol to its market")
         rates = []
         for i, r in enumerate(fx_rates):
             if not isinstance(r, ExchangeRate) or not isinstance(r.rate, Decimal):
@@ -1219,6 +1272,14 @@ class Store:
                 _int(p.price_age, f"positions[{i}].price_age")
                 if p.price_age < 0:
                     raise StoreError(f"positions[{i}].price_age must not be negative")
+            if p.symbol not in markets:
+                raise StoreError(f"markets has no entry for {p.symbol}")
+            market = markets[p.symbol]
+            if market is not None:
+                try:
+                    check_listing(p.symbol, market, p.currency, f"positions[{i}]")
+                except MarketError as exc:
+                    raise StoreError(str(exc)) from exc
             items.append(
                 {
                     "symbol": _text(p.symbol, f"positions[{i}].symbol"),
@@ -1228,8 +1289,12 @@ class Store:
                     "stale": p.stale,
                     "price_date": None if p.price_date is None else p.price_date.isoformat(),
                     "price_age": p.price_age,
+                    "market": market,
                 }
             )
+        extra = sorted(set(markets) - {item["symbol"] for item in items})
+        if extra:
+            raise StoreError(f"markets names {', '.join(extra)}, which is not a position")
         row_id = self._insert(
             "account_snapshots",
             {
@@ -1243,6 +1308,145 @@ class Store:
             },
         )
         return _snapshot_record(self._get("account_snapshots", row_id))
+
+    def add_market_correction(
+        self, symbol: str, market: str, *, reason: str, who: str, corrected_at: datetime
+    ) -> MarketCorrection:
+        """Correct a holding's market by hand (0012): the next run uses it, even over a
+        data source that disagrees. The symbol must be in the account: in the latest
+        snapshot, or bought (filled) since through a proposal. The new market must fit
+        the symbol and the holding's currency. Corrections go by entry order: the one
+        entered last is the one in force, whatever its timestamp."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise StoreError("a market correction needs a reason")
+        if not isinstance(who, str) or not who.strip():
+            raise StoreError("a market correction needs who made it")
+        snap = _row(
+            self.conn,
+            "SELECT id, positions_json FROM account_snapshots"
+            " ORDER BY taken_at DESC, id DESC LIMIT 1",
+        )
+        held = [] if snap is None else decode_json(snap["positions_json"])
+        holding = next((p for p in held if p["symbol"] == symbol), None)
+        if holding is None:
+            holding = self._bought_since(symbol)
+        if holding is None:
+            raise StoreError(f"{symbol} is not held in the account: nothing to correct")
+        try:
+            check_listing(symbol, market, holding["currency"], f"correction of {symbol}")
+        except MarketError as exc:
+            raise StoreError(str(exc)) from exc
+        snapshot_id = None if snap is None else snap["id"]
+        # The market in force: a correction entered since the latest snapshot (the last
+        # one entered), else the holding's own.
+        since = _row(
+            self.conn,
+            "SELECT new_market FROM holding_market_corrections"
+            " WHERE symbol = ? AND snapshot_id IS ? ORDER BY id DESC LIMIT 1",
+            (symbol, snapshot_id),
+        )
+        row_id = self._insert(
+            "holding_market_corrections",
+            {
+                "symbol": symbol,
+                "currency": holding["currency"],
+                "old_market": holding.get("market") if since is None else since["new_market"],
+                "new_market": market,
+                "reason": reason.strip(),
+                "who": who.strip(),
+                "corrected_at": self._encode(encode_ts, corrected_at, "corrected_at"),
+                "snapshot_id": snapshot_id,
+            },
+        )
+        return _correction(self._get("holding_market_corrections", row_id))
+
+    def _bought_since(self, symbol: str) -> dict[str, Any] | None:
+        """A symbol held through the fills ledger (bought more than sold), with the
+        currency and market of the proposal it was last bought through."""
+        row = _row(
+            self.conn,
+            "SELECT sum(CASE f.side WHEN 'buy' THEN f.qty ELSE -f.qty END) AS net"
+            " FROM fills f JOIN orders o ON o.id = f.order_id"
+            " JOIN proposals p ON p.id = o.proposal_id WHERE p.symbol = ?",
+            (symbol,),
+        )
+        if row is None or not row["net"] or row["net"] <= 0:
+            return None
+        bought = _row(
+            self.conn,
+            "SELECT p.currency, p.market FROM fills f JOIN orders o ON o.id = f.order_id"
+            " JOIN proposals p ON p.id = o.proposal_id"
+            " WHERE p.symbol = ? AND f.side = 'buy' ORDER BY f.id DESC LIMIT 1",
+            (symbol,),
+        )
+        return {"currency": bought["currency"], "market": bought["market"]}
+
+    def bought_markets(self) -> dict[str, str]:
+        """For each symbol held through the fills ledger (bought more than sold), the
+        market of the proposal it was last bought through, which the store checked when
+        the proposal was written. A holding takes its market from here before the data
+        source (0012)."""
+        rows = _rows(
+            self.conn,
+            "SELECT p.symbol, p.market FROM fills f JOIN orders o ON o.id = f.order_id"
+            " JOIN proposals p ON p.id = o.proposal_id"
+            " WHERE f.side = 'buy' AND p.market IS NOT NULL"
+            " AND (SELECT sum(CASE g.side WHEN 'buy' THEN g.qty ELSE -g.qty END)"
+            "      FROM fills g JOIN orders go ON go.id = g.order_id"
+            "      JOIN proposals gp ON gp.id = go.proposal_id WHERE gp.symbol = p.symbol) > 0"
+            " ORDER BY f.id",
+        )
+        return {r["symbol"]: r["market"] for r in rows}
+
+    def add_holding_market_issue(
+        self, run_id: int, symbol: str, detail: str, noted_at: datetime
+    ) -> None:
+        """A holding whose market needs the owner's attention, noted by a run (0012):
+        Home lists those of the run that wrote the latest snapshot."""
+        if not isinstance(detail, str) or not detail.strip():
+            raise StoreError("a holding market issue needs a detail")
+        self._insert(
+            "holding_market_issues",
+            {
+                "run_id": _int(run_id, "run_id"),
+                "symbol": symbol,
+                "detail": detail.strip(),
+                "noted_at": self._encode(encode_ts, noted_at, "noted_at"),
+            },
+        )
+
+    def latest_holding_market_issues(self) -> dict[str, str]:
+        """The holding market issues of the latest run that took a snapshot (the run
+        whose markets the account now carries)."""
+        row = _row(
+            self.conn,
+            "SELECT run_id FROM account_snapshots WHERE run_id IS NOT NULL"
+            " ORDER BY taken_at DESC, id DESC LIMIT 1",
+        )
+        return {} if row is None else self.holding_market_issues(row["run_id"])
+
+    def holding_market_issues(self, run_id: int) -> dict[str, str]:
+        """The run's holding market issues, by symbol (the last noted for each)."""
+        rows = _rows(
+            self.conn,
+            "SELECT symbol, detail FROM holding_market_issues WHERE run_id = ? ORDER BY id",
+            (_int(run_id, "run_id"),),
+        )
+        return {r["symbol"]: r["detail"] for r in rows}
+
+    def get_market_corrections(self, symbol: str) -> tuple[MarketCorrection, ...]:
+        """A symbol's corrections, in the order they were entered."""
+        rows = _rows(
+            self.conn,
+            "SELECT * FROM holding_market_corrections WHERE symbol = ? ORDER BY id",
+            (symbol,),
+        )
+        return tuple(_correction(r) for r in rows)
+
+    def market_corrections(self) -> dict[str, str]:
+        """The market of the last correction entered for each corrected symbol."""
+        rows = _rows(self.conn, "SELECT * FROM holding_market_corrections ORDER BY id")
+        return {r["symbol"]: r["new_market"] for r in rows}
 
     def orders_sent_between(self, start: datetime, end: datetime) -> tuple[Order, ...]:
         """The orders sent at or after ``start`` and before ``end``, oldest first, as the

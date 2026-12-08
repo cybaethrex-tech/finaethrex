@@ -21,6 +21,7 @@ from finaethrex.screener import TradingCalendar
 from finaethrex.screener import load_config as load_screener_config
 from finaethrex.store import Store, connect, migrate
 from finaethrex.trading_mode import TradingMode
+from tests.markets.helpers import markets_for
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 SPEC = json.loads((FIXTURES / "api" / "run.json").read_text())
@@ -104,10 +105,17 @@ def proposal_id(store: Store, symbol: str) -> int:
     return row[0]
 
 
-def add_snapshot(store: Store, cash: str, positions: tuple[Position, ...], taken_at: datetime):
+def add_snapshot(
+    store: Store, cash: str, positions: tuple[Position, ...], taken_at: datetime, *, us=()
+):
     equity = Decimal(cash) + sum((p.last_price * p.qty for p in positions), Decimal(0))
     return store.add_snapshot(
-        taken_at=taken_at, currency="GBP", cash=Decimal(cash), equity=equity, positions=positions
+        taken_at=taken_at,
+        currency="GBP",
+        cash=Decimal(cash),
+        equity=equity,
+        positions=positions,
+        markets=markets_for(positions, us),
     )
 
 

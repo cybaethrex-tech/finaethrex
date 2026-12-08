@@ -132,6 +132,7 @@ def test_held_positions_are_reviewed_and_marked_to_market(store):
         cash=Decimal("90000"),
         equity=Decimal("91000"),
         positions=[Position("QVRN", 100, Decimal("10.00"), "GBP")],
+        markets={"QVRN": "LSE"},
     )
     result = run(store, clock=clock, starting_cash=None)
     review = [s for s in result.subjects if s.mode is Mode.REVIEW]
@@ -255,6 +256,7 @@ def test_a_holding_in_another_currency_than_its_listing_fails_the_run_before_any
         cash=Decimal("90000"),
         equity=Decimal("91000"),
         positions=[Position("QXDL.US", 10, Decimal("10.00"), "GBP")],
+        markets={"QXDL.US": None},  # never stamped: the data source's listing is used
     )
     with pytest.raises(StepFailed) as info:
         run(store, clock=clock, starting_cash=None)

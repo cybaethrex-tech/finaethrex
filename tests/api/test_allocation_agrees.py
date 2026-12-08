@@ -35,6 +35,7 @@ from tests.api.test_holdings_breakdown import (
     where,
 )
 from tests.api.test_home import empty_store
+from tests.markets.helpers import markets_for
 
 STALE = Position("HSBA", 300, Decimal("12.50"), "GBP", stale=True, price_date=date(2026, 11, 2))
 NOT_ADDED = "not added to pounds"
@@ -160,6 +161,7 @@ def snapshot_store(positions, rates, cash=Decimal(50000), equity=Decimal(50000))
         cash=cash,
         equity=equity,
         positions=positions,
+        markets=markets_for(positions, us=("AAPL.US",)),
         fx_rates=rates,
     )
     return store
@@ -369,6 +371,7 @@ def two_snapshots(positions, rates, equity=Decimal(70000)):
             cash=Decimal(50000),
             equity=eq,
             positions=positions,
+            markets=markets_for(positions, us=("AAPL.US",)),
             fx_rates=rates,
         )
     return store

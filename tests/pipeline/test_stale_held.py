@@ -11,6 +11,7 @@ import pytest
 from finaethrex.api import queries
 from finaethrex.risk import Position
 from finaethrex.store import RunStatus
+from tests.markets.helpers import markets_for
 from tests.pipeline.helpers import CASH, T0, new_store, run
 
 VELK = Position("VELK", 100, Decimal("6.00"), "GBP")
@@ -24,6 +25,7 @@ def holding(position: Position = VELK):
         cash=CASH,
         equity=CASH + position.last_price * position.qty,
         positions=(position,),
+        markets=markets_for((position,)),
     )
     return store
 
@@ -107,7 +109,12 @@ def test_needs_attention_does_not_offer_a_stale_holding_that_has_since_been_sold
     """Run 1's snapshot flags VELK stale, but a later snapshot shows it sold: there is
     nothing left to exit, so it must not be listed with run 1's quantity."""
     stale_store.add_snapshot(
-        taken_at=T0 + timedelta(days=1), currency="GBP", cash=CASH, equity=CASH, positions=()
+        taken_at=T0 + timedelta(days=1),
+        currency="GBP",
+        cash=CASH,
+        equity=CASH,
+        positions=(),
+        markets={},
     )
     assert "VELK" not in {i.symbol for i in queries.needs_attention(stale_store, 1)}
 
@@ -121,6 +128,7 @@ def test_needs_attention_shows_the_quantity_held_now_for_a_stale_holding(stale_s
         cash=CASH,
         equity=CASH,
         positions=(Position("VELK", 40, velk.last_price, "GBP", stale=True),),
+        markets={"VELK": "LSE"},
     )
     velk_item = {i.symbol: i for i in queries.needs_attention(stale_store, 1)}["VELK"]
     assert velk_item.held_qty == 40
