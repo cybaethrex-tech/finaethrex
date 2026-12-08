@@ -18,6 +18,8 @@ paper/live mode), so they did not block the merge. Fix these before other follow
 - PR #17 review (pre-existing, also on main): an answer of deeply nested brackets makes `json.loads` raise `RecursionError`, which nothing catches, so one answer ends the whole analyst run (`analyst/schema.py:152`). Catch it and return an unparseable fault.
 - PR #16: the quality report's repair count is blunt: yfinance marks every bar before a dividend it corrects, so a real price repair is hidden among rebuilt dividend adjustments (`data/importer/yahoo.py`, `data/quality.py`). Count price repairs and dividend repairs separately, or compute the dividend-adjusted series ourselves from traded prices and dividends so repair is only needed for prices. One history request per symbol is kept on purpose: a second one raises the chance of throttling, and a throttled symbol is skipped.
 - A genuine one-day move over the limit excludes a symbol for the whole lookback. Add a reviewed-moves list in config (symbol, date, note) that the guard accepts, so a verified real move doesn't keep a company out for two years. (Found on the first US import, 2026-12-07: MRNA.US, +177% on 2026-08-19.)
+- From the review of PR #56: a held position with no bars in the year before its market's date still fails the whole run, from its review pack (`data/packs.py` `build_subjects`). Catch DataError around the review pack, skip that review with `on_skip`, and record a holding issue.
+- From the review of PR #56: the dropped-candidate path catches only DataError, but `_scores` can raise TypeError or ValueError on malformed stored components, so one bad candidate could still fail the run (`data/packs.py`). Make `_scores` raise DataError, or catch those too.
 
 ## Other follow-ups
 
@@ -254,3 +256,8 @@ Rated below important. One line each.
 - A held position that is not stale but has no bars in the last year still fails the run. This was already so before #56; skip it with a note instead.
 - `check_pack` runs `check_listing` before the GBX check, so a GBX pack gets the listing error rather than the clearer GBX one.
 - An unpriced holding whose market has no calendar gets two notes (the no-calendar note and the stale/no-price listing); keep one.
+- A London holding with no market is priced at the earlier US date: dating at the run's earliest market date avoids look-ahead, but gives a London share a day-old price.
+- A review whose market rank or eligible count is unknown loses its rank text without any note; add one.
+- A dropped candidate gets only a run note and no outcome row. CLAUDE.md says every decision is logged with its inputs, reasoning and outcome; record an outcome for it.
+- `eligible_by_market` accepts 0 or a negative count; require a positive one.
+- Dropped candidates give one note each; give one note per market instead, plus an Action needed item when a whole market is dropped.
