@@ -88,6 +88,7 @@ def test_a_position_held_in_a_thin_market_is_still_reviewed():
             cash=CASH,
             equity=CASH + held.last_price * held.qty,
             positions=(held,),
+            markets={"QVRN": "LSE"},
         )
         configs = replace(CONFIGS, screener=replace(CONFIGS.screener, min_eligible_per_market=30))
         weekly = run_weekly(
