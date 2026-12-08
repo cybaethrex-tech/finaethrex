@@ -1,9 +1,12 @@
 # Outcome ledger, benchmarks and the outcomes view
 
 Status: **approved** by the owner on 8 December 2026 (decisions A to L, section 11), with
-changes to B, F and G and two additions, K and L, all folded in below. Revised after the
-coordinator's review (start day, touch rules, split check, benchmark window, cash rates,
-the baseline's config, guarding).
+changes to B, F and G and two additions, K and L, all folded in below. Revised after two
+review rounds:
+- round 1: start day, touch rules, split check, benchmark window, cash rates, the
+  baseline's config, guarding;
+- round 2: no fill on a session that opened before the run, avoid calls judged before
+  costs, twins dropped together, costs moved to L3, config decoding.
 Source: audit of 8 December 2026, Top 10 items 1 to 3, and its sections on track record
 and benchmarks.
 
@@ -48,12 +51,18 @@ the same way for all four groups, including agreed buys that were proposed:
   run's recorded market date otherwise). That gives the reference price and date, the
   limit (last close + 0.5%), the stop (limit − 2 × ATR) and the target (2R);
 - the proposer config is **the one recorded for that candidate's run**
-  (`proposer_runs.config_json`), decoded and checked against the recorded
-  `config_hash`. It is never the current config. A run with no proposer record, or a
-  config that doesn't hash back to its recorded hash, makes the candidate "not
-  simulated" with that reason;
-- a candidate the rule can't price (too few bars, a stale price, ATR 0) is "not
-  simulated" with the proposer's own skip reason.
+  (`proposer_runs.config_json`), never the current config:
+  - the recorded JSON must hash back to the recorded `config_hash`;
+  - only the pricing fields are decoded (ATR period and multiple, reward multiple,
+    slippage, price precision, maximum reference age), into a small ledger-side
+    value that `price_entry` reads. It is **not** rebuilt as a `ProposerConfig` and
+    is **not** checked against today's risk limits, so a config that is old but valid
+    for its time, for example one without `entry_markets`, still prices;
+  - each failure is its own "not simulated" reason: no proposer record for the run,
+    a hash mismatch, or "the recorded proposer config could not be decoded";
+- a candidate the rule can't price is "not simulated" with the proposer's own skip
+  reason: too few bars, a stale price, ATR 0, bad bars, or the calendar not covering
+  the window (`_CalendarNotCovered`, its own reason).
 
 A proposed buy is therefore in the ledger twice:
 
@@ -63,6 +72,12 @@ A proposed buy is therefore in the ledger twice:
 The two should agree, because both use that run's config. The baseline never mixes
 stored and recomputed terms. Only the baseline has no quantity: it reports returns and
 R, not money.
+
+**Twins are dropped together.** If a proposal is "not simulated" because its prices
+were revised (section 2), its baseline twin (same run, same candidate) is dropped
+from the baseline too, with the same reason. A baseline entry's own levels come from
+the current data and would otherwise pass. Keeping one twin and dropping the other
+would change which candidates each group contains.
 
 ## 2. Simulation rules (one proposal or baseline entry)
 
@@ -74,12 +89,23 @@ dividend-adjusted `adj_close` is **never read** by the ledger (L). Days are the 
 
 **Start.** D is the reference date. A is the run's as_of in that market: the run's as_of
 for London, the run's recorded market date otherwise. The first day that can fill is
-**the next trading day after the later of D and A**.
+**the first trading day after both D and A whose session opens strictly after the run
+finished** (`runs.finished_at`). The opening times are 08:00 Europe/London for LSE and
+09:30 America/New_York for US, each in the market's own zone. The build layer works
+this day out and passes it to the engine as `earliest_fill`.
 
-D can be up to `max_reference_age_trading_days` before A when a price was stale. Bars for
-the days between D and A may be backfilled later, but those days were already over when
-the proposal was made, so they are never fill days. This holds for approved, rejected
-and expired alike, so they are compared on the same terms (decision A).
+- D can be up to `max_reference_age_trading_days` before A when a price was stale.
+  Bars for the days between D and A may be backfilled later, but those days were
+  already over when the proposal was made, so they are never fill days.
+- A US run made in the London evening reads A as the last *finished* New York
+  session. For a run on Tuesday evening, A is Monday, but Tuesday's session opened
+  before the run, so Tuesday is not a fill day either. The first fill day is
+  Wednesday.
+- The run's finish time is later than every row it wrote, so every proposal, baseline
+  entry and call of a run starts on the same day.
+
+This holds for approved, rejected and expired alike, so they are compared on the same
+terms (decision A).
 
 **Prices revised since (likely split).** The bar dated D must be in the data, and its
 close must equal the terms' reference price within `price_revision_pct` (1%). Otherwise
@@ -132,9 +158,13 @@ close, and it is recomputed when new bars arrive. It is never counted as a win o
 **Data problems stop the simulation, they never guess.** Each of these stops it with a
 stated reason:
 
+- an evaluation date or a bar date that is not a plain date, or a price that is not a
+  positive Decimal of a sane size (no crash, whatever the input);
 - no bar on D;
 - prices revised since the proposal (above);
-- a missing bar on a trading day of the calendar;
+- a missing bar on a trading day of the calendar, including one on or before the
+  evaluation date after the symbol's bars stop (the data runs to that date, so a
+  symbol that stops short is missing data, not a trade still waiting);
 - a bar on a day that is not a trading day, out of order or repeated;
 - a bar that fails the data checks;
 - a calendar with no trading day within 31 days. That is a broken calendar, not a
@@ -150,8 +180,9 @@ The result is "not simulated: <reason>".
 - the return and the **R multiple** ((exit − entry) / (limit − stop), on the planned
   risk), each **after estimated costs and before costs**. After costs comes first
   everywhere (decision F, section 3);
-- the profit or loss, return × entry × quantity. The quantity is the one the risk module
-  set; the ledger never sizes;
+- the profit or loss: before costs, quantity × (exit − entry); after estimated costs,
+  quantity × (exit × (1 − sell%) − entry × (1 + buy%)). The quantity is the one the
+  risk module set; the ledger never sizes;
 - the trade's dividends are **not** included (traded prices). The benchmark over the
   same days is total return. This understates the trade, never flatters it (decision E).
   Every page that compares the two says so in words: "The benchmarks include reinvested
@@ -182,8 +213,12 @@ level) points, so L2's reader plugs in without the engine knowing where it came 
 **Pounds.** Portfolio-level results (totals across trades) are in pounds, against the
 trackers converted to pounds and SONIA. A US trade's pound figure converts the entry
 amount at the stored GBPUSD rate on or before the entry date, and the exit amount at
-the rate on or before the exit date, so the currency's move is in the result. The S&P
-500 tracker is converted at **the same series and the same dates**.
+the rate on or before the exit date, so the currency's move is in the result.
+
+The S&P 500 tracker's window is converted the same way, from the same GBPUSD series,
+at **its own window's dates**: its start level at the rate on or before its start
+date, its end level at the rate on or before its end date. The same rate-age check
+applies, and a stale rate gives "—".
 
 Rates come from the data source's own series (`fx/GBPUSD.csv`), the one the gate and
 holdings card read. The rate and its date are shown beside each converted figure, as
@@ -235,9 +270,18 @@ provider (around 19 December) adds a class, not a new path.
 | Cash, GBP | SONIA, daily, from the Bank of England's database (series IUDSOIA) | The real overnight sterling rate | A source class of its own (not yfinance). The BoE's terms are confirmed before L2 merges |
 | Cash, USD | SOFR, daily, from the New York Fed | The real overnight dollar rate | A source class of its own. The New York Fed's Terms of Use (newyorkfed.org/privacy/termsofuse, read 8 December 2026) allow use, copying and distribution for personal or business purposes, but every presentation of the data must carry their notice and disclaimer: "SOFR is subject to the Terms of Use posted at newyorkfed.org", the DTCC Solutions licence note, and no claim of endorsement. The page shows that notice wherever SOFR is used |
 
-Each cash rate becomes a daily total-return level: it starts at 1 and grows by each
-day's rate over its day count (ACT/365 for SONIA, ACT/360 for SOFR). Engine and pages then
-treat cash like any other benchmark series.
+Each cash rate becomes a daily total-return level. It starts at 1, and each published
+rate accrues over the calendar days until the next one (ACT/365 for SONIA, ACT/360
+for SOFR). The level is defined on **every trading session of the market it is
+compared in**:
+
+- SONIA on every LSE session;
+- SOFR on every NYSE session.
+
+On a session with no fixing of its own (a day SOFR is not published but NYSE
+trades), the level carries the last fixing's accrual forward, by calendar days at that
+rate. So the benchmark window's exact-date points always exist when the rate series
+does. Engine and pages then treat cash like any other benchmark series.
 
 Decision G covers these choices. **Terms:** yfinance is an unofficial wrapper for Yahoo's
 personal-use data, already the platform's source; nothing new is agreed to. The paid
@@ -253,9 +297,10 @@ Every analyst call row with a parsed verdict (`kind = 'call'`), and every outcom
 grouped as: **buy**, **avoid** (both calls agreed), **disagreed**, and for held
 positions **hold** and **sell**. Failed calls are counted, not measured.
 
-**Base price:** the **open of the next trading day after the later of the call's data
-date and the run's as_of in that market** (as in section 2). A call is made after the
-close, so the close itself could not have been traded.
+**Base price:** the **open of the first fill day of section 2**: the first trading day
+after the call's data date and the run's as_of in that market whose session opens
+after the run finished. A call is made after the close, so the close itself could not
+have been traded.
 
 **Horizons:** 1, 4, 13 and 26 weeks, which are 5, 20, 63 and 126 trading days in the
 market's calendar, to that day's close, on traded prices like the ledger (L). A horizon
@@ -264,7 +309,8 @@ too: the call's data-date close must still match, or the call is "not measured: 
 were revised".
 
 **Both bases (F):** every return and excess is shown after estimated costs first (one
-round trip, buy and sell legs as in section 3), then before costs.
+round trip, buy and sell legs as in section 3), then before costs. The one exception
+is judging an avoid call against the index (below).
 
 **Compared with:**
 
@@ -287,14 +333,19 @@ first and the one before costs beside it. A band with fewer than 20 resolved cal
 "too few to judge" instead of a rate. The audit notes all real proposals so far sit in
 0.55–0.62, so this will say "too few" for months, and that is the honest answer.
 
-A "buy" is good if it beats the index. An "avoid" is good if the share trails it, and
-it is shown as the share's excess return with the sign explained in words.
+A "buy" is good if it beats the index after costs. An "avoid" is good if the share
+trails the index, and it is judged **before costs only**. Charging the share costs
+the index doesn't pay would make every avoid look better than it was. The page says
+so beside the figure, and shows it as the share's excess return with the sign
+explained in words.
 
 ## 6. Look-ahead
 
 - **Fills.** A proposal's levels are its stored ones, set from bars on or before D. The
-  ledger fills only on **traded** prices dated after the later of D and A (L), and
-  never reads the dividend-adjusted close.
+  ledger fills only on **traded** prices of sessions after D and A that opened after
+  the run finished (L), and never reads the dividend-adjusted close.
+  - Test: a US run in the London evening cannot fill at the session that opened before
+    it.
   - Test: bars before D, and the bars between D and A, change nothing, even when they
     would have filled.
   - Test: a stale reference date with backfilled bars.
@@ -332,7 +383,7 @@ shows what the ledger said at the time. Decision H.
 The engine lives in `src/finaethrex/ledger/`:
 
 - `models.py`: frozen dataclasses (`Terms` with the reference date and price, the
-  market's as_of and the three levels; `Rules`, `Costs`, `TradeResult`,
+  market's as_of, the earliest fill day and the three levels; `Rules`, `Costs`, `TradeResult`,
   `BenchmarkPoint`, `BenchmarkWindow`);
 - `sim.py`:
   - `simulate(terms, bars, calendar, rules, costs, evaluate_to) -> TradeResult`;
@@ -380,29 +431,30 @@ Each PR is under about 600 lines of source; tests come on top. L3 does **not** c
 | --- | --- | --- |
 | L1 | Pure engine (`ledger/models.py`, `sim.py`, `config.py`, `config/ledger.toml`) and its rule tests: every row of section 2, start day, price-revision check, fill day, both cost figures, benchmark window, prefix and future-bars tests, boundary test | No |
 | L2 | Benchmarks: `benchmarks.csv`, importer support, the `market_data/benchmarks/` reader, SONIA and SOFR source classes with the cash-to-level rule, fixtures | No |
-| P1 | Only if L3 needs it: a public skip type from `proposer.price_entry` (today it raises a private `_Skipped`), and any new read-only store query for the cache key. Small, nothing else in it | **Yes** (proposer, store): stops at green CI |
-| L3 | `ledger/build.py`: reads the store (existing methods only) and the data source, keeps an in-memory cache, and prices the baseline via `price_entry` with each run's recorded config. Also the proposal-page card and the symbol-page list | No (display only; the approve flow is not touched) |
-| L4 | Performance: ledger table on both bases, the `[costs]` block, trackers on the equity chart | No |
+| P1 | Only if L3 needs it: public skip types from `proposer.price_entry` (today it raises the private `_Skipped` and `_CalendarNotCovered`), and any new read-only store query for the cache key. Small, nothing else in it | **Yes** (proposer, store): stops at green CI |
+| L3 | `ledger/build.py`: reads the store (existing methods only) and the data source, keeps an in-memory cache, works out `earliest_fill`, and prices the baseline via `price_entry` with each run's recorded pricing fields. Also the **`[costs]` block** in `config/ledger.toml` (spreads with a cited source, or placeholders the owner has confirmed and that the page flags as such), the proposal-page card and the symbol-page list | No (display only; the approve flow is not touched) |
+| L4 | Performance: ledger table on both bases, trackers on the equity chart | No |
 | L5 | Outcomes view: `ledger/forward.py`, the baseline by AI group, universe and index comparison, groups, calibration | No |
 | L6 | Optional: migration 0014 with `ledger_runs` and `ledger_outcomes`, and a `ledger record` command | **Yes** (store) |
 | — | Audit item 5: costs in the gate; the ledger then reads them | **Yes** (separate, not part of this plan) |
 
-L1 and L2 are independent and can run in parallel. L3 needs L1, and P1 if it is needed.
-L4 needs L1 to L3. L5 needs L1 to L3. No PR deploys anything.
+L1 and L2 are independent and can run in parallel. L3 needs L1 and L2 (its card shows
+the tracker and cash), and P1 if it is needed. L4 and L5 need L1 to L3. No PR deploys
+anything.
 
 ## 11. Decisions (approved 8 December 2026)
 
 | | Decision | Approved |
 | --- | --- | --- |
-| A | When does a simulated order start: after the data date (all proposals alike), or after your approval (approved ones only)? | **After the data date, for all**: the next trading day after the later of the reference date and the run's as_of in that market. Approved, rejected and expired are then compared on equal terms. Approval timing is measured later, from real fills. |
+| A | When does a simulated order start: after the data date (all proposals alike), or after your approval (approved ones only)? | **After the data date, for all**: the first trading day after the reference date and the run's as_of in that market whose session opens after the run finished. Approved, rejected and expired are then compared on equal terms. Approval timing is measured later, from real fills. |
 | B | Entry window for the limit order | **5 trading days**, and the fill day is recorded, so results can be shown for "filled on day 1 only" (the broker's day orders) as well as "within 5 days". |
 | C | Does a touch of the limit or target fill? | **No, trade-through only**, including an open exactly at the limit or target. A stop triggers on a touch. |
 | D | Time limit for an open trade | **63 trading days (13 weeks)**, a config value. |
 | E | Dividends in the trade's return | **Leave them out for now**, and say so: it understates the trade. Add them with the paid provider's dividend events. |
-| F | Costs before item 5 | **Both figures side by side, after estimated costs first, then before costs**, everywhere, from a cited `[costs]` block. The block is deleted when the gate's costs land. |
+| F | Costs before item 5 | **Both figures side by side, after estimated costs first, then before costs**, everywhere, from a cited `[costs]` block (in L3). The one exception: avoid calls are judged against the index before costs only, and the page says so. The block is deleted when the gate's costs land. |
 | G | Benchmark choices | **Vanguard FTSE 100 Acc, IVV adjusted, SONIA from the BoE and SOFR from the New York Fed** (with its required notice). Tickers and the BoE's terms are confirmed before L2 merges. Compare like with like on currency: a trade against its tracker and cash rate in its own currency, and portfolio totals in pounds with the benchmark converted at the same rate series. The pages say the benchmarks include reinvested dividends and the trades don't yet. |
 | H | Store ledger results now or later? | **Compute on demand first (L1–L5, unguarded); add the guarded L6 tables before autopilot's shadow mode.** |
 | I | Same-bar stop-and-target | **Stop first, flagged ambiguous and counted on the page.** |
 | J | Calibration threshold | **20 resolved calls per band** before a hit rate is shown. |
-| K | Screener-only baseline | **Every screener candidate is simulated, whatever the AI said**, on a hypothetical entry from the proposer's pricing rule at its data date, with the proposer config recorded for its run (section 1). |
+| K | Screener-only baseline | **Every screener candidate is simulated, whatever the AI said**, on a hypothetical entry from the proposer's pricing rule at its data date, with the pricing fields recorded for its run (section 1). A proposal dropped for revised prices takes its baseline twin with it. |
 | L | No look-ahead | **Only traded prices dated after the start day**, never dividend-adjusted prices; a split shows as revised prices and stops the simulation; a test appends future bars to show a resolved outcome doesn't change. |
