@@ -1,0 +1,162 @@
+"""The ledger engine's types (docs/design/outcome-ledger.md).
+
+Plain, frozen values with no behaviour beyond checking themselves. The engine reads bars
+and a calendar through the two small protocols below, so it never imports the screener,
+the store or the risk module: the screener's ``Bar`` and ``TradingCalendar`` fit them
+as they are, and so would a paid provider's.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from enum import StrEnum
+from typing import Protocol
+
+MAX_COST_PCT = Decimal(10)  # a leg costing more than 10% is a typo, not a cost
+
+
+class BarLike(Protocol):
+    """One daily bar. ``open`` to ``close`` are traded prices: the only prices anything
+    fills at. ``adj_close`` is used only to detect a likely split."""
+
+    date: date
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    adj_close: Decimal
+
+
+class CalendarLike(Protocol):
+    def is_trading_day(self, day: date) -> bool: ...
+
+
+def _decimal(value: object, name: str) -> Decimal:
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise ValueError(f"{name} must be a finite Decimal, got {value!r}")
+    return value
+
+
+@dataclass(frozen=True)
+class Terms:
+    """A limit buy with its stop and target, as set by the proposer's rules from bars on
+    or before ``data_date``. The ledger never sets or changes them."""
+
+    data_date: date
+    limit: Decimal
+    stop: Decimal
+    target: Decimal
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.data_date, date):
+            raise ValueError(f"data_date must be a date, got {self.data_date!r}")
+        stop = _decimal(self.stop, "stop")
+        limit = _decimal(self.limit, "limit")
+        target = _decimal(self.target, "target")
+        if not 0 < stop < limit < target:
+            raise ValueError(f"need 0 < stop < limit < target, got {stop}, {limit}, {target}")
+
+    @property
+    def risk(self) -> Decimal:
+        """The planned risk per share: one R."""
+        return self.limit - self.stop
+
+
+@dataclass(frozen=True)
+class Rules:
+    """How long the limit order lives, how long a trade is held, and the jump in the
+    adjusted-to-traded ratio that counts as a likely split."""
+
+    entry_window_sessions: int
+    max_holding_sessions: int
+    corporate_action_ratio_pct: Decimal
+
+    def __post_init__(self) -> None:
+        for name in ("entry_window_sessions", "max_holding_sessions"):
+            value = getattr(self, name)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                raise ValueError(f"{name} must be a whole number of at least 1, got {value!r}")
+        pct = _decimal(self.corporate_action_ratio_pct, "corporate_action_ratio_pct")
+        if not 0 < pct < 100:
+            raise ValueError(f"corporate_action_ratio_pct must be between 0 and 100, got {pct}")
+
+
+@dataclass(frozen=True)
+class Costs:
+    """Estimated costs per leg, in percent of the amount traded. Worked out by the caller
+    (stamp duty, spread, currency conversion); the engine only applies them."""
+
+    buy_pct: Decimal
+    sell_pct: Decimal
+
+    def __post_init__(self) -> None:
+        for name in ("buy_pct", "sell_pct"):
+            value = _decimal(getattr(self, name), name)
+            if not 0 <= value <= MAX_COST_PCT:
+                raise ValueError(f"{name} must be between 0 and {MAX_COST_PCT}, got {value}")
+
+
+class EntryAt(StrEnum):
+    OPEN = "open"  # the open was at or below the limit (and above the stop)
+    LIMIT = "limit"  # the day traded through the limit
+
+
+class Ended(StrEnum):
+    TARGET = "target"  # traded through the target: exit at the target
+    TARGET_GAP = "target_gap"  # opened at or above the target: exit at the open
+    STOP = "stop"  # touched the stop: exit at the stop
+    STOP_GAP = "stop_gap"  # opened at or below the stop: exit at the open
+    TIME_LIMIT = "time_limit"  # held for the most sessions: exit at that close
+    OPEN = "open"  # filled, not resolved when the data ends: marked at the last close
+    PENDING = "pending"  # the entry window is still running when the data ends
+    CANCELLED = "cancelled"  # opened at or below the stop before any fill
+    NOT_FILLED = "not_filled"  # the window ended without a fill
+    NOT_SIMULATED = "not_simulated"  # a data problem: see the reason
+
+
+@dataclass(frozen=True)
+class TradeResult:
+    """What a limit order with these terms would have done. Prices are in the trade's own
+    currency. The figures after estimated costs come first, as they are shown."""
+
+    ended: Ended
+    reason: str | None = None  # why it was not simulated
+    last_date: date | None = None  # the last bar read
+    fill_day: int | None = None  # 1 = the first session of the entry window
+    entry_date: date | None = None
+    entry_price: Decimal | None = None
+    entry_at: EntryAt | None = None
+    exit_date: date | None = None
+    exit_price: Decimal | None = None
+    mark_date: date | None = None  # an open trade's last close
+    mark_price: Decimal | None = None
+    ambiguous: bool = False  # the exit bar went through both the stop and the target
+    return_after_costs: Decimal | None = None
+    return_before_costs: Decimal | None = None
+    r_after_costs: Decimal | None = None
+    r_before_costs: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class BenchmarkPoint:
+    """One day's total-return level of a benchmark (a tracker's adjusted or accumulating
+    price, or a cash index), in the benchmark's own currency."""
+
+    date: date
+    level: Decimal
+
+
+@dataclass(frozen=True)
+class BenchmarkWindow:
+    """A benchmark's return between two of its points, with the points it used."""
+
+    start_date: date
+    start_level: Decimal
+    end_date: date
+    end_level: Decimal
+
+    @property
+    def change(self) -> Decimal:
+        return self.end_level / self.start_level - 1

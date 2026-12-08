@@ -1,0 +1,45 @@
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from finaethrex.ledger import LedgerConfigError, Rules, load_rules, rules_hash
+from finaethrex.ledger.config import rules_from_mapping
+
+ROOT = Path(__file__).resolve().parents[2]
+GOOD = {"entry_window_sessions": 5, "max_holding_sessions": 63, "corporate_action_ratio_pct": 20}
+
+
+def test_the_committed_config_holds_the_approved_rules():
+    rules = load_rules(ROOT / "config" / "ledger.toml")
+    assert rules == Rules(5, 63, Decimal(20))
+
+
+def test_missing_and_unknown_keys_are_refused():
+    with pytest.raises(LedgerConfigError, match="missing keys: max_holding_sessions"):
+        rules_from_mapping({k: v for k, v in GOOD.items() if k != "max_holding_sessions"})
+    with pytest.raises(LedgerConfigError, match="unknown keys: spread"):
+        rules_from_mapping({**GOOD, "spread": 1})
+
+
+def test_bad_values_are_refused_as_config_errors():
+    with pytest.raises(LedgerConfigError):
+        rules_from_mapping({**GOOD, "entry_window_sessions": 0})
+    with pytest.raises(LedgerConfigError):
+        rules_from_mapping({**GOOD, "corporate_action_ratio_pct": True})
+
+
+def test_a_missing_or_broken_file_is_a_config_error(tmp_path):
+    with pytest.raises(LedgerConfigError, match="not found"):
+        load_rules(tmp_path / "none.toml")
+    broken = tmp_path / "ledger.toml"
+    broken.write_text("entry_window_sessions = ")
+    with pytest.raises(LedgerConfigError, match="not valid TOML"):
+        load_rules(broken)
+
+
+def test_the_hash_follows_the_values_only():
+    a = rules_from_mapping(GOOD)
+    assert rules_hash(a) == rules_hash(rules_from_mapping(dict(reversed(GOOD.items()))))
+    assert rules_hash(a) != rules_hash(rules_from_mapping({**GOOD, "entry_window_sessions": 1}))
+    assert len(rules_hash(a)) == 64
