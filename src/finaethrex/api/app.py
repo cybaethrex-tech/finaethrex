@@ -552,7 +552,7 @@ def create_app(
                 chosen = queries.get_run(deps.store, run)
                 if chosen is None:
                     return page_error(request, 404, "No such run.")
-            rec = pages.recommendations(deps.store, data_source(), tab, chosen)
+            rec = pages.recommendations(deps.store, data_source(), tab, chosen, deps.limits)
             account_line = deps.account.describe()
             flags = None if chosen is None else queries.run_flags(deps.store, chosen.id)
         return render(
@@ -569,7 +569,7 @@ def create_app(
     async def proposal(request: Request, pid: int):
         with lock:
             try:
-                view = queries.proposal_view(deps.store, pid)
+                view = queries.proposal_view(deps.store, pid, deps.limits)
             except StoreError:
                 return page_error(request, 404, "No such proposal.")
             card = pages.rec_card(deps.store, data_source(), view)

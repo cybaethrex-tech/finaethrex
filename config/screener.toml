@@ -4,7 +4,9 @@
 # (weekdays minus the holidays listed below).
 
 base_currency = "GBP"        # GBX (pence) is rejected
-top_n = 40                   # candidates written to the store
+top_n = 40                   # candidates written to the store, all markets together
+min_per_market = 10          # at least this many from each market (fewer if it has fewer eligible)
+min_eligible_per_market = 20 # a market with fewer eligible gets no new candidates (at least 10)
 score_precision = 6          # decimal places for floats in the output
 max_bad_data_pct = 5         # above this share of bad instruments the whole screen fails
 

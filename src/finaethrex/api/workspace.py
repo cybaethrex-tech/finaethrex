@@ -16,9 +16,10 @@ from decimal import Decimal
 from typing import Any
 
 from finaethrex.account import AccountProvider
-from finaethrex.api import charts, holdings, queries
+from finaethrex.api import charts, funnel, holdings, queries
 from finaethrex.api import format as fmt
 from finaethrex.api.equity import EquityNote, equity_note, uncounted
+from finaethrex.api.funnel import FunnelRow
 from finaethrex.api.listing import UNKNOWN, Listing
 from finaethrex.data import DataError, DataProvider
 from finaethrex.risk import Decision, RiskLimits
@@ -423,6 +424,8 @@ class RunPanel:
     analyst: Any
     stub: bool
     failure: Any
+    # The funnel per market; None for a run screened before the result had markets.
+    funnel: tuple[FunnelRow, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -700,9 +703,15 @@ def run_panel(store: Store, run: Run) -> RunPanel:
     if screen is not None and isinstance(screen.result, dict):
         r = screen.result
         selected = sum(1 for s in r.get("scored", []) if s.get("selected"))
+        screened_text, selected_text = f"{r.get('universe_size')} screened", f"{selected} selected"
+        if (per := funnel.screen_markets(r)) is not None:
+            figures = {m: v for m, v in per.items() if isinstance(v, dict)}
+            universe = {m: v.get("universe") for m, v in figures.items()}
+            chosen = {m: v.get("selected") for m, v in figures.items()}
+            screened_text += f" ({funnel.by_market(universe)})"
+            selected_text += f" ({funnel.by_market(chosen)})"
         summaries["Screen"] = (
-            f"{r.get('universe_size')} screened, {selected} selected, "
-            f"{r.get('excluded_count', 0)} excluded"
+            f"{screened_text}, {selected_text}, {r.get('excluded_count', 0)} excluded"
         )
     if analyst is not None or outcomes:
         verdicts: dict[str, int] = defaultdict(int)
@@ -728,7 +737,13 @@ def run_panel(store: Store, run: Run) -> RunPanel:
             else:
                 blocked += 1
             rechecked = rechecked or len(store.trace(p.id).risk_verdicts) > 1
-        summaries["Proposer"] = f"{len(proposals)} proposed, {skipped} skipped"
+        proposed = f"{len(proposals)} proposed"
+        if proposals and screen is not None and funnel.screen_markets(screen.result):
+            counts: dict[str, int] = defaultdict(int)
+            for p in proposals:
+                counts[p.market or funnel.UNKNOWN] += 1
+            proposed += f" ({funnel.by_market(counts)})"
+        summaries["Proposer"] = f"{proposed}, {skipped} skipped"
         # A re-check after the run (on approval, say) changes the count: say so.
         gate = f"{passed} PASS, {blocked} BLOCK" + (" (after re-checks)" if rechecked else "")
     summaries["Risk gate"] = gate
@@ -762,6 +777,9 @@ def run_panel(store: Store, run: Run) -> RunPanel:
         analyst=analyst,
         stub=bool(flags and flags.stub),
         failure=failure,
+        funnel=None
+        if screen is None
+        else funnel.market_funnel(store, run.id, screen.result, proposals, outcomes),
     )
 
 

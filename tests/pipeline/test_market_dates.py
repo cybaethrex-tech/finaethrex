@@ -118,7 +118,7 @@ def test_a_rerun_of_a_run_recorded_before_markets_reads_london_dates_only():
     again = run(store, rerun=True)
     assert store.get_pipeline_run(again.run.id).market_dates == {}  # nothing new picked up
     assert again.market_dates == {}
-    assert again.notes == (
+    assert again.notes[:1] == (  # then the screen's note on the thin US market
         f"rerun of a run recorded before markets had their own dates: London's date only "
         f"({AS_OF:%d %b %Y}), as the original read",
     )

@@ -489,6 +489,16 @@ pre.command { white-space: pre-wrap; }
 .strip .wide { grid-column: 1 / -1; }
 .strip .wide dd, .strip .missing-reason { font-family: var(--sans); }
 .rec-numbers { display: grid; gap: var(--s3); }
+/* an entry in another currency, in pounds: the gate's figure first, marked, then the plain one */
+.fx-pounds { display: grid; gap: var(--s2); margin: 0; }
+.fx-pounds > div { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: var(--s1) var(--s3); padding: var(--s2) var(--s3); border-left: 3px solid var(--border-strong); }
+.fx-pounds .fx-used { border-left-color: var(--accent); background: var(--surface-alt); border-radius: 0 var(--radius) var(--radius) 0; }
+.fx-pounds dt { font-weight: 600; display: flex; align-items: center; gap: var(--s1); }
+.fx-pounds dd { margin: 0; }
+.fx-pounds .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.fx-none { display: flex; gap: var(--s1); align-items: flex-start; }
+.market-funnel { margin-top: var(--s3); }
+@media (max-width: 640px) { .fx-pounds > div { grid-template-columns: minmax(0, 1fr); } }
 .gate { border-top: 1px solid var(--border); padding-top: var(--s3); }
 .gate-reasons { list-style: none; display: grid; gap: var(--s2); }
 .gate-reasons li { display: grid; gap: 2px; padding-left: var(--s3); border-left: 3px solid var(--neg); }

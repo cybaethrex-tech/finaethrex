@@ -67,6 +67,7 @@ from finaethrex.screener import (
     TradingCalendar,
     record_screen,
     screen,
+    thin_market_notes,
 )
 from finaethrex.screener import load_config as load_screener_config
 from finaethrex.store import AccountSnapshot, Run, RunStatus, Store
@@ -308,6 +309,7 @@ class WeeklyRun:
         )
         record_screen(self.store, self.run_id, result, self.clock())
         self.result.screen = result
+        self.result.notes += thin_market_notes(result)
 
     def packs(self) -> None:
         state = self.account.account_state(self.clock())

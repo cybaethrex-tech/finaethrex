@@ -113,7 +113,12 @@ def test_a_scored_us_share_carries_its_market_to_its_candidate_row():
     us_date = date(2026, 11, 25)
     usd = config(base_currency="USD", eligibility__max_stale_trading_days=0)
     result = screen(
-        (*universe(), us_instrument(end=us_date)),
+        (
+            *universe(),
+            us_instrument(end=us_date),
+            # nine more, so the US is not a thin market (min_eligible_per_market)
+            *(us_instrument(end=us_date, symbol=f"U{i}.US") for i in range(9)),
+        ),
         date(2026, 11, 26),
         usd,
         market_dates={"US": us_date},

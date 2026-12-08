@@ -18,6 +18,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from finaethrex.markets import MARKETS
 from finaethrex.risk.hashing import canonical
 from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.screener.models import COMPONENTS
@@ -25,6 +26,9 @@ from finaethrex.screener.models import COMPONENTS
 CURRENCY_RE = re.compile(r"[A-Z]{3}")
 PENCE_CURRENCY = "GBX"
 MAX_SCORE_PRECISION = 12
+# The lowest min_eligible_per_market the config may set: percentiles over fewer shares
+# than this are too coarse to rank a market on.
+MIN_ELIGIBLE_FLOOR = 10
 
 
 class ScreenerConfigError(ValueError):
@@ -67,6 +71,8 @@ class Weights:
 class ScreenerConfig:
     base_currency: str
     top_n: int
+    min_per_market: int  # at least this many from each market (all if it has fewer)
+    min_eligible_per_market: int  # a market with fewer eligible is thin: not ranked
     score_precision: int
     max_bad_data_pct: Decimal
     eligibility: Eligibility
@@ -106,7 +112,25 @@ class ScreenerConfig:
                 bound = f">= {low}" if high is None else f"in {low}..{high}"
                 errors.append(f"{name} must be {bound}, got {value}")
 
-        need_int(self, "top_n", 1)
+        def valid(name: str, low: int) -> bool:
+            """need_int, and whether the value passed (so later checks can use it)."""
+            before = len(errors)
+            need_int(self, name, low)
+            return len(errors) == before
+
+        top_n_ok = valid("top_n", 1)
+        per_market_ok = valid("min_per_market", 0)
+        eligible_ok = valid("min_eligible_per_market", MIN_ELIGIBLE_FLOOR)
+        if top_n_ok and per_market_ok and self.min_per_market * len(MARKETS) > self.top_n:
+            errors.append(
+                f"min_per_market {self.min_per_market} for each of {len(MARKETS)} markets "
+                f"is more than top_n {self.top_n}"
+            )
+        if per_market_ok and eligible_ok and self.min_eligible_per_market < self.min_per_market:
+            errors.append(
+                f"min_eligible_per_market {self.min_eligible_per_market} is below "
+                f"min_per_market {self.min_per_market}"
+            )
         need_int(self, "score_precision", 0, MAX_SCORE_PRECISION)
         need_decimal(self, "max_bad_data_pct", Decimal(0), Decimal(100))
 
@@ -183,6 +207,8 @@ class ScreenerConfig:
             {
                 "base_currency",
                 "top_n",
+                "min_per_market",
+                "min_eligible_per_market",
                 "score_precision",
                 "max_bad_data_pct",
                 "eligibility",
@@ -198,6 +224,8 @@ class ScreenerConfig:
         return cls(
             base_currency=top["base_currency"],
             top_n=top["top_n"],
+            min_per_market=top["min_per_market"],
+            min_eligible_per_market=top["min_eligible_per_market"],
             score_precision=top["score_precision"],
             max_bad_data_pct=_decimal(top["max_bad_data_pct"]),
             eligibility=_table(Eligibility, top["eligibility"], "eligibility"),

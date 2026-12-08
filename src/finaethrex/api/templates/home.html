@@ -169,6 +169,26 @@
     </li>
     {% endfor %}
   </ol>
+  {% if p.funnel %}{% set no_screen = "Not in the screen's figures: written before each row recorded its market." %}
+  <div class="table-scroll"><table class="data holdings-table market-funnel">
+    <caption>Each market, from the screen to the risk gate <span class="muted small">screened shares only; held positions are reviewed apart</span></caption>
+    <thead><tr><th scope="col">Market</th><th scope="col" class="num">{{ term("as_of") }}</th><th scope="col" class="num">Screened</th><th scope="col" class="num">Eligible</th><th scope="col" class="num">Selected</th><th scope="col" class="num">Analysed</th><th scope="col" class="num">Entries proposed</th><th scope="col" class="num">Passed the gate</th></tr></thead>
+    <tbody>
+    {% for f in p.funnel %}
+    <tr>
+      <th scope="row">{{ f.market }}</th>
+      <td data-label="As of" class="num">{% if f.as_of is none %}{{ missing(no_screen) }}{% else %}{{ f.as_of | day }}{% endif %}</td>
+      <td data-label="Screened" class="num">{% if f.universe is none %}{{ missing(no_screen) }}{% else %}{{ f.universe }}{% endif %}</td>
+      <td data-label="Eligible" class="num">{% if f.eligible is none %}{{ missing(no_screen) }}{% else %}{{ f.eligible }}{% endif %}</td>
+      <td data-label="Selected" class="num">{% if f.selected is none %}{{ missing(no_screen) }}{% elif f.thin %}{{ f.selected }}<span class="cell-sub">too few eligible{% if f.min_eligible is not none %}: fewer than {{ f.min_eligible }}{% endif %}</span>{% else %}{{ f.selected }}{% if f.by_minimum %}<span class="cell-sub">{{ f.selected - f.by_minimum }} by score, {{ f.by_minimum }} by minimum</span>{% endif %}{% endif %}</td>
+      <td data-label="Analysed" class="num">{{ f.analysed }}<span class="cell-sub">{{ f.agreed_buy }} agreed buy</span></td>
+      <td data-label="Entries proposed" class="num">{{ f.proposed }}</td>
+      <td data-label="Passed the gate" class="num">{{ f.passed }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
   {% endcall %}
   {% endif %}
 </div>
