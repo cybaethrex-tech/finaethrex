@@ -22,7 +22,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from finaethrex.store.db import connect, migrate
+from finaethrex.store.db import MigrationError, connect, migrate
 from finaethrex.store.store import Store, StoreError
 
 REFUSED = 2
@@ -60,8 +60,15 @@ def main(argv: Sequence[str] | None = None, *, clock: Callable[[], datetime] | N
         print(f"refused: could not open {args.db}: {exc}", file=sys.stderr)
         return REFUSED
     try:
-        migrate(conn, now)
-        store = Store(conn)
+        try:
+            migrate(conn, now)
+            store = Store(conn)
+        except (MigrationError, StoreError, sqlite3.Error) as exc:
+            print(
+                f"refused: could not prepare {args.db}: {exc}. Nothing was written.",
+                file=sys.stderr,
+            )
+            return REFUSED
         try:
             with store.transaction():
                 c = store.add_market_correction(

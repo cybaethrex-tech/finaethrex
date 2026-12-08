@@ -502,6 +502,20 @@ def actions(
                     "/attention",
                 )
             )
+    unmarked = () if snapshot is None else snapshot.without_market()
+    if unmarked:
+        out.append(
+            Action(
+                "attention",
+                f"{_plural(len(unmarked), 'holding')} with no recorded market",
+                " ".join(
+                    f"{symbol} has no recorded market, so it cannot be priced on its "
+                    "market's calendar. It can still be exited."
+                    for symbol in unmarked
+                ),
+                "/attention",
+            )
+        )
     # Runs after the latest successful one, and the latest itself when none succeeded.
     unsettled = list(sh.newer)
     if sh.latest is not None and sh.latest.status is not RunStatus.SUCCEEDED:

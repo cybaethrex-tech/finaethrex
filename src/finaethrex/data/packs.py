@@ -17,6 +17,7 @@ and the run fails, rather than leaving a position unreviewed.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -27,7 +28,7 @@ from finaethrex.data.provider import DataError, DataProvider, UnknownSymbol
 from finaethrex.markets import MarketError, check_listing
 from finaethrex.risk import Position
 from finaethrex.screener.calendar import TradingCalendar
-from finaethrex.screener.models import Bar
+from finaethrex.screener.models import Bar, Instrument
 from finaethrex.store import Candidate, Store
 
 ONE_MONTH_BARS = 21
@@ -105,11 +106,12 @@ def build_subjects(
     clock: Callable[[], datetime],
 ) -> tuple[Subject, ...]:
     """Screened candidates (mode new) first, in rank order, then held positions (mode
-    review) by symbol. Writes a candidate row for each held symbol the screener did not
-    select, in the holding's own market (``markets``, from :func:`holding_markets`), so
-    the review, its analysis and any exit carry the holding's market (decision 8). A
-    holding with no market is not reviewed: the snapshot lists it (``without_market``)
-    and it can still be exited by hand."""
+    review) by symbol. Each holding is reviewed in its own market (``markets``, from
+    :func:`holding_markets`), under the screener's row only if that row is in the same
+    market, else a new held row (:func:`held_candidate`). So the review, its analysis
+    and any exit carry the holding's market (decision 8). A holding with no market is
+    not reviewed: the run notes it, Home lists it under Action needed
+    (``AccountSnapshot.without_market``), and it can still be exited by hand."""
     positions = sorted(held, key=lambda p: p.symbol)
     held_symbols = {p.symbol for p in positions}
     subjects = [
@@ -117,13 +119,46 @@ def build_subjects(
         for c in store.get_candidates(run_id)
         if c.origin == "screener" and c.symbol not in held_symbols
     ]
+    screened = {c.symbol: c for c in store.get_candidates(run_id) if c.origin == "screener"}
     for p in positions:
         market = markets.get(p.symbol)
         if market is None:  # cannot be dated on its market's calendar: not reviewed
             continue
+        row = screened.get(p.symbol)
+        if row is not None and row.market != market:
+            # The run applies corrections to the universe before the screen, so this
+            # cannot come from it; a review in the wrong market would lose the sell.
+            raise DataError(
+                f"{p.symbol} was screened in {row.market} but is held in {market}: its "
+                "review must be in the holding's market"
+            )
         candidate = held_candidate(store, run_id, p.symbol, p.currency, clock(), market=market)
         subjects.append(Subject(candidate.id, Mode.REVIEW, build_pack(candidate, provider, as_of)))
     return tuple(subjects)
+
+
+def apply_corrections(
+    universe: Iterable[Instrument], corrections: Mapping[str, str]
+) -> tuple[tuple[Instrument, ...], tuple[str, ...]]:
+    """The universe with each corrected symbol in its corrected market, and a note for
+    each one moved. A correction is authoritative for its symbol (owner, 2026-12-08): if
+    the screener picks a held share, its row, the review, the analysis and any exit are
+    all in the holding's market. The market must fit the symbol and its currency."""
+    out, notes = [], []
+    for i in universe:
+        corrected = corrections.get(i.symbol)
+        if corrected is not None and corrected != i.market:
+            try:
+                check_listing(i.symbol, corrected, i.currency, "correction")
+            except MarketError as exc:
+                raise DataError(str(exc)) from exc
+            notes.append(
+                f"{i.symbol}: screened in {corrected}, its recorded correction; the data "
+                f"source lists it in {i.market}"
+            )
+            i = replace(i, market=corrected)
+        out.append(i)
+    return tuple(out), tuple(notes)
 
 
 CORRECT = "finaethrex-correct-market --db DB --symbol {symbol} --market {market} --reason '...'"
@@ -135,26 +170,30 @@ def holding_markets(
     stored: Mapping[str, str | None],
     *,
     corrections: Mapping[str, str] | None = None,
+    bought: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, str | None], tuple[str, ...]]:
     """Each holding's market, and run notes. The market is stamped once:
 
-    * a correction (``corrections``, the latest per symbol, made by hand with
+    * a correction (``corrections``, the last entered per symbol, made by hand with
       finaethrex-correct-market) is authoritative: it is used even when the data source
       lists the symbol elsewhere, and that disagreement becomes a note;
-    * otherwise the market the previous snapshot stored (``stored``), which the data
-      source must agree with: if it lists the holding in another market this raises
-      DataError naming the correction command;
-    * otherwise the data source's listing. A symbol it does not list (UnknownSymbol)
-      keeps the stored market, or None. Any other DataError from it propagates.
+    * otherwise the market the previous snapshot stored (``stored``), or for a holding
+      with none, the market of the proposal it was bought through (``bought``, already
+      checked by the store). The data source must agree with it: if it lists the
+      holding in another market this raises DataError naming the correction command;
+    * only a holding with neither falls back to the data source's listing. A symbol it
+      does not list (UnknownSymbol) keeps its market, or None. Any other DataError from
+      the market lookup propagates.
 
     Every market is checked against the symbol and currency (``markets.check_listing``)
     here, in the packs step, before any analyst call."""
     corrections = corrections or {}
+    bought = bought or {}
     out: dict[str, str | None] = {}
     notes: list[str] = []
     for p in positions:
         corrected = corrections.get(p.symbol)
-        kept = corrected or stored.get(p.symbol)
+        kept = corrected or stored.get(p.symbol) or bought.get(p.symbol)
         try:
             listed = provider.market(p.symbol)
         except UnknownSymbol:  # not listed by the data source; any other error fails
@@ -203,7 +242,8 @@ def mark_to_market(
     whose price is more than ``max_stale`` trading days old is flagged stale and keeps
     its last known price, for display; the gate and sizing count it as zero.
 
-    A position the data source does not list, or has no bars for on or before
+    A position the data source does not list, fails on (any DataError on its currency:
+    one bad holding never fails the run, PR #13), or has no bars for on or before
     ``as_of``, cannot be priced: it is flagged stale with no price date, keeps its last
     recorded price for display only, and so counts as zero like any stale holding.
 
@@ -213,7 +253,7 @@ def mark_to_market(
     for p in positions:
         try:
             priced_in = provider.currency(p.symbol)
-        except DataError:  # not listed by the data source
+        except DataError:  # not listed, or the source failed on it: unpriced, not fatal
             out.append(_unpriced(p))
             continue
         if priced_in != p.currency:

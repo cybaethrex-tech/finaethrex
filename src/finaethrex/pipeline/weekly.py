@@ -52,8 +52,15 @@ from finaethrex.account import AccountProvider
 from finaethrex.analyst import AnalystConfig, LLMClient, RunSummary, Subject, run_analyst
 from finaethrex.analyst import load_config as load_analyst_config
 from finaethrex.analyst.stub import STUB_MODEL, StubClient, stub_config
-from finaethrex.data import DataProvider, build_subjects, holding_markets, mark_to_market
+from finaethrex.data import (
+    DataProvider,
+    apply_corrections,
+    build_subjects,
+    holding_markets,
+    mark_to_market,
+)
 from finaethrex.data.fx import FxRate, MissingRate, mark_rates
+from finaethrex.data.provider import DataError, UnknownSymbol
 from finaethrex.markets import BASE_MARKET, MARKETS, market_date
 from finaethrex.pipeline.config import PipelineConfig, load_pipeline_config
 from finaethrex.proposer import ProposerConfig, ProposerSummary, propose
@@ -296,9 +303,13 @@ class WeeklyRun:
 
     def universe(self) -> None:
         if self.preloaded is not None:  # loaded and checked before the run started
-            self.result.universe = self.preloaded
-            return
-        self.result.universe = self.provider.universe(self.as_of, market_dates=self.market_dates)
+            universe = self.preloaded
+        else:
+            universe = self.provider.universe(self.as_of, market_dates=self.market_dates)
+        # A recorded correction is authoritative for its symbol: a held share the
+        # screener picks is then screened, reviewed and sold in the holding's market.
+        self.result.universe, notes = apply_corrections(universe, self.store.market_corrections())
+        self.result.notes += notes
 
     def screen(self) -> None:
         result = screen(
@@ -329,7 +340,21 @@ class WeeklyRun:
             self.provider,
             {} if previous is None else previous.markets,
             corrections=self.store.market_corrections(),
+            bought=self.store.bought_markets(),
         )
+        # A holding the data source failed on is unpriced (one bad holding never fails
+        # the run, PR #13): keep the error itself in a note.
+        for p in held:
+            if p.price_date is None:
+                try:
+                    self.provider.currency(p.symbol)
+                except UnknownSymbol:
+                    pass
+                except DataError as exc:
+                    notes += (
+                        f"{p.symbol}: the data source failed on it ({exc}), so it is "
+                        "unpriced and counted as zero",
+                    )
         # Every holding left without a market, stale ones too, as Home lists them.
         unmarked = sorted({p.symbol for p in held if self.result.markets[p.symbol] is None})
         self.result.notes += notes + tuple(

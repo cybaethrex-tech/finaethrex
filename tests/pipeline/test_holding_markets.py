@@ -206,3 +206,84 @@ def test_every_holding_left_without_a_market_is_noted_stale_ones_too():
     result = run(store, starting_cash=None)
     assert result.run.status is RunStatus.SUCCEEDED
     assert any("GONE" in n and "no recorded market" in n for n in result.notes)
+
+
+def test_a_holding_bought_through_a_proposal_takes_that_proposals_market():
+    """GONE is not in the data source, and the snapshot has no market for it; it was
+    bought through an LSE proposal, so it is stamped LSE, not left without one."""
+    from tests.store.helpers import build_full, build_proposal
+
+    store = holding((GONE,), {"GONE": None})
+    build_full(store, chain=build_proposal(store, "GONE"))
+    run(store, starting_cash=None)
+    assert store.latest_snapshot().markets == {"GONE": "LSE"}
+
+
+class BadCurrency(Relisted):
+    """The data source fails on one holding's currency (not just "not listed")."""
+
+    def market(self, symbol: str) -> str:
+        return self.provider.market(symbol)
+
+    def currency(self, symbol: str) -> str:
+        if symbol in self.markets:
+            raise DataError("prices.csv for WNDL is unreadable")
+        return self.provider.currency(symbol)
+
+
+def test_a_data_error_on_a_holdings_currency_marks_it_unpriced_and_the_run_goes_on():
+    """Decided in PR #13 and kept: one bad holding never fails the run. It is unpriced,
+    counted as zero, listed under Needs attention, and the error is kept in a run note."""
+    from finaethrex.api import queries
+
+    store = holding((WNDL,), {"WNDL": "LSE"})
+    result = run(store, starting_cash=None, provider=BadCurrency({"WNDL": "?"}))
+    assert result.run.status is RunStatus.SUCCEEDED
+    (p,) = store.latest_snapshot().positions
+    assert (p.symbol, p.stale, p.price_date) == ("WNDL", True, None)
+    item = {i.symbol: i for i in queries.needs_attention(store, 1)}["WNDL"]
+    assert item.outcome == "no price"
+    assert any("WNDL" in n and "prices.csv for WNDL is unreadable" in n for n in result.notes)
+
+
+# a held share the screener would pick is reviewed and sold in its own market ---------------
+
+
+def third_market(store, monkeypatch) -> str:
+    """A third market whose symbols have no suffix (as London's), on London's calendar,
+    so a share can fit both: the case where the data source and a holding's corrected
+    market genuinely disagree."""
+    from finaethrex.screener import TradingCalendar
+    from finaethrex.screener.config import ScreenerConfig
+    from tests.markets.helpers import add_third_market
+
+    other = add_third_market(store.conn, monkeypatch)
+    real = ScreenerConfig.calendar_for
+
+    def calendar_for(self, market):
+        return TradingCalendar(self.lse_holidays) if market == other else real(self, market)
+
+    monkeypatch.setattr(ScreenerConfig, "calendar_for", calendar_for)
+    return other
+
+
+BLMX = Position("BLMX", 100, Decimal("5.00"), "GBP")  # the screener picks it; stub: sell
+
+
+def test_a_held_share_is_reviewed_and_sold_in_its_corrected_market(monkeypatch):
+    """Owner, 2026-12-08: a held share the screener also picked is reviewed in the
+    holding's own market, including a correction; the analyst's sell is proposed, never
+    skipped because the data source (LSE here) and the holding (corrected) disagree."""
+    store = holding((BLMX,), {"BLMX": "LSE"})
+    other = third_market(store, monkeypatch)
+    store.add_market_correction(
+        "BLMX", other, reason="listed on the test exchange", who="owner", corrected_at=T0
+    )
+    result = run(store, starting_cash=None)
+    assert result.run.status is RunStatus.SUCCEEDED
+    reviews = [c for c in store.get_candidates(1) if c.symbol == "BLMX"]
+    assert [c.market for c in reviews] == [other]
+    (sell,) = [p for p in store.get_proposals(1) if p.order.symbol == "BLMX"]
+    assert (sell.order.intent, sell.market) == ("exit", other)
+    assert "BLMX" not in {s.symbol for s in result.proposer.skipped}
+    assert store.latest_snapshot().markets == {"BLMX": other}

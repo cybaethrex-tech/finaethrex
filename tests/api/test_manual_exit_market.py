@@ -90,3 +90,14 @@ def test_the_skip_text_covers_a_recorded_and_a_missing_market():
     assert (
         "the holding's recorded market does not match its review" in SKIP["holding_market_mismatch"]
     )
+
+
+def test_home_lists_a_holding_with_no_recorded_market_under_action_needed(store, tmp_path):
+    from tests.api.helpers import NOW as now
+
+    hold(store, Position("OLDCO", 5, Decimal("3.00"), "GBP"), markets={"OLDCO": None})
+    with make_client(store, FixedClock(now)) as client:
+        login(client)
+        page = client.get("/").text
+    assert "OLDCO has no recorded market" in page
+    assert "It can still be exited." in page

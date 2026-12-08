@@ -20,6 +20,7 @@ Positions and cash do not come from here: they come from the account.
 
 from finaethrex.data.files import FileDataProvider, load_directory
 from finaethrex.data.packs import (
+    apply_corrections,
     build_pack,
     build_subjects,
     holding_markets,
@@ -29,6 +30,7 @@ from finaethrex.data.packs import (
 from finaethrex.data.provider import DataError, DataProvider
 
 __all__ = [
+    "apply_corrections",
     "DataError",
     "DataProvider",
     "FileDataProvider",

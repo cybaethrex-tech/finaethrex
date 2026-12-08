@@ -21,6 +21,7 @@ from finaethrex.account import SnapshotAccountProvider
 from finaethrex.risk import AccountState, Position, account_hash, evaluate
 from finaethrex.store import Store, StoreError, connect, load_migrations, migrate
 from finaethrex.store.codec import encode_json
+from tests.markets.helpers import add_third_market
 from tests.risk.helpers import exit_order
 from tests.store.helpers import LIMITS, T0, at, fixture_order
 from tests.store.test_markets import add_analysis, insert, proposal_row
@@ -332,7 +333,7 @@ def test_the_latest_correction_for_a_symbol_wins(store):
         ("XYZ", "NYSE", "r", "w", "must be one of LSE, US"),
         ("XYZ", "LSE", "  ", "w", "needs a reason"),
         ("XYZ", "LSE", "r", "", "needs who"),
-        ("NOPE", "LSE", "r", "w", "NOPE is not held in the latest snapshot"),
+        ("NOPE", "LSE", "r", "w", "NOPE is not held in the account"),
     ],
 )
 def test_the_store_refuses_a_correction_that_does_not_fit(
@@ -434,3 +435,42 @@ def test_an_entry_does_not_read_the_holdings(store, monkeypatch):
     assert (
         store.add_proposal(add_analysis(store, c.id).id, fixture_order(), at(180)).market == "LSE"
     )
+
+
+# a holding bought through a proposal ------------------------------------------------------
+
+
+def test_a_bought_holding_takes_the_market_of_the_proposal_it_was_bought_through(store):
+    from tests.store.helpers import build_full
+
+    assert store.bought_markets() == {}
+    build_full(store)  # XYZ bought through an LSE proposal, filled 20 + 30
+    assert store.bought_markets() == {"XYZ": "LSE"}
+
+
+def test_a_holding_in_the_account_but_not_in_the_snapshot_can_be_corrected(store):
+    """Bought (filled) since the last snapshot: it is in the account, so it can be
+    corrected; currency and old market come from its proposal."""
+    from tests.store.helpers import build_full
+
+    snapshot(store, (AAPL,), {"AAPL.US": "US"})
+    build_full(store)
+    c = store.add_market_correction("XYZ", "LSE", reason="r", who="w", corrected_at=at(900))
+    assert (c.currency, c.old_market, c.new_market) == ("GBP", "LSE", "LSE")
+    with pytest.raises(StoreError, match="NOPE is not held"):
+        store.add_market_correction("NOPE", "LSE", reason="r", who="w", corrected_at=at(901))
+
+
+# corrections go by entry order, not the clock -----------------------------------------------
+
+
+def test_the_latest_correction_is_the_last_entered_not_the_latest_timestamp(store, monkeypatch):
+    other = add_third_market(store.conn, monkeypatch)
+    snapshot(store, (XYZ,), {"XYZ": "LSE"}, 100)
+    first = store.add_market_correction("XYZ", other, reason="a", who="w", corrected_at=at(50))
+    assert first.old_market == "LSE"
+    # Entered later, but the clock was behind: it is still the latest correction, and the
+    # market in force before it was the first correction's.
+    second = store.add_market_correction("XYZ", "LSE", reason="b", who="w", corrected_at=at(40))
+    assert second.old_market == other
+    assert store.market_corrections() == {"XYZ": "LSE"}

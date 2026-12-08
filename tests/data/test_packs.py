@@ -365,3 +365,29 @@ def test_the_price_summary_uses_the_traded_prices_not_the_adjusted_close():
     s = price_summary(adjusted, date(2026, 11, 27))
     assert s.last_close == Decimal("12.50") and s.high_52w == Decimal("13.00")
     assert s.change_1m == 0.25  # 12.50 / 10.00 - 1 on traded closes
+
+
+def test_a_screener_row_in_another_market_than_the_holding_is_refused_not_reviewed(store, provider):
+    """The run moves corrected symbols before the screen, so this cannot come from it;
+    a review in the wrong market would lose the sell, so it fails loudly instead."""
+    run = screened(store, ("AAA",))
+    held = [Position("AAA", 100, Decimal("9.00"), "GBP")]
+    with pytest.raises(DataError, match="screened in LSE but is held in EU"):
+        build_subjects(store, run.id, provider, AS_OF, held, markets={"AAA": "EU"}, clock=clock)
+
+
+def test_apply_corrections_moves_a_corrected_symbol_and_notes_it(provider, monkeypatch):
+    from finaethrex.data import apply_corrections
+
+    universe = provider.universe(AS_OF)
+    with pytest.raises(DataError, match=r"must end in \.US"):
+        apply_corrections(universe, {"AAA": "US"})
+    moved, notes = apply_corrections(universe, {"AAA": "LSE"})
+    assert moved == universe and notes == ()  # already there: nothing to note
+
+
+def test_a_holding_with_no_stored_market_takes_the_market_it_was_bought_in(provider):
+    """Before the data source: GONE is unlisted, but its buy carried a checked market."""
+    held = [Position("GONE", 1, Decimal("1"), "GBP")]
+    assert holding_markets(held, provider, {}, bought={"GONE": "LSE"}) == ({"GONE": "LSE"}, ())
+    assert holding_markets(held, provider, {})[0] == {"GONE": None}

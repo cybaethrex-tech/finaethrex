@@ -35,8 +35,8 @@ BEGIN SELECT RAISE(ABORT, 'proposals: an exit takes its market and currency from
 -- lists the holding in another market fails the run. Snapshots are append-only, so the
 -- way to put a wrong stored market right is a correction: one row per change, with the
 -- old and new market, the reason and who made it (finaethrex-correct-market). The next
--- run applies the latest correction for a symbol before it compares with the data
--- source, and stamps the new snapshot with it. The new market must be in the markets
+-- run uses the latest correction for a symbol (the last entered, by id, whatever its
+-- timestamp) even over a data source that disagrees, and stamps the new snapshot with it. The new market must be in the markets
 -- table and fit the symbol and the holding's currency, by the same rule as 0011.
 
 CREATE TABLE holding_market_corrections (
@@ -48,10 +48,11 @@ CREATE TABLE holding_market_corrections (
     reason        TEXT NOT NULL CHECK (typeof(reason) = 'text' AND length(trim(reason)) > 0),
     who           TEXT NOT NULL CHECK (typeof(who) = 'text' AND length(trim(who)) > 0),
     corrected_at  TEXT NOT NULL CHECK (typeof(corrected_at) = 'text' AND corrected_at GLOB
-                  '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]+00:00')
+                  '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]+00:00'),
+    snapshot_id   INTEGER REFERENCES account_snapshots (id)  -- the latest when entered
 );
 
-CREATE INDEX holding_market_corrections_symbol ON holding_market_corrections (symbol, corrected_at);
+CREATE INDEX holding_market_corrections_symbol ON holding_market_corrections (symbol, id);
 
 CREATE TRIGGER holding_market_corrections_market_known BEFORE INSERT ON holding_market_corrections
 WHEN NEW.new_market IS NOT NULL

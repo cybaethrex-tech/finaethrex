@@ -83,3 +83,26 @@ def test_without_a_user_name_the_command_asks_for_who(db, capsys, monkeypatch):
     assert code == 2
     assert "--who" in capsys.readouterr().err
     assert rows(db) == ()
+
+
+def test_the_command_refuses_cleanly_when_the_database_cannot_be_migrated(db, capsys):
+    conn = connect(db)
+    conn.execute("UPDATE schema_migrations SET sha256 = ? WHERE version = 1", ("0" * 64,))
+    conn.close()
+    code = main(["--db", str(db), "--symbol", "WNDL", "--market", "LSE", "--reason", "r"])
+    assert code == 2
+    err = capsys.readouterr().err
+    assert err.startswith("refused:") and "Traceback" not in err
+
+
+def test_the_command_accepts_a_holding_bought_since_the_last_snapshot(db, capsys):
+    from tests.store.helpers import build_full
+
+    conn = connect(db)
+    build_full(Store(conn))  # XYZ filled after the snapshot, which holds only WNDL
+    conn.close()
+    code = main(
+        ["--db", str(db), "--symbol", "XYZ", "--market", "LSE", "--reason", "r", "--who", "owner"]
+    )
+    assert code == 0, capsys.readouterr().err
+    assert "corrected XYZ (GBP): market LSE -> LSE" in capsys.readouterr().out
