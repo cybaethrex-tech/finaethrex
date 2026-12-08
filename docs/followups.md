@@ -268,3 +268,4 @@ Rated below important. One line each.
 - A dropped candidate gets only a run note and no outcome row. CLAUDE.md says every decision is logged with its inputs, reasoning and outcome; record an outcome for it.
 - `eligible_by_market` accepts 0 or a negative count; require a positive one.
 - Dropped candidates give one note each; give one note per market instead, plus an Action needed item when a whole market is dropped.
+- Skipped or blocked AI sells (PR #60) are listed only for holdings in the latest snapshot, the account of record. The reviewer noted that a newer snapshot that wrongly lacks a holding would drop its item. Consider a check that compares the snapshot with the broker before an item is dropped.

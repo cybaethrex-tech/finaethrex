@@ -14,7 +14,6 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
-from urllib.parse import quote
 
 from finaethrex.account import AccountProvider
 from finaethrex.api import charts, funnel, holdings, queries
@@ -471,7 +470,7 @@ def _plural(n: int, word: str, plural: str | None = None) -> str:
 
 def exit_form(symbol: str) -> str:
     """The link to ``symbol``'s manual exit form on Needs attention."""
-    return f"/attention#exit-{quote(symbol, safe='')}"
+    return f"/attention#{queries.exit_anchor(symbol)}"
 
 
 def actions(
@@ -496,17 +495,20 @@ def actions(
             )
         )
     held = set() if snapshot is None else {p.symbol for p in snapshot.positions}
-    # A held sell with no exit: one item each, linking to its manual exit form.
-    sells = [] if sh.latest is None else queries.skipped_sells(store, sh.latest.id)
+    # A held sell with no exit that passed the gate: one item each, linking to its manual
+    # exit form, or to the exit already waiting for it.
+    sells = queries.skipped_sells(store)
     for sell in sells:
-        out.append(
-            Action(
-                "attention",
-                f"{sell.symbol}: the analyst said sell, but no exit was proposed",
-                f"{sell.reason} Exit it by hand from Needs attention.",
-                exit_form(sell.symbol),
-            )
-        )
+        if sell.pending_exit is not None:
+            title = f"{sell.symbol}: the analyst said sell, and an exit is waiting"
+            detail = f"{sell.reason} Exit proposal #{sell.pending_exit} is waiting: decide it."
+            href = f"/proposals/{sell.pending_exit}"
+        else:
+            but = "the risk gate blocked its exit" if sell.blocked else "no exit was proposed"
+            title = f"{sell.symbol}: the analyst said sell, but {but}"
+            detail = f"{sell.reason} Exit it by hand from Needs attention."
+            href = exit_form(sell.symbol)
+        out.append(Action("attention", title, detail, href))
     skipped = {sell.symbol for sell in sells}
     issues = {
         s: d

@@ -191,6 +191,7 @@ def _environment() -> Environment:
     env.filters.update(money=_money, pct=_pct, ts=_ts, opt=_opt)
     env.filters.update({k: v for k, v in fmt.FILTERS.items() if k not in ("money", "pct")})
     env.globals["GLOSSARY"] = GLOSSARY
+    env.globals["exit_anchor"] = queries.exit_anchor
     env.globals["currency_noun"] = lambda code: workspace.CURRENCY_NOUNS.get(code, code)
     # tojson for stored JSON, which holds Decimals. Jinja's tojson still escapes < > & '.
     env.policies["json.dumps_function"] = _dumps

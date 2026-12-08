@@ -501,55 +501,98 @@ class AttentionItem:
     pending_exit: int | None
 
 
-# The proposer's skip codes for an agreed sell (proposer.models.SkipReason). A skip under
-# one of these, or of any analysis whose verdict is sell, is a sell that got no exit.
-SELL_SKIPS = frozenset({"not_held", "holding_market_mismatch"})
+def exit_anchor(symbol: str) -> str:
+    """The id of ``symbol``'s card on Needs attention, and Home's link fragment to it:
+    letters and digits kept, every other character as _<hex>, so it is safe in both and
+    two symbols never share one."""
+    return "exit-" + "".join(c if c.isascii() and c.isalnum() else f"_{ord(c):x}" for c in symbol)
 
 
 @dataclass(frozen=True)
 class SkippedSell:
+    """A holding whose latest AI review said sell, with no exit that passed the gate."""
+
     symbol: str
-    reason: str  # the plain-English reason, then the proposer's recorded detail
-    analysis: Analysis | None
+    reason: str  # in plain English, then what was recorded
+    blocked: bool  # True when the exit was proposed and the risk gate blocked it
+    analysis: Analysis
     held_qty: int
     pending_exit: int | None
 
 
-def _analysis(store: Store, analysis_id: object) -> Analysis | None:
-    if not isinstance(analysis_id, int):
-        return None
-    try:
-        return store.get_analysis(analysis_id)
-    except StoreError:
-        return None
+# The latest review outcome of a symbol from a finished run (a running run's proposer may
+# not have acted yet). A newer review, whatever it said, supersedes an older sell.
+_LATEST_REVIEW = (
+    "SELECT a.id FROM analyses a JOIN runs r ON r.id = a.run_id"
+    " WHERE a.symbol = ? AND a.kind = 'outcome' AND a.mode = 'review'"
+    " AND r.status != 'running' ORDER BY a.run_id DESC, a.id DESC LIMIT 1"
+)
+
+# An exit of the symbol, proposed after the review, filled in full.
+_FILLED_EXIT = (
+    "SELECT p.id FROM proposals p JOIN orders o ON o.proposal_id = p.id"
+    " JOIN fills f ON f.order_id = o.id"
+    " WHERE p.symbol = ? AND p.intent = 'exit'"
+    " AND p.created_at >= (SELECT created_at FROM analyses WHERE id = ?)"
+    " GROUP BY p.id HAVING sum(f.qty) >= p.qty LIMIT 1"
+)
 
 
-def skipped_sells(store: Store, run_id: int) -> list[SkippedSell]:
-    """Each holding still held (the latest snapshot) whose AI sell verdict in the run got
-    no exit proposal: every entry of the proposer's logged ``skipped`` list under a sell
-    code, or whose analysis is a sell, whatever the reason (one this version has no text
-    for included). One per symbol, by symbol. Each can be exited by hand."""
-    pr = proposer_run(store, run_id)
-    entries = pr.result.get("skipped") if pr and isinstance(pr.result, dict) else None
+def _with_detail(text: str, detail: object) -> str:
+    if isinstance(detail, str) and detail.strip():
+        return f"{text} Recorded: {detail.strip().rstrip('.')}."
+    return text
+
+
+def _no_exit(store: Store, analysis: Analysis) -> tuple[str, bool] | None:
+    """Why the sell ``analysis`` has no exit that passed the gate, and whether the gate
+    blocked one; None when it has one, or an exit of the holding has filled since."""
+    if store.conn.execute(_FILLED_EXIT, (analysis.symbol, analysis.id)).fetchone():
+        return None
+    rows = store.conn.execute(
+        "SELECT id FROM proposals WHERE analysis_id = ? AND intent = 'exit' ORDER BY id",
+        (analysis.id,),
+    ).fetchall()
+    blocks = []
+    for (pid,) in rows:
+        verdicts = store.trace(pid).risk_verdicts
+        if verdicts and verdicts[-1].decision is Decision.PASS:
+            return None
+        if verdicts:
+            blocks += [_with_detail(plain("risk", r.code), r.detail) for r in verdicts[-1].reasons]
+    if rows:
+        return "The risk gate blocked its exit. " + " ".join(blocks), True
+    pr = proposer_run(store, analysis.run_id)
+    skipped = pr.result.get("skipped") if pr and isinstance(pr.result, dict) else None
+    for entry in skipped if isinstance(skipped, list) else ():
+        if isinstance(entry, dict) and entry.get("analysis_id") == analysis.id:
+            return _with_detail(plain("skip", entry.get("reason")), entry.get("detail")), False
+    if pr is None:
+        return f"Run #{analysis.run_id} ended before the proposer built its exit.", False
+    return "The proposer recorded neither an exit nor a skip for it.", False
+
+
+def skipped_sells(store: Store) -> list[SkippedSell]:
+    """Each holding still held (the latest snapshot, the account of record) whose latest
+    AI review, in whichever finished run made it, is an agreed sell without an exit that
+    passed the gate: skipped by the proposer for any reason, blocked by the gate, or
+    left by a run that ended before its proposer. Listed until a newer review supersedes
+    it or an exit of it fills. By symbol; each can be exited by hand."""
     snap = store.latest_snapshot()
-    held = {} if snap is None else {p.symbol: p.qty for p in snap.positions}
-    found: dict[str, SkippedSell] = {}
-    for entry in entries if isinstance(entries, list) else ():
-        symbol = entry.get("symbol") if isinstance(entry, dict) else None
-        if not isinstance(symbol, str) or symbol not in held or symbol in found:
+    found = []
+    for p in sorted(() if snap is None else snap.positions, key=lambda p: p.symbol):
+        row = store.conn.execute(_LATEST_REVIEW, (p.symbol,)).fetchone()
+        analysis = None if row is None else store.get_analysis(row[0])
+        if analysis is None or analysis.outcome != "agreed" or analysis.verdict != "sell":
             continue
-        analysis = _analysis(store, entry.get("analysis_id"))
-        code = entry.get("reason")
-        if code not in SELL_SKIPS and (analysis is None or analysis.verdict != "sell"):
-            continue
-        reason = plain("skip", code)
-        detail = entry.get("detail")
-        if isinstance(detail, str) and detail.strip():
-            reason += f" Recorded: {detail.strip().rstrip('.')}."
-        found[symbol] = SkippedSell(
-            symbol, reason, analysis, held[symbol], pending_exit(store, symbol)
-        )
-    return [found[s] for s in sorted(found)]
+        why = _no_exit(store, analysis)
+        if why is not None:
+            found.append(
+                SkippedSell(
+                    p.symbol, why[0], why[1], analysis, p.qty, pending_exit(store, p.symbol)
+                )
+            )
+    return found
 
 
 def _flagged_in(source: AccountSnapshot | None, newer: bool = False) -> str:
@@ -632,7 +675,7 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
     # A sell the proposer skipped, and a holding the run did not review because of its
     # market (``build_subjects``' on_skip, noted in holding_market_issues): both exited
     # by hand here.
-    for sell in skipped_sells(store, run_id):
+    for sell in skipped_sells(store):
         if sell.symbol not in listed:
             items.append(
                 AttentionItem(

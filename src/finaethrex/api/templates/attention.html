@@ -2,14 +2,14 @@
 {% from "_icons.html" import icon %}
 {% from "_ui.html" import badge, empty, help, symbol %}
 {% block heading %}Needs attention{% if run is not none %} <span class="muted">· run #{{ run.id }}</span>{% endif %}{% endblock %}
-{% block subtitle %}<p class="subtitle">Held positions the analyst said to sell but that got no exit proposal, the analyst could not review, whose two calls disagreed, whose price is stale or unknown, or held in another currency; and, while the newest run has failed or is still open, every held position. Nothing is proposed for them automatically: each can be exited by hand here.</p>{% endblock %}
+{% block subtitle %}<p class="subtitle">Held positions the analyst said to sell but whose exit was not proposed or was blocked, the analyst could not review, whose two calls disagreed, whose price is stale or unknown, or held in another currency; and, while the newest run has failed or is still open, every held position. Nothing is proposed for them automatically: each can be exited by hand here.</p>{% endblock %}
 {% block content %}
 {% if not items %}
 {{ empty("Nothing needs attention.", "Every held position was reviewed and can be valued.") }}
 {% endif %}
 <div class="rec-list">
 {% for item in items %}
-<article class="card attention-item" id="exit-{{ item.symbol }}" aria-labelledby="att-{{ loop.index }}">
+<article class="card attention-item" id="{{ exit_anchor(item.symbol) }}" aria-labelledby="att-{{ loop.index }}">
   <header class="rec-head">
     <div class="rec-title">
       <h2 id="att-{{ loop.index }}">{{ symbol(item.symbol) }}</h2>

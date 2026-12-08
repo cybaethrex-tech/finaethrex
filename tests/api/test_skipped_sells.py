@@ -16,7 +16,7 @@ from decimal import Decimal
 import pytest
 
 from finaethrex.api import FixedClock
-from finaethrex.api.reasons import SKIP
+from finaethrex.api.reasons import RISK, SKIP
 from finaethrex.proposer import SkipReason
 from finaethrex.risk import ExchangeRate, Position
 from finaethrex.store import ProposalSource, Store, connect, migrate
@@ -109,10 +109,15 @@ def test_a_sell_skipped_for_a_holding_market_mismatch_is_listed_with_its_exit_fo
         assert kind == "attention"
         assert "OLDCO" in text and "no exit was proposed" in text
         assert SKIP["holding_market_mismatch"] in text
+        assert text.count("by hand") == 1  # said once, not after every sentence
         assert "held with no recorded market, but its review is in LSE" in text  # detail
         form = exit_form_on_attention(client, href, "OLDCO")
         assert "Propose manual exit of all 25" in form
         p = exit_through_the_form(client, store, "OLDCO")
+        # Once an exit is waiting, the item says so and points at it.
+        ((_, href, text),) = items_for(client, "OLDCO")
+        assert href == f"/proposals/{p.id}" and f"Exit proposal #{p.id} is waiting" in text
+        assert "Exit it by hand" not in text
     assert p.source is ProposalSource.MANUAL
     assert (p.order.symbol, p.order.intent, p.order.qty) == ("OLDCO", "exit", 25)
     assert (p.market, p.order.currency) == (None, "GBP")  # the holding's, not the review's
@@ -235,3 +240,100 @@ def test_a_held_review_skipped_before_the_analyst_offers_the_exit_form(scenario)
         assert "Propose manual exit of all 10" in form
         p = exit_through_the_form(client, store, "AAPL.US")
     assert (p.market, p.order.currency) == ("US", "USD")
+
+
+def next_run(scenario, *, status: str = "succeeded", propose: bool = True) -> Scenario:
+    """A later run that does not review the holding: it fails early, or succeeds."""
+    store = scenario.store
+    later = Scenario(store, store.start_run(NOW + timedelta(minutes=5)), now=NOW)
+    if propose:
+        later.account = scenario.account
+        later.propose()
+    store.finish_run(later.run.id, status, NOW + timedelta(minutes=10))
+    return later
+
+
+def skip_a_mismatched_sell(scenario) -> None:
+    oldco = Position("OLDCO", 25, Decimal("4.00"), "GBP")
+    snapshot(scenario, oldco, markets={"OLDCO": None})
+    scenario.review("OLDCO", market="LSE")
+    scenario.account = account(positions=(oldco,))
+    assert [s.reason for s in scenario.propose().skipped] == [SkipReason.HOLDING_MARKET_MISMATCH]
+    finish(scenario)
+
+
+@pytest.mark.parametrize(
+    ("status", "propose"), [("failed", False), ("succeeded", True)], ids=["fails", "succeeds"]
+)
+def test_a_skipped_sell_stays_listed_after_a_later_run_that_did_not_review_it(
+    scenario, status, propose
+):
+    """Run N skips the sell; run N+1 fails, or succeeds without reviewing the holding.
+    The sell is still the holding's latest AI verdict, so it stays listed with its
+    reason and form."""
+    store = scenario.store
+    skip_a_mismatched_sell(scenario)
+    later = next_run(scenario, status=status, propose=propose)
+    assert later.run.id > scenario.run.id
+    with make_client(store, FixedClock(REVIEW_AT)) as client:
+        login(client)
+        ((_, href, text),) = items_for(client, "OLDCO")
+        assert "no exit was proposed" in text and SKIP["holding_market_mismatch"] in text
+        exit_form_on_attention(client, href, "OLDCO")
+
+
+def test_a_newer_review_that_is_not_a_sell_supersedes_the_skipped_one(scenario):
+    store = scenario.store
+    skip_a_mismatched_sell(scenario)
+    later = Scenario(store, store.start_run(NOW + timedelta(minutes=5)), now=NOW)
+    later.review("OLDCO", verdict="hold", market="LSE")
+    later.account = scenario.account
+    later.propose()
+    store.finish_run(later.run.id, "succeeded", NOW + timedelta(minutes=10))
+    with make_client(store, FixedClock(REVIEW_AT)) as client:
+        login(client)
+        assert not [i for i in action_items(client) if "no exit was proposed" in i[2]]
+
+
+def test_an_ai_exit_the_risk_gate_blocked_is_listed_with_the_gates_reason(scenario):
+    """The exit was proposed and recorded, but the gate blocked it (a pence-quoted line:
+    CURRENCY_UNSUPPORTED). It is listed with the gate's reason in plain English, and
+    points at the blocked exit waiting for a decision."""
+    store = scenario.store
+    pence = Position("PNCE", 300, Decimal("150"), "GBX")
+    snapshot(scenario, pence, markets={"PNCE": "LSE"})
+    scenario.review("PNCE", currency="GBX", market="LSE")
+    scenario.account = account(positions=(pence,))
+    summary = scenario.propose()
+    (proposed,) = summary.proposals
+    assert not proposed.passed and summary.skipped == ()
+    finish(scenario)
+    with make_client(store, FixedClock(REVIEW_AT)) as client:
+        login(client)
+        ((kind, href, text),) = items_for(client, "PNCE")
+    assert kind == "attention"
+    assert "The risk gate blocked its exit." in text and RISK["CURRENCY_UNSUPPORTED"] in text
+    assert href == f"/proposals/{proposed.proposal_id}"
+
+
+def test_the_link_and_the_card_share_one_safe_anchor():
+    from finaethrex.api.queries import exit_anchor
+
+    assert exit_anchor("AAPL.US") == "exit-AAPL_2eUS"
+    assert exit_anchor("A-B") != exit_anchor("A.B")
+    assert all(c.isalnum() or c in "-_" for c in exit_anchor('X"<y> &.L'))
+
+
+def test_a_sell_from_a_run_that_failed_before_its_proposer_is_listed(scenario):
+    """Run N+1 reviews the holding again, says sell, then fails before the proposer:
+    its sell is the latest verdict, listed with what happened to it."""
+    store = scenario.store
+    skip_a_mismatched_sell(scenario)
+    later = Scenario(store, store.start_run(NOW + timedelta(minutes=5)), now=NOW)
+    later.review("OLDCO", market="LSE")
+    store.finish_run(later.run.id, "failed", NOW + timedelta(minutes=10))
+    with make_client(store, FixedClock(REVIEW_AT)) as client:
+        login(client)
+        ((_, href, text),) = items_for(client, "OLDCO")
+        assert f"Run #{later.run.id} ended before the proposer built its exit." in text
+        exit_form_on_attention(client, href, "OLDCO")
