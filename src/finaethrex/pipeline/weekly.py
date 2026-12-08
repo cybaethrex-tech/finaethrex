@@ -472,6 +472,8 @@ class WeeklyRun:
             market_dates=self.market_dates,
             now=now,
         )
+        # Run-level warnings (a market's stale holiday list): printed with the run's notes.
+        self.result.notes += self.result.proposer.warnings
 
     def finish(self) -> None:
         self.result.run = self.store.finish_run(self.run_id, RunStatus.SUCCEEDED, self.clock())

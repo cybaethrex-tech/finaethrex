@@ -38,9 +38,14 @@ class ProposerConfig:
     price_precision: int  # decimal places for limit, stop and target
     max_reference_age_trading_days: int  # trading days from the last close to as_of
     market_timezone: str  # the market's day, for "already proposed today"
-    entry_markets: tuple[str, ...]  # markets whose agreed buys may become entries
+    entry_markets: tuple[str, ...]  # markets whose agreed buys may become entries, sorted
 
     def __post_init__(self) -> None:
+        # A list or tuple of codes is kept as a sorted tuple, so the order they are
+        # written in does not change the config hash. Anything else is left to validate.
+        markets = self.entry_markets
+        if isinstance(markets, (list, tuple)) and all(isinstance(m, str) for m in markets):
+            object.__setattr__(self, "entry_markets", tuple(sorted(markets)))
         errors = self.validate()
         if errors:
             raise ProposerConfigError("; ".join(errors))
@@ -123,9 +128,6 @@ class ProposerConfig:
             if f.type in ("Decimal", Decimal) and isinstance(value, int):
                 if not isinstance(value, bool):
                     values[f.name] = Decimal(value)
-        # A TOML array is a list; the frozen config holds a tuple. Anything else is refused.
-        if isinstance(values["entry_markets"], list):
-            values["entry_markets"] = tuple(values["entry_markets"])
         config = cls(**values)
         config.check_against(limits)
         return config
@@ -133,7 +135,7 @@ class ProposerConfig:
 
 def _entry_market_errors(markets: Any) -> list[str]:
     known = ", ".join(MARKETS)
-    if not isinstance(markets, tuple):
+    if not isinstance(markets, (list, tuple)):
         return [f"entry_markets must be a list of market codes ({known})"]
     if not markets:
         return [f"entry_markets must list at least one market ({known})"]

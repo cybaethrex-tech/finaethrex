@@ -118,3 +118,17 @@ def test_entry_markets_is_required(tmp_path):
     text = TEXT.replace('entry_markets = ["LSE", "US"]', "")
     with pytest.raises(ProposerConfigError, match="missing keys: entry_markets"):
         load_config(write(tmp_path, text), LIMITS)
+
+
+def test_the_order_of_entry_markets_does_not_change_the_hash(tmp_path):
+    both = load_config(write(tmp_path, TEXT), LIMITS)
+    flipped = TEXT.replace('entry_markets = ["LSE", "US"]', 'entry_markets = ["US", "LSE"]')
+    other = load_config(write(tmp_path, flipped), LIMITS)
+    assert other.entry_markets == both.entry_markets == ("LSE", "US")
+    assert other.config_hash() == both.config_hash()
+
+
+def test_entry_markets_given_in_code_as_a_list_is_kept_as_a_sorted_tuple():
+    from tests.proposer.helpers import CONFIG
+
+    assert replace(CONFIG, entry_markets=["US", "LSE"]).entry_markets == ("LSE", "US")
