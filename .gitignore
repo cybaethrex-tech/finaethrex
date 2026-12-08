@@ -6,6 +6,9 @@
 *.pem
 *.p12
 *.pfx
+id_rsa*
+id_ed25519*
+id_ecdsa*
 *secret*
 *secrets*
 *credentials*
@@ -19,11 +22,21 @@ venv/
 env/
 ENV/
 
-# SQLite databases
+# SQLite databases, their side files (write-ahead log, shared memory, journal) and
+# backups. tests/test_repo_hygiene.py fails if one is ever tracked.
 *.db
-*.sqlite
-*.sqlite3
+*.db-wal
+*.db-shm
 *.db-journal
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3
+*.sqlite3-*
+*.db.bak
+*.pre-*.bak
+backups/
 
 # Downloaded market data (python -m finaethrex.data.importer)
 market_data/
