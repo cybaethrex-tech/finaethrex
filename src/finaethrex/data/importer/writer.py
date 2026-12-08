@@ -14,6 +14,7 @@ import tempfile
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from finaethrex.data.benchmarks import BENCHMARKS_DIR
 from finaethrex.data.files import (
     BARS_DIR,
     BARS_HEADER,
@@ -58,7 +59,8 @@ def write_directory(
     interrupted during the swap, the previous ``out`` is put back. Once the new data is
     in place, a failure to delete the previous copy is passed to ``warn``, not raised:
     the download succeeded. A copy left beside ``out`` by an earlier run is never
-    deleted, because it may be the only good one."""
+    deleted, because it may be the only good one. ``out/benchmarks/`` (written by
+    :mod:`finaethrex.data.importer.benchmarks`) is copied into the new directory."""
     downloads = sorted(downloads, key=lambda d: d.symbol)
     if not downloads:
         raise ValueError("nothing to write: no symbol was downloaded")
@@ -76,6 +78,8 @@ def write_directory(
             raise DataError("; ".join(rate_errors.values()))
         if report is not None:
             _json(fresh / QUALITY, report)
+        if (out / BENCHMARKS_DIR).is_dir():  # fetched separately, never screened: kept
+            shutil.copytree(out / BENCHMARKS_DIR, fresh / BENCHMARKS_DIR, symlinks=True)
         if out.exists():
             old = Path(tempfile.mkdtemp(prefix=f".{out.name}.old-", dir=out.parent))
             old.rmdir()  # only its unique name is wanted

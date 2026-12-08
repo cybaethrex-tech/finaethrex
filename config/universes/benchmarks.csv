@@ -1,0 +1,15 @@
+# Benchmarks: the reference set the outcome ledger compares with. NEVER screened: the
+# screened importer refuses this file; fetch it with
+#   python -m finaethrex.data.importer.benchmarks --data market_data
+# which writes market_data/benchmarks/. Tickers checked 2026-12-08:
+# VUKG = Vanguard FTSE 100 UCITS ETF (GBP) Accumulating, ISIN IE00BFMXYP42, London line
+#   in GBP (Vanguard: Reuters VUKG.L; Yahoo's name for VUKG.L: "Vanguard FTSE 100 UCITS
+#   ETF GBP Accumulation", currency GBP). Accumulating, so its price is total return.
+# IVV = iShares Core S&P 500 ETF (NYSE Arca, USD); its adjusted close is total return.
+# SONIA = Bank of England series IUDSOIA, percent a year, under the Open Government
+#   Licence v3.0 with the Bank's attribution statement (see data/benchmarks.py).
+# market: the trades an index is compared with; for cash, the calendar it is set on.
+symbol,name,market,role,yfinance,boe
+VUKG,Vanguard FTSE 100 UCITS ETF (GBP) Accumulating,LSE,index,VUKG.L,
+IVV.US,iShares Core S&P 500 ETF,US,index,IVV,
+SONIA,Sterling Overnight Index Average (SONIA),LSE,cash,,IUDSOIA

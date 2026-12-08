@@ -62,6 +62,18 @@ class RateDownload:
     dropped: int = 0  # rates the source returned that could not be used
 
 
+@dataclass(frozen=True)
+class CashDownload:
+    """One cash rate's daily values, already in the benchmarks directory's terms."""
+
+    symbol: str
+    name: str
+    market: str
+    currency: str
+    rows: list[dict[str, str]]  # date, rate (percent a year) as text; weekdays, in order
+    dropped: int = 0  # values the source returned that could not be used
+
+
 class Source(Protocol):
     name: str
 
@@ -73,6 +85,17 @@ class Source(Protocol):
     def fetch_rates(self, pair: str, start: date, end: date) -> RateDownload:
         """Daily rates for ``pair`` dated start..end (end excluded). Raises
         SourceError when they cannot be supplied."""
+        ...
+
+
+class CashSource(Protocol):
+    """A cash rate (a benchmark, never screened): a second class of source."""
+
+    name: str
+
+    def fetch_cash(self, entry: UniverseEntry, start: date, end: date) -> CashDownload:
+        """Daily rates dated start..end (end excluded). Raises SourceError when they
+        cannot be supplied."""
         ...
 
 
@@ -92,12 +115,30 @@ SOURCES: dict[str, tuple[SourceFactory, tuple[str, ...]]] = {
 }
 
 
-def make_source(name: str, environ: Mapping[str, str], calendars: Any) -> Source:
-    """The named source; ``calendars`` maps each market to its trading calendar. Raises
-    SourceError naming any missing key variable."""
-    if name not in SOURCES:
-        raise SourceError(f"unknown provider {name!r}; available: {', '.join(sorted(SOURCES))}")
-    factory, needs = SOURCES[name]
+def _boe(environ: Mapping[str, str], calendars: Any) -> CashSource:
+    from finaethrex.data.importer.boe import BoeSource
+
+    return BoeSource()
+
+
+# Cash-rate sources for the benchmarks, in the same pattern.
+CASH_SOURCES: dict[str, tuple[SourceFactory, tuple[str, ...]]] = {
+    "boe": (_boe, ()),
+}
+
+
+def make_source(
+    name: str,
+    environ: Mapping[str, str],
+    calendars: Any,
+    sources: Mapping[str, tuple[SourceFactory, tuple[str, ...]]] = SOURCES,
+) -> Any:
+    """The named source from ``sources`` (:data:`SOURCES` or :data:`CASH_SOURCES`);
+    ``calendars`` maps each market to its trading calendar. Raises SourceError naming
+    any missing key variable."""
+    if name not in sources:
+        raise SourceError(f"unknown provider {name!r}; available: {', '.join(sorted(sources))}")
+    factory, needs = sources[name]
     missing = [v for v in needs if not environ.get(v)]
     if missing:
         raise SourceError(f"provider {name} needs {', '.join(missing)} set in the environment")

@@ -1,0 +1,205 @@
+"""Fetching the benchmark reference set into market_data/benchmarks/.
+
+Offline: saved responses in tests/fixtures/benchmarks/, recorded once from a scratch
+folder (Yahoo for VUKG.L and IVV, the Bank of England's database for IUDSOIA).
+"""
+
+from __future__ import annotations
+
+import io
+import json
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from finaethrex.data.benchmarks import BENCHMARKS_DIR, SONIA_ATTRIBUTION, load_benchmarks
+from finaethrex.data.importer import benchmarks as cli
+from finaethrex.data.importer.boe import BoeSource, parse_series, series_url
+from finaethrex.data.importer.sources import (
+    CASH_SOURCES,
+    SOURCES,
+    SourceError,
+    UniverseEntry,
+)
+from finaethrex.data.importer.writer import write_directory
+from finaethrex.data.importer.yahoo import convert
+from tests.data.test_importer import CALENDARS, downloads
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "benchmarks"
+FETCHED = date(2026, 12, 2)
+SONIA = UniverseEntry("SONIA", "SONIA", "LSE", {"boe": "IUDSOIA"})
+VUKG = UniverseEntry("VUKG", "FTSE 100 tracker", "LSE", {"yfinance": "VUKG.L"})
+IVV = UniverseEntry("IVV.US", "S&P 500 tracker", "US", {"yfinance": "IVV"})
+
+
+def boe_text() -> str:
+    return (FIXTURES / "boe_iudsoia.csv").read_bytes().decode("utf-8")
+
+
+def raw(name: str) -> dict:
+    return json.loads((FIXTURES / f"yahoo_{name}.json").read_text())
+
+
+# the Bank of England ------------------------------------------------------------------
+
+
+def test_the_boe_csv_becomes_weekday_rates_in_percent():
+    d = parse_series(SONIA, boe_text(), date(2026, 12, 1))
+    assert d.rows[0] == {"date": "2026-10-01", "rate": "3.7331"}
+    assert d.rows[-1]["date"] == "2026-11-30"  # 1 Dec is the fetch day: not yet final
+    assert d.dropped == 1
+    assert d.currency == "GBP" and d.symbol == "SONIA"
+    assert all(date.fromisoformat(r["date"]).weekday() < 5 for r in d.rows)
+
+
+def test_bad_rows_are_dropped_and_counted():
+    text = "DATE,IUDSOIA\n01 Oct 2026,3.7\n03 Oct 2026,3.7\n02 Oct 2026,n/a\n05 Oct 2026,\n"
+    text += "garbage\n06 Oct 2026,1e3\n07 Oct 2026,3.71\n07 Oct 2026,3.72\n"
+    d = parse_series(SONIA, text, FETCHED)
+    assert [r["date"] for r in d.rows] == ["2026-10-01", "2026-10-07"]
+    assert d.dropped == 6  # a Saturday, n/a, blank, garbage, an exponent, a repeat
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<html><body>Sorry, an error occurred</body></html>",
+        "DATE,IUDSOIA\n",
+        "DATE,XXXX\n01 Oct 2026,3.7\n",
+    ],
+)
+def test_an_error_page_or_another_series_is_refused(text):
+    with pytest.raises(SourceError, match="IUDSOIA"):
+        parse_series(SONIA, text, FETCHED)
+
+
+def test_the_request_is_for_the_one_series_and_dates_asked_for():
+    url = series_url("IUDSOIA", date(2024, 12, 2), date(2026, 12, 2))
+    assert url.startswith("https://www.bankofengland.co.uk/boeapps/database/")
+    assert "SeriesCodes=IUDSOIA" in url
+    assert "Datefrom=02/Dec/2024" in url and "Dateto=01/Dec/2026" in url  # end excluded
+
+
+def test_the_boe_source_needs_its_series_code():
+    with pytest.raises(SourceError, match="no boe series"):
+        BoeSource(today=FETCHED).fetch_cash(UniverseEntry("X", "x", "LSE", {}), FETCHED, FETCHED)
+
+
+# the trackers, through the screened importer's own Yahoo conversion -------------------
+
+
+def test_the_recorded_trackers_convert_in_their_own_currencies():
+    vukg = convert(VUKG, raw("vukg"), FETCHED, CALENDARS)
+    ivv = convert(IVV, raw("ivv"), FETCHED, CALENDARS)
+    assert vukg.currency == "GBP" and ivv.currency == "USD"
+    assert vukg.bars[0]["date"] == "2026-10-01" and vukg.bars[0]["adj_close"] == "56.16"
+    # accumulating: no distribution, so the adjusted close is the traded close
+    assert all(b["adj_close"] == b["close"] for b in vukg.bars)
+
+
+# the universe file --------------------------------------------------------------------
+
+
+def test_the_committed_benchmarks_file_names_the_chosen_tickers():
+    entries = {e.symbol: (e, role) for e, role in cli.load_benchmark_universe(cli.UNIVERSE)}
+    assert entries["VUKG"][0].tickers == {"yfinance": "VUKG.L"}
+    assert entries["IVV.US"][0].tickers == {"yfinance": "IVV"}
+    assert entries["SONIA"][0].tickers == {"boe": "IUDSOIA"}
+    assert {s: r for s, (_, r) in entries.items()} == {
+        "VUKG": "index",
+        "IVV.US": "index",
+        "SONIA": "cash",
+    }
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("symbol,name,market,yfinance\nX,x,LSE,X.L\n", "role"),
+        ("symbol,name,market,role,yfinance\nX,x,LSE,screened,X.L\n", "index or cash"),
+        ("symbol,name,market,role,yfinance\nX,x,US,index,X\n", ".US"),
+        ("symbol,name,market,role,yfinance\nX,x,LSE,index,X.L\nX,x,LSE,index,X.L\n", "twice"),
+    ],
+)
+def test_a_bad_benchmarks_file_is_refused(tmp_path, text, message):
+    path = tmp_path / "b.csv"
+    path.write_text(text)
+    with pytest.raises(ValueError, match=message):
+        cli.load_benchmark_universe(path)
+
+
+# the command --------------------------------------------------------------------------
+
+
+class FakeYahoo:
+    name = "yfinance"
+
+    def __init__(self, fail=()):
+        self.fail = set(fail)
+
+    def fetch(self, entry, start, end):
+        if entry.symbol in self.fail:
+            raise SourceError(f"{entry.symbol}: not today")
+        return convert(
+            entry, raw(entry.tickers["yfinance"].split(".")[0].lower()), FETCHED, CALENDARS
+        )
+
+    def fetch_rates(self, pair, start, end):
+        raise AssertionError("benchmarks fetch no exchange rate: the platform's own is used")
+
+
+class FakeBoe:
+    name = "boe"
+
+    def __init__(self, fail=False):
+        self.fail = fail
+
+    def fetch_cash(self, entry, start, end):
+        if self.fail:
+            raise SourceError("IUDSOIA: the Bank of England's database did not answer")
+        return parse_series(entry, boe_text(), FETCHED)
+
+
+def run(monkeypatch, tmp_path, yahoo=None, boe=None):
+    monkeypatch.setitem(SOURCES, "yfinance", (lambda env, cal: yahoo or FakeYahoo(), ()))
+    monkeypatch.setitem(CASH_SOURCES, "boe", (lambda env, cal: boe or FakeBoe(), ()))
+    data = tmp_path / "market_data"
+    data.mkdir(exist_ok=True)
+    out, err = io.StringIO(), io.StringIO()
+    code = cli.main(["--data", str(data)], {}, out=out, err=err, sleep=lambda s: None)
+    return code, out.getvalue(), err.getvalue(), data / BENCHMARKS_DIR
+
+
+def test_the_command_writes_the_reference_set_the_reader_loads(monkeypatch, tmp_path):
+    code, out, _, root = run(monkeypatch, tmp_path)
+    assert code == 0
+    bench = load_benchmarks(root)
+    assert sorted(bench) == ["IVV.US", "SONIA", "VUKG"]
+    assert bench["IVV.US"].currency == "USD" and bench["IVV.US"].role == "index"
+    assert bench["SONIA"].rates[-1].date == date(2026, 12, 1)
+    assert "wrote 3 benchmarks" in out
+    assert SONIA_ATTRIBUTION in out
+
+
+@pytest.mark.parametrize("failure", ["yahoo", "boe"])
+def test_any_failure_writes_nothing_and_keeps_the_last_good_set(monkeypatch, tmp_path, failure):
+    _, _, _, root = run(monkeypatch, tmp_path)
+    before = sorted(p.read_bytes() for p in root.rglob("*") if p.is_file())
+    yahoo = FakeYahoo(fail={"IVV.US"}) if failure == "yahoo" else None
+    boe = FakeBoe(fail=True) if failure == "boe" else None
+    code, _, err, root = run(monkeypatch, tmp_path, yahoo, boe)
+    assert code == cli.REFUSED and "nothing written" in err
+    assert sorted(p.read_bytes() for p in root.rglob("*") if p.is_file()) == before
+
+
+def test_a_missing_data_directory_is_refused(tmp_path):
+    err = io.StringIO()
+    code = cli.main(["--data", str(tmp_path / "nope")], {}, out=io.StringIO(), err=err)
+    assert code == cli.REFUSED and "not a directory" in err.getvalue()
+
+
+def test_replacing_the_screened_data_keeps_the_benchmarks(monkeypatch, tmp_path):
+    _, _, _, root = run(monkeypatch, tmp_path)
+    write_directory(downloads(), tmp_path / "market_data", replace=True)
+    assert sorted(load_benchmarks(root)) == ["IVV.US", "SONIA", "VUKG"]

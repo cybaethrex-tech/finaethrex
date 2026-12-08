@@ -82,6 +82,11 @@ def load_universe(path: Path) -> list[UniverseEntry]:
     fields = reader.fieldnames or []
     if fields[:3] != ["symbol", "name", "market"]:
         raise ValueError(f"{path}: the first columns must be symbol,name,market")
+    if "role" in fields:  # config/universes/benchmarks.csv
+        raise ValueError(
+            f"{path} is a benchmarks file: benchmarks are never screened; fetch them with "
+            "python -m finaethrex.data.importer.benchmarks"
+        )
     entries, seen = [], set()
     for (n, _), row in zip(numbered[1:], reader, strict=False):
         symbol, name, market = ((row.get(k) or "").strip() for k in ("symbol", "name", "market"))
