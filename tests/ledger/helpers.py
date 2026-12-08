@@ -13,10 +13,16 @@ from finaethrex.screener.models import Bar
 D = date(2026, 12, 4)
 CALENDAR = TradingCalendar([date(2026, 12, 25), date(2026, 12, 28), date(2027, 1, 1)])
 
-TERMS = Terms(data_date=D, limit=Decimal("100"), stop=Decimal("90"), target=Decimal("120"))
-RULES = Rules(
-    entry_window_sessions=5, max_holding_sessions=63, corporate_action_ratio_pct=Decimal(20)
+# Set from the close on D (100.50, the reference bar below), with the run's as_of also D.
+TERMS = Terms(
+    reference_date=D,
+    reference_price=Decimal("100.5"),
+    as_of=D,
+    limit=Decimal("100"),
+    stop=Decimal("90"),
+    target=Decimal("120"),
 )
+RULES = Rules(entry_window_sessions=5, max_holding_sessions=63, price_revision_pct=Decimal(1))
 NO_COSTS = Costs(buy_pct=Decimal(0), sell_pct=Decimal(0))
 
 

@@ -7,12 +7,12 @@ from finaethrex.ledger import LedgerConfigError, Rules, load_rules, rules_hash
 from finaethrex.ledger.config import rules_from_mapping
 
 ROOT = Path(__file__).resolve().parents[2]
-GOOD = {"entry_window_sessions": 5, "max_holding_sessions": 63, "corporate_action_ratio_pct": 20}
+GOOD = {"entry_window_sessions": 5, "max_holding_sessions": 63, "price_revision_pct": 1}
 
 
 def test_the_committed_config_holds_the_approved_rules():
     rules = load_rules(ROOT / "config" / "ledger.toml")
-    assert rules == Rules(5, 63, Decimal(20))
+    assert rules == Rules(5, 63, Decimal(1))
 
 
 def test_missing_and_unknown_keys_are_refused():
@@ -26,7 +26,7 @@ def test_bad_values_are_refused_as_config_errors():
     with pytest.raises(LedgerConfigError):
         rules_from_mapping({**GOOD, "entry_window_sessions": 0})
     with pytest.raises(LedgerConfigError):
-        rules_from_mapping({**GOOD, "corporate_action_ratio_pct": True})
+        rules_from_mapping({**GOOD, "price_revision_pct": True})
 
 
 def test_a_missing_or_broken_file_is_a_config_error(tmp_path):
@@ -43,3 +43,9 @@ def test_the_hash_follows_the_values_only():
     assert rules_hash(a) == rules_hash(rules_from_mapping(dict(reversed(GOOD.items()))))
     assert rules_hash(a) != rules_hash(rules_from_mapping({**GOOD, "entry_window_sessions": 1}))
     assert len(rules_hash(a)) == 64
+
+
+def test_the_hash_does_not_depend_on_how_a_number_is_written():
+    one = rules_from_mapping(GOOD)
+    assert rules_hash(one) == rules_hash(Rules(5, 63, Decimal("1.00")))
+    assert rules_hash(one) != rules_hash(Rules(5, 63, Decimal("1.5")))

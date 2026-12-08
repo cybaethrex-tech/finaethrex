@@ -18,7 +18,7 @@ from finaethrex.ledger.models import (
     Terms,
     TradeResult,
 )
-from finaethrex.ledger.sim import benchmark_return, simulate
+from finaethrex.ledger.sim import benchmark_window, simulate
 
 __all__ = [
     "BarLike",
@@ -32,7 +32,7 @@ __all__ = [
     "Rules",
     "Terms",
     "TradeResult",
-    "benchmark_return",
+    "benchmark_window",
     "load_rules",
     "rules_hash",
     "simulate",

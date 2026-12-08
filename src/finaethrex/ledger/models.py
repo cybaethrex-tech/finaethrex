@@ -9,7 +9,7 @@ as they are, and so would a paid provider's.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol
@@ -18,15 +18,14 @@ MAX_COST_PCT = Decimal(10)  # a leg costing more than 10% is a typo, not a cost
 
 
 class BarLike(Protocol):
-    """One daily bar. ``open`` to ``close`` are traded prices: the only prices anything
-    fills at. ``adj_close`` is used only to detect a likely split."""
+    """One daily bar of traded prices, adjusted for splits only, as the importer stores
+    them. Nothing else on a bar (such as the dividend-adjusted close) is ever read."""
 
     date: date
     open: Decimal
     high: Decimal
     low: Decimal
     close: Decimal
-    adj_close: Decimal
 
 
 class CalendarLike(Protocol):
@@ -39,24 +38,42 @@ def _decimal(value: object, name: str) -> Decimal:
     return value
 
 
+def _day(value: object, name: str) -> date:
+    if not isinstance(value, date) or isinstance(value, datetime):
+        raise ValueError(f"{name} must be a date (not a datetime), got {value!r}")
+    return value
+
+
 @dataclass(frozen=True)
 class Terms:
-    """A limit buy with its stop and target, as set by the proposer's rules from bars on
-    or before ``data_date``. The ledger never sets or changes them."""
+    """A limit buy with its stop and target, as set by the proposer's rules from the
+    close of ``reference_date`` (``reference_price``). ``as_of`` is the run's date in the
+    trade's market; nothing can fill until the session after the later of the two. The
+    ledger never sets or changes the levels."""
 
-    data_date: date
+    reference_date: date
+    reference_price: Decimal
+    as_of: date
     limit: Decimal
     stop: Decimal
     target: Decimal
 
     def __post_init__(self) -> None:
-        if not isinstance(self.data_date, date):
-            raise ValueError(f"data_date must be a date, got {self.data_date!r}")
+        reference_date = _day(self.reference_date, "reference_date")
+        if _day(self.as_of, "as_of") < reference_date:
+            raise ValueError(f"as_of {self.as_of} is before reference_date {reference_date}")
+        if _decimal(self.reference_price, "reference_price") <= 0:
+            raise ValueError(f"reference_price must be positive, got {self.reference_price}")
         stop = _decimal(self.stop, "stop")
         limit = _decimal(self.limit, "limit")
         target = _decimal(self.target, "target")
         if not 0 < stop < limit < target:
             raise ValueError(f"need 0 < stop < limit < target, got {stop}, {limit}, {target}")
+
+    @property
+    def start(self) -> date:
+        """The day after which the order can first fill."""
+        return max(self.reference_date, self.as_of)
 
     @property
     def risk(self) -> Decimal:
@@ -66,21 +83,22 @@ class Terms:
 
 @dataclass(frozen=True)
 class Rules:
-    """How long the limit order lives, how long a trade is held, and the jump in the
-    adjusted-to-traded ratio that counts as a likely split."""
+    """How long the limit order lives, how long a trade is held, and how far the stored
+    close on the reference date may now differ from the reference price before the
+    prices count as revised (a likely split)."""
 
     entry_window_sessions: int
     max_holding_sessions: int
-    corporate_action_ratio_pct: Decimal
+    price_revision_pct: Decimal
 
     def __post_init__(self) -> None:
         for name in ("entry_window_sessions", "max_holding_sessions"):
             value = getattr(self, name)
             if not isinstance(value, int) or isinstance(value, bool) or value < 1:
                 raise ValueError(f"{name} must be a whole number of at least 1, got {value!r}")
-        pct = _decimal(self.corporate_action_ratio_pct, "corporate_action_ratio_pct")
+        pct = _decimal(self.price_revision_pct, "price_revision_pct")
         if not 0 < pct < 100:
-            raise ValueError(f"corporate_action_ratio_pct must be between 0 and 100, got {pct}")
+            raise ValueError(f"price_revision_pct must be between 0 and 100, got {pct}")
 
 
 @dataclass(frozen=True)
@@ -99,13 +117,13 @@ class Costs:
 
 
 class EntryAt(StrEnum):
-    OPEN = "open"  # the open was at or below the limit (and above the stop)
+    OPEN = "open"  # the open was below the limit and above the stop
     LIMIT = "limit"  # the day traded through the limit
 
 
 class Ended(StrEnum):
     TARGET = "target"  # traded through the target: exit at the target
-    TARGET_GAP = "target_gap"  # opened at or above the target: exit at the open
+    TARGET_GAP = "target_gap"  # opened above the target: exit at the open
     STOP = "stop"  # touched the stop: exit at the stop
     STOP_GAP = "stop_gap"  # opened at or below the stop: exit at the open
     TIME_LIMIT = "time_limit"  # held for the most sessions: exit at that close
@@ -137,6 +155,10 @@ class TradeResult:
     return_before_costs: Decimal | None = None
     r_after_costs: Decimal | None = None
     r_before_costs: Decimal | None = None
+
+    @property
+    def exit_at_open(self) -> bool:
+        return self.ended in (Ended.STOP_GAP, Ended.TARGET_GAP)
 
 
 @dataclass(frozen=True)

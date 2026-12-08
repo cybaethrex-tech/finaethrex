@@ -8,9 +8,11 @@
 entry_window_sessions = 5
 
 # A filled trade still open at the close of this many trading days after its entry is
-# closed at that close (decision D, about 13 weeks).
+# closed at that close (decision D, 13 weeks).
 max_holding_sessions = 63
 
-# A day-on-day move of more than this percentage in adj_close / close marks a likely
-# split, and the simulation stops with that reason. A dividend moves it by a few percent.
-corporate_action_ratio_pct = 20
+# The stored close on the proposal's reference date must still equal its reference
+# price within this percentage. The importer re-adjusts the whole history for a split,
+# so a larger difference means the prices were revised (likely a split), and the
+# simulation stops with that reason. The levels are never scaled to fit.
+price_revision_pct = 1

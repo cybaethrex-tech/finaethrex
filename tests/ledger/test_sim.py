@@ -1,7 +1,7 @@
 """The ledger engine's rules, one test per rule (docs/design/outcome-ledger.md, section 2)."""
 
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
@@ -23,13 +23,77 @@ from tests.ledger.helpers import (
 FAR = date(2027, 12, 31)
 
 
-def run(bars, *, rules=RULES, costs=NO_COSTS, evaluate_to=FAR, terms=TERMS):
+def run(bars, *, rules=RULES, costs=NO_COSTS, evaluate_to=FAR, terms=TERMS, ref=True):
+    """Simulate ``bars``, with the reference bar on D in front unless ``ref`` is False."""
+    bars = ([reference()] if ref else []) + list(bars)
     return simulate(terms, bars, CALENDAR, rules, costs, evaluate_to)
 
 
 def then_quiet(bars, n=3):
     """``bars`` followed by ``n`` bars that touch nothing."""
     return bars + quiet(n, bars[-1].date)
+
+
+# --- the start day ------------------------------------------------------------------------
+
+
+def test_the_first_fill_day_is_after_the_later_of_the_reference_date_and_as_of():
+    """A stale reference date: the bars between it and as_of were backfilled later and
+    were never fill days, even though they would have filled."""
+    stale = date(2026, 12, 2)  # Wednesday; as_of is Friday 4 December
+    terms = replace(TERMS, reference_date=stale)
+    backfilled = [bar(date(2026, 12, 3), 95, 96, 94, 95), bar(D, 95, 96, 94, 95)]
+    after = series((103, 104, 99, 102))
+    result = run(then_quiet([bar(stale, 101, 102, 99, 100.5)] + backfilled + after),
+                 terms=terms, ref=False)  # fmt: skip
+    assert result.fill_day == 1
+    assert result.entry_date == date(2026, 12, 7)
+    assert result.entry_at is EntryAt.LIMIT
+
+
+def test_bars_between_the_reference_date_and_as_of_need_not_be_there():
+    terms = replace(TERMS, reference_date=date(2026, 12, 2))
+    bars = [bar(date(2026, 12, 2), 101, 102, 99, 100.5)] + series((96, 104, 95, 103))
+    assert run(then_quiet(bars), terms=terms, ref=False).fill_day == 1
+
+
+def test_as_of_cannot_be_before_the_reference_date():
+    with pytest.raises(ValueError):
+        replace(TERMS, as_of=date(2026, 12, 3))
+
+
+# --- prices revised since the proposal ----------------------------------------------------
+
+
+def test_no_bar_on_the_reference_date_stops_the_simulation():
+    result = run(then_quiet(series((96, 104, 95, 103))), ref=False)
+    assert result.ended is Ended.NOT_SIMULATED
+    assert str(D) in result.reason
+
+
+def test_a_reference_close_that_moved_means_the_prices_were_revised():
+    """L: a split re-adjusts the whole stored history, so D's close no longer matches the
+    stored reference price. The terms are never scaled to fit."""
+    halved = [bar(D, 50.5, 51, 49.5, 50.25)] + series((48, 52, 47, 50))
+    result = run(then_quiet(halved), ref=False)
+    assert result.ended is Ended.NOT_SIMULATED
+    assert "revised" in result.reason and "split" in result.reason
+    assert result.entry_price is None
+
+
+def test_a_reference_close_within_the_tolerance_is_accepted():
+    nearly = [bar(D, 101, 102, 99, Decimal("100.5") * Decimal("1.0099"))]
+    assert run(then_quiet(nearly + series((96, 104, 95, 103))), ref=False).fill_day == 1
+    beyond = [bar(D, 101, 102, 99, Decimal("100.5") * Decimal("1.0101"))]
+    result = run(then_quiet(beyond + series((96, 104, 95, 103))), ref=False)
+    assert result.ended is Ended.NOT_SIMULATED
+
+
+def test_the_adjusted_close_is_never_read():
+    """L: only traded prices; adj_close may say anything."""
+    plain = [reference()] + then_quiet(series((96, 104, 95, 103)))
+    wild = [replace(b, adj_close=b.close * Decimal(n + 2)) for n, b in enumerate(plain)]
+    assert run(plain, ref=False) == run(wild, ref=False)
 
 
 # --- the entry window ---------------------------------------------------------------------
@@ -44,12 +108,20 @@ def test_an_open_at_or_below_the_stop_cancels_the_order():
 
 
 def test_an_open_between_the_stop_and_the_limit_fills_at_the_open():
-    for o in ("100", "96"):
-        result = run(then_quiet(series((o, 104, 95, 103))))
+    for o in ("96", "99.99", "90.01"):
+        result = run(then_quiet(series((o, 104, 90.01, 103))))
         assert result.entry_at is EntryAt.OPEN
         assert result.entry_price == Decimal(o)
         assert result.fill_day == 1
         assert result.entry_date == trading_days(D, 1)[0]
+
+
+def test_an_open_exactly_at_the_limit_is_a_touch():
+    touch = run(series((100, 104, 100, 103)))
+    assert touch.fill_day is None and touch.ended is Ended.PENDING
+    through = run(then_quiet(series((100, 104, 99, 103))))
+    assert through.entry_at is EntryAt.LIMIT
+    assert through.entry_price == Decimal(100)
 
 
 def test_trading_through_the_limit_fills_at_the_limit():
@@ -89,7 +161,7 @@ def test_a_window_still_running_when_the_data_ends_is_pending():
 
 
 def test_nothing_after_the_data_date_is_pending():
-    assert run([reference()], evaluate_to=D).ended is Ended.PENDING
+    assert run([], evaluate_to=D).ended is Ended.PENDING
 
 
 def test_a_day_order_is_the_window_cut_to_one_day():
@@ -109,12 +181,23 @@ def test_a_gap_through_the_stop_exits_at_the_open():
     result = run(series((99, 101, 98, 100), (88, 92, 87, 91)))
     assert result.ended is Ended.STOP_GAP
     assert result.exit_price == Decimal(88)
+    assert result.exit_at_open
 
 
 def test_a_gap_through_the_target_exits_at_the_open():
     result = run(series((99, 101, 98, 100), (125, 126, 123, 124)))
     assert result.ended is Ended.TARGET_GAP
     assert result.exit_price == Decimal(125)
+    assert result.exit_at_open
+
+
+def test_an_open_exactly_at_the_target_is_a_touch():
+    touch = run(then_quiet(series((99, 101, 98, 100), (120, 120, 115, 118))))
+    assert touch.ended is Ended.OPEN
+    through = run(series((99, 101, 98, 100), (120, 121, 115, 118)))
+    assert through.ended is Ended.TARGET
+    assert through.exit_price == Decimal(120)
+    assert not through.exit_at_open
 
 
 def test_a_bar_through_both_the_stop_and_the_target_takes_the_stop():
@@ -181,12 +264,12 @@ def test_the_time_limit_exits_at_the_close_of_the_last_day():
 
 
 def test_a_trade_still_open_when_the_data_ends_is_marked_at_the_last_close():
-    bars = series((100, 101, 98, 100), (101, 103, 100, 102))
+    bars = series((99.5, 101, 98, 100), (101, 103, 100, 102))
     result = run(bars)
     assert result.ended is Ended.OPEN
     assert result.exit_date is None and result.exit_price is None
     assert (result.mark_date, result.mark_price) == (bars[1].date, Decimal(102))
-    assert result.return_before_costs == Decimal("0.02")
+    assert result.return_before_costs == Decimal(102) / Decimal("99.5") - 1
 
 
 # --- data problems stop the simulation ----------------------------------------------------
@@ -203,16 +286,22 @@ def test_a_missing_bar_on_a_trading_day_stops_the_simulation():
 def test_holidays_are_not_missing_bars():
     # Fill on Thursday 24 December; the next trading day is Tuesday 29 December.
     late = date(2026, 12, 23)
-    terms = replace(TERMS, data_date=late)
-    bars = series((99, 101, 98, 100), (101, 121, 100, 110), start=late)
-    assert [b.date for b in bars] == [date(2026, 12, 24), date(2026, 12, 29)]
-    assert run(bars, terms=terms).ended is Ended.TARGET
+    terms = replace(TERMS, reference_date=late, as_of=late)
+    bars = [bar(late, 101, 102, 99, 100.5)]
+    bars += series((99, 101, 98, 100), (101, 121, 100, 110), start=late)
+    assert [b.date for b in bars[1:]] == [date(2026, 12, 24), date(2026, 12, 29)]
+    assert run(bars, terms=terms, ref=False).ended is Ended.TARGET
 
 
 def test_a_bar_on_a_holiday_stops_the_simulation():
-    terms = replace(TERMS, data_date=date(2026, 12, 23))
-    bars = [bar(date(2026, 12, 24), 103, 104, 101, 102), bar(date(2026, 12, 25), 99, 101, 98, 100)]
-    result = run(bars, terms=terms)
+    late = date(2026, 12, 23)
+    terms = replace(TERMS, reference_date=late, as_of=late)
+    bars = [
+        bar(late, 101, 102, 99, 100.5),
+        bar(date(2026, 12, 24), 103, 104, 101, 102),
+        bar(date(2026, 12, 25), 99, 101, 98, 100),
+    ]
+    result = run(bars, terms=terms, ref=False)
     assert result.ended is Ended.NOT_SIMULATED
     assert "2026-12-25" in result.reason
 
@@ -228,40 +317,24 @@ def test_bars_out_of_order_or_repeated_stop_the_simulation():
     assert run([bars[0], bars[0]]).ended is Ended.NOT_SIMULATED
 
 
-def test_a_likely_split_stops_the_simulation():
-    """L: the adjusted close only detects a split; it is never a price anything fills at."""
-    bars = [reference()] + series((103, 104, 101, 102), (99, 101, 98, 100))
-    halved = replace(bars[2], open=Decimal("49.5"), high=Decimal("50.5"), low=Decimal(49),
-                     close=Decimal(50), adj_close=Decimal(100))  # fmt: skip
-    result = run([bars[0], bars[1], halved])
+def test_a_calendar_without_trading_days_stops_rather_than_loops():
+    class Closed:
+        def is_trading_day(self, day):
+            return False
+
+    bars = [reference()] + series((103, 104, 101, 102))
+    result = simulate(TERMS, bars, Closed(), RULES, NO_COSTS, FAR)
     assert result.ended is Ended.NOT_SIMULATED
-    assert "split" in result.reason
-
-
-def test_a_split_on_the_first_day_is_measured_against_the_data_dates_bar():
-    first = bar(trading_days(D, 1)[0], 50, 51, 49, 50, ratio="2")
-    result = run([reference(), first] + quiet(3, first.date))
-    assert result.ended is Ended.NOT_SIMULATED
-
-
-def test_a_dividend_sized_ratio_change_is_not_a_split():
-    bars = [reference()] + series((99, 101, 98, 100), ratio="0.97")
-    assert run(then_quiet(bars)).ended is Ended.OPEN
-
-
-def test_the_adjusted_close_is_never_a_fill_price():
-    plain = then_quiet(series((99, 104, 98, 103)))
-    scaled = [replace(b, adj_close=b.close * Decimal("0.9")) for b in plain]
-    assert run(plain) == run(scaled)
+    assert "calendar" in result.reason
 
 
 # --- look-ahead ---------------------------------------------------------------------------
 
 
-def test_bars_on_or_before_the_data_date_change_nothing():
+def test_bars_before_the_data_date_change_nothing():
     bars = then_quiet(series((99, 104, 98, 103)))
     earlier = [bar(d, 500, 600, 400, 550) for d in trading_days(date(2026, 11, 1), 20)]
-    assert run(bars) == run(earlier + bars)
+    assert run(earlier + [reference()] + bars, ref=False) == run(bars)
 
 
 def test_future_bars_do_not_change_a_resolved_outcome():
@@ -327,12 +400,18 @@ def test_the_result_is_deterministic():
 )
 def test_terms_must_be_in_order(limit, stop, target):
     with pytest.raises(ValueError):
-        Terms(data_date=D, limit=Decimal(limit), stop=Decimal(stop), target=Decimal(target))
+        replace(TERMS, limit=Decimal(limit), stop=Decimal(stop), target=Decimal(target))
 
 
-def test_terms_refuse_floats():
+def test_terms_refuse_floats_and_datetimes():
     with pytest.raises(ValueError):
-        Terms(data_date=D, limit=100.0, stop=Decimal(90), target=Decimal(120))
+        replace(TERMS, limit=100.0)
+    with pytest.raises(ValueError):
+        replace(TERMS, reference_price=Decimal(0))
+    with pytest.raises(ValueError):
+        replace(TERMS, as_of=datetime(2026, 12, 4, 16, 30))
+    with pytest.raises(ValueError):
+        replace(TERMS, reference_date=datetime(2026, 12, 4))
 
 
 def test_costs_must_be_small_non_negative_percentages():
@@ -344,7 +423,7 @@ def test_costs_must_be_small_non_negative_percentages():
 @pytest.mark.parametrize(
     "field, value",
     [("entry_window_sessions", 0), ("max_holding_sessions", 0), ("entry_window_sessions", True),
-     ("corporate_action_ratio_pct", Decimal(0)), ("corporate_action_ratio_pct", 20)],
+     ("price_revision_pct", Decimal(0)), ("price_revision_pct", 1)],
 )  # fmt: skip
 def test_rules_are_checked(field, value):
     with pytest.raises(ValueError):
@@ -352,4 +431,4 @@ def test_rules_are_checked(field, value):
 
 
 def test_rules_types_match_the_engine():
-    assert isinstance(RULES, Rules)
+    assert isinstance(RULES, Rules) and isinstance(TERMS, Terms)

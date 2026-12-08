@@ -35,9 +35,9 @@ def rules_from_mapping(data: Any) -> Rules:
     if errors:
         raise LedgerConfigError("; ".join(errors))
     values = dict(data)
-    pct = values["corporate_action_ratio_pct"]
+    pct = values["price_revision_pct"]
     if isinstance(pct, int) and not isinstance(pct, bool):
-        values["corporate_action_ratio_pct"] = Decimal(pct)
+        values["price_revision_pct"] = Decimal(pct)
     try:
         return Rules(**values)
     except ValueError as exc:
@@ -56,8 +56,15 @@ def load_rules(path: str | Path) -> Rules:
     return rules_from_mapping(data)
 
 
+def _text(value: Any) -> str:
+    """A value as text, with a Decimal normalised: 1, 1.0 and 1.00 are the same rule."""
+    if isinstance(value, Decimal):
+        return format(value.normalize(), "f")
+    return str(value)
+
+
 def rules_hash(rules: Rules) -> str:
     """SHA-256 of the rules as canonical JSON (every value as text, keys sorted)."""
-    payload = {f.name: str(getattr(rules, f.name)) for f in fields(Rules)}
+    payload = {f.name: _text(getattr(rules, f.name)) for f in fields(Rules)}
     text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
