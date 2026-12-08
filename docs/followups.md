@@ -195,3 +195,9 @@ Rated below important. One line each.
 - A tracked path that isn't valid UTF-8 crashes the test; decode with `os.fsdecode`.
 - The header sniff reads the working tree, not the committed blob; read from the index.
 - The `.env.example` check rejects harmless forms (`X=""`, inline comments); strip them first or document bare empty values.
+
+## From the review of PR #47 (Research blank scroll)
+
+- `test_screen_reader_text_takes_no_room` crashes with AttributeError if the `.sr-only` rule is renamed or combined; assert the match first.
+- The scroll-box guard only reads overflow auto/scroll in app.css; inline styles, login.css and `max-height` with `overflow: hidden/clip` aren't checked.
+- `.sr-only` still hides with the deprecated `clip` alone; add `clip-path: inset(50%)`. (Pre-existing.)
