@@ -22,6 +22,7 @@ paper/live mode), so they did not block the merge. Fix these before other follow
 - From the review of PR #56: the dropped-candidate path catches only DataError, but `_scores` can raise TypeError or ValueError on malformed stored components, so one bad candidate could still fail the run (`data/packs.py`). Make `_scores` raise DataError, or catch those too.
 - Owner, 8 Dec 2026 (for the broker work, design PR #39 §7.5): an exit whose order the broker reports as lost, or that has had no broker event for longer than a configured time (`exit_silence_limit_seconds`, required, no default), must stop counting as "on its way" (`_ON_ITS_WAY` in `api/queries.py`, from PR #60), so the manual-exit form shows again under Action needed with the reason. The broker PR that adds order events must include a test for both cases.
 - From the last review of PR #63 (outcome ledger design; fix in the design and in L3 before the baseline comparison is shown): the baseline's revised-price check compares only closes, so a bar backfilled after the run that becomes the new last bar before the data date passes the 1% check and is used to price an avoid or disagreed candidate, data the run never saw. Record or derive the screener's last-bar date and treat a different last-bar date as a revision too; test with a backfilled bar.
+- From the last review of PR #65 (crypto pages): nothing enforces "local dashboard only". `--crypto` is accepted together with `--public-url`, `--read-only` or a non-loopback `--host`, so adding the flag to the server's start command would show Coinbase data publicly, which the terms forbid without written consent. Make `build()` refuse `crypto` with `public_url` (and with `read_only` or a non-loopback host), with a test.
 
 ## Other follow-ups
 
@@ -283,4 +284,24 @@ Rated below important. One line each.
 - A candidate row with no `scores_json.raw.last_close` needs its own reason, "not simulated: the screener's last close is not recorded", with a test (L3).
 - Decision K's row in section 11 still states the narrower twin rule; reword it to match section 1 (pairs dropped for any reason, either direction; every revised-price candidate dropped).
 - When the reference dates match, drop or flag a pair whose recomputed limit, stop or target differs from the stored terms beyond the price precision, with a test (L3).
-- The status line says "after two review rounds" but the list skips round 3; and two edited lines (section 2 Start, section 5) are not re-wrapped.
+- The status line says "after two review rounds" while listing three rounds, numbered 1, 2 and 4: fix both the count and the numbering; and two edited lines (section 2 Start, section 5) are not re-wrapped.
+
+## From the last review of PR #66 (ledger engine, L1)
+
+- `simulate` says it never raises on bad input, but a calendar without `is_trading_day`, or a bars iterable that raises partway, still raises: check the calendar and catch errors while reading bars, or narrow the docstring.
+- `benchmark_window` raises on a series that is not iterable or a result that is not a TradeResult; return `Unavailable` instead.
+- Bars must be in date order: an out-of-order but valid row the outcome never needed still gives NOT_SIMULATED. Sort the known bars (duplicates still caught) or document the requirement.
+- `_significant_digits` is quadratic in trailing zeros (copies the digits tuple per zero); count them once.
+- `BenchmarkWindow` accepts a `change` that does not match its levels when built directly; compute it in `__post_init__` or mark the constructor internal; annotate `between()`.
+- A fill on `date.max` with `evaluate_to = date.max` is NOT_SIMULATED rather than OPEN (only the reason's wording).
+
+## From the last review of PR #64 (crypto price fetcher)
+
+- `trading_disabled` missing from Coinbase's product record is treated as disabled, so a pair could go stale for good; fail only on a definite `True` or a known bad status.
+- A good fetch silently replaces an unreadable (perhaps newer-format) coin file; keep a copy such as `<PAIR>.json.unreadable`, or document it.
+- The refresh-level test fakes the read failure by patching `read_coin`; also write real corrupt bytes and assert `CoinKeptError` and unchanged bytes.
+
+## From the last review of PR #65 (crypto pages)
+
+- A local clock a few minutes slow marks every coin "in the future" because the exchange's trade time is held to the local clock with 5 minutes' slack; apply the future check to the local fetch time only, or widen the tolerance for trade time.
+- Unexpected config-loading errors become a page message with only a WARNING log; log at ERROR, or catch only OSError and ValueError.
