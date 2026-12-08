@@ -358,3 +358,37 @@ def test_a_bought_market_the_data_source_disputes_still_gets_its_sell(monkeypatc
     (sell,) = [p for p in store.get_proposals(run_id) if p.order.symbol == "BLMX"]
     assert (sell.order.intent, sell.market) == ("exit", other)
     assert set(store.holding_market_issues(run_id)) == {"BLMX"}
+
+
+def test_a_holding_whose_market_has_no_calendar_does_not_fail_the_run(monkeypatch):
+    """One bad holding must not fail the run. With no US calendar, QXDL.US is left
+    unpriced (counted as zero, listed under Action needed as having no price), not
+    reviewed, and the run says why."""
+    import finaethrex.pipeline.weekly as weekly
+
+    monkeypatch.setattr(weekly, "MARKETS", {"LSE": weekly.MARKETS["LSE"]})
+    store = holding((QXDL,), {"QXDL.US": "US"})
+    result = run(store, starting_cash=None)
+    assert result.run.status is RunStatus.SUCCEEDED
+    assert "QXDL.US" not in {s.pack.symbol for s in result.subjects}
+    assert any("QXDL.US: no calendar for market US" in n for n in result.notes)
+    (position,) = store.latest_snapshot().positions
+    assert (position.symbol, position.stale, position.price_date) == ("QXDL.US", True, None)
+
+
+def test_without_eligible_counts_new_candidates_are_skipped_but_the_review_and_sell_go_on(
+    monkeypatch,
+):
+    """One bad candidate never fails the run: with no eligible counts no new pack can
+    carry its rank text, so new candidates are skipped with notes; BLMX, held and also
+    picked by the screener, is still reviewed and its sell proposed."""
+    from finaethrex.data import packs
+
+    monkeypatch.setattr(packs, "eligible_by_market", lambda store, run_id: {})
+    store = holding((BLMX,), {"BLMX": "LSE"})
+    result = run(store, starting_cash=None)
+    assert result.run.status is RunStatus.SUCCEEDED
+    assert [(s.pack.symbol, s.mode.value) for s in result.subjects] == [("BLMX", "review")]
+    (sell,) = [p for p in store.get_proposals(1) if p.order.symbol == "BLMX"]
+    assert sell.order.intent == "exit"
+    assert any("was not analysed this run" in n for n in result.notes)

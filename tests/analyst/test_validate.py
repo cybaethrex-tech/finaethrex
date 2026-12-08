@@ -168,3 +168,38 @@ def test_not_a_pack():
 def test_a_kind_must_be_the_enum_not_its_value():
     rejected(with_item(kind="news"), "kind must be")
     check_pack(with_item(kind=EvidenceKind.NEWS))
+
+
+@pytest.mark.parametrize(
+    ("changes", "match"),
+    [
+        ({"market": None}, "market None must be one of LSE, US"),
+        ({"market": "NYSE"}, "market 'NYSE' must be one of LSE, US"),
+        ({"market": "US", "currency": "USD"}, r"XYZ is a US symbol, so it must end in \.US"),
+        ({"symbol": "XYZ.US", "market": "US"}, "US shares are priced in USD, not GBP"),
+        ({"symbol": "XYZ.US"}, r"ends in \.US, so its market must be US, not LSE"),
+    ],
+)
+def test_a_pack_whose_market_does_not_fit_its_symbol_is_rejected(changes, match):
+    with pytest.raises(PackError, match=match):
+        check_pack(replace(P, **changes))
+
+
+def test_a_us_pack_in_dollars_is_valid():
+    us = replace(P, symbol="XYZ.US", market="US", currency="USD")
+    assert check_pack(us) is us
+
+
+@pytest.mark.parametrize(
+    ("rank", "eligible", "match"),
+    [
+        (3, None, "market_eligible must be a whole number"),
+        (None, 9, "market_rank must be a whole number"),
+        (0, 9, "market_rank must be a whole number"),
+        (True, 9, "market_rank must be a whole number"),
+        (10, 9, "market_rank 10 is past the 9 eligible"),
+    ],
+)
+def test_a_bad_market_rank_is_rejected(rank, eligible, match):
+    with pytest.raises(PackError, match=match):
+        check_pack(replace(P, market_rank=rank, market_eligible=eligible))

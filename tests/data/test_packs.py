@@ -24,6 +24,7 @@ from tests.data.helpers import HEADER, write_dir
 from tests.markets.helpers import add_third_market
 
 CALENDAR = TradingCalendar(())
+CALENDARS = {"LSE": CALENDAR, "US": CALENDAR}
 MARKETS = {"AAA": "LSE", "BBB": "LSE", "ZZZ": "LSE"}  # the holdings' stamped markets
 
 AS_OF = date(2026, 11, 27)
@@ -119,10 +120,16 @@ SCORES = {
 
 def screened(store: Store, symbols=("AAA",)):
     run = store.start_run(clock())
-    for symbol in symbols:
-        store.add_candidate(
-            run.id, symbol, "GBP", SCORES | {"symbol": symbol}, clock(), market="LSE"
-        )
+    store.add_screen_run(
+        run.id,
+        as_of=AS_OF,
+        config_hash="ab" * 32,
+        result={"markets": {"LSE": {"eligible": 97}}},
+        created_at=clock(),
+    )
+    for i, symbol in enumerate(symbols, start=1):
+        scores = SCORES | {"symbol": symbol, "rank": i, "market_rank": i}
+        store.add_candidate(run.id, symbol, "GBP", scores, clock(), market="LSE")
     return run
 
 
@@ -134,7 +141,8 @@ def provider(tmp_path):
 def test_pack_takes_scores_from_the_stored_candidate(store, provider):
     run = screened(store)
     (candidate,) = store.get_candidates(run.id)
-    pack = build_pack(candidate, provider, AS_OF)
+    pack = build_pack(candidate, provider, AS_OF, eligible=97)
+    assert (pack.market_rank, pack.market_eligible) == (1, 97)
     assert pack.scores == {
         "momentum": 0.9,
         "trend": 0.75,
@@ -157,11 +165,15 @@ def test_pack_takes_scores_from_the_stored_candidate(store, provider):
 def test_subjects_new_for_screened_and_review_for_held(store, provider):
     run = screened(store, ("AAA",))
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
-    subjects = build_subjects(store, run.id, provider, AS_OF, held, markets=MARKETS, clock=clock)
-    assert [(s.pack.symbol, s.mode) for s in subjects] == [("AAA", Mode.NEW), ("BBB", Mode.REVIEW)]
-    bbb = store.get_candidate(subjects[1].candidate_id)
+    subjects = build_subjects(
+        store, run.id, provider, AS_OF, held, markets=MARKETS, market_dates={}, clock=clock
+    )
+    # held reviews first (decision 14)
+    assert [(s.pack.symbol, s.mode) for s in subjects] == [("BBB", Mode.REVIEW), ("AAA", Mode.NEW)]
+    bbb = store.get_candidate(subjects[0].candidate_id)
     assert (bbb.origin, bbb.scores) == ("held", {})
-    assert subjects[1].pack.scores == {} and subjects[1].pack.raw_values == {}
+    assert subjects[0].pack.scores == {} and subjects[0].pack.raw_values == {}
+    assert [s.pack.market for s in subjects] == ["LSE", "LSE"]
 
 
 class MarketSpy:
@@ -186,9 +198,11 @@ def test_a_held_candidate_takes_its_market_from_the_holding(store, provider):
     run = screened(store, ("AAA",))
     spy = MarketSpy(provider)
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
-    subjects = build_subjects(store, run.id, spy, AS_OF, held, markets={"BBB": "LSE"}, clock=clock)
+    subjects = build_subjects(
+        store, run.id, spy, AS_OF, held, markets={"BBB": "LSE"}, market_dates={}, clock=clock
+    )
     assert spy.asked == []
-    assert store.get_candidate(subjects[1].candidate_id).market == "LSE"
+    assert store.get_candidate(subjects[0].candidate_id).market == "LSE"
 
 
 def test_a_held_position_without_a_market_is_not_reviewed(store, provider):
@@ -197,7 +211,7 @@ def test_a_held_position_without_a_market_is_not_reviewed(store, provider):
     run = screened(store, ("AAA",))
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
     subjects = build_subjects(
-        store, run.id, provider, AS_OF, held, markets={"BBB": None}, clock=clock
+        store, run.id, provider, AS_OF, held, markets={"BBB": None}, market_dates={}, clock=clock
     )
     assert [s.pack.symbol for s in subjects] == ["AAA"]
     assert store.find_candidate(run.id, "BBB") is None
@@ -302,11 +316,13 @@ def test_holding_markets_drops_a_kept_market_that_does_not_fit(provider):
 def test_held_symbol_the_screener_selected_is_reviewed_once_under_its_row(store, provider):
     run = screened(store, ("AAA", "BBB"))
     held = [Position("AAA", 100, Decimal("9.00"), "GBP")]
-    subjects = build_subjects(store, run.id, provider, AS_OF, held, markets=MARKETS, clock=clock)
-    assert [(s.pack.symbol, s.mode) for s in subjects] == [("BBB", Mode.NEW), ("AAA", Mode.REVIEW)]
-    aaa = store.get_candidate(subjects[1].candidate_id)
+    subjects = build_subjects(
+        store, run.id, provider, AS_OF, held, markets=MARKETS, market_dates={}, clock=clock
+    )
+    assert [(s.pack.symbol, s.mode) for s in subjects] == [("AAA", Mode.REVIEW), ("BBB", Mode.NEW)]
+    aaa = store.get_candidate(subjects[0].candidate_id)
     assert aaa.origin == "screener"  # the screener's row, with its scores
-    assert subjects[1].pack.scores["combined"] == 0.8125
+    assert subjects[0].pack.scores["combined"] == 0.8125
     assert len(store.get_candidates(run.id)) == 2  # no extra row
 
 
@@ -314,7 +330,9 @@ def test_held_position_missing_from_the_data_fails(store, provider):
     run = screened(store)
     held = [Position("ZZZ", 10, Decimal("1.00"), "GBP")]
     with pytest.raises(DataError, match="ZZZ is not in"):
-        build_subjects(store, run.id, provider, AS_OF, held, markets=MARKETS, clock=clock)
+        build_subjects(
+            store, run.id, provider, AS_OF, held, markets=MARKETS, market_dates={}, clock=clock
+        )
 
 
 def test_pack_names_the_symbol_with_no_bars_in_the_last_year(store, tmp_path):
@@ -323,7 +341,7 @@ def test_pack_names_the_symbol_with_no_bars_in_the_last_year(store, tmp_path):
     run = screened(store)
     (candidate,) = store.get_candidates(run.id)
     with pytest.raises(DataError, match=f"AAA: no bars in the year before {AS_OF}"):
-        build_pack(candidate, p, AS_OF)
+        build_pack(candidate, p, AS_OF, eligible=97)
 
 
 def test_mark_to_market_uses_the_last_close_on_or_before_as_of(tmp_path):
@@ -331,7 +349,13 @@ def test_mark_to_market_uses_the_last_close_on_or_before_as_of(tmp_path):
     text += "2026-11-30,20.00,20.00,20.00,20.00,20.00,1\n"
     p = FileDataProvider(write_dir(tmp_path / "d", bars={"AAA": text, "BBB": text}))
     (marked,) = mark_to_market(
-        [Position("AAA", 10, Decimal("1.00"), "GBP")], p, AS_OF, CALENDAR, max_stale=5
+        [Position("AAA", 10, Decimal("1.00"), "GBP")],
+        p,
+        AS_OF,
+        CALENDARS,
+        markets=MARKETS,
+        market_dates={},
+        max_stale=5,
     )
     assert marked == Position(
         "AAA", 10, Decimal("9.50"), "GBP", stale=False, price_date=AS_OF, price_age=0
@@ -346,7 +370,13 @@ def test_mark_to_market_flags_a_price_older_than_the_staleness_limit(tmp_path, l
     text = HEADER + f"{last},9.00,9.00,9.00,9.00,9.00,1\n"
     p = FileDataProvider(write_dir(tmp_path / "d", bars={"AAA": text, "BBB": text}))
     (marked,) = mark_to_market(
-        [Position("AAA", 10, Decimal("1.00"), "GBP")], p, AS_OF, CALENDAR, max_stale=5
+        [Position("AAA", 10, Decimal("1.00"), "GBP")],
+        p,
+        AS_OF,
+        CALENDARS,
+        markets=MARKETS,
+        market_dates={},
+        max_stale=5,
     )
     assert (marked.stale, marked.price_age, str(marked.price_date)) == (stale, age, last)
     assert marked.last_price == Decimal("9.00")  # the last known price is kept
@@ -366,10 +396,22 @@ def test_mark_to_market_refuses_a_position_whose_currency_the_data_disagrees_wit
         DataError, match=r"AAA\.US is held in GBP but the data source prices it in USD"
     ):
         mark_to_market(
-            [Position("AAA.US", 10, Decimal("1.00"), "GBP")], p, AS_OF, CALENDAR, max_stale=5
+            [Position("AAA.US", 10, Decimal("1.00"), "GBP")],
+            p,
+            AS_OF,
+            CALENDARS,
+            markets=MARKETS,
+            market_dates={},
+            max_stale=5,
         )
     (marked,) = mark_to_market(
-        [Position("BBB", 10, Decimal("1.00"), "GBP")], p, AS_OF, CALENDAR, max_stale=5
+        [Position("BBB", 10, Decimal("1.00"), "GBP")],
+        p,
+        AS_OF,
+        CALENDARS,
+        markets=MARKETS,
+        market_dates={},
+        max_stale=5,
     )
     assert marked.currency == "GBP"
 
@@ -398,6 +440,7 @@ def test_a_screener_row_in_another_market_than_the_holding_skips_only_that_revie
         AS_OF,
         held,
         markets={"AAA": "EU"},
+        market_dates={},
         clock=clock,
         on_skip=lambda symbol, why: skipped.append((symbol, why)),
     )
