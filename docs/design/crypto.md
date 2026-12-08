@@ -159,6 +159,13 @@ SQLite would add decimal text as binary floating point, and a fill check that co
 floats could pass an overfill or block a good fill. A trigger checks that a fill's
 `qty_scale` equals its proposal's.
 
+The broker design (section 13, "Fractional quantities: later") sketches the other
+route: decimal-text quantity columns beside the integer ones, with the triggers
+rewritten for decimal text. This document recommends scaled integers for the reason
+above; the two designs must settle on one before either builds it (decision 5). Either
+way the broker design's new `order_legs.qty` (its migration `0011_broker.sql`) needs the
+same treatment as `proposals.qty` and `fills.qty`.
+
 Changes:
 
 | Where | Change | Size |
@@ -257,8 +264,18 @@ user approves the three together, and the store already has the legs `entry`, `s
 target together from selling more than the entry bought. The broker design owns the
 `Broker` interface and the order states; crypto needs from it:
 
-- an entry that carries its resting exits (see broker design, resting stop and
-  take-profit orders);
+- an entry that carries its resting exits. The broker design (section 7) places the
+  stop as a separate leg after the entry fills, because Trading 212 has no bracket;
+  that leaves a short window with no stop, and a long one if the worker is down. For
+  an exchange whose `Capabilities.one_cancels_other` is true, crypto needs the
+  `OrderRequest` to carry the stop and target with the entry, sent as one request, and
+  recorded as three `order_legs`. This is an extension to the broker interface, to be
+  agreed with the broker design. Its rule that an entry is refused at a broker without
+  `resting_stop` (section 7.4) stands;
+- client order ids that fit the exchange. The broker design's `client_leg_id` is the
+  order's client id plus `-leg-n`. Coinbase's limit on its length is not confirmed;
+  Kraken's free-text `cl_ord_id` is at most 18 characters, so on Kraken the id would be
+  a UUID kept in `order_legs`;
 - reconciliation that compares the resting orders at the exchange with what the store
   expects, on start-up and on a schedule, and raises an alert if a stop is missing
   (see broker design, reconciliation);
@@ -491,8 +508,8 @@ only, and the dashboard says so.
    `SOL-GBP`.
 4. **The limit values** in section 3, and the liquidity floor in pounds once the
    importer has 90 days of real volume to set it from.
-5. **Quantity storage.** Scaled integers (`qty` + `qty_scale`, recommended) or decimal
-   text.
+5. **Quantity storage.** Scaled integers (`qty` + `qty_scale`, recommended here) or
+   decimal text (the broker design's section 13). One choice for both designs.
 6. **The proposals table rebuild.** `proposals.instrument` has
    `CHECK (instrument IN ('equity', 'option'))`, and SQLite cannot change a CHECK in
    place. Either rebuild `proposals` in one migration to allow `'crypto'`
@@ -520,6 +537,9 @@ only, and the dashboard says so.
 13. **Legal review** of section 6 before any use by anyone other than the company.
 14. **Cash ceiling at the exchange**: the most GBP the owner will keep there.
 15. **Fees**: accept the exchange's fee tier once confirmed from the account page.
+16. **Broker interface extension**: an entry request that carries its stop and target
+    as one bracket at exchanges that support it (section 2.5), agreed with the broker
+    design before C8.
 
 ---
 
@@ -536,7 +556,7 @@ check.
 | C2 crypto screen | none (`screener/*`, `config/screener.toml`) |
 | C3 analyst pack and prompt | none (`data/packs.py`, `analyst/prompt.py`) |
 | C4 fractional quantities in risk | `risk/gate.py`, `risk/sizing.py`, `risk/models.py`, `risk/hashing.py` |
-| C5 store: quantity scale and `crypto` instrument | `store/migrations/0011_crypto.sql` (new), `store/store.py`, `store/models.py`, `store/codec.py` |
+| C5 store: quantity scale and `crypto` instrument | `store/migrations/00NN_crypto.sql` (new; the next free number after the broker design's `0011_broker.sql`), `store/store.py`, `store/models.py`, `store/codec.py` |
 | C6 crypto risk limits | `risk/config.py`, `risk/gate.py`, `config/risk_limits.toml` |
 | C7 venue cash and crypto pricing | `risk/models.py`, `risk/gate.py`, `risk/sizing.py`, `account.py`, `pipeline/account.py`, `proposer/proposer.py`, `proposer/pricing.py`, `proposer/config.py`, `store/store.py` |
 | C8 paper exchange | `broker/*` (order sending, simulated), `trading_mode.py` (read only, no change expected) |
@@ -566,8 +586,8 @@ recorded once from public endpoints or the Coinbase sandbox and committed.
   `test_sized_order_passes_gate_and_one_more_share_does_not`, extended to "one more lot
   step");
   an `int` qty hashes exactly as before.
-- **Store (C5):** migration from a database at 0010 with data keeps every row and every
-  trigger (compare `sqlite_master` before and after); overfill and close-within-entry
+- **Store (C5):** migration from a database at the previous version, with data, keeps
+  every row and every trigger (compare `sqlite_master` before and after); overfill and close-within-entry
   triggers with scaled quantities; a fill whose scale differs from its proposal's is
   refused; Decimal ↔ scaled integer round-trips with no float.
 - **Crypto limits (C6):** each limit at, below and above its value; config past a hard
@@ -606,7 +626,7 @@ never merge those.
 | C2 | Crypto screen profile and config | ~350 | no |
 | C3 | Crypto evidence pack and prompt variant | ~300 | no |
 | C4 | Fractional quantities in the gate, sizing and risk models | ~500 | **stop** |
-| C5 | Migration 0011: `qty_scale`, `proposals` rebuild for `crypto` (if decision 6 is the rebuild), store boundary | ~550 | **stop** |
+| C5 | Crypto migration (after the broker's 0011): `qty_scale`, `proposals` rebuild for `crypto` (if decision 6 is the rebuild), store boundary | ~550 | **stop** |
 | C6 | Crypto risk limits with hard ceilings, allow-list, no leverage, fresh quote | ~550 | **stop** |
 | C7 | Venue cash in the account state; crypto pricing in the proposer | ~500 | **stop** |
 | C8 | Paper exchange simulator behind the broker interface, with resting brackets and reconciliation | ~550 | **stop** |
