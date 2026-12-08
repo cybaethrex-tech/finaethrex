@@ -25,6 +25,7 @@ WARN_EVERY = 60.0  # seconds between two warnings about failed probes
 
 logger = logging.getLogger(__name__)
 _last_warning: float | None = None
+_warning_lock = threading.Lock()
 
 
 def version() -> str:
@@ -72,7 +73,9 @@ def database_ok(
 def warn_failure() -> None:
     """Log a failed probe as a warning, at most once a minute (the checker may poll)."""
     global _last_warning
-    now = monotonic()
-    if _last_warning is None or now - _last_warning >= WARN_EVERY:
+    with _warning_lock:
+        now = monotonic()
+        if _last_warning is not None and now - _last_warning < WARN_EVERY:
+            return
         _last_warning = now
-        logger.warning("healthz: the database is not open at the expected migration")
+    logger.warning("healthz: the database is not open at the expected migration")

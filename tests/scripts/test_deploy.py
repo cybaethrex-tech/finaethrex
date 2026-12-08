@@ -66,7 +66,7 @@ class FakeServer:
         if "ln -sfnT" in c and "app.new" in c:
             for target, name in re.findall(rf"ln -sfnT {REL}/(\w+) /opt/finaethrex/(\w+)\.new", c):
                 self.links[f"/opt/finaethrex/{name}"] = target
-            if f"rm -f {deploy.PREVIOUS}" in c:
+            if f"{{ rm -f {deploy.PREVIOUS} &&" in c:
                 self.links[deploy.PREVIOUS] = None
             return ok(0)
         if f"ls -1t {REL}" in c:
@@ -87,6 +87,7 @@ class FakeServer:
         if re.search(rf"mv -T {deploy.DB}\.incoming-\S+ {deploy.DB}\b", c):
             if self.incoming is not None:
                 self.migration = self.incoming
+            self.unreadable = False  # another file is live now
         if "finaethrex-backup" in c and "--dest" in c:
             return ok(0, f"backup ok: {BACKUP} size=1 migration={self.migration} runs=5\n")
         if "grep -c" in c:
@@ -395,10 +396,12 @@ def test_unhealthy_new_data_is_replaced_by_the_previous_files():
         deployer(server).data(COPY, (Path("m.tgz"), "goodmd5"), None)
     s = server.index
     stamp = "20261208T200000Z"
-    assert s(f".failed-{stamp}") < s(f"mv -T {deploy.DB}.prev-{stamp} {deploy.DB}")
+    # the new file goes to .failed- and the previous one back, decided on the server
+    undo = server.commands[s(f"mv -T {deploy.DB}.prev-{stamp}$s {deploy.DB}$s")]
+    assert undo.index(f".failed-{stamp}") < undo.index(f"mv -T {deploy.DB}.prev-{stamp}$s")
     back = s(f"mv -T {deploy.MARKET}.prev-{stamp} {deploy.MARKET}")
     starts = [i for i, c in enumerate(server.commands) if "systemctl start" in c]
-    assert s(f"mv -T {deploy.DB}.prev-{stamp}") < back < starts[-1]
+    assert s(f"mv -T {deploy.DB}.prev-{stamp}$s") < back < starts[-1]
 
 
 # local ---------------------------------------------------------------------------------
@@ -577,7 +580,7 @@ def test_convert_puts_the_folder_back_when_the_restart_fails():
 def test_data_recovery_keeps_going_after_a_failed_step_and_reports_it():
     server = FakeServer()
     server.health[A] = ("", "000")
-    server.fail = [f"mv -T {deploy.DB}.prev-20261208T200000Z {deploy.DB}"]
+    server.fail = [f"mv -T {deploy.DB}.prev-20261208T200000Z$s {deploy.DB}$s"]
     with pytest.raises(deploy.DeployError, match="COULD NOT"):
         deployer(server).data(COPY, (Path("m.tgz"), "goodmd5"), None)
     s = server.index
@@ -635,3 +638,60 @@ def test_releases_are_checked_with_their_own_interpreter():
     (command,) = server.commands
     assert f"{REL}/{B}/.venv/bin/python -m finaethrex.api.main --help" in command
     assert f"{REL}/{B}/.venv/bin/python -c" in command
+
+
+# review of #62, round 2 ------------------------------------------------------------------
+
+
+def test_a_failed_app_switch_puts_previous_back_in_the_same_command():
+    server = FakeServer()
+    deployer(server).switch(NEW, A)
+    (command,) = [c for c in server.commands if "app.new" in c]
+    main, _, recovery = command.partition("|| {")
+    assert main.index("previous.new") < main.index("app.new")
+    assert 'ln -sfnT "$old"' in recovery and "exit 1" in recovery
+
+
+def test_a_rollback_with_a_restore_does_not_need_the_live_database_to_answer():
+    server = FakeServer()
+    server.unreadable = True  # e.g. the file is damaged: that is why it is restored
+    server.migrations[B] = 11
+    server.incoming = 11
+    deployer(server).rollback(BACKUP)
+    assert server.links[deploy.APP] == B and server.migration == 11
+
+
+def test_a_rollback_whose_switch_fails_drops_the_staged_copy_and_stops_nothing():
+    server = FakeServer()
+    server.incoming = 12
+    server.fail = ["mv -T /opt/finaethrex/app.new /opt/finaethrex/app"]
+    with pytest.raises(deploy.DeployError, match="look for"):
+        deployer(server).rollback(BACKUP)
+    assert server.has(f"rm -f -- {deploy.DB}.incoming-")
+    assert not server.has("systemctl stop")
+
+
+def test_an_unreadable_database_is_its_own_error_type():
+    server = FakeServer()
+    server.health[NEW] = ("", "000")
+    original = server.answer
+
+    def answer(c):
+        if "systemctl restart" in c and server.links[deploy.APP] == NEW:
+            server.unreadable = True
+        return original(c)
+
+    server.answer = answer
+    with pytest.raises(deploy.NotRestored):
+        code(server)
+
+
+def test_the_restore_source_is_checked_on_the_server_for_links_and_the_live_file():
+    server = FakeServer()
+    server.incoming = 11
+    deployer(server).restore_db(BACKUP, 11)
+    check = server.commands[server.index(f"test -f {BACKUP}")]
+    assert f"test ! -L {BACKUP}" in check and f'"$(realpath -m {deploy.DB})"' in check
+    s = server.index
+    # the copy (and any -wal) is checkpointed before its migration is read
+    assert s(f"-m 640 {BACKUP}") < s("wal_checkpoint") < s("select max(version)")

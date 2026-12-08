@@ -87,7 +87,8 @@ first. A real run, in order, stopping at the first failure:
    it can be. The backup's path and migration are written to
    `releases/<sha>/.deploy.json`.
 5. `previous` and then `app` are switched, each by renaming a new link over the old one
-   (`ln -s` to a temporary name, `mv -T`), so `app` always points at a whole release.
+   (`ln -s` to a temporary name, `mv -T`), so `app` always points at a whole release. If
+   `app` cannot be switched, `previous` is put back as it was in the same command.
    Then `systemctl restart finaethrex`, and `/healthz` must answer `ok` with the new
    commit as its version (within a minute).
 6. Old releases are removed, keeping `--keep` (default 3), never the live or previous one.
@@ -96,10 +97,13 @@ If anything fails before step 5, nothing was switched and the old release still 
 If step 5 fails, the tool switches `app` back, and restarts the old release. If the
 database's migration is a number other than the one the backup was made at, the new code
 migrated it (the old code would refuse it), so the tool restores the backup: it first
-copies the backup in beside the live file and checks its migration (nothing is stopped
-yet), then stops the service, sets the migrated file aside
-(`finaethrex.db.replaced-<time>`, with its `-wal`/`-shm`), moves the copy in and starts
-again; if any of that fails, the set-aside file goes back and the service is started. If
+copies the backup (and its `-wal`, if it has one) in beside the live file, checkpoints
+the copy so it is whole on its own, and checks its migration (nothing is stopped yet),
+then stops the service, sets the migrated file aside (`finaethrex.db.replaced-<time>`,
+with its `-wal`/`-shm`), moves the copy in and starts again. If any step fails, the
+tool works out from the files on the server how far it got: the database that was live
+goes back with its own `-wal`/`-shm` (never another file's), anything it had moved in
+goes to `.failed-restore-<time>`, and the service is started. If
 the database cannot be read at all (locked, say), that is not proof of a migration: the
 tool restores nothing, restarts the old release and names the backup for you to decide.
 It ends by saying which release is live and whether the database was restored.
@@ -157,8 +161,10 @@ before the service is stopped. Then: stop; back up the live database
 keep it as `finaethrex.db.prev-<time>`; rename the new one into place and read its
 migration and run count again; the same for `market_data` (the old folder is kept as
 `market_data.prev-<time>`); start; check. If the check fails, the new files are set aside
-as `.failed-<time>`, the previous ones are put back and the service started again; each
-of those steps is tried even if one before it fails, and the tool lists any that did. The
+as `.failed-<time>`, the previous ones are put back and the service started again; what
+to move is read from the files on the server (so a step that failed half-way, or a lost
+connection, is handled), each step is tried even if one before it fails, and the tool
+lists any that did. The
 newest `--keep` `.prev-` files are kept.
 
 `market_data` must come from an importer that writes each symbol's market (US market
@@ -288,9 +294,12 @@ cannot be read); then give the backup made just before the current release went 
 (its path is in `/opt/finaethrex/releases/<sha>/.deploy.json`, and the deploy printed
 it): `rollback --restore-db /opt/finaethrex/backups/<file>.db`. Only a `.db` file in
 `backups/` or a kept `data/finaethrex.db.prev-<time>` / `.replaced-<time>` is accepted,
-never the live database. Everything is checked before the switch (the file exists, it is
-copied in beside the live one and its migration is one the previous release knows); if
-anything fails after the switch, the tool switches back. `status` shows the links, the
+never the live database, nor a link (checked on the server). Everything is checked
+before the switch (the file exists, it is copied in beside the live one with its `-wal`
+and checkpointed, and its migration is one the previous release knows); the live
+database is not read, since it may be why you restore. If anything fails after the
+switch, including the health check, the tool puts the database that was live back and
+switches back. `status` shows the links, the
 releases and the database's migration, and changes nothing. Restoring by hand is in
 [backup-and-restore.md](backup-and-restore.md).
 

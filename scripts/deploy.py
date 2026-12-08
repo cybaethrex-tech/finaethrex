@@ -79,6 +79,10 @@ class DeployError(RuntimeError):
     """A step failed. The message says what state the server was left in."""
 
 
+class NotRestored(DeployError):
+    """A failed deploy was switched back, but the database was left as it was."""
+
+
 @dataclass(frozen=True)
 class Result:
     code: int
@@ -400,16 +404,25 @@ class Deployer:
         )
 
     def switch(self, release: str, previous: str | None) -> None:
-        """Point ``previous`` and then ``app`` at releases, each with a rename (atomic)."""
-        steps = []
+        """Point ``previous`` and then ``app`` at releases, each with a rename (atomic).
+        If ``app`` cannot be switched, ``previous`` is put back as it was, so the release
+        it named is not left unprotected from pruning."""
         if previous is None:
-            steps.append(f"rm -f {PREVIOUS}")
+            set_previous = f"rm -f {PREVIOUS}"
         else:
-            steps.append(f"ln -sfnT {RELEASES}/{previous} {BASE}/previous.new")
-            steps.append(f"mv -T {BASE}/previous.new {PREVIOUS}")
-        steps.append(f"ln -sfnT {RELEASES}/{release} {BASE}/app.new")
-        steps.append(f"mv -T {BASE}/app.new {APP}")
-        self.run(root(" && ".join(steps)))
+            set_previous = (
+                f"ln -sfnT {RELEASES}/{previous} {BASE}/previous.new"
+                f" && mv -T {BASE}/previous.new {PREVIOUS}"
+            )
+        self.run(
+            root(
+                f"old=$(readlink {PREVIOUS} || true); {{ {set_previous}"
+                f" && ln -sfnT {RELEASES}/{release} {BASE}/app.new"
+                f" && mv -T {BASE}/app.new {APP}; }} || {{ rm -f {BASE}/app.new;"
+                f' if [ -n "$old" ]; then ln -sfnT "$old" {BASE}/previous.new'
+                f" && mv -T {BASE}/previous.new {PREVIOUS}; else rm -f {PREVIOUS}; fi; exit 1; }}"
+            )
+        )
 
     def healthy(self, version: str | None) -> bool:
         """Ask /healthz until it answers. With ``version`` it must answer ok with that
@@ -457,20 +470,43 @@ class Deployer:
         return name
 
     def stage_restore(self, source: str) -> tuple[str, int]:
-        """Copy ``source`` in beside the live database (nothing is stopped yet) and read
-        its migration; (the copy's name, its migration)."""
+        """Copy ``source`` in beside the live database (nothing is stopped yet), with its
+        -wal if it has one, fold that in (checkpoint) and read the migration; (the copy's
+        name, its migration). A kept ``.replaced-`` file can have commits only in its
+        -wal: copying the main file alone would lose them."""
         incoming = f"{DB}.incoming-{self.stamp}"
-        self.run(root(f"test -f {q(source)}"))
-        self.run(root(f"install -o {SERVICE_USER} -g {SERVICE_USER} -m 640 {q(source)} {incoming}"))
-        info = self.db_migration(incoming)
-        if info is None:
+        src, wal = q(source), q(f"{source}-wal")
+        self.run(
+            root(
+                f"test -f {src} && test ! -L {src}"
+                f' && [ "$(realpath -m {src})" != "$(realpath -m {DB})" ]'
+            )
+        )
+        own = f"-o {SERVICE_USER} -g {SERVICE_USER} -m 640"
+        try:
+            self.run(
+                root(
+                    f"install {own} {src} {incoming}"
+                    f" && if [ -e {wal} ]; then install {own} {wal} {incoming}-wal; fi"
+                )
+            )
+            self.run(as_service(f"python3 -c {q(CHECKPOINT)} {incoming}"))
+            info = self.db_migration(incoming)
+            if info is None:
+                raise DeployError("it does not open")
+        except DeployError as exc:
             self.drop_staged(incoming)
-            raise DeployError(f"{source} could not be read; nothing was stopped")
+            raise DeployError(
+                f"{source} could not be copied, checkpointed and read ({exc}); nothing was stopped"
+            ) from exc
         return incoming, info[0]
 
-    def drop_staged(self, incoming: str) -> None:
-        """Remove a staged copy and the -wal/-shm its read-only probe may have left."""
-        self.run(root(f"rm -f -- {incoming} {incoming}-wal {incoming}-shm"), check=False)
+    def drop_staged(self, incoming: str, errors: list[str] | None = None) -> None:
+        """Remove a staged copy and its -wal/-shm, if it is still there."""
+        self.attempt(
+            root(f"rm -f -- {incoming} {incoming}-wal {incoming}-shm"),
+            errors if errors is not None else [],
+        )
 
     def restore_db(self, source: str, expected: int) -> None:
         """Put ``source`` in place of the live database; it must be at ``expected``."""
@@ -482,35 +518,59 @@ class Deployer:
             )
         self.swap_in(incoming, version, source)
 
+    def undo_swap(self, incoming: str, aside: str, failed: str, errors: list[str]) -> None:
+        """Put the database that was live (set aside as ``aside``) back, whatever step a
+        swap reached, deciding from the files on the server, not from what this run
+        believes happened:
+
+        - ``aside`` there and the staged ``incoming`` gone: the copy was moved in, so the
+          file at DB (with its -wal/-shm) goes to ``failed``;
+        - then each of ``aside``, ``-wal``, ``-shm`` that exists goes back to DB if
+          nothing is there; a database is never parted from its -wal/-shm;
+        - any staged copy left is removed. Run with the service stopped."""
+        loop = "for s in '' -wal -shm; do"
+        self.attempt(
+            root(
+                f"if [ -e {aside} ] && [ ! -e {incoming} ]; then {loop}"
+                f" if [ -e {DB}$s ]; then mv -T {DB}$s {failed}$s; fi; done; fi;"
+                f" {loop} if [ -e {aside}$s ] && [ ! -e {DB}$s ]; then"
+                f" mv -T {aside}$s {DB}$s; fi; done;"
+                f" rm -f -- {incoming} {incoming}-wal {incoming}-shm; test -e {DB}"
+            ),
+            errors,
+        )
+
     def swap_in(self, incoming: str, version: int, source: str) -> None:
         """Stop, set the live database aside, move the staged copy in, check, start. On a
-        failure the database that was live goes back and the service is started."""
-        self.run(root(f"systemctl stop {SERVICE}"))
+        failure at any step the database that was live goes back and the service is
+        started."""
         aside = f"{DB}.replaced-{self.stamp}"
         try:
+            self.run(root(f"systemctl stop {SERVICE}"))
             self.set_aside("replaced")
-            self.run(root(f"rm -f {incoming}-wal {incoming}-shm && mv -T {incoming} {DB}"))
+            # Never pair the copy with a -wal/-shm left by another file.
+            self.run(
+                root(
+                    f"test ! -e {DB} && test ! -e {DB}-wal && test ! -e {DB}-shm"
+                    f" && rm -f {incoming}-wal {incoming}-shm && mv -T {incoming} {DB}"
+                )
+            )
             info = self.db_migration()
             if not self.dry and (info is None or info[0] != version):
                 raise DeployError(f"the restored database reads {info}, expected {version}")
             self.run(root(f"systemctl start {SERVICE}"))
         except DeployError as exc:
             errors: list[str] = []
-            self.attempt(self.set_aside_command("failed-restore")[0], errors)
-            self.attempt(
-                root(
-                    f"for s in '' -wal -shm; do if [ -e {aside}$s ]; then"
-                    f" mv -T {aside}$s {DB}$s; fi; done"
-                ),
-                errors,
-            )
+            self.attempt(root(f"systemctl stop {SERVICE}"), errors)
+            self.undo_swap(incoming, aside, f"{DB}.failed-restore-{self.stamp}", errors)
             self.attempt(root(f"systemctl start {SERVICE}"), errors)
             raise DeployError(
                 f"restoring {source} failed: {exc}\n"
                 + (
                     "the database that was live is put back and the service started"
                     if not errors
-                    else "COULD NOT put the live database back: " + "; ".join(errors)
+                    else f"COULD NOT put the live database back (look for {aside}): "
+                    + "; ".join(errors)
                 )
             ) from exc
         self.say(f"  restored {source}; the replaced database is kept as {aside}")
@@ -598,7 +658,7 @@ class Deployer:
                 # restore could lose writes. Leave the file alone and say so.
                 self.run(root(f"systemctl restart {SERVICE}"))
                 back = self.healthy(None)
-                raise DeployError(
+                raise NotRestored(
                     f"deploy failed: {cause}\nswitched back to {current} "
                     f"({'healthy' if back else 'NOT healthy: journalctl -u finaethrex'}); "
                     "the database could not be read, so it was NOT restored; the backup "
@@ -614,9 +674,9 @@ class Deployer:
             else:
                 self.run(root(f"systemctl restart {SERVICE}"))
             back = self.healthy(None)
+        except NotRestored:
+            raise
         except DeployError as exc:
-            if "NOT restored" in str(exc):
-                raise
             raise DeployError(
                 f"deploy failed: {cause}\nTHE ROLLBACK FAILED TOO: {exc}\nCheck `status`; "
                 f"the old release is {current}, the backup from before the switch {backup}"
@@ -629,47 +689,64 @@ class Deployer:
 
     def rollback(self, restore: str | None = None) -> None:
         """Switch to the previous release, and optionally put a database file in place.
-        Everything is checked before the switch; any failure after it switches back."""
+        Everything is checked before the switch; any failure after it puts the database
+        that was live back and switches back."""
         current, previous = self.current(), self.previous()
         if previous is None:
             raise DeployError(f"there is no previous release ({PREVIOUS} is missing)")
         source = None if restore is None else restore_source(restore)
         self.check_release(previous)
         known = self.release_migrations(previous)
-        info = self.require_db()
         incoming = version = None
         if source is not None:
+            # The live database is not read: it may be why a restore is needed.
             incoming, version = self.stage_restore(source)
             if not self.dry and version > known:
                 self.drop_staged(incoming)
                 raise DeployError(
                     f"{source} is at migration {version} but {previous} knows {known}"
                 )
-        elif not self.dry and info[0] > known:
-            raise DeployError(
-                f"the database is at migration {info[0]} but {previous} knows {known}: give "
-                f"--restore-db with the backup in {RELEASES}/{current}/.deploy.json"
-            )
+        else:
+            info = self.require_db()
+            if not self.dry and info[0] > known:
+                raise DeployError(
+                    f"the database is at migration {info[0]} but {previous} knows {known}: "
+                    f"give --restore-db with the backup in {RELEASES}/{current}/.deploy.json"
+                )
         self.say(f"switch {APP} -> {previous} (previous becomes {current})")
-        self.switch(previous, current)
+        aside = f"{DB}.replaced-{self.stamp}"
+        swapped = False
         try:
+            self.switch(previous, current)
             if incoming is not None:
                 self.swap_in(incoming, version, source)
+                swapped = True
             else:
                 self.run(root(f"systemctl restart {SERVICE}"))
             if not self.healthy(None):
                 raise DeployError(f"{previous} is not healthy")
         except DeployError as exc:
             errors: list[str] = []
+            if incoming is not None:
+                if swapped:  # swap_in's own failures put the live file back already
+                    self.attempt(root(f"systemctl stop {SERVICE}"), errors)
+                    self.undo_swap(incoming, aside, f"{DB}.failed-restore-{self.stamp}", errors)
+                else:
+                    self.drop_staged(incoming, errors)
             try:
                 self.switch(current, previous)
             except DeployError as err:
                 errors.append(str(err))
             self.attempt(root(f"systemctl restart {SERVICE}"), errors)
             back = not errors and self.healthy(None)
+            note = "" if incoming is None else f"; the database that was live is at {DB}"
             raise DeployError(
                 f"rollback failed: {exc}\nswitched back to {current}"
-                + (" (healthy)" if back else f" (NOT healthy or errors: {'; '.join(errors)})")
+                + (
+                    f" (healthy){note}"
+                    if back
+                    else f" (NOT healthy or errors; look for {aside}): {'; '.join(errors)}"
+                )
             ) from exc
         self.say(f"DONE: {previous} is live; {current} is kept as the previous release")
 
@@ -778,42 +855,45 @@ class Deployer:
             self.run(root(f"rm -rf -- {incoming} {incoming}-wal {incoming}-shm {new_market}"))
             raise DeployError(f"{exc}\nNothing was changed; the service was not stopped.") from exc
         self.say("3. stop, keep the previous files, install, start")
-        moved: list[str] = []
+        prev_db, prev_market = f"{DB}.prev-{self.stamp}", f"{MARKET}.prev-{self.stamp}"
         try:
             self.run(root(f"systemctl stop {SERVICE}"))
             if db is not None:
                 backup, _ = self.backup()
                 self.say(f"  backup: {backup}")
+                # Checkpointed and out of WAL mode, so its -wal/-shm hold nothing.
                 self.run(as_service(f"python3 -c {q(CHECKPOINT)} {DB}"))
-                self.run(root(f"rm -f {DB}-wal {DB}-shm && mv -T {DB} {DB}.prev-{self.stamp}"))
-                moved.append("db")
-                self.run(root(f"rm -f {incoming}-wal {incoming}-shm && mv -T {incoming} {DB}"))
+                self.run(root(f"rm -f {DB}-wal {DB}-shm && mv -T {DB} {prev_db}"))
+                self.run(
+                    root(
+                        f"test ! -e {DB} && test ! -e {DB}-wal && test ! -e {DB}-shm"
+                        f" && rm -f {incoming}-wal {incoming}-shm && mv -T {incoming} {DB}"
+                    )
+                )
                 info = self.db_migration()
                 if not self.dry and info != (db[2], db[3]):
                     raise DeployError(f"the installed database reads {info}")
             if market is not None:
-                self.run(
-                    root(f"if [ -e {MARKET} ]; then mv -T {MARKET} {MARKET}.prev-{self.stamp}; fi")
-                )
-                moved.append("market")
+                self.run(root(f"if [ -e {MARKET} ]; then mv -T {MARKET} {prev_market}; fi"))
                 self.run(root(f"mv -T {new_market} {MARKET}"))
             self.run(root(f"systemctl start {SERVICE}"))
             if not self.healthy(None):
                 raise DeployError("the service is not healthy with the new data")
         except DeployError as exc:
             self.say(f"FAILED: {exc}\nPutting the previous files back")
-            # Best effort: every step is tried, whatever failed before it.
+            # Best effort, every step tried; what to move is read from the files there.
             errors: list[str] = []
             self.attempt(root(f"systemctl stop {SERVICE}"), errors)
-            if "db" in moved:
-                self.attempt(self.set_aside_command("failed")[0], errors)
-                self.attempt(root(f"mv -T {DB}.prev-{self.stamp} {DB}"), errors)
-            if "market" in moved:
+            if db is not None:
+                self.undo_swap(incoming, prev_db, f"{DB}.failed-{self.stamp}", errors)
+            if market is not None:
                 self.attempt(
                     root(
-                        f"if [ -e {MARKET} ]; then mv -T {MARKET} {MARKET}.failed-{self.stamp}; fi"
-                        f" && if [ -e {MARKET}.prev-{self.stamp} ]; then"
-                        f" mv -T {MARKET}.prev-{self.stamp} {MARKET}; fi"
+                        f"if [ -e {prev_market} ]; then"
+                        f" if [ ! -e {new_market} ] && [ -e {MARKET} ]; then"
+                        f" mv -T {MARKET} {MARKET}.failed-{self.stamp}; fi;"
+                        f" if [ ! -e {MARKET} ]; then mv -T {prev_market} {MARKET}; fi; fi;"
+                        f" rm -rf -- {new_market}"
                     ),
                     errors,
                 )
