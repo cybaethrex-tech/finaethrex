@@ -123,7 +123,8 @@ MESSAGES: dict[str, tuple[str, str]] = {
     Result.EXIT_NOT_HELD: ("error", "That symbol is not held in the latest account state."),
     Result.EXIT_PENDING: (
         "error",
-        "An exit for this symbol is already waiting: this one. Reject it first to propose another.",
+        "An exit for this symbol is already on its way: this one. Reject it, or wait for its "
+        "order to finish, before proposing another.",
     ),
     Result.REASON_REQUIRED: ("error", "A manual exit needs a reason."),
     Result.BAD_TEXT: (

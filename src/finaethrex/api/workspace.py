@@ -535,13 +535,18 @@ def actions(
                 )
             )
     for symbol, detail in sorted(issues.items()):
+        pending = queries.pending_exit(store, symbol)
         out.append(
             Action(
                 "attention",
                 f"{symbol}: its market needs checking",
-                f"{detail.rstrip('.')}. Exit it by hand from Needs attention if it should "
-                "be closed.",
-                exit_form(symbol),
+                f"{detail.rstrip('.')}. "
+                + (
+                    "Exit it by hand from Needs attention if it should be closed."
+                    if pending is None
+                    else f"Exit proposal #{pending} is already on its way."
+                ),
+                exit_form(symbol) if pending is None else f"/proposals/{pending}",
             )
         )
     if mismatched:

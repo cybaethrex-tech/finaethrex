@@ -379,7 +379,9 @@ def listed_with_the_form(store, symbol: str, *words: str) -> None:
 def test_a_passed_ai_exit_that_expired_lists_the_sell_again(scenario):
     t = propose_a_passed_sell(scenario)
     next_run(scenario)  # a newer run succeeds without reviewing AAPL.US
-    listed_with_the_form(scenario.store, "AAPL.US", f"proposal #{t.proposal.id}", "expired")
+    listed_with_the_form(
+        scenario.store, "AAPL.US", f"proposal #{t.proposal.id}", "can no longer be approved"
+    )
 
 
 def test_a_passed_ai_exit_the_owner_rejected_lists_the_sell_again(scenario):
@@ -439,7 +441,8 @@ def test_a_blocked_ai_exit_is_badged_and_worded_as_blocked(scenario):
         login(client)
         ((_, _, text),) = items_for(client, "PNCE")
         page = client.get("/attention").text
-    assert "exit blocked by the risk gate" in text and "re-check it or reject it" in text
+    assert "exit blocked by the risk gate" in text and "Re-check or reject" in text
+    assert text.count("blocked its exit") == 1
     assert "exit blocked" in page
 
 
