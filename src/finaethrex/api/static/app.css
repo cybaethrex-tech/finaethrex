@@ -938,3 +938,12 @@ table.data.movers-table th, table.data.movers-table td { padding-left: var(--s2)
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .tile:hover, .btn:hover, .action:hover { transform: none; }
 }
+
+/* The read-only Crypto section: its research-only line and each coin's freshness. */
+.research-only {
+  margin: 0 0 var(--s4); padding: var(--s2) var(--s3); font-size: var(--fs-2);
+  background: var(--surface-alt); border: 1px solid var(--border); border-left: 4px solid var(--gold);
+  border-radius: var(--radius);
+}
+.crypto-status { margin: var(--s3) 0 var(--s2); font-size: var(--fs-2); }
+.crypto-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0 0 var(--s3); }

@@ -30,6 +30,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from finaethrex.account import AccountProvider
+from finaethrex.api import crypto as crypto_view
 from finaethrex.api import decisions, holdings, pages, queries, workspace
 from finaethrex.api import format as fmt
 from finaethrex.api.clock import Clock
@@ -225,6 +226,7 @@ def create_app(
     read_only: bool = False,
     login_account: Account | None = None,
     market_calendars: Mapping[str, TradingCalendar] | None = None,
+    crypto: crypto_view.CryptoSection | None = None,
 ) -> FastAPI:
     """Build the app around an open store. The caller owns the connection.
 
@@ -238,7 +240,11 @@ def create_app(
     ``market_calendars`` ("LSE", "US": the screener's holiday lists) back the sign-in
     page's OPEN or CLOSED for London and New York, and let a Research heatmap's day or
     week span a holiday; display only. Without them those
-    cards show their usual hours, as the others do."""
+    cards show their usual hours, as the others do.
+
+    ``crypto``: the read-only Crypto section's config and folder of fetched prices;
+    display only, read from files. None (the default) turns the section off: no route,
+    no nav link."""
     if public_url is not None and token is None and login_account is None:
         raise DashboardConfigError(
             f"--public-url needs an account or {TOKEN_ENV} set: the portal must not be "
@@ -324,6 +330,7 @@ def create_app(
             no_token=not deps.sessions.enabled,
             account_login=deps.sessions.uses_account,
             demo=read_only,
+            crypto_nav=crypto is not None,
             token_env=TOKEN_ENV,
             message=None if message is None else {"level": message[0], "text": message[1]},
             path=request.url.path,
@@ -680,6 +687,25 @@ def create_app(
         if sv is None:
             return page_error(request, 404, f"Nothing is recorded for {symbol}.")
         return render(request, "symbol.html", title=symbol, sv=sv)
+
+    # The Crypto section exists only when the dashboard is started with it (local use:
+    # Coinbase's terms forbid showing its data to anyone else). Off, there is no route.
+    if crypto is not None:
+
+        @app.get("/crypto")
+        async def crypto_page(request: Request):
+            view = crypto_view.page(crypto, deps.clock.now())
+            return render(request, "crypto.html", title="Crypto", crypto=view)
+
+        @app.get("/crypto/{pair}")
+        async def crypto_coin(request: Request, pair: str):
+            pair = pair.upper()
+            view = crypto_view.detail(crypto, pair, deps.clock.now())
+            if view is None:
+                return page_error(request, 404, "No such coin in the Crypto section.")
+            if crypto.config is None:  # the pair cannot be checked: not a page for it
+                return page_error(request, 404, view.problem or "Crypto is not set up.")
+            return render(request, "crypto_coin.html", title=pair, pair=pair, crypto=view)
 
     @app.get("/portfolio")
     async def portfolio(request: Request, sort: str = "symbol", dir: str = "asc"):

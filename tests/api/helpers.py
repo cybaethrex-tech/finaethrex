@@ -67,6 +67,7 @@ def make_client(
     data=None,
     read_only: bool = False,
     market_calendars=None,
+    crypto=None,
 ) -> TestClient:
     app = create_app(
         store,
@@ -78,6 +79,7 @@ def make_client(
         data=data,
         read_only=read_only,
         market_calendars=market_calendars,
+        crypto=crypto,
     )
     return TestClient(app, base_url=BASE, headers={"Origin": BASE}, follow_redirects=False)
 
