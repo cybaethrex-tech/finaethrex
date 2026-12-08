@@ -12,19 +12,22 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+from fastapi.testclient import TestClient
 
-from finaethrex.account import SnapshotAccountProvider
-from finaethrex.api import FixedClock, holdings, workspace
+from finaethrex.account import AccountUnavailable, SnapshotAccountProvider
+from finaethrex.api import FixedClock, create_app, holdings, pages, workspace
 from finaethrex.api import format as fmt
 from finaethrex.api.holdings import measure
-from finaethrex.risk import Position
-from tests.api.helpers import LIMITS, NOW, ZONE, login, make_client
+from finaethrex.risk import ExchangeRate, Position, equity_for_risk
+from finaethrex.risk.fx import conversions
+from tests.api.helpers import BASE, LIMITS, NOW, PAPER, TOKEN, ZONE, login, make_client
 from tests.api.test_holdings_breakdown import (
     AAPL,
     AZN,
     HSBA,
     OLD_RATE,
     RATE,
+    Universe,
     account,
     page,
     text,
@@ -145,25 +148,122 @@ def test_without_an_account_state_there_is_no_allocation_chart():
     assert "Allocation of the equity used for risk" not in shown
 
 
-# the Largest position meter --------------------------------------------------------------------
+# the meters ----------------------------------------------------------------------------------
 
 
-def test_the_largest_position_meter_counts_a_dollar_holding_at_the_gates_rate():
-    big = Position("AAPL.US", 100, Decimal("200.00"), "USD", price_date=NOW.date())
+def snapshot_store(positions, rates, cash=Decimal(50000), equity=Decimal(50000)):
     store = empty_store()
     store.add_snapshot(
         taken_at=NOW - timedelta(minutes=1),
         currency="GBP",
-        cash=Decimal(50000),
-        equity=Decimal(50000),
-        positions=(AZN, big),
-        fx_rates=(RATE,),
+        cash=cash,
+        equity=equity,
+        positions=positions,
+        fx_rates=rates,
     )
-    b = measure(account(AZN, big, rates=(RATE,)), LIMITS, where, NOW)
-    largest = max(h.counted for h in b.held) / b.equity * 100
-    meters = workspace.meters(
-        store.latest_snapshot(), LIMITS, SnapshotAccountProvider(store, ZONE), NOW
-    )
-    meter = {m.term: m for m in meters}["largest_position"]
-    assert meter.used_text == f"{largest:.2f}%"
-    assert max(b.held, key=lambda h: h.counted).symbol == "AAPL.US"
+    return store
+
+
+def meters_of(store, account_provider=None):
+    provider = account_provider or SnapshotAccountProvider(store, ZONE)
+    return {m.term: m for m in workspace.meters(store.latest_snapshot(), LIMITS, provider, NOW)}
+
+
+BIG = Position("AAPL.US", 100, Decimal("200.00"), "USD", price_date=NOW.date())
+
+
+def test_the_largest_position_meter_is_the_gates_position_size_measure():
+    """The gate's position-size check (risk/gate.py) values a holding at the most it
+    could be worth in pounds, conv.value_max(price) * qty, against the equity used for
+    risk; the meter shows the same figure for a dollar holding."""
+    store = snapshot_store((AZN, BIG), (RATE,))
+    state = account(AZN, BIG, rates=(RATE,))
+    convs, _ = conversions(state.fx_rates, LIMITS, NOW)
+    gate = convs["USD"].value_max(BIG.last_price) * BIG.qty / equity_for_risk(state, LIMITS, NOW)
+    meter = meters_of(store)["largest_position"]
+    assert meter.used_text == f"{gate * 100:.2f}%"
+
+
+def test_every_meter_is_a_share_of_the_same_equity_as_the_cards():
+    """The snapshot was taken with a fresh rate, which has expired by now: the dollar
+    holding no longer counts, so the equity used for risk is lower than the snapshot's.
+    The meters, the holdings card and the Allocation chart all take the one measure."""
+    old = ExchangeRate("GBPUSD", Decimal("1.25"), NOW.date() - timedelta(days=30))
+    store = snapshot_store((AZN, BIG), (old,), equity=Decimal(70000))  # its own figure
+    b = measure(account(AZN, BIG, rates=(old,)), LIMITS, where, NOW)
+    assert b.equity == 50000 + 2900  # AAPL.US is not counted now
+    m = meters_of(store)
+    assert m["cash_buffer"].used_text == f"{Decimal(50000) / b.equity * 100:.2f}%"
+    # the gate cannot size the dollar holding without a fresh rate: not measured
+    assert m["largest_position"].ratio is None
+    assert "AAPL.US has no fresh rate" in m["largest_position"].reason
+    assert holdings.allocation(b).donut.centre_value == fmt.money(b.equity, "GBP")
+
+
+def test_without_positive_equity_the_meters_say_so_rather_than_show_a_share():
+    """The snapshot's own equity is positive, but the equity used for risk now is not
+    (cash below zero and the dollar holding's rate has expired)."""
+    old = ExchangeRate("GBPUSD", Decimal("1.25"), NOW.date() - timedelta(days=30))
+    store = snapshot_store((BIG,), (old,), cash=Decimal(-1000), equity=Decimal(15000))
+    m = meters_of(store)
+    for term in ("cash_buffer", "largest_position"):
+        assert m[term].ratio is None and m[term].reason, term
+        assert "%" not in m[term].used_text, term
+
+
+# when the account cannot be read now --------------------------------------------------------
+
+
+class Unreadable:
+    def account_state(self, now):
+        raise AccountUnavailable("the broker is not answering")
+
+    def describe(self):
+        return "Account state: unavailable."
+
+
+def unreadable_page(path, positions, rates):
+    store = snapshot_store(positions, rates)
+    app = create_app(store, limits=LIMITS, mode=PAPER, account=Unreadable(),
+                     clock=FixedClock(NOW), token=TOKEN, data=Universe())  # fmt: skip
+    with TestClient(app, base_url=BASE, headers={"Origin": BASE}) as client:
+        login(client)
+        return text(client.get(path).text)
+
+
+@pytest.mark.parametrize("positions, rates", CASES.values(), ids=CASES.keys())
+def test_from_the_snapshot_the_two_cards_still_show_the_same_total(positions, rates):
+    shown = unreadable_page("/portfolio", positions, rates)
+    total = equity_used(shown)
+    card = allocation_card(shown)
+    assert f"{total} equity used for risk" in card
+    assert "valued from the snapshot taken" in card
+    assert "because the account could not be read now" in card
+
+
+def test_from_the_snapshot_the_breakdown_and_meters_agree():
+    store = snapshot_store((AZN, BIG), (RATE,))
+    snap = store.latest_snapshot()
+    b = holdings.breakdown(Unreadable(), LIMITS, where, NOW, snap)
+    assert b is not None and b.from_snapshot == snap.taken_at
+    assert b.equity == measure(account(AZN, BIG, rates=(RATE,)), LIMITS, where, NOW).equity
+    m = meters_of(store, Unreadable())
+    assert m["cash_buffer"].used_text == f"{Decimal(50000) / b.equity * 100:.2f}%"
+    assert m["new_trades_week"].ratio is None  # not known from a snapshot
+    shown = unreadable_page("/", (AZN, BIG), (RATE,))
+    assert "valued from the snapshot taken" in shown
+
+
+def test_portfolio_without_a_breakdown_given_values_the_snapshot_itself():
+    store = snapshot_store((AZN, AAPL), (RATE,))
+    view = pages.portfolio(store, None, limits=LIMITS, now=NOW)
+    b = measure(account(AZN, AAPL, rates=(RATE,)), LIMITS, where, NOW)
+    assert view.allocation.donut.centre_value == fmt.money(b.equity, "GBP")
+
+
+def test_a_rate_reason_is_said_once():
+    old = ExchangeRate("GBPUSD", Decimal("1.25"), NOW.date() - timedelta(days=30))
+    _, alloc = both((AZN, AAPL), (old,))
+    note = next(n for n in alloc.notes if "AAPL.US" in n)
+    assert "((" not in note and "))" not in note
+    assert note.count("no fresh rate") + note.count("fresh exchange rate") == 1

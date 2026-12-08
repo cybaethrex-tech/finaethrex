@@ -521,7 +521,9 @@ def create_app(
             )
             run = queries.latest_run(deps.store)
             flags = None if run is None else queries.run_flags(deps.store, run.id)
-            spread = holdings.breakdown(deps.account, deps.limits, listings, now)
+            spread = holdings.breakdown(
+                deps.account, deps.limits, listings, now, deps.store.latest_snapshot()
+            )
         return render(
             request,
             "home.html",
@@ -678,7 +680,9 @@ def create_app(
     async def portfolio(request: Request, sort: str = "symbol", dir: str = "asc"):
         now = deps.clock.now()
         with lock:
-            spread = holdings.breakdown(deps.account, deps.limits, listings, now)
+            spread = holdings.breakdown(
+                deps.account, deps.limits, listings, now, deps.store.latest_snapshot()
+            )
             view = pages.portfolio(deps.store, data_source(), sort, dir, now.date(), spread)
         return render(request, "portfolio.html", title="Portfolio", portfolio=view, holdings=spread)
 

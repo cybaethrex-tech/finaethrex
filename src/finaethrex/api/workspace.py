@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from finaethrex.account import AccountProvider, AccountUnavailable
+from finaethrex.account import AccountProvider
 from finaethrex.api import charts, holdings, queries
 from finaethrex.api import format as fmt
 from finaethrex.api.equity import EquityNote, equity_note, uncounted
@@ -561,15 +561,17 @@ def meters(
     account: AccountProvider,
     now: datetime,
 ) -> tuple[Meter, ...]:
+    """The limits in use. Every share is of the one equity used for risk that the
+    holdings card and the Allocation chart show (api/holdings.py), measured from the
+    same state: the account now, or the snapshot when the account cannot be read."""
     if snapshot is None:
         return ()
-    try:
-        state = account.account_state(now)
-    except AccountUnavailable:
+    b = holdings.breakdown(account, limits, _no_listing, now, snapshot)
+    if b is None or b.state is None:
         return ()
-    equity = snapshot.equity
+    state, equity, currency = b.state, b.equity, b.base
     out = []
-    held = len(snapshot.positions)
+    held = len(state.positions)
     out.append(
         Meter(
             "open_positions",
@@ -579,55 +581,80 @@ def meters(
             held > limits.max_open_positions,
         )
     )
-    week = sum(1 for o in state.placed_this_week if o.intent == "entry")
-    out.append(
-        Meter(
-            "new_trades_week",
-            _count(week),
-            _count(limits.max_new_trades_per_week),
-            Decimal(week) / limits.max_new_trades_per_week,
-            week > limits.max_new_trades_per_week,
+    if b.from_snapshot is not None:  # a snapshot holds no orders placed since
+        out.append(
+            Meter(
+                "new_trades_week",
+                fmt.MISSING,
+                _count(limits.max_new_trades_per_week),
+                None,
+                False,
+                reason="Not known: the account could not be read now.",
+            )
         )
-    )
+    else:
+        week = sum(1 for o in state.placed_this_week if o.intent == "entry")
+        out.append(
+            Meter(
+                "new_trades_week",
+                _count(week),
+                _count(limits.max_new_trades_per_week),
+                Decimal(week) / limits.max_new_trades_per_week,
+                week > limits.max_new_trades_per_week,
+            )
+        )
     budget = state.start_of_day_equity * limits.max_daily_loss_pct / HUNDRED
     out.append(
         Meter(
             "daily_loss_budget",
             fmt.MISSING,
-            fmt.money(budget, snapshot.currency),
+            fmt.money(budget, currency),
             None,
             False,
             reason=TODAY_UNKNOWN,
         )
     )
-    if equity > 0:
-        cash_pct = state.cash / equity * HUNDRED
-        out.append(
-            Meter(
-                "cash_buffer",
-                f"{cash_pct:.2f}%",
-                f"{limits.min_cash_buffer_pct}%",
-                min(Decimal(1), cash_pct / HUNDRED),
-                cash_pct < limits.min_cash_buffer_pct,
-                connector="minimum",
-            )
+    cash_limit, size_limit = f"{limits.min_cash_buffer_pct}%", f"{limits.max_position_pct}%"
+    if equity <= 0:
+        why = (
+            f"Not measured: the equity used for risk is {fmt.money(equity, currency)}, "
+            "not above zero, so no share of it can be shown. The risk gate blocks every entry."
         )
-        # Each holding valued as the holdings card and the Allocation chart value it:
-        # the gate's own figure, a foreign one at its rate (display only).
-        largest = holdings.largest_share(holdings.measure(state, limits, _no_listing, now))
-        if limits.max_position_pct > 0:
-            ratio = largest / limits.max_position_pct
-        else:  # a zero limit (no positions allowed): any holding fills the bar
-            ratio = Decimal(1) if largest > 0 else Decimal(0)
-        out.append(
-            Meter(
-                "largest_position",
-                f"{largest:.2f}%",
-                f"{limits.max_position_pct}%",
-                ratio,
-                largest > limits.max_position_pct,
-            )
+        out.append(Meter("cash_buffer", fmt.MISSING, cash_limit, None, False, why, "minimum"))
+        out.append(Meter("largest_position", fmt.MISSING, size_limit, None, False, why))
+        return tuple(out)
+    cash_pct = state.cash / equity * HUNDRED
+    out.append(
+        Meter(
+            "cash_buffer",
+            f"{cash_pct:.2f}%",
+            cash_limit,
+            min(Decimal(1), cash_pct / HUNDRED),
+            cash_pct < limits.min_cash_buffer_pct,
+            connector="minimum",
         )
+    )
+    big = b.largest
+    if big is None or big.pct is None or big.unmeasured:
+        names = ", ".join(big.unmeasured) if big else ""
+        why = f"Can't be measured: {names} {'has' if ',' not in names else 'have'} no fresh rate."
+        out.append(Meter("largest_position", fmt.MISSING, size_limit, None, False, why))
+        return tuple(out)
+    # As the gate's position-size check measures one: at the most it could be worth.
+    largest = big.pct
+    if limits.max_position_pct > 0:
+        ratio = largest / limits.max_position_pct
+    else:  # a zero limit (no positions allowed): any holding fills the bar
+        ratio = Decimal(1) if largest > 0 else Decimal(0)
+    out.append(
+        Meter(
+            "largest_position",
+            f"{largest:.2f}%",
+            size_limit,
+            ratio,
+            largest > limits.max_position_pct,
+        )
+    )
     return tuple(out)
 
 

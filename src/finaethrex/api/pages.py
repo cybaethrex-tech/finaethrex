@@ -17,7 +17,7 @@ from finaethrex.api.equity import EquityNote, equity_note
 from finaethrex.api.listing import LISTINGS, UNKNOWN, Listing
 from finaethrex.api.reasons import plain
 from finaethrex.data import DataError, DataProvider
-from finaethrex.risk import Decision
+from finaethrex.risk import Decision, RiskLimits
 from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.store import ApprovalDecision, Run, RunStatus, Store, StoreError
 
@@ -815,10 +815,17 @@ def portfolio(
     direction: str = "asc",
     today: date | None = None,
     spread: holdings.Breakdown | None = None,
+    limits: RiskLimits | None = None,
+    now: datetime | None = None,
 ) -> Portfolio:
     """``spread``: the holdings card's breakdown (api/holdings.py). The Allocation chart
-    is drawn from it, so both value every holding alike, at the gate's own figures."""
+    is drawn from it, so both value every holding alike, at the gate's own figures.
+    Without one, given the ``limits`` and ``now``, the latest snapshot is measured the
+    same way (holdings.measure)."""
     snapshot = store.latest_snapshot()
+    if spread is None and snapshot is not None and limits is not None and now is not None:
+        state = holdings.snapshot_state(snapshot)
+        spread = holdings.measure(state, limits, lambda _s: UNKNOWN, now)
     rows = workspace.position_rows(store, snapshot, provider)
     if today is not None:
         rows = workspace.with_trends(rows, provider, today)

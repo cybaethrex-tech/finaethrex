@@ -734,3 +734,9 @@ def test_the_page_shows_the_sizes_line_under_the_maps(page):
     shown = html.unescape(card(page()))
     # ACME 1 Aug 2026 is the oldest of the market values drawn (FUND)
     assert f"{SIZES}; the oldest is from 1 Aug 2026 (ACME)." in shown
+
+
+def test_one_more_tied_company_is_one_other():
+    same = [dated(s, "2026-01-29") for s in ("A", "B", "C", "D")]
+    h = heatmap.build([dated("Z", "2026-08-01"), *same], AS_OF, "day")
+    assert h.sizes_notes[0][0] == f"{SIZES}; the oldest are from 29 Jan 2026 (A, B, C and 1 other)."

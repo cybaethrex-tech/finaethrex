@@ -278,8 +278,8 @@ class Heatmap:
     def sizes_notes(self) -> tuple[tuple[str, str], ...]:
         """The line under the maps: what sizes the tiles, and the oldest market value
         among the tiles drawn, with its company: (text, the drawing's class). Once when
-        the wide and the phone's drawings agree; else one each, shown with its drawing.
-        None without a tile."""
+        the wide and the phone's drawings agree; else one each, shown with its drawing
+        (a drawing with no tile has none). Empty without a tile."""
         wide = sizes_note([t for g in self.groups for t in g.wide.tiles])
         narrow = sizes_note([t for g in self.groups for t in g.narrow.tiles])
         if wide == narrow:
@@ -298,7 +298,8 @@ def sizes_note(tiles: Sequence[Tile]) -> str | None:
     oldest = min(t.published for t in tiles)
     syms = sorted({t.symbol for t in tiles if t.published == oldest})
     if len(syms) > NAMED:
-        who = f"{', '.join(syms[:NAMED])} and {len(syms) - NAMED} others"
+        more = len(syms) - NAMED
+        who = f"{', '.join(syms[:NAMED])} and {more} other{'s' if more > 1 else ''}"
     elif len(syms) > 1:
         who = f"{', '.join(syms[:-1])} and {syms[-1]}"
     else:
