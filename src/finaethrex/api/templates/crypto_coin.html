@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "_ui.html" import card, empty, pnl %}
+{% from "_charts.html" import chart_frame %}
+{% from "_crypto.html" import research_only, state_badge %}
+{% set c = crypto.coins[0] if crypto.coins else none %}
+{% set s = c.coin.snapshot if c and c.coin else none %}
+{% block crumbs %}<p class="crumbs"><a href="/crypto">Crypto</a> / {{ pair }}</p>{% endblock %}
+{% block heading %}{{ pair }}{% endblock %}
+{% block subtitle %}{% if c and c.coin %}<p class="page-listed">Listed on: {{ c.coin.listed_on }}</p>{% endif %}{% endblock %}
+{% block content %}
+{{ research_only() }}
+{% if crypto.problem %}
+{{ empty(crypto.problem) }}
+{% else %}
+<div class="grid">
+  {% call card("Price", span=12, id="crypto-price") %}
+  <p class="crypto-state">{{ state_badge(c) }} <span>{{ c.status }}</span></p>
+  {% if s %}
+  <dl class="strip">
+    <div><dt>Price</dt><dd>{{ s.price | money("GBP") }}<span class="cell-sub">at {{ s.price_time | stamp }}</span></dd></div>
+    <div><dt>24h change</dt><dd>{{ pnl(s.change_24h_pct, kind="pct") }}<span class="cell-sub">from {{ s.open_24h | money("GBP") }}</span></dd></div>
+    <div><dt>24h high</dt><dd>{{ s.high_24h | money("GBP") }}</dd></div>
+    <div><dt>24h low</dt><dd>{{ s.low_24h | money("GBP") }}</dd></div>
+    <div><dt>24h volume</dt><dd>{{ s.volume_24h | number(4) }} {{ c.base }}</dd></div>
+    <div class="wide"><dt>Source</dt><dd>{{ c.coin.source }}, fetched {{ c.coin.fetched_at | stamp }}. The 24-hour figures cover the 24 hours before the fetch.</dd></div>
+  </dl>
+  {% endif %}
+  {% endcall %}
+
+  {% call card("Daily prices", span=12, id="crypto-chart") %}
+  {% if c.chart %}{{ chart_frame(c.chart, "crypto-chart-frame") }}
+  <p class="chart-note">Each candle is one UTC day (00:00 to 24:00) from {{ c.coin.source }}; the day still in progress at the fetch is left out.</p>
+  {% else %}{{ empty("No daily prices to draw.", c.status) }}{% endif %}
+  {% endcall %}
+</div>
+{% endif %}
+{% endblock %}

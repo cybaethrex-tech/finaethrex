@@ -1,0 +1,15 @@
+{#- The read-only Crypto section's shared parts. Display only: no form, no button, no
+    link to a proposal or decision. -#}
+{% from "_ui.html" import badge %}
+
+{% macro research_only() -%}
+<p class="research-only" id="research-only"><strong>Research only. Crypto trading is not available yet.</strong> <span class="muted">Prices are shown for research; nothing here can place an order.</span></p>
+{%- endmacro %}
+
+{% macro state_badge(c) -%}
+{%- if c.state == "fresh" -%}{{ badge("ok", "Up to date", "✓") }}
+{%- elif c.state == "stale" -%}{{ badge("warn", "Stale", "!") }}
+{%- elif c.state == "unreadable" -%}{{ badge("block", "Unreadable", "✕") }}
+{%- else -%}{{ badge("neutral", "No data") }}{%- endif -%}
+{%- if c.view_only %} {{ badge("info", "View only") }}{% endif -%}
+{%- endmacro %}

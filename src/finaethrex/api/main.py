@@ -20,6 +20,7 @@ from fastapi import FastAPI
 from finaethrex.account import SnapshotAccountProvider
 from finaethrex.api.app import create_app
 from finaethrex.api.clock import Clock, SystemClock
+from finaethrex.api.crypto import CryptoSection
 from finaethrex.api.data_source import DashboardDataSource
 from finaethrex.api.login_account import account_from_env
 from finaethrex.api.security import (
@@ -31,6 +32,7 @@ from finaethrex.api.security import (
     is_loopback,
     token_from_env,
 )
+from finaethrex.data.crypto_importer import SOURCES as CRYPTO_SOURCES
 from finaethrex.proposer import load_config as load_proposer_config
 from finaethrex.risk import load_limits
 from finaethrex.screener import ScreenerConfigError
@@ -93,6 +95,11 @@ def build(
         read_only=read_only,
         login_account=login_account,
         market_calendars=market_calendars,
+        crypto=CryptoSection.load(
+            config_dir / "crypto.toml",
+            None if data_dir is None else data_dir / "crypto",
+            CRYPTO_SOURCES,
+        ),
     )
 
 

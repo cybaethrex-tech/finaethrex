@@ -26,6 +26,7 @@
           ("/", "Home", "overview", path == "/"),
           ("/proposals", "Recommendations", "proposals", path.startswith("/proposals")),
           ("/research", "Research", "search", path == "/research" or path.startswith("/symbols/")),
+          ("/crypto", "Crypto", "coin", path == "/crypto" or path.startswith("/crypto/")),
           ("/portfolio", "Portfolio", "pie", path == "/portfolio"),
           ("/performance", "Performance", "trend", path == "/performance"),
           ("/activity", "Activity", "history", path == "/activity"),

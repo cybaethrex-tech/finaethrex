@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "_ui.html" import card, empty, pnl %}
+{% from "_crypto.html" import research_only, state_badge %}
+{% block heading %}Crypto{% endblock %}
+{% block subtitle %}<p class="subtitle">Prices of the coins in <code>config/crypto.toml</code>, in pounds, from the exchange's free public market data. Each price shows when it was fetched and where from; a coin is stale once its last good fetch is {{ crypto.stale_after_hours or "too many" }} hours old or its last fetch failed.</p>{% endblock %}
+{% block content %}
+{{ research_only() }}
+{% if crypto.problem %}
+{{ empty(crypto.problem) }}
+{% else %}
+<div class="grid">
+  {% for c in crypto.coins %}{% set s = c.coin.snapshot if c.coin else none %}
+  {% call card(c.pair, span=4, id="coin-" ~ c.pair | lower) %}
+  <p class="crypto-state">{{ state_badge(c) }}{% if c.coin %} <span>Listed on: {{ c.coin.listed_on }}</span>{% endif %}</p>
+  {% if s %}
+  <dl class="strip">
+    <div><dt>Price</dt><dd>{{ s.price | money("GBP") }}</dd></div>
+    <div><dt>24h change</dt><dd>{{ pnl(s.change_24h_pct, kind="pct") }}</dd></div>
+    <div><dt>24h volume</dt><dd>{{ s.volume_24h | number(4) }} {{ c.base }}</dd></div>
+    <div class="wide"><dt>Price time and source</dt><dd>{{ s.price_time | stamp }} · {{ c.coin.source }}</dd></div>
+  </dl>
+  {% endif %}
+  <p class="crypto-status muted">{{ c.status }}</p>
+  <p><a class="sym num" href="/crypto/{{ c.pair | urlencode }}">{{ c.pair }}: daily prices and details</a></p>
+  {% endcall %}
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}
