@@ -5,11 +5,15 @@ on an order is set here by rule, and the quantity only by ``risk.size_position``
 
 1. Read the run's analyst outcomes from the store (exactly what was logged).
 2. Exits: each agreed "sell" on a held position is a sell of the full held quantity.
-3. Entries: each agreed "buy" with confidence >= min_confidence, not held and not
-   already proposed today (in the market's timezone), ranked by confidence, then the
+3. Entries: each agreed "buy" in one of the config's ``entry_markets`` (any other is
+   skipped as ``market_not_traded`` before slots are counted, so it uses none), with
+   confidence >= min_confidence, not held and not
+   already proposed today (London's day, in ``config.market_timezone``, for every
+   market), ranked by confidence, then the
    screener's combined score, then symbol. At most as many as the free position slots
    and the weekly entry cap allow, counted the way the gate counts them. Each is priced
-   from its bars (see ``pricing`` and ``bars``) and sized against the cash left after
+   from its bars on its own market's calendar, as of its own market's date (see
+   ``pricing`` and ``bars``), and sized against the cash left after
    the entries ranked above it. A candidate that cannot be priced or sizes to zero is
    skipped with its reason and does not use a slot.
 4. The whole batch, exits first, goes through ``risk.evaluate`` once. Every verdict,
@@ -18,7 +22,11 @@ on an order is set here by rule, and the quantity only by ``risk.size_position``
 5. Proposals, verdicts and the proposer's run record (with its config) are written in
    one transaction: all of it or none of it.
 
-Bars after ``as_of`` are dropped at one cut, at the start; nothing else reads them.
+Each market is read as of its own date: London's is the run's ``as_of``, another
+market's is its date in ``market_dates`` (its last completed session; the run's ``as_of``
+when none is given). Bars after a symbol's market date are dropped at one cut per
+market, at the start; nothing else reads them. Exits need no bars: an exit takes its
+quantity and currency from the holding, and the store gives it the holding's market.
 """
 
 from __future__ import annotations
@@ -29,6 +37,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
+from finaethrex.markets import BASE_MARKET, MARKETS
 from finaethrex.proposer.bars import BadBars, average_true_range, check_read, cut
 from finaethrex.proposer.config import ProposerConfig
 from finaethrex.proposer.models import (
@@ -43,6 +52,10 @@ from finaethrex.risk import AccountState, Order, RiskLimits, evaluate, size_posi
 from finaethrex.risk.fx import conversions, equity_for_risk, foreign_exposure
 from finaethrex.screener import Bar, TradingCalendar
 from finaethrex.store import Analysis, RunStatus, Store
+
+
+class _CalendarNotCovered(ProposerInputError):
+    """A market's holiday list does not cover a year that must be counted."""
 
 
 class _Skipped(Exception):
@@ -73,12 +86,16 @@ def capacity(account: AccountState, limits: RiskLimits) -> tuple[int, str]:
     return max(0, weekly), detail
 
 
-def _require_years(calendar: TradingCalendar, start: date, end: date) -> None:
+def _require_years(
+    calendar: TradingCalendar, start: date, end: date, market: str = BASE_MARKET
+) -> None:
     for year in range(start.year, end.year + 1):
         if year not in calendar.years_covered:
-            raise ProposerInputError(
-                f"no holidays are listed for {year}: the holiday list is stale, so trading "
-                "days cannot be counted; add that year's closures to the screener config"
+            whose = "" if market == BASE_MARKET else f"{market} "
+            raise _CalendarNotCovered(
+                f"no {whose}holidays are listed for {year}: the holiday list is stale, so "
+                "trading days cannot be counted; add that year's closures to the screener "
+                "config"
             )
 
 
@@ -87,8 +104,10 @@ def price_entry(
     config: ProposerConfig,
     calendar: TradingCalendar,
     as_of: date,
+    market: str = BASE_MARKET,
 ) -> EntryPrices:
-    """Price one entry from its bars (already cut at as_of). Raises _Skipped."""
+    """Price one entry from its bars, already cut at ``as_of``: the date of the market
+    whose ``calendar`` this is. Raises _Skipped."""
     need = config.atr_period + 1
     if len(known) < need:
         raise _Skipped(
@@ -96,7 +115,7 @@ def price_entry(
             f"{len(known)} bars on or before as_of, ATR({config.atr_period}) needs {need}",
         )
     window = known[-need:]
-    _require_years(calendar, window[0].date, as_of)
+    _require_years(calendar, window[0].date, as_of, market)
     try:
         check_read(window, calendar)
     except BadBars as exc:
@@ -133,13 +152,17 @@ def price_entry(
     )
 
 
-def _cut_all(bars: Mapping[str, Any], as_of: date) -> tuple[dict[str, tuple[Bar, ...]], dict]:
-    """THE cut: the only place bars after as_of are seen (and only their dates)."""
+def _cut_all(
+    bars: Mapping[str, Any], days: Mapping[str, date]
+) -> tuple[dict[str, tuple[Bar, ...]], dict]:
+    """THE cut, one per market: the only place bars after a symbol's market date are
+    seen (and only their dates). ``days`` maps each symbol that may be priced to its
+    market's date; any other symbol's bars are not read at all."""
     known: dict[str, tuple[Bar, ...]] = {}
     errors: dict[str, str] = {}
-    for symbol in sorted(bars):
+    for symbol in sorted(set(bars) & set(days)):
         try:
-            known[symbol] = cut(bars[symbol], as_of)
+            known[symbol] = cut(bars[symbol], days[symbol])
         except BadBars as exc:
             errors[symbol] = str(exc)
     return known, errors
@@ -173,10 +196,12 @@ def _check_inputs(
     account: Any,
     limits: Any,
     config: Any,
-    calendar: Any,
+    calendars: Any,
     as_of: Any,
+    market_dates: Any,
     now: Any,
-) -> None:
+) -> dict[str, date]:
+    """Check the inputs; return each market's date (London's is the run's as_of)."""
     if not isinstance(now, datetime) or now.utcoffset() is None:
         raise ProposerInputError("now must be a timezone-aware datetime")
     if not isinstance(as_of, date) or isinstance(as_of, datetime):
@@ -186,8 +211,12 @@ def _check_inputs(
     if not isinstance(limits, RiskLimits):
         raise ProposerInputError("limits must be RiskLimits")
     config.check_against(limits)
-    if not isinstance(calendar, TradingCalendar):
-        raise ProposerInputError("calendar must be a TradingCalendar")
+    if not isinstance(calendars, Mapping):
+        raise ProposerInputError("calendars must be a mapping of market to TradingCalendar")
+    # Only London's calendar is required: it is the run's own. Another market without
+    # one has its entries skipped (calendar_not_covered); its exits need no calendar.
+    if not isinstance(calendars.get(BASE_MARKET), TradingCalendar):
+        raise ProposerInputError(f"calendars must have a TradingCalendar for {BASE_MARKET}")
     if not isinstance(bars, Mapping):
         raise ProposerInputError("bars must be a mapping of symbol to a sequence of Bar")
     if not isinstance(account, AccountState):
@@ -196,10 +225,33 @@ def _check_inputs(
         raise ProposerInputError(f"account cash must be a finite Decimal: {account.cash!r}")
     if as_of > now.astimezone(config.zone).date():
         raise ProposerInputError(f"as_of {as_of} is after today in {config.market_timezone}")
-    _require_years(calendar, as_of, as_of)
+    _require_years(calendars[BASE_MARKET], as_of, as_of)
+    days = _market_days(as_of, market_dates)
     run = store.get_run(run_id)
     if run.status is not RunStatus.RUNNING:
         raise ProposerInputError(f"run {run_id} has finished ({run.status.value})")
+    return days
+
+
+def _market_days(as_of: date, market_dates: Any) -> dict[str, date]:
+    """Each market's date: London's is ``as_of``; another market's is its entry in
+    ``market_dates``, or ``as_of`` when it has none (a run recorded before markets had
+    their own dates, as the screen reads it). No market is read past ``as_of``."""
+    if not isinstance(market_dates, Mapping):
+        raise ProposerInputError("market_dates must be a mapping of market to date")
+    for market, day in market_dates.items():
+        if market not in MARKETS:
+            raise ProposerInputError(f"market_dates: unknown market {market}")
+        if not isinstance(day, date) or isinstance(day, datetime):
+            raise ProposerInputError(f"the {market} date must be a date")
+        if day > as_of:
+            raise ProposerInputError(
+                f"the {market} date {day} is after the run's as_of {as_of}: no market is "
+                "read past it"
+            )
+        if market == BASE_MARKET and day != as_of:
+            raise ProposerInputError(f"London's date is the run's as_of {as_of}, not {day}")
+    return {m: as_of if m == BASE_MARKET else market_dates.get(m, as_of) for m in MARKETS}
 
 
 def propose(
@@ -209,21 +261,29 @@ def propose(
     account: AccountState,
     limits: RiskLimits,
     config: ProposerConfig,
-    calendar: TradingCalendar,
+    calendars: Mapping[str, TradingCalendar],
     as_of: date,
     *,
+    market_dates: Mapping[str, date],
     now: datetime,
 ) -> ProposerSummary:
-    """Build, gate and log the run's proposals. Same inputs, same proposals, same order."""
-    _check_inputs(store, run_id, bars, account, limits, config, calendar, as_of, now)
-    known, bar_errors = _cut_all(bars, as_of)  # the one cut: nothing below sees later bars
+    """Build, gate and log the run's proposals. Same inputs, same proposals, same order.
 
+    ``calendars`` has each market's trading calendar (London's is required; a market
+    without one has its entries skipped, never its exits); ``market_dates`` each other
+    market's date (``as_of`` is London's, the run's)."""
+    days = _check_inputs(
+        store, run_id, bars, account, limits, config, calendars, as_of, market_dates, now
+    )
     outcomes = [a for a in store.get_analyses(run_id) if a.kind == "outcome"]
+    candidates = {a.id: store.get_candidate(a.candidate_id) for a in outcomes}
+    market_of = {a.id: candidates[a.id].market for a in outcomes}
     held = {p.symbol: p for p in account.positions}
     skipped: list[Skip] = []
+    warnings: list[str] = []  # run-level: shown with the run, not just per symbol
 
     def skip(analysis: Analysis, reason: SkipReason, detail: str) -> None:
-        skipped.append(Skip(analysis.symbol, analysis.id, reason, detail))
+        skipped.append(Skip(analysis.symbol, analysis.id, reason, detail, market_of[analysis.id]))
 
     needs_attention = tuple(a for a in outcomes if a.mode == "review" and a.outcome != "agreed")
 
@@ -268,8 +328,18 @@ def propose(
     )
     already = _proposed_today(store, account, config, now) if buys else frozenset()
     eligible: list[tuple[Analysis, Any]] = []
+    traded = [a for a in buys if market_of[a.id] in config.entry_markets]
+    # The one cut per market: nothing below sees a bar after its market's date.
+    known, bar_errors = _cut_all(bars, {a.symbol: days[market_of[a.id]] for a in traded})
     for a in buys:
-        if a.confidence < config.min_confidence:
+        if market_of[a.id] not in config.entry_markets:
+            # Before slots are counted, so it uses none. Exits above are not affected.
+            if market_of[a.id] is None:
+                detail = "candidate predates markets (migration 0011); no market recorded"
+            else:
+                detail = f"entries in {market_of[a.id]} shares are switched off (entry_markets)"
+            skip(a, SkipReason.MARKET_NOT_TRADED, detail)
+        elif a.confidence < config.min_confidence:
             skip(
                 a,
                 SkipReason.LOW_CONFIDENCE,
@@ -280,7 +350,7 @@ def propose(
         elif a.symbol in already:
             skip(a, SkipReason.ALREADY_PROPOSED_TODAY, f"{a.symbol} already has an entry today")
         else:
-            combined = store.get_candidate(a.candidate_id).scores.get("combined")
+            combined = candidates[a.id].scores.get("combined")
             eligible.append((a, combined))
     eligible.sort(key=lambda item: _rank_key(*item))
 
@@ -306,9 +376,10 @@ def propose(
             skip(a, SkipReason.BAD_BARS, bar_errors[a.symbol])
             continue
         if not known.get(a.symbol):
-            skip(a, SkipReason.NO_BARS, f"no bars on or before as_of for {a.symbol}")
+            day = days[market_of[a.id]]
+            skip(a, SkipReason.NO_BARS, f"no bars on or before {day} for {a.symbol}")
             continue
-        currency = store.get_candidate(a.candidate_id).currency
+        currency = candidates[a.id].currency
         foreign = currency != limits.base_currency
         pair = f"{limits.base_currency}{currency}"
         if currency not in convs:
@@ -319,10 +390,24 @@ def propose(
             detail = "foreign exposure cannot be measured: a foreign holding has no fresh rate"
             skip(a, SkipReason.FX_RATE_MISSING, detail)
             continue
+        m = market_of[a.id]
+        if not isinstance(calendars.get(m), TradingCalendar):
+            detail = f"no calendar for market {m}: its entries cannot be priced"
+            skip(a, SkipReason.CALENDAR_NOT_COVERED, detail)
+            if detail not in warnings:
+                warnings.append(detail)
+            continue
         try:
-            prices = price_entry(known[a.symbol], config, calendar, as_of)
+            prices = price_entry(known[a.symbol], config, calendars[m], days[m], m)
         except _Skipped as exc:
             skip(a, exc.reason, exc.detail)
+            continue
+        except _CalendarNotCovered as exc:
+            # Only this entry: exits and other entries go ahead. (London's list is also
+            # checked for as_of up front, which refuses the run before anything is built.)
+            skip(a, SkipReason.CALENDAR_NOT_COVERED, str(exc))
+            if str(exc) not in warnings:
+                warnings.append(str(exc))
             continue
         conv = convs[currency]
         qty = size_position(
@@ -383,6 +468,7 @@ def propose(
                     prices=plan.prices,
                     confidence=plan.analysis.confidence,
                     verdict=verdict,
+                    market=record.market,
                 )
             )
         store.add_proposer_run(
@@ -390,7 +476,9 @@ def propose(
             as_of=as_of,
             config_hash=config_hash,
             config=config.canonical(),
-            result=_result(proposals, skipped, needs_attention, equity, account.cash, room),
+            result=_result(
+                proposals, skipped, needs_attention, equity, account.cash, room, days, warnings
+            ),
             created_at=now,
         )
     return ProposerSummary(
@@ -400,6 +488,7 @@ def propose(
         proposals=tuple(proposals),
         skipped=tuple(skipped),
         needs_attention=needs_attention,
+        warnings=tuple(warnings),
     )
 
 
@@ -410,15 +499,20 @@ def _result(
     equity: Decimal,
     cash: Decimal,
     room: int,
+    days: Mapping[str, date],
+    warnings: list[str],
 ) -> dict[str, Any]:
     return {
         "equity": equity,
         "cash": cash,
         "entry_capacity": room,
+        "market_dates": {m: d.isoformat() for m, d in sorted(days.items())},
+        "warnings": list(warnings),
         "proposals": [
             {
                 "proposal_id": p.proposal_id,
                 "symbol": p.symbol,
+                "market": p.market,
                 "intent": p.order.intent,
                 "qty": p.order.qty,
                 "decision": p.verdict.decision.value,
@@ -429,6 +523,7 @@ def _result(
         "skipped": [
             {
                 "symbol": s.symbol,
+                "market": s.market,
                 "analysis_id": s.analysis_id,
                 "reason": s.reason.value,
                 "detail": s.detail,

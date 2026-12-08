@@ -4,10 +4,19 @@ Pure Python: no LLM, no network, no system clock. Every price on an order (limit
 stop, target) is set here by rule and the quantity only by ``risk.size_position``.
 Typical use::
 
+    from finaethrex.markets import MARKETS
+    from finaethrex.pipeline.weekly import market_dates
+
     limits = load_limits("config/risk_limits.toml")
     config = load_config("config/proposer.toml", limits)
-    calendar = TradingCalendar(screener_config.lse_holidays)
-    summary = propose(store, run.id, bars, account, limits, config, calendar, as_of, now=now)
+    calendars = {m: screener_config.calendar_for(m) for m in MARKETS}
+    # Each other market's date for the run, as the pipeline works it out and stores it
+    # with the run (pipeline_runs.market_dates_json); London's date is as_of itself.
+    dates = market_dates(as_of, configs, now, kept=None)  # e.g. {"US": date(2026, 11, 25)}
+    summary = propose(
+        store, run.id, bars, account, limits, config, calendars, as_of,
+        market_dates=dates, now=now,
+    )
 
 See ``proposer`` for the method, ``bars`` for the exact ATR, and ``pricing`` for the
 rounding rules.

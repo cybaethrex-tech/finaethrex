@@ -18,9 +18,10 @@ from finaethrex.store import Run, Store
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 LIMITS = load_limits(FIXTURES / "risk" / "limits_default.toml")
 CONFIG = load_config(FIXTURES / "proposer" / "proposer.toml", LIMITS)
-CALENDAR = TradingCalendar(
-    load_screener_config(FIXTURES / "screener" / "screener.toml").lse_holidays
-)
+SCREENER = load_screener_config(FIXTURES / "screener" / "screener.toml")
+CALENDAR = SCREENER.calendar_for("LSE")
+US_CALENDAR = SCREENER.calendar_for("US")
+CALENDARS = {"LSE": CALENDAR, "US": US_CALENDAR}
 ATR_BY_HAND = json.loads((FIXTURES / "proposer" / "atr_by_hand.json").read_text())
 
 AS_OF = date(2026, 11, 27)  # a Friday
@@ -35,20 +36,26 @@ def bar(day: date, close: str | Decimal, spread: str = "0.25", high=None, low=No
     return Bar(day, c, h, lo, c, c, 1_000_000)
 
 
-def trading_days(end: date, count: int) -> list[date]:
+def trading_days(end: date, count: int, calendar: TradingCalendar = CALENDAR) -> list[date]:
     days: list[date] = []
     day = end
     while len(days) < count:
-        if CALENDAR.is_trading_day(day):
+        if calendar.is_trading_day(day):
             days.append(day)
         day -= timedelta(days=1)
     return days[::-1]
 
 
-def flat(close: str = "10.00", count: int = 30, end: date = AS_OF, spread: str = "0.25"):
-    """Bars at one close on consecutive trading days ending at ``end``: every true range
-    is 2 x spread, so ATR = 2 x spread (0.50 by default)."""
-    return tuple(bar(d, close, spread) for d in trading_days(end, count))
+def flat(
+    close: str = "10.00",
+    count: int = 30,
+    end: date = AS_OF,
+    spread: str = "0.25",
+    calendar: TradingCalendar = CALENDAR,
+):
+    """Bars at one close on consecutive trading days ending at ``end`` (on ``calendar``):
+    every true range is 2 x spread, so ATR = 2 x spread (0.50 by default)."""
+    return tuple(bar(d, close, spread) for d in trading_days(end, count, calendar))
 
 
 def hand_bars(case: str) -> tuple[Bar, ...]:
@@ -137,6 +144,7 @@ class Scenario:
     config: ProposerConfig = CONFIG
     as_of: date = AS_OF
     now: datetime = NOW
+    market_dates: dict[str, date] = field(default_factory=dict)  # other markets than London
 
     def buy(
         self,
@@ -182,8 +190,9 @@ class Scenario:
             "account": self.account,
             "limits": LIMITS,
             "config": self.config,
-            "calendar": CALENDAR,
+            "calendars": CALENDARS,
             "as_of": self.as_of,
+            "market_dates": self.market_dates,
             "now": self.now,
         }
         args.update(changes)

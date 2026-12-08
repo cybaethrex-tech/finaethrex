@@ -15,6 +15,7 @@ from tests.proposer.helpers import (
     CONFIG,
     LIMITS,
     NOW,
+    US_CALENDAR,
     Scenario,
     account,
     bar,
@@ -81,6 +82,7 @@ def test_store_contents_through_trace(scenario):
         {
             "proposal_id": p.proposal_id,
             "symbol": "AAA",
+            "market": "LSE",
             "intent": "entry",
             "qty": 995,
             "decision": "PASS",
@@ -523,7 +525,9 @@ def test_a_naive_clock_is_refused(scenario):
 def test_a_stale_holiday_list_is_refused(scenario):
     scenario.buy("AAA")
     with pytest.raises(ProposerInputError, match="no holidays are listed for 2026"):
-        scenario.propose(calendar=TradingCalendar([date(2025, 12, 25)]))
+        scenario.propose(
+            calendars={"LSE": TradingCalendar([date(2025, 12, 25)]), "US": US_CALENDAR}
+        )
 
 
 def test_a_config_below_the_minimum_reward_is_refused(scenario):

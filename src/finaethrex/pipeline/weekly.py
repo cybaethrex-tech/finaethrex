@@ -478,10 +478,13 @@ class WeeklyRun:
             state,
             self.configs.limits,
             self.configs.proposer,
-            self.configs.calendar,
+            {m: self.configs.screener.calendar_for(m) for m in MARKETS},
             self.as_of,
+            market_dates=self.market_dates,
             now=now,
         )
+        # Run-level warnings (a market's stale holiday list): printed with the run's notes.
+        self.result.notes += self.result.proposer.warnings
 
     def finish(self) -> None:
         self.result.run = self.store.finish_run(self.run_id, RunStatus.SUCCEEDED, self.clock())
