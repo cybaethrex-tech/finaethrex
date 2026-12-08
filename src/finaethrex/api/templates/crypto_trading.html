@@ -37,7 +37,7 @@
   {% if t.prices.problem %}
   {{ empty(t.prices.problem) }}
   {% else %}
-  <div class="table-scroll"><table class="data">
+  <div class="table-scroll"><table class="data crypto-prices">
     <thead><tr><th scope="col">Pair</th><th scope="col" class="num">Price</th><th scope="col">State</th></tr></thead>
     <tbody>
     {% for c in t.prices.coins %}{% set s = c.coin.snapshot if c.coin else none %}
@@ -54,10 +54,10 @@
   {% endcall %}
 
   {% call card("Risk limits that apply to every order", span=6, id="limits") %}
-  <table class="data">
+  <table class="data crypto-limits">
     <tbody>
     {% for l in t.account_limits %}
-    <tr id="limit-{{ l.key }}"><th scope="row">{{ l.label }} <code class="muted small">{{ l.key }}</code></th><td class="num">{{ l.value }}</td></tr>
+    <tr id="limit-{{ l.key }}"><th scope="row">{{ l.label }} <code class="limit-key muted small">{{ l.key }}</code></th><td class="num">{{ l.value }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -65,10 +65,10 @@
   {% endcall %}
 
   {% call card("Crypto's own limits", span=6, id="crypto-limits") %}
-  <table class="data">
+  <table class="data crypto-limits">
     <tbody>
     {% for l in t.crypto_limits %}
-    <tr id="limit-{{ l.key }}"><th scope="row">{{ l.label }} <code class="muted small">{{ l.key }}</code></th><td>{% if l.value == not_set %}<span class="muted">{{ l.value }}</span>{% else %}{{ l.value }}{% endif %}</td></tr>
+    <tr id="limit-{{ l.key }}"><th scope="row">{{ l.label }} <code class="limit-key muted small">{{ l.key }}</code></th><td>{% if l.value == not_set %}<span class="muted">{{ l.value }}</span>{% else %}{{ l.value }}{% endif %}</td></tr>
     {% endfor %}
     </tbody>
   </table>

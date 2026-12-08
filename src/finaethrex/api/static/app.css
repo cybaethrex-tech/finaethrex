@@ -948,3 +948,14 @@ table.data.movers-table th, table.data.movers-table td { padding-left: var(--s2)
 .crypto-status { margin: var(--s3) 0 var(--s2); font-size: var(--fs-2); }
 .crypto-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0 0 var(--s3); }
 .crypto-rules { margin: 0; padding-left: var(--s4); display: grid; gap: var(--s2); font-size: var(--fs-2); }
+.crypto-limits th, .crypto-limits td, .crypto-prices td { white-space: normal; }
+.crypto-limits .limit-key { display: block; font-weight: 400; }
+@media (max-width: 639px) {
+  /* a phone: each limit's value goes under its name; a coin's state under its price */
+  :is(.crypto-limits, .crypto-prices) tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; border-bottom: 1px solid var(--border); }
+  :is(.crypto-limits, .crypto-prices) :is(th, td) { display: block; border-bottom: 0; }
+  .crypto-limits tr, .crypto-limits :is(th, td) { grid-column: 1 / -1; }
+  .crypto-limits td, .crypto-prices td:last-child { grid-column: 1 / -1; padding-top: 0; text-align: left; }
+  .crypto-limits .limit-key { overflow-wrap: anywhere; }
+  .crypto-prices thead { display: none; }
+}
