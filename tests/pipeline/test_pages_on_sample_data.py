@@ -83,7 +83,7 @@ def test_every_page_on_the_sample_data_with_charts_and_names():
     assert "Limit £" in card and "Stop £" in card and "Target £" in card
     research = texts["/research"]
     assert "Velkora Metals" in research and "Its latest price is too old" in research  # VELK
-    assert "It is not priced in pounds." in research  # QXDL
+    assert "It is priced in a currency its market is not screened in." in research  # QXDL
     assert "Showing 1 of 30" in texts["/research?q=velkora"]
     assert "excluded: Its latest price is too old" in texts["/symbols/VELK"]
     assert '<svg class="chart-svg"' in texts["/symbols/VELK"]

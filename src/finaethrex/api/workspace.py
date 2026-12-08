@@ -21,7 +21,9 @@ from finaethrex.api import format as fmt
 from finaethrex.api.equity import EquityNote, equity_note, uncounted
 from finaethrex.api.funnel import FunnelRow
 from finaethrex.api.listing import UNKNOWN, Listing
+from finaethrex.api.screen_text import market_word, thin_markets, thin_text
 from finaethrex.data import DataError, DataProvider
+from finaethrex.markets import MARKETS
 from finaethrex.risk import Decision, RiskLimits
 from finaethrex.store import AccountSnapshot, FillSide, Run, RunStatus, Store
 
@@ -402,7 +404,8 @@ class Meter:
 
 @dataclass(frozen=True)
 class Action:
-    kind: str  # "decide", "attention", "run", "data", "stub", "account"
+    # "decide", "attention", "run", "budget", "thin", "warning", "data", "stub", "account"
+    kind: str
     title: str
     detail: str
     href: str
@@ -557,6 +560,10 @@ def actions(
                 "/activity?type=run",
             )
         )
+    if sh.latest is not None:
+        out.extend(_budget_stop(store, sh.latest.id))
+        out.extend(_thin_markets(store, sh.latest.id))
+        out.extend(_proposer_warnings(store, sh.latest.id))
     if sh.stub and sh.latest is not None:
         out.append(
             Action(
@@ -577,6 +584,64 @@ def actions(
             )
         )
     return tuple(out)
+
+
+def _proposer_warnings(store: Store, run_id: int) -> list[Action]:
+    """One item per warning the proposer logged for the run (``warnings`` in its stored
+    result: absent on older runs, so nothing is shown; anything but text is skipped)."""
+    pr = queries.proposer_run(store, run_id)
+    found = pr.result.get("warnings") if pr is not None and isinstance(pr.result, dict) else None
+    if not isinstance(found, list):
+        return []
+    return [
+        Action("warning", f"Proposer warning in run #{run_id}", w, "/activity?type=run")
+        for w in found
+        if isinstance(w, str) and w
+    ]
+
+
+def _thin_markets(store: Store, run_id: int) -> list[Action]:
+    """Each market the run's screen found too thin to rank: no new candidates from it."""
+    screen = queries.screen_run(store, run_id)
+    result = screen.result if screen is not None and isinstance(screen.result, dict) else {}
+    return [
+        Action(
+            "thin",
+            f"No new {market_word(m)} candidates in run #{run_id}",
+            thin_text(m, eligible, minimum),
+            f"/research?run={run_id}&status=not+selected",
+        )
+        for m, eligible, minimum in thin_markets(result)
+    ]
+
+
+STOPPED_BY = {"max_tokens_per_run": "token budget", "max_symbols_per_run": "symbol limit"}
+
+
+def _budget_stop(store: Store, run_id: int) -> list[Action]:
+    """The analyst's budget stopped the run before every subject was reached: how many
+    shares of each market were not analysed (decision 14 of the per-market design)."""
+    analyst = queries.analyst_run(store, run_id)
+    if analyst is None or analyst.stopped_by is None:
+        return []
+    skipped = queries.budget_skips(store, run_id)
+    total = sum(skipped.values())
+    if not total:
+        return []
+    parts = [f"{skipped[m]} {market_word(m)}" for m in MARKETS if skipped.get(m)]
+    parts += [f"{n} {market_word(m)}" for m, n in skipped.items() if m not in MARKETS and m]
+    if skipped.get(None):
+        parts.append(f"{skipped[None]} unknown-market")
+    which = STOPPED_BY.get(analyst.stopped_by, analyst.stopped_by)
+    return [
+        Action(
+            "budget",
+            f"The analyst's {which} stopped run #{run_id} early",
+            f"{' and '.join(parts)} {'share was' if total == 1 else 'shares were'} not "
+            "analysed. Research lists them as skipped.",
+            f"/research?run={run_id}&status=skipped",
+        )
+    ]
 
 
 def _count(value: int) -> str:

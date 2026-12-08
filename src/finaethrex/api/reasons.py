@@ -50,11 +50,14 @@ SKIP = {
     "account_not_funded": "The account has no money to size an entry against.",
     "not_held": "The analyst said sell, but it is not held.",
     "holding_market_mismatch": "The analyst said sell, but the holding's recorded market does not match its review, so no exit was proposed. It can still be exited by hand.",
+    "market_not_traded": "Entries in its market are switched off, so no entry was proposed.",
+    "fx_rate_missing": "Not proposed: there is no fresh exchange rate for its currency, so it cannot be sized or valued in pounds.",
+    "calendar_not_covered": "Not proposed: its market's holiday calendar does not cover the dates needed; update the calendar config.",
 }
 
 EXCLUSION = {
     "bad_data": "Its price or fundamentals data failed the checks.",
-    "currency": "It is not priced in pounds.",
+    "currency": "It is priced in a currency its market is not screened in.",
     "insufficient_history": "It does not have enough price history yet.",
     "stale": "Its latest price is too old: it may be suspended.",
     "gap": "Its price history has too long a gap.",
