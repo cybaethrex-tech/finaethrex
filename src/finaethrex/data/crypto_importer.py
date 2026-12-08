@@ -1,0 +1,62 @@
+"""Fetch crypto prices into a data directory for the dashboard's Crypto section.
+
+    python -m finaethrex.data.crypto_importer --out market_data
+
+Reads config/crypto.toml (its pairs and source) and writes ``<out>/crypto/<PAIR>.json``
+per pair. Run it once a day: the prices are free public data, and the dashboard shows
+a coin as stale once its last good fetch is older than ``stale_after_hours`` (36: a
+daily run plus a missed-run margin). A pair that cannot be fetched keeps its last good
+figures, and the reason is written beside them and shown on the page. The exit code is
+1 if any pair failed.
+
+This and the source adapters are the only crypto code that goes to the network; the
+dashboard and the tests read files.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+
+from finaethrex.data.crypto import CryptoConfigError, CryptoSource, load_crypto_config, refresh
+from finaethrex.data.crypto_coinbase import CoinbaseSource
+
+# Every exchange adapter, by the name config/crypto.toml's ``source`` gives.
+SOURCES: Mapping[str, Callable[[], CryptoSource]] = {"coinbase": CoinbaseSource}
+FOLDER = "crypto"
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    sources: Mapping[str, Callable[[], CryptoSource]] = SOURCES,
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+) -> int:
+    parser = argparse.ArgumentParser(description="Fetch crypto prices for the Crypto section")
+    parser.add_argument("--out", type=Path, required=True, help="the data directory")
+    parser.add_argument("--config", type=Path, default=Path("config/crypto.toml"))
+    args = parser.parse_args(argv)
+    try:
+        config = load_crypto_config(args.config, sources)
+    except CryptoConfigError as exc:
+        print(f"crypto prices not fetched: {exc}", file=sys.stderr)
+        return 2
+    source = sources[config.source]()
+    folder = args.out / FOLDER
+    failed = 0
+    for pair in config.pairs:
+        coin = refresh(source, folder, pair, now())
+        if coin.last_error is None:
+            print(f"{pair}: ok")
+        else:
+            failed += 1
+            print(f"{pair}: failed: {coin.last_error}")
+    print(f"wrote {folder}; {failed} of {len(config.pairs)} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

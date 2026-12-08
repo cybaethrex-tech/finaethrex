@@ -1,0 +1,278 @@
+"""Crypto prices for the dashboard's read-only Crypto section: the config, the per-coin
+files and the refresh that writes them.
+
+Exchange-neutral. An exchange is a :class:`CryptoSource` adapter (see
+:mod:`finaethrex.data.crypto_importer` for the registry); only an adapter goes to the
+network, and only the fetcher calls it. The dashboard reads the files.
+
+One JSON file per coin, ``<folder>/<PAIR>.json``: the last good snapshot (price and its
+time, the 24-hour figures, daily candles), when it was fetched and from where, and the
+last attempt and its error. A failed fetch keeps the last good snapshot and records why.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import tomllib
+from collections.abc import Collection
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any, Protocol
+
+# GBP-quoted pairs only: then there is no second currency to convert.
+PAIR_RE = re.compile(r"[A-Z0-9]{2,10}-GBP")
+STALE_HOURS_BOUNDS = (1, 720)
+MAX_ERROR_LEN = 300
+
+
+class CryptoConfigError(ValueError):
+    pass
+
+
+class CryptoFileError(ValueError):
+    pass
+
+
+class FetchError(Exception):
+    """A coin could not be fetched; the message is the reason shown on the page."""
+
+
+@dataclass(frozen=True)
+class CryptoConfig:
+    source: str
+    pairs: tuple[str, ...]
+    view_only: tuple[str, ...]  # shown in the Crypto section, never screened
+    stale_after_hours: int
+
+    @property
+    def screen_pairs(self) -> tuple[str, ...]:
+        return tuple(p for p in self.pairs if p not in self.view_only)
+
+    def is_view_only(self, pair: str) -> bool:
+        return pair in self.view_only
+
+
+def load_crypto_config(path: Path, sources: Collection[str]) -> CryptoConfig:
+    """Read and check config/crypto.toml. ``sources``: the names of the known adapters."""
+    try:
+        raw = tomllib.loads(Path(path).read_text())
+    except OSError as exc:
+        raise CryptoConfigError(f"{path} could not be read: {exc.strerror}") from None
+    except tomllib.TOMLDecodeError as exc:
+        raise CryptoConfigError(f"{path} is not valid TOML: {exc}") from None
+    extra = set(raw) - {"source", "pairs", "view_only", "stale_after_hours"}
+    if extra:
+        raise CryptoConfigError(f"unknown keys: {', '.join(sorted(extra))}")
+    source = raw.get("source")
+    if source not in sources:
+        raise CryptoConfigError(f"source must be one of {sorted(sources)}, not {source!r}")
+    pairs = _pairs(raw.get("pairs"), "pairs")
+    if not pairs:
+        raise CryptoConfigError("pairs must list at least one pair")
+    view_only = _pairs(raw.get("view_only", []), "view_only")
+    stray = [p for p in view_only if p not in pairs]
+    if stray:
+        raise CryptoConfigError(f"view_only lists pairs not in pairs: {', '.join(stray)}")
+    hours = raw.get("stale_after_hours")
+    lo, hi = STALE_HOURS_BOUNDS
+    if type(hours) is not int or not lo <= hours <= hi:
+        raise CryptoConfigError(f"stale_after_hours must be a whole number from {lo} to {hi}")
+    return CryptoConfig(source, pairs, view_only, hours)
+
+
+def _pairs(value: Any, key: str) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        raise CryptoConfigError(f"{key} must be a list of pairs")
+    for p in value:
+        if not isinstance(p, str) or not PAIR_RE.fullmatch(p):
+            raise CryptoConfigError(f"{key}: {p!r} is not a GBP-quoted pair such as BTC-GBP")
+    if len(set(value)) != len(value):
+        raise CryptoConfigError(f"{key} lists a pair twice")
+    return tuple(value)
+
+
+@dataclass(frozen=True)
+class Candle:
+    """One UTC day: open, high, low and close in GBP; volume in the coin."""
+
+    day: date
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    price: Decimal
+    price_time: datetime
+    open_24h: Decimal  # the price 24 hours before
+    high_24h: Decimal
+    low_24h: Decimal
+    volume_24h: Decimal  # in the coin
+    candles: tuple[Candle, ...]  # complete UTC days, oldest first
+
+    @property
+    def change_24h_pct(self) -> Decimal:
+        return (self.price / self.open_24h - 1) * 100
+
+
+@dataclass(frozen=True)
+class CoinData:
+    pair: str
+    source: str  # e.g. the exchange's public market data
+    listed_on: str  # the exchange's name
+    fetched_at: datetime | None  # when ``snapshot`` was fetched
+    snapshot: Snapshot | None  # the last good one; None if no fetch has worked
+    last_attempt_at: datetime
+    last_error: str | None  # why the last attempt failed; None if it worked
+
+    @property
+    def base(self) -> str:
+        return self.pair.split("-")[0]
+
+
+class CryptoSource(Protocol):
+    name: str  # where the prices come from, shown beside every price
+    listed_on: str  # the exchange the pair trades on
+
+    def fetch(self, pair: str, now: datetime) -> Snapshot:
+        """The pair's figures now. Raises FetchError with the reason."""
+        ...
+
+
+def coin_path(folder: Path, pair: str) -> Path:
+    if not PAIR_RE.fullmatch(pair):
+        raise CryptoFileError(f"{pair!r} is not a GBP-quoted pair")
+    return Path(folder) / f"{pair}.json"
+
+
+def refresh(source: CryptoSource, folder: Path, pair: str, now: datetime) -> CoinData:
+    """Fetch one pair and write its file. On failure the last good snapshot is kept and
+    the reason recorded."""
+    try:
+        snapshot = source.fetch(pair, now)
+        coin = CoinData(pair, source.name, source.listed_on, now, snapshot, now, None)
+    except FetchError as exc:
+        try:
+            old = read_coin(folder, pair)
+        except CryptoFileError:
+            old = None
+        reason = (str(exc) or type(exc).__name__)[:MAX_ERROR_LEN]
+        if old is None or old.snapshot is None:
+            coin = CoinData(pair, source.name, source.listed_on, None, None, now, reason)
+        else:
+            coin = CoinData(
+                pair, old.source, old.listed_on, old.fetched_at, old.snapshot, now, reason
+            )
+    write_coin(folder, coin)
+    return coin
+
+
+# The file -------------------------------------------------------------------------------
+
+
+def _time(value: datetime | None) -> str | None:
+    return None if value is None else value.isoformat()
+
+
+def write_coin(folder: Path, coin: CoinData) -> None:
+    s = coin.snapshot
+    body = {
+        "pair": coin.pair,
+        "source": coin.source,
+        "listed_on": coin.listed_on,
+        "fetched_at": _time(coin.fetched_at),
+        "last_attempt_at": _time(coin.last_attempt_at),
+        "last_error": coin.last_error,
+        "snapshot": None
+        if s is None
+        else {
+            "price": str(s.price),
+            "price_time": _time(s.price_time),
+            "open_24h": str(s.open_24h),
+            "high_24h": str(s.high_24h),
+            "low_24h": str(s.low_24h),
+            "volume_24h": str(s.volume_24h),
+            "candles": [
+                [
+                    c.day.isoformat(),
+                    str(c.open),
+                    str(c.high),
+                    str(c.low),
+                    str(c.close),
+                    str(c.volume),
+                ]  # fmt: skip
+                for c in s.candles
+            ],
+        },
+    }
+    path = coin_path(folder, coin.pair)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(body, indent=1) + "\n")
+    os.replace(tmp, path)  # a reader sees the old file or the new one, never half
+
+
+def read_coin(folder: Path, pair: str) -> CoinData | None:
+    """The pair's file, or None if there is none. Raises CryptoFileError if unreadable."""
+    path = coin_path(folder, pair)
+    try:
+        body = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise CryptoFileError(f"{path.name}: {type(exc).__name__}") from None
+    try:
+        if body["pair"] != pair:
+            raise ValueError("pair")
+        s = body["snapshot"]
+        snapshot = None
+        if s is not None:
+            snapshot = Snapshot(
+                _dec(s["price"]),
+                _when(s["price_time"]),
+                _dec(s["open_24h"]),
+                _dec(s["high_24h"]),
+                _dec(s["low_24h"]),
+                _dec(s["volume_24h"]),
+                tuple(
+                    Candle(date.fromisoformat(d), *(_dec(v) for v in rest))
+                    for d, *rest in s["candles"]
+                ),
+            )
+        error = body["last_error"]
+        if error is not None and not isinstance(error, str):
+            raise ValueError("last_error")
+        return CoinData(
+            pair,
+            str(body["source"]),
+            str(body["listed_on"]),
+            None if body["fetched_at"] is None else _when(body["fetched_at"]),
+            snapshot,
+            _when(body["last_attempt_at"]),
+            error,
+        )
+    except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+        raise CryptoFileError(f"{path.name} is not a coin file ({type(exc).__name__})") from None
+
+
+def _dec(value: Any) -> Decimal:
+    if not isinstance(value, str):
+        raise ValueError("number")
+    out = Decimal(value)
+    if not out.is_finite():
+        raise ValueError("number")
+    return out
+
+
+def _when(value: Any) -> datetime:
+    out = datetime.fromisoformat(value)
+    if out.utcoffset() is None:
+        raise ValueError("time")
+    return out
