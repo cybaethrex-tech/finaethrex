@@ -13,23 +13,30 @@ Steps:
    reads, check what is left (``bad_data``), then run the eligibility filters in
    order. The first failure is the reason.
 4. Raw values for each eligible instrument, then each component as a percentile
-   across the eligible universe:
+   within the instrument's own market, over that market's eligible instruments only
+   (so no pound and dollar figures are ever compared):
 
    * momentum: higher ``momentum_return`` is better.
    * trend: more conditions met (close above the long average; short average above
      the long) is better; within the same count, a higher mean distance is better.
    * quality: the mean of the ROE percentile (higher is better) and the debt-to-equity
-     percentile (lower is better), ranked again across instruments that have both.
-     An instrument without usable fundamentals gets the neutral 0.5 and a
+     percentile (lower is better), ranked again across the market's instruments that
+     have both. An instrument without usable fundamentals gets the neutral 0.5 and a
      ``quality_missing`` flag with the reason: missing data is neither rewarded nor
-     counted as zero. With fewer than two instruments to rank against each other,
-     quality says nothing, so everyone gets 0.5 (one alone would otherwise score 1.0
-     just for having data).
+     counted as zero. With fewer than two instruments in the market to rank against
+     each other, quality says nothing, so all of them get 0.5 (one alone would
+     otherwise score 1.0 just for having data).
    * volatility: lower realised volatility is better.
 
-5. Combined score: the weighted average of the components. Ranked by the combined
-   score rounded to ``score_precision`` (descending), ties broken by symbol; the
-   first ``top_n`` are selected.
+5. Combined score: the weighted average of the components, with the same weights in
+   every market. Ranked by the combined score rounded to ``score_precision``
+   (descending), ties broken by symbol, across every market. Each market keeps its best
+   ``min_per_market`` and the rest of the ``top_n`` places go by that ranking
+   (``ranking.select``; design: docs/design/screening-per-market.md, section 5).
+   A market with fewer than ``min_eligible_per_market`` eligible is thin: its shares
+   are scored but not ranked or selected (``not_ranked_reason = "thin_market"``), and
+   its places go to the other markets. Held positions are reviewed regardless: the
+   packs step adds them as held candidates, apart from this selection.
 """
 
 from __future__ import annotations
@@ -51,12 +58,15 @@ from finaethrex.screener.models import (
     ExclusionCode,
     Fundamentals,
     Instrument,
+    MarketSummary,
+    NotRankedReason,
     QualityMissing,
     RawValues,
     ScoredInstrument,
     ScreenResult,
+    SelectedBy,
 )
-from finaethrex.screener.ranking import percentiles
+from finaethrex.screener.ranking import percentiles, select
 from finaethrex.screener.validate import BadData, ScreenerInputError, check_symbol, known_data
 
 NEUTRAL = 0.5
@@ -85,6 +95,9 @@ class _Measured:
     trend_conditions_met: int
     realised_volatility: float
     quality_missing: QualityMissing | None
+
+
+_Row = tuple[float, str, dict[str, float], _Measured]  # combined, symbol, components
 
 
 def _round(value: float, places: int) -> float:
@@ -306,6 +319,10 @@ def screen(
     places = config.score_precision
     measured = {m.eligible.symbol: m for m in (_measure(item, config) for item in eligible)}
     scored = _score(measured, config)
+    markets = {
+        market: _summary(market, view.as_of, instruments, scored, config.min_eligible_per_market)
+        for market, view in views.items()
+    }
     return ScreenResult(
         as_of=as_of,
         config_hash=config.config_hash(),
@@ -315,10 +332,114 @@ def screen(
         scored=scored,
         excluded=tuple(sorted(excluded, key=lambda x: x.symbol)),
         weights={c: _round(w, places) for c, w in config.weights.normalised().items()},
+        min_per_market=config.min_per_market,
+        min_eligible_per_market=config.min_eligible_per_market,
+        markets=markets,
+    )
+
+
+def thin_market_notes(result: ScreenResult) -> tuple[str, ...]:
+    """A note for each thin market, with its counts, so a run that adds no new
+    candidates from a market says why."""
+    need = result.min_eligible_per_market
+    return tuple(
+        f"{market}: {m.eligible} of {m.universe} shares eligible, fewer than the {need} "
+        f"needed to rank the market, so no new {market} candidates this run; held "
+        f"{market} positions are still reviewed"
+        for market, m in sorted(result.markets.items())
+        if m.thin
+    )
+
+
+def _summary(
+    market: str,
+    as_of: date,
+    universe: list[Instrument],
+    scored: tuple[ScoredInstrument, ...],
+    min_eligible: int,
+) -> MarketSummary:
+    own = [s for s in scored if s.market == market]
+    return MarketSummary(
+        as_of=as_of,
+        universe=sum(1 for i in universe if i.market == market),
+        eligible=len(own),
+        selected=sum(1 for s in own if s.selected),
+        by_minimum=sum(1 for s in own if s.selected_by == SelectedBy.MARKET_MINIMUM),
+        displaced=sum(1 for s in own if s.displaced),
+        thin=len(own) < min_eligible,
     )
 
 
 def _score(measured: dict[str, _Measured], config: ScreenerConfig) -> tuple[ScoredInstrument, ...]:
+    by_market: dict[str, dict[str, _Measured]] = {}
+    for symbol, m in measured.items():
+        by_market.setdefault(m.eligible.market, {})[symbol] = m
+    rows: list[_Row] = []
+    roe_pct: dict[str, float] = {}
+    de_pct: dict[str, float] = {}
+    for market in sorted(by_market):  # percentiles within each market only
+        market_rows, roe, de = _market_components(by_market[market], config)
+        rows += market_rows
+        roe_pct |= roe
+        de_pct |= de
+    places = config.score_precision
+    placed = select(
+        {symbol: (m.eligible.market, combined) for combined, symbol, _, m in rows},
+        config.top_n,
+        config.min_per_market,
+        config.min_eligible_per_market,
+    )
+    # Ranked rows in rank order, then the thin markets' rows by score and symbol.
+    rows.sort(key=lambda r: (placed[r[1]].thin, placed[r[1]].rank or 0, -r[0], r[1]))
+    out = []
+    for combined, symbol, components, m in rows:
+        p = placed[symbol]
+        f = m.eligible.fundamentals
+        raw = RawValues(
+            last_close=_plain(m.last_close),
+            median_traded_value=_plain(m.median_traded_value),
+            momentum_return=_round(m.momentum_return, places),
+            sma_short=_plain(m.sma_short),
+            sma_long=_plain(m.sma_long),
+            close_vs_sma_long=_round(m.close_vs_sma_long, places),
+            sma_short_vs_sma_long=_round(m.sma_short_vs_sma_long, places),
+            trend_conditions_met=m.trend_conditions_met,
+            realised_volatility=_round(m.realised_volatility, places),
+            roe=None if f is None or f.roe is None else _plain(f.roe),
+            debt_to_equity=(
+                None if f is None or f.debt_to_equity is None else _plain(f.debt_to_equity)
+            ),
+            market_cap=None if f is None or f.market_cap is None else _plain(f.market_cap),
+            fundamentals_published_on=None if f is None else f.published_on,
+            roe_percentile=_maybe_round(roe_pct.get(symbol), places),
+            debt_to_equity_percentile=_maybe_round(de_pct.get(symbol), places),
+            debt_assumed_zero=f is not None and f.debt_assumed_zero,
+        )
+        out.append(
+            ScoredInstrument(
+                symbol=symbol,
+                currency=m.eligible.currency,
+                market=m.eligible.market,
+                rank=p.rank,
+                selected=p.selected_by is not None,
+                combined=combined,
+                components=components,
+                raw=raw,
+                quality_missing=m.quality_missing,
+                market_rank=p.market_rank,
+                selected_by=p.selected_by,
+                displaced=p.displaced,
+                not_ranked_reason=NotRankedReason.THIN_MARKET if p.thin else None,
+            )
+        )
+    return tuple(out)
+
+
+def _market_components(
+    measured: dict[str, _Measured], config: ScreenerConfig
+) -> tuple[list[_Row], dict[str, float], dict[str, float]]:
+    """One market's rows (combined, symbol, components, measured), with its ROE and
+    debt-to-equity percentiles: every percentile is within this market."""
     places = config.score_precision
     momentum = percentiles(
         {s: m.momentum_return for s, m in measured.items()}, higher_is_better=True
@@ -358,45 +479,7 @@ def _score(measured: dict[str, _Measured], config: ScreenerConfig) -> tuple[Scor
         }
         combined = sum(weights[c] * components[c] for c in COMPONENTS)
         rows.append((_round(combined, places), symbol, components, m))
-
-    rows.sort(key=lambda r: (-r[0], r[1]))
-    out = []
-    for i, (combined, symbol, components, m) in enumerate(rows):
-        f = m.eligible.fundamentals
-        raw = RawValues(
-            last_close=_plain(m.last_close),
-            median_traded_value=_plain(m.median_traded_value),
-            momentum_return=_round(m.momentum_return, places),
-            sma_short=_plain(m.sma_short),
-            sma_long=_plain(m.sma_long),
-            close_vs_sma_long=_round(m.close_vs_sma_long, places),
-            sma_short_vs_sma_long=_round(m.sma_short_vs_sma_long, places),
-            trend_conditions_met=m.trend_conditions_met,
-            realised_volatility=_round(m.realised_volatility, places),
-            roe=None if f is None or f.roe is None else _plain(f.roe),
-            debt_to_equity=(
-                None if f is None or f.debt_to_equity is None else _plain(f.debt_to_equity)
-            ),
-            market_cap=None if f is None or f.market_cap is None else _plain(f.market_cap),
-            fundamentals_published_on=None if f is None else f.published_on,
-            roe_percentile=_maybe_round(roe_pct.get(symbol), places),
-            debt_to_equity_percentile=_maybe_round(de_pct.get(symbol), places),
-            debt_assumed_zero=f is not None and f.debt_assumed_zero,
-        )
-        out.append(
-            ScoredInstrument(
-                symbol=symbol,
-                currency=m.eligible.currency,
-                market=m.eligible.market,
-                rank=i + 1,
-                selected=i < config.top_n,
-                combined=combined,
-                components=components,
-                raw=raw,
-                quality_missing=m.quality_missing,
-            )
-        )
-    return tuple(out)
+    return rows, roe_pct, de_pct
 
 
 def _maybe_round(value: float | None, places: int) -> float | None:

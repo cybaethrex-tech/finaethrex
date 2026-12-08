@@ -220,10 +220,12 @@ def test_ties_are_broken_by_symbol(result):
 
 def test_tie_break_does_not_follow_input_order():
     tiea = by_symbol("TIEA")
-    twins = [replace(tiea, symbol="ZED"), replace(tiea, symbol="ALF"), replace(tiea, symbol="MID")]
+    # Ten of them, so the market is not thin (min_eligible_per_market).
+    names = ["ZED", "ALF", "MID", "QA", "QB", "QC", "QD", "QE", "QF", "QG"]
+    twins = [replace(tiea, symbol=name) for name in names]
     for order in (twins, twins[::-1]):
-        result = screen(order, AS_OF, config(top_n=2))
-        assert [s.symbol for s in result.scored] == ["ALF", "MID", "ZED"]
+        result = screen(order, AS_OF, config(top_n=2, min_per_market=1))
+        assert [s.symbol for s in result.scored] == sorted(names)
         assert [s.symbol for s in result.selected] == ["ALF", "MID"]
         assert len({s.combined for s in result.scored}) == 1
 
