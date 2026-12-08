@@ -6,8 +6,11 @@ Typical use::
 
     limits = load_limits("config/risk_limits.toml")
     config = load_config("config/proposer.toml", limits)
-    calendar = TradingCalendar(screener_config.lse_holidays)
-    summary = propose(store, run.id, bars, account, limits, config, calendar, as_of, now=now)
+    calendars = {m: screener_config.calendar_for(m) for m in MARKETS}
+    summary = propose(
+        store, run.id, bars, account, limits, config, calendars, as_of,
+        market_dates={"US": us_date}, now=now,
+    )
 
 See ``proposer`` for the method, ``bars`` for the exact ATR, and ``pricing`` for the
 rounding rules.

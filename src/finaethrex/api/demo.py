@@ -260,5 +260,19 @@ def seed_run(
         start_of_day_equity=equity,
         pnl_today=Decimal(acct["pnl_today"]),
     )
-    propose(store, run.id, bars, account, limits, proposer_config, calendar, as_of, now=now)
+    # The demo has London shares only. The US calendar lists no years, so a US entry
+    # would be refused rather than priced on London's days.
+    calendars = {DEMO_MARKET: calendar, "US": TradingCalendar()}
+    propose(
+        store,
+        run.id,
+        bars,
+        account,
+        limits,
+        proposer_config,
+        calendars,
+        as_of,
+        market_dates={},
+        now=now,
+    )
     return store.finish_run(run.id, "succeeded", now)

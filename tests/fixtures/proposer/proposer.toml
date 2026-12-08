@@ -15,3 +15,8 @@ max_reference_age_trading_days = 2
 
 # The market's day, for "already proposed today".
 market_timezone = "Europe/London"
+
+# Markets whose shares may be proposed as entries (codes from finaethrex.markets). Every
+# market is still screened and analysed; a market left out is research only: its agreed
+# buys are skipped as market_not_traded and use no slot. Exits are never affected.
+entry_markets = ["LSE", "US"]

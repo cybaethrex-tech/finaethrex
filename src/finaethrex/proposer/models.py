@@ -32,6 +32,7 @@ class SkipReason(StrEnum):
     SIZE_ZERO = "size_zero"
     ACCOUNT_NOT_FUNDED = "account_not_funded"  # negative cash, or equity at or below zero
     FX_RATE_MISSING = "fx_rate_missing"  # another currency with no fresh rate in the account
+    MARKET_NOT_TRADED = "market_not_traded"  # its market is not in the config's entry_markets
     # an agreed sell that is not proposed
     NOT_HELD = "not_held"
     # the holding's stored market is not its review's (none recorded): exit it by hand
@@ -44,6 +45,7 @@ class Skip:
     analysis_id: int
     reason: SkipReason
     detail: str
+    market: str | None = None  # the analysis's candidate's (None only for an unknown one)
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,7 @@ class Proposed:
     prices: EntryPrices | None  # None for an exit
     confidence: Decimal
     verdict: Verdict
+    market: str | None = None  # as the store recorded it on the proposal
 
     @property
     def passed(self) -> bool:

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from finaethrex.markets import MARKETS
 from finaethrex.risk import RiskLimits
 from finaethrex.risk.hashing import canonical
 from finaethrex.screener.config import canonical_hash
@@ -37,6 +38,7 @@ class ProposerConfig:
     price_precision: int  # decimal places for limit, stop and target
     max_reference_age_trading_days: int  # trading days from the last close to as_of
     market_timezone: str  # the market's day, for "already proposed today"
+    entry_markets: tuple[str, ...]  # markets whose agreed buys may become entries
 
     def __post_init__(self) -> None:
         errors = self.validate()
@@ -77,6 +79,7 @@ class ProposerConfig:
                 ZoneInfo(self.market_timezone)
             except (ZoneInfoNotFoundError, ValueError):
                 errors.append(f"market_timezone {self.market_timezone!r} is not a known zone")
+        errors.extend(_entry_market_errors(self.entry_markets))
         return errors
 
     @property
@@ -120,9 +123,29 @@ class ProposerConfig:
             if f.type in ("Decimal", Decimal) and isinstance(value, int):
                 if not isinstance(value, bool):
                     values[f.name] = Decimal(value)
+        # A TOML array is a list; the frozen config holds a tuple. Anything else is refused.
+        if isinstance(values["entry_markets"], list):
+            values["entry_markets"] = tuple(values["entry_markets"])
         config = cls(**values)
         config.check_against(limits)
         return config
+
+
+def _entry_market_errors(markets: Any) -> list[str]:
+    known = ", ".join(MARKETS)
+    if not isinstance(markets, tuple):
+        return [f"entry_markets must be a list of market codes ({known})"]
+    if not markets:
+        return [f"entry_markets must list at least one market ({known})"]
+    errors = [
+        f"entry_markets: unknown market {m!r}, known: {known}"
+        for m in markets
+        if not isinstance(m, str) or m not in MARKETS
+    ]
+    repeated = sorted({m for m in markets if isinstance(m, str) and markets.count(m) > 1})
+    if repeated:
+        errors.append(f"entry_markets lists {', '.join(repeated)} more than once")
+    return errors
 
 
 def load_config(path: str | Path, limits: RiskLimits) -> ProposerConfig:

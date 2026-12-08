@@ -29,6 +29,7 @@ def test_the_production_config_loads_against_the_production_limits():
     assert cfg.price_precision == 2
     assert cfg.max_reference_age_trading_days == 2
     assert cfg.market_timezone == "Europe/London"
+    assert cfg.entry_markets == ("LSE", "US")  # the owner's decision 6: US entries on
 
 
 def test_the_test_fixture_matches_the_production_config():
@@ -77,6 +78,12 @@ def test_missing_and_unknown_keys(tmp_path):
         ('market_timezone = "Europe/London"', 'market_timezone = "Mars/Olympus"', "not a known"),
         ('market_timezone = "Europe/London"', 'market_timezone = ""', "IANA name"),
         ("atr_multiple = 2", 'atr_multiple = "2"', "atr_multiple must be a number"),
+        ('entry_markets = ["LSE", "US"]', "entry_markets = []", "at least one market"),
+        ('entry_markets = ["LSE", "US"]', 'entry_markets = ["LSE", "XETRA"]', "unknown market"),
+        ('entry_markets = ["LSE", "US"]', 'entry_markets = ["lse"]', "unknown market 'lse'"),
+        ('entry_markets = ["LSE", "US"]', 'entry_markets = ["US", "US"]', "more than once"),
+        ('entry_markets = ["LSE", "US"]', 'entry_markets = "LSE"', "must be a list"),
+        ('entry_markets = ["LSE", "US"]', "entry_markets = [1]", "unknown market 1"),
     ],
 )
 def test_invalid_values(tmp_path, old, new, match):
@@ -97,3 +104,17 @@ def test_the_hash_changes_with_any_value(tmp_path):
     other = load_config(write(tmp_path, TEXT.replace("atr_period = 14", "atr_period = 20")), LIMITS)
     assert base.config_hash() != other.config_hash()
     assert base.config_hash() == load_config(write(tmp_path, TEXT), LIMITS).config_hash()
+
+
+def test_the_hash_changes_with_the_entry_markets(tmp_path):
+    both = load_config(write(tmp_path, TEXT), LIMITS)
+    lse = TEXT.replace('entry_markets = ["LSE", "US"]', 'entry_markets = ["LSE"]')
+    london_only = load_config(write(tmp_path, lse), LIMITS)
+    assert london_only.entry_markets == ("LSE",)
+    assert london_only.config_hash() != both.config_hash()
+
+
+def test_entry_markets_is_required(tmp_path):
+    text = TEXT.replace('entry_markets = ["LSE", "US"]', "")
+    with pytest.raises(ProposerConfigError, match="missing keys: entry_markets"):
+        load_config(write(tmp_path, text), LIMITS)

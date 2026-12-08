@@ -467,8 +467,9 @@ class WeeklyRun:
             state,
             self.configs.limits,
             self.configs.proposer,
-            self.configs.calendar,
+            {m: self.configs.screener.calendar_for(m) for m in MARKETS},
             self.as_of,
+            market_dates=self.market_dates,
             now=now,
         )
 
