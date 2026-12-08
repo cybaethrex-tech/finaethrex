@@ -387,6 +387,7 @@ pre {
 .meter-fill { fill: var(--accent); }
 .meter.is-over .meter-fill { fill: var(--neg); }
 .meter-missing { margin: var(--s1) 0 0; }
+.meter-note { margin: var(--s1) 0 0; font-size: var(--fs-1); }
 
 /* actions */
 .actions { list-style: none; display: grid; gap: var(--s2); }

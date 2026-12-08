@@ -195,9 +195,10 @@ def test_every_meter_is_a_share_of_the_same_equity_as_the_cards():
     assert b.equity == 50000 + 2900  # AAPL.US is not counted now
     m = meters_of(store)
     assert m["cash_buffer"].used_text == f"{Decimal(50000) / b.equity * 100:.2f}%"
-    # the gate cannot size the dollar holding without a fresh rate: not measured
-    assert m["largest_position"].ratio is None
-    assert "AAPL.US has no fresh rate" in m["largest_position"].reason
+    # the gate cannot size the dollar holding without a fresh rate: the meter shows the
+    # largest of the others, as a share of the same equity, and names it as not sized
+    assert m["largest_position"].used_text == f"{Decimal(2900) / b.equity * 100:.2f}%"
+    assert "AAPL.US (no fresh GBPUSD rate) is not sized" in m["largest_position"].reason
     assert holdings.allocation(b).donut.centre_value == fmt.money(b.equity, "GBP")
 
 
