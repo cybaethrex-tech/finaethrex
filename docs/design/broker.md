@@ -1,9 +1,11 @@
 # Design: the broker module
 
-Status: design only, for the owner's approval. Nothing here is built yet.
-Written 2026-12-08. Autopilot (`docs/design/autopilot.md`) and crypto
-(`docs/design/crypto.md`) depend on what this document specifies and refer to it as
-"see broker design".
+Status: design only. Nothing here is built yet. Written 2026-12-08; the owner answered
+the decisions the same day and asked for four additions (A to D) before anything is
+built. Section 15 records the decisions taken; the text below already follows them.
+New decisions raised by the additions are numbered from 15 in section 16.
+Autopilot (`docs/design/autopilot.md`) and crypto (`docs/design/crypto.md`) depend on
+what this document specifies and refer to it as "see broker design".
 
 ## 1. Summary
 
@@ -17,10 +19,20 @@ Written 2026-12-08. Autopilot (`docs/design/autopilot.md`) and crypto
 - Trading 212's order endpoints are **not idempotent** and take **no client order id**.
   We therefore write our own client order id to the store before sending, never resend
   on our own after an unclear result, and match broker orders to ours by reconciliation.
-- Stops rest at Trading 212 as GTC stop orders. Trading 212 has no bracket or
-  one-cancels-other order, so the platform does the "cancel the other one" itself.
+- Before an entry is sent, the worker checks a current price from a named source and
+  refuses the entry if the price has moved too far from the reference price or is at
+  or below the stop (section 6.5). Trading 212's API has no quote endpoint.
+- Stops rest at Trading 212 as GTC stop orders, one for each newly filled quantity as
+  it is seen. A filled share waits for its stop at most one poll plus one placing slot
+  (about 4 seconds while the worker and Trading 212 are up; section 7.3 states the
+  limits of that bound). A stop is never cancelled and replaced to grow it. Trading 212 has no bracket or one-cancels-other
+  order, so the platform does the "cancel the other one" itself.
 - Keys come from the environment of a separate broker process. The dashboard never
   holds them. The API has no withdrawal endpoint.
+- Two things may stop Trading 212 serving the platform as it stands, and the demo
+  must settle them first: whether a GBP account can buy US shares through the API
+  (section 3.3, item 13), and the fact that Trading 212 opens accounts for individuals
+  only, not companies (section 3.1).
 
 ## 2. What exists today
 
@@ -106,8 +118,22 @@ Sources, all read 2026-12-08:
   <https://helpcentre.trading212.com/hc/en-us/articles/14584770928157-Trading-212-API-key>.
 - [T212-FORUM] Community thread "Trading 212 API Update", page 8:
   <https://community.trading212.com/t/trading-212-api-update/87988?page=8>.
+- [T212-FORUM7] The same thread, page 7:
+  <https://community.trading212.com/t/trading-212-api-update/87988?page=7>.
+- [T212-LIMITS] API reference, "API limitations":
+  <https://docs.trading212.com/api/section/general-information/api-limitations>.
+- [T212-BIZ] Help centre, "Can I open a business account?":
+  <https://helpcentre.trading212.com/hc/en-us/articles/360007542138-Can-I-open-a-business-account>
+  (the page shows no date).
+- [YAHOO-DELAY] Yahoo Help, "Exchanges and data providers on Yahoo Finance":
+  <https://help.yahoo.com/kb/SLN2310.html>.
+- Could not be read (HTTP 403 to an automated reader): Trading 212's multi-currency
+  pages <https://www.trading212.com/multi-currency> and
+  <https://www.trading212.com/learn/investing-101/multi-currency-accounts>. Nothing in
+  this document relies on them.
 - Not read: the API terms, <https://www.trading212.com/legal-documentation/API-Terms_EN.pdf>
-  (a PDF). The owner should read them before live use (decision 12).
+  (a PDF). The owner will read them; live is blocked until they confirm the terms allow
+  automated trading (decision 12, taken; section 11).
 
 ### 3.1 Facts
 
@@ -116,7 +142,9 @@ Sources, all read 2026-12-08:
 | Status | "This API is currently in **beta** and is under active development." [T212-DOCS] |
 | Base URLs | "**Paper Trading (Demo):** `https://demo.trading212.com/api/v0`"; "**Live Trading (Real Money):** `https://live.trading212.com/api/v0`" [T212-DOCS] |
 | Accounts | "enabled and usable only for **Invest and Stocks ISA** account types." [T212-DOCS]. "not currently available for SIPP accounts." [T212-KEY] |
-| Currency | "Orders can be executed only in the **primary account currency**"; "Multi-currency accounts are not currently supported through the API." [T212-DOCS] |
+| Currency | "Orders can be executed only in the **primary account currency**"; "Multi-currency accounts are not currently supported through the API. Meaning your account, position and result values in the responses will be in the primary account currency." [T212-LIMITS]. The schemas also describe positions held in another currency: `averagePricePaid` is "in instrument currency", and `fxImpact` "Only applies to positions with instrument currency that differs from the accounts"; fills carry an `fxRate`. [T212-DOCS]. What this means for a GBP account buying US shares is not confirmed (3.3 item 13). |
+| Who can hold an account | "Currently, a business account cannot be opened with Trading 212. Trading accounts can only be set up for personal use." [T212-BIZ]. So Trading 212 offers accounts to individuals only. An ISA can in any case only be held by an individual (the owner's note; the ISA rules were not re-read for this design). |
+| Quotes | The API has no quote or market-data endpoint. The only current price it gives is `currentPrice` on an open position ("Current price, in instrument currency, of a single share") [T212-DOCS], so only for shares already held. |
 | Auth | HTTP Basic: "provide your **API Key** as the username and your **API Secret** as the password". [T212-DOCS] |
 | Key permissions | Each endpoint names a scope in its 403 response: `account`, `portfolio`, `metadata`, `orders:read`, `orders:execute`, `history:orders`, `history:transactions`, `history:dividends`, `pies:read`, `pies:write`. [T212-DOCS]. The help centre says to "review the available permissions (e.g., account data, history, orders, portfolio)". [T212-KEY] |
 | IP allow-list | "you can optionally restrict your API keys to a specific set of IP addresses". [T212-DOCS]. Options are "Unrestricted (less secure)" or "Restrict access to trusted IPs (recommended)". [T212-KEY] |
@@ -192,7 +220,34 @@ as fixtures (PR B1), before the code that depends on it is merged.
     scopes is implied by the scoped 403 messages but not shown step by step; expiry is
     not stated [T212-KEY].
 12. **Rate limits not stated** for `POST`/`DELETE` beyond those in 3.2, and for
-    `/equity/history/exports`.
+    `/equity/history/exports`. Also not stated: whether the limit order and stop order
+    endpoints (1 / 2 s each) share one budget. The design assumes they do (section 7.3).
+13. **Whether a GBP account can buy US shares through the API.** The API says "Orders can
+    be executed only in the **primary account currency**" and that multi-currency
+    accounts are not supported through it [T212-LIMITS]. Yet the schemas describe
+    positions whose instrument currency differs from the account's (`fxImpact`) and
+    fills with an `fxRate` [T212-DOCS], which suggests a GBP account buys US shares with
+    automatic conversion. The only first-hand statements found are from users: one
+    wrote that an account fixed to euros "basically prevents you to ever use API with
+    US stocks" (mary74, 2026-01-13, [T212-FORUM7]); no staff reply. Not confirmed. We
+    screen 167 US shares, so this decides whether Trading 212 can serve the US market at
+    all. The demo check (PR B0) places a limit buy of one share of a US instrument from
+    the GBP demo account and records the result. If it is refused, US entries are not
+    sent to Trading 212 (the worker refuses them with a recorded reason), and the
+    owner decides whether a second broker is needed for US shares (decision 15).
+14. **Several pending stop sells on one instrument.** Whether Trading 212 accepts several
+    GTC stop sells on the same instrument whose quantities add up to the position, and,
+    with option A, a GTC limit sell for the whole position on top of them (so pending
+    sells add up to twice the holding). Not documented. Section 7 depends on it.
+15. **Partial fills before an order finishes.** Whether `GET /equity/orders/{id}` shows
+    `filledQuantity` rising while a limit order is partly filled, and whether
+    `/equity/history/orders` lists the fills before the order finishes. Not
+    documented. Per-fill stops (7.1) use `filledQuantity`; fill records with prices
+    may only arrive when the order finishes.
+16. **Which costs appear in `walletImpact.taxes`** on the demo account, in which currency,
+    and whether the currency conversion fee is charged on demo fills. Not documented.
+17. **A sell stop at or above the current bid.** Whether Trading 212 accepts it (and so
+    triggers it at once) or refuses it. Not documented. Section 6.5 depends on it.
 
 ## 4. Where the broker sits
 
@@ -278,23 +333,28 @@ The worker loops over approved-but-unsent proposals, oldest approval first. For 
 
 1. **Preconditions**, each a recorded skip with a reason if it fails: no active broker
    halt (section 9.4); the last reconciliation is clean and younger than
-   `max_reconcile_age_seconds`; clock skew within limit (section 10.6); the market for
-   the symbol is open or the order is a DAY limit that may queue (decision 6); the
-   symbol maps to a broker ticker (6.4); no other unfinished leg for this symbol.
+   `max_reconcile_age_seconds`; clock skew within limit (section 10.6); the symbol's
+   regular session is open (entries are sent only then: decision 6, taken); the
+   symbol maps to a broker ticker (6.4); no other unfinished leg for this symbol; no
+   other entry of any symbol is still unfinished (one entry in flight at a time, so
+   per-fill stops never compete for the order budget: 7.3); for a US symbol, the demo
+   check of 3.3 item 13 passed.
 2. **Fresh account state** from the broker (`BrokerAccountProvider`, section 9.2).
-3. **Send verdict.** In one store transaction: run `evaluate()` for this order behind the
+3. **Price check** (entries only; addition A, section 6.5). A refusal is recorded and
+   nothing is sent.
+4. **Send verdict.** In one store transaction: run `evaluate()` for this order behind the
    other approved-unsent orders, store it with `Store.add_risk_verdict`. If it is a
    BLOCK, commit and stop here: the order is not sent, and the card says "blocked at
    send" with the reasons.
-4. **Order row before sending.** In the same transaction, if the verdict passed and
+5. **Order row before sending.** In the same transaction, if the verdict passed and
    `Verdict.permits(order, limits, account, now)` holds: generate a client order id
    (`f2x-` + 26-character ULID, sortable by time), insert the `orders` row
    (`Store.add_order`, `mode` from the trading mode) and its first `order_legs` row
    (section 8.1) with the exact request body, then **commit**.
-5. **Send** with `Broker.place`. Then, in a new transaction, record the result as a
+6. **Send** with `Broker.place`. Then, in a new transaction, record the result as a
    `leg_events` row: `accepted` with the broker order id, `rejected` with the reason,
    or `unknown`.
-6. **Follow up** by polling (section 8.3).
+7. **Follow up** by polling (section 8.3).
 
 The gate run, the verdict and the order row are one transaction, so a crash leaves either
 nothing or an order row with no result, never a sent order with no row.
@@ -305,8 +365,8 @@ nothing or an order row with no result, never a sent order with no row.
 | --- | --- |
 | Entry (buy, from an analysis) | `LIMIT`, `timeValidity = DAY`, `limitPrice` = proposal `entry_price`, `quantity` = proposal `qty` |
 | Exit (sell; analysis, rule or manual) | First cancel this symbol's resting stop and target (7.3), then `MARKET`, `quantity` = −held qty, `extendedHours = false` |
-| Stop after an entry fills | `STOP`, `GOOD_TILL_CANCEL`, `stopPrice` = proposal `stop`, `quantity` = −filled qty |
-| Target after an entry fills | `LIMIT`, `GOOD_TILL_CANCEL`, `limitPrice` = proposal `target`, `quantity` = −filled qty (section 7) |
+| Stop for each newly filled quantity | `STOP`, `GOOD_TILL_CANCEL`, `stopPrice` = proposal `stop`, `quantity` = −(quantity filled since the last stop) (7.1) |
+| Target once the entry finishes | `LIMIT`, `GOOD_TILL_CANCEL`, `limitPrice` = proposal `target`, `quantity` = −total filled (7.2) |
 
 ### 6.4 Symbols
 
@@ -316,55 +376,162 @@ instrument list and reviewed by a person before commit; the worker refuses to se
 symbol that is not in it, or whose instrument data (currency, ISIN) no longer agree
 with the latest instrument list. No code derives a broker ticker from our symbol.
 
+### 6.5 Price check at send (addition A)
+
+The proposer prices an entry from the last run's close (`proposals.reference_price`,
+`reference_date`, migration 0005). The limit order caps what we pay, but not what we
+pay *less*: if a share opens far below that close after bad news, the buy fills lower,
+the stop may already be above the market, and it triggers at once. So before an entry
+is sent the worker needs a current price.
+
+**Where a current price can come from** (all read 2026-12-08):
+
+| Source | Gives a current price for a share we do not hold? | Delay | Terms |
+| --- | --- | --- | --- |
+| Trading 212 API | No. No quote endpoint; `currentPrice` only on open positions [T212-DOCS]. | n/a | n/a |
+| Yahoo Finance, through `yfinance` (the platform's current importer, `data/importer/yahoo.py`, which today fetches daily history only) | Yes, unofficially. | London Stock Exchange: "20 min"; Nasdaq: "Real-time"; NYSE equities: not listed (only "NYSE Indices", 15 min) [YAHOO-DELAY]. Not confirmed for NYSE shares. | Yahoo states that "All data provided on Yahoo Finance is provided for informational purposes only" and that it is not meant for trading [YAHOO-DELAY]. `yfinance` is an unofficial library. |
+| The paid provider planned for about 2026-12-19 | Not known: no provider is chosen yet. | Not confirmed. | Not confirmed. |
+
+**Chosen:** a `QuoteSource` interface (`broker/quotes.py`: `quote(symbol) -> Quote`
+with `price`, `currency`, `as_of`, `source`, `licensed_for_trading`). The first
+implementation is `YahooQuoteSource` over `yfinance`, **for the practice account
+only**. It is acceptable there because no money is at risk; it is not acceptable for
+live, given Yahoo's own words above. A live broker refuses to start unless its quote
+source is marked `licensed_for_trading`, which only a reviewed PR can set, after the
+owner has read that provider's terms (decision 16). The paid provider, once chosen,
+gets its own `QuoteSource` and replaces Yahoo if its terms and delay allow.
+
+**The check** (a pure function, `risk/price_check.py` `check_entry_price`, so it lives
+with the gate and is guarded; limits in `config/risk_limits.toml` with hard bounds in
+`risk/config.py`):
+
+1. The quote must be from the symbol's **current regular session** (its `as_of` after
+   today's open on the market's calendar). With Yahoo's 20-minute delay for London, no
+   LSE entry can be sent in roughly the first 20 minutes of the session. This is
+   intended: the gap after bad news happens at the open.
+2. The quote must be no older than `max_quote_age_seconds` for its market at the time
+   of the check (proposed: LSE 1500, US 300; bounds 60 to 1800). Older: refused as
+   stale.
+3. `|quote − reference_price| / reference_price` must be no more than
+   `max_entry_price_move_pct` (proposed 2; bounds 0.5 to 5), in either direction.
+4. The quote must be above the proposal's `stop`.
+5. The quote's currency must be the proposal's (after the pence conversion, 3.3 item 1).
+
+A refusal is recorded with the quote and the reason, the entry is not sent, and the
+card shows why. The approval stays unsent; the worker may check again at its next pass
+until the approval lapses at the end of the market day (decision 13). Every check,
+passed or refused, is a `price_checks` row (8.1), and the database refuses an entry
+leg without a passed check for the same proposal made no more than
+`verdict_max_age_seconds` before it. Exits are never price-checked: an exit is never
+blocked.
+
+**If an entry still fills at or below its stop** (a delayed quote, a fast fall, a source
+that is wrong): the stop for that quantity is placed as usual (7.1). A sell stop at or
+above the bid triggers at once, so this is an immediate market sell of that quantity,
+carried out by the stop the user approved; no new approval is needed. The worker also
+records the event (`leg_events` detail `filled_through_stop`), raises a broker halt
+(9.4) and shows an alert. Whether Trading 212 accepts a sell stop above the bid or
+refuses it is not confirmed (3.3 item 17); if it refuses, the worker sends a market sell
+for that quantity instead, recorded as a `stop` leg of kind `market`. This is decision
+17; the alternative is to place no sell and wait for a person, which leaves the shares
+unprotected below the stop.
+
 ## 7. Stops and targets at the broker
 
 Trading 212 offers resting GTC stop orders and resting GTC limit orders, but no bracket
-or one-cancels-other order (3.1). So:
+or one-cancels-other order (3.1). The stop and target are part of the proposal the user
+approved (its `order_hash` covers them), so placing, cancelling and re-placing them at
+the proposal's prices needs no new approval.
 
-### 7.1 The stop always rests at the broker
+### 7.1 A stop for each fill, as it arrives (decision 5, taken)
 
-When the entry leg reaches a final state with some quantity filled, the worker places a
-GTC sell stop for the filled quantity at the proposal's stop, before anything else. The
-stop then works when our system is down. Limits of this:
+- The worker polls the unfinished entry with `GET /equity/orders/{id}`. Each time
+  `filledQuantity` has risen since the last stop, it places one more GTC sell stop at
+  the proposal's stop price, for exactly the newly filled quantity. Several fills seen
+  in one poll become one stop.
+- A stop is **never cancelled and replaced to grow it**. A position bought in three
+  tranches has three stops, all at the same price.
+- Each stop records the cumulative filled quantity it covers up to (`fill_mark`, 8.1),
+  so a restart never places a second stop for the same tranche.
+- The stop triggers only "during regular trading hours", on the bid, and then becomes a
+  market order: a gap through the stop fills at the next price, possibly far below the
+  stop. The gate's loss per trade is measured at the stop, so a gap can lose more than
+  the limit. This is a property of stop orders, not something code can remove.
+- Whether Trading 212 accepts several pending stop sells on one instrument adding up to
+  the position is not confirmed (3.3 item 14). If the demo refuses, per-fill stops
+  cannot work as decided, and the owner chooses again (decision 18).
 
-- It triggers only "during regular trading hours", on the bid, and then becomes a market
-  order: a gap through the stop fills at the next price, possibly far below the stop.
-  The gate's loss per trade is measured at the stop, so a gap can lose more than the
-  limit. This is a property of stop orders, not something code can remove.
-- **Window with no stop:** between the entry fill and the stop being accepted. The worker
-  places the stop on its next poll after the fill (seconds). If the worker is down after
-  the entry fills, there is no stop until it starts again; on start, placing missing
-  stops is the first thing it does, before any new send (section 9.3).
-- A partly filled entry: the worker waits for the DAY entry to finish (filled, cancelled
-  or expired at midnight exchange time), then places one stop for the total filled.
-  The window can therefore be up to the rest of that day (decision 5 offers the
-  alternative: a stop for each fill, replaced by cancel-then-place as more fills arrive).
+### 7.2 The target (decision 4, taken)
 
-### 7.2 The target: two options
+- **Option A, if the demo confirms 3.3 items 3, 4 and 14:** once the entry has
+  finished (filled, cancelled, or expired at midnight exchange time), the worker places
+  one GTC sell limit at the proposal's target for the total filled quantity. Several
+  stops and one target are then pending together, and pending sells add up to twice
+  the holding; the platform keeps them consistent itself (7.4).
+- **Option B, otherwise:** only stops rest at the broker. The worker watches the price
+  (the quote source of 6.5) and, when the target is reached, cancels all the stops and
+  then sends a market sell for the holding. This only works while the worker runs, and
+  the shares are without a stop between the cancels and the sell.
 
-- **Option A (recommended if 3.3 item 3 and 4 check out on the demo):** the target also
-  rests at the broker as a GTC sell limit. When one of stop or target fills, the worker
-  cancels the other. If the worker is down when one fills, the other stays pending
-  until the worker starts again. The risk then is an orphan sell; Invest accounts cannot
-  short, so we expect a rejection (not confirmed, 3.3 item 4), and the platform refuses a
-  new entry in a symbol that still has any open leg (6.2 step 1), so an orphan can never
-  sell a new position's shares.
-- **Option B (if the demo shows Trading 212 refuses two sells on the same shares):** only
-  the stop rests at the broker. The worker watches the price and, when the target is
-  reached, cancels the stop and sends a market sell. This only works while the worker
-  runs, and a cancelled stop leaves a short unprotected moment.
+### 7.3 How fast a stop follows a fill, honestly
 
-Decision 4.
+- Stops and limit orders are each limited to 1 request every 2 seconds per account
+  [T212-DOCS]. Whether the two share one budget is not stated (3.3 item 12); the
+  design assumes they do.
+- The worker keeps one send queue for all placing requests, in this priority: stops
+  first, then exits, then targets, then entries. A stop never waits behind anything but
+  another stop.
+- Only one entry is unfinished at a time (6.2 step 1), and each poll of it produces at
+  most one stop. So at most one stop is ever waiting in the queue, apart from stops
+  being re-placed after a start-up or a partial exit.
+- Hence the bound: a newly filled share waits for its stop at most **one poll interval
+  plus one 2-second placing slot plus the request time**. The worker polls the
+  unfinished entry every 2 seconds (`GET /equity/orders/{id}` allows 1 per second), so
+  the stated bound is about 4 seconds plus network time while the worker and Trading 212
+  are up. It is not a bound when the worker is down, when Trading 212 is down or
+  returns 429, or when a stop is rejected; those cases are in section 10, and on start
+  the worker places missing stops before anything else (9.3).
+- The broker allows "a maximum of **50 pending orders** allowed per ticker" [T212-DOCS].
+  Because fills seen in one poll share one stop, a position rarely has more than a few.
+  If one position's stops reach `max_stops_per_position` (proposed 10), the worker
+  still places stops (protection comes first) but raises a halt for new entries and an
+  alert.
 
-### 7.3 Exits cancel the resting legs first
+### 7.4 Keeping stops and the target consistent
 
-An approved exit cancels the symbol's stop and target, waits until both are confirmed
-cancelled (or one is filled, in which case the exit sells only what is still held, or
-nothing), then sends the market sell. If a cancel is refused because the order is
-already filling, the worker waits for the fill and re-reads the position before
-sending. An exit is never refused for being an exit; it can only wait for the broker.
+The rule: **the total of pending stops is never less than the shares held**, and is
+brought as close to the holding as it can be without breaking that rule.
 
-### 7.4 Brokers without resting orders
+- **The target fills in full:** the worker cancels every stop of the position.
+- **The target fills in part:** the holding drops. The worker cancels whole stops,
+  newest first, while the remaining stops still cover the holding. What is left over
+  is at most one stop's quantity too much; that excess can only cause a sell for shares
+  no longer held, which we expect to be refused (3.3 item 4).
+- **One stop fills:** the holding drops by that stop's quantity, and the other stops
+  still cover exactly what is held. The target (option A) now exceeds the holding: the
+  worker cancels it and places a new target for the remaining holding. A target is not
+  protection, so cancel-then-place is acceptable for it.
+- **All stops fill** (a gap triggers them together, as they share one price): the
+  worker cancels the target.
+- **Worker down when one side fills:** the other side stays pending until the worker
+  starts again and reconciles (9.3). An orphan sell can at worst be refused for
+  shares not held (not confirmed, 3.3 item 4); the platform refuses a new entry in a
+  symbol that still has any open leg (6.2 step 1), so an orphan can never sell a new
+  position's shares.
+
+### 7.5 Exits, including partial exits
+
+An approved exit cancels the position's target and every stop, waits until each is
+confirmed cancelled or filled, then sends a market sell for what the broker says is
+still held (or nothing, if a stop or the target already sold it). If a cancel is
+refused because the order is already filling, the worker waits for the fill and re-reads
+the position before sending. An exit is never refused for being an exit; it can only
+wait for the broker. If the exit's market order fills only in part and the rest is
+cancelled or rejected, the worker places a new stop at the entry proposal's stop price
+for the shares still held (a `stop` leg with no `fill_mark`, reason
+`after_partial_exit`), and a target if option A is in force.
+
+### 7.6 Brokers without resting orders
 
 If a later broker's `Capabilities.resting_stop` is false, the worker refuses to send an
 entry to it at all (a recorded refusal). Watching the price in our process is not good
@@ -385,9 +552,15 @@ CREATE TABLE order_legs (
     client_leg_id   TEXT NOT NULL UNIQUE,      -- the order's client_order_id + '-' + leg + '-' + n
     kind            TEXT NOT NULL CHECK (kind IN ('market', 'limit', 'stop', 'stop_limit')),
     qty             INTEGER NOT NULL CHECK (typeof(qty) = 'integer' AND qty > 0),
+    fill_mark       INTEGER,                   -- stops only: cumulative entry fill covered up to
+    reason          TEXT NOT NULL CHECK (reason IN ('send', 'per_fill', 'after_entry',
+                        'replace_target', 'after_partial_exit', 'through_stop')),
     request_json    TEXT NOT NULL CHECK (json_valid(request_json)),
     created_at      TEXT NOT NULL              -- written before the request is sent
 );
+-- One stop per tranche: a restart can never place the same tranche's stop twice.
+CREATE UNIQUE INDEX order_legs_stop_tranche ON order_legs (order_id, fill_mark)
+    WHERE leg = 'stop' AND fill_mark IS NOT NULL;
 
 CREATE TABLE leg_broker_ids (                  -- the broker's id, once known
     leg_id          INTEGER PRIMARY KEY REFERENCES order_legs (id),
@@ -408,6 +581,30 @@ CREATE TABLE leg_events (
 
 ALTER TABLE fills ADD COLUMN leg_id INTEGER REFERENCES order_legs (id);
 
+CREATE TABLE fill_costs (                      -- addition C: each cost as the broker reports it
+    id          INTEGER PRIMARY KEY,
+    fill_id     INTEGER NOT NULL REFERENCES fills (id),
+    name        TEXT NOT NULL,                 -- e.g. STAMP_DUTY_RESERVE_TAX, CURRENCY_CONVERSION_FEE
+    amount      NOT NULL,                      -- plain-text decimal, as reported
+    currency    TEXT NOT NULL,
+    charged_at  TEXT,
+    UNIQUE (fill_id, name)
+);
+
+CREATE TABLE price_checks (                    -- addition A: every check, passed or refused
+    id              INTEGER PRIMARY KEY,
+    proposal_id     INTEGER NOT NULL REFERENCES proposals (id),
+    source          TEXT NOT NULL,             -- e.g. 'yahoo'
+    quote_price     NOT NULL,                  -- plain-text decimal, in the proposal's currency
+    quote_as_of     TEXT NOT NULL,
+    reference_price NOT NULL,
+    stop            NOT NULL,
+    limits_hash     TEXT NOT NULL,
+    result          TEXT NOT NULL CHECK (result IN ('pass', 'stale', 'moved', 'at_or_below_stop',
+                        'wrong_session', 'currency', 'no_quote')),
+    checked_at      TEXT NOT NULL
+);
+
 CREATE TABLE reconciliations (...);   -- section 9
 CREATE TABLE broker_halts (...);      -- section 9.4
 CREATE TABLE broker_halt_clears (...);
@@ -419,11 +616,19 @@ decimals). Triggers, all `BEFORE INSERT`:
 - `order_legs_fit_order`: the leg fits the proposal, as `fills_side_leg_fit_proposal`
   does: an entry proposal has an `entry` leg (buy) and `stop`/`target` legs (sell); an
   exit proposal has only `exit` legs. An `entry` or `exit` leg's quantity equals the
-  proposal's; a `stop` or `target` leg's is no more than the entry quantity filled.
+  proposal's. A `stop` leg has `fill_mark` set exactly when its reason is `per_fill`.
+- `order_legs_stop_cover`: a new `stop` leg, added to the stops of the same order that
+  have no final event, never covers more than the entry quantity filled less the
+  quantity already sold by stop, target and exit legs. Stops are only ever added for
+  shares held, so the database refuses a stop that would grow cover past the holding.
+- `order_legs_one_target`: no new `target` leg while another `target` leg of the same
+  order has no final event, and its quantity is no more than the shares held.
+- `order_legs_entry_needs_price_check`: an `entry` leg needs a `price_checks` row for
+  the same proposal with `result = 'pass'`, made no more than 300 seconds (the hard
+  ceiling of `verdict_max_age_seconds`) before the leg. The worker applies the
+  configured, shorter limit; the trigger is the backstop.
 - `order_legs_one_entry`: at most one `entry` leg per order: the entry is never sent
   twice, whatever the code does.
-- `order_legs_one_live_per_kind`: no new `stop` (or `target`) leg while another `stop`
-  (or `target`) leg of the same order has no final event.
 - `order_legs_after_order`: `created_at >= orders.sent_at`.
 - `leg_events_after_leg`, and `leg_events_final`: nothing follows `filled`,
   `cancelled`, `expired`, `rejected` or `lost` (`unknown` can be followed by anything).
@@ -464,8 +669,35 @@ The worker polls `GET /equity/orders/{id}` (1 / 1 s) for its own open legs and r
 `GET /equity/history/orders` (20 / min) for finished ones and their fills. Each new
 fill is recorded once (`UNIQUE (order_id, broker_fill_id)` already stops duplicates).
 The fill price is in the instrument's currency (pence converted to pounds for LSE if
-3.3 item 1 holds); taxes and the conversion fee go into `fee` and the raw item into the
-leg event's detail.
+3.3 item 1 holds).
+
+The worker also polls the unfinished entry every 2 seconds for `filledQuantity`, and
+places a stop for each rise (7.1, 7.3). The fill records themselves, with their ids and
+prices, may only appear in history when the order finishes (3.3 item 15); a stop does
+not wait for them.
+
+### 8.4 Costs (addition C)
+
+- Every item of a fill's `walletImpact.taxes` (for example `STAMP_DUTY_RESERVE_TAX`,
+  `CURRENCY_CONVERSION_FEE`, `TRANSACTION_FEE` [T212-DOCS]) is stored as reported in
+  `fill_costs`, with its own currency. The fill's `walletImpact.fxRate` and `netValue`
+  go into the leg event's detail.
+- `fills.fee` is the sum of those items in the fill's currency, converting any item in
+  the account currency at the fill's own `fxRate`. The raw items stay in
+  `fill_costs`, so nothing is lost by the sum.
+- **Measured conversion cost.** A command, `python -m finaethrex.broker costs`, reports
+  the measured conversion fee as a percentage of each foreign-currency fill's value in
+  pounds (`CURRENCY_CONVERSION_FEE` / `netValue`), with the count, the mean and the
+  highest, over a chosen period. The risk config's `fx_conversion_cost_pct` (now 0.25,
+  `config/risk_limits.toml`) is set by a person from that report, in a reviewed PR
+  that stops for the independent check (it changes risk config). The code never writes
+  the risk config. Proposed rule: once at least 20 foreign-currency fills are
+  recorded, set it to the highest measured value rounded up to 0.05 (decision 19).
+- **Stamp duty.** The gate has no stamp duty term today (`risk/` has none; only
+  `fx_conversion_cost_pct`). The same report shows stamp duty on UK buys; whether to
+  add a stamp duty cost to the gate's loss-at-stop and cash checks is decision 20
+  (guarded, risk gate). Demo fills may carry no costs at all (3.3 item 16), in which
+  case measurement waits for live.
 
 ## 9. Reconciliation
 
@@ -510,8 +742,10 @@ gate at approval and at send see the same account.
 1. Take the worker lock.
 2. Reconcile.
 3. Resolve `unknown` legs (10.1).
-4. Place missing stops for filled entries; cancel orphan legs (a target or stop whose
-   position is gone).
+4. Place missing stops for every filled quantity not yet covered (by `fill_mark`, and
+   by comparing the broker's holding with the pending stops); then cancel orphan legs
+   (a target or stop whose position is gone), and bring stops and target into line
+   with the holding (7.4).
 5. Only then send anything new.
 
 ### 9.4 Halts
@@ -560,9 +794,10 @@ happen if someone else places orders with our key.
 
 ### 10.3 Partial fill
 
-The entry's fills are recorded as they come. The DAY limit order keeps working until it
-fills or expires. Then one stop (and target) for the total filled (7.1). Exits sell what
-the broker says is held. `fills_no_overfill` and `fills_close_within_entry` (existing)
+The DAY limit entry keeps working until it fills or expires. Each rise in its filled
+quantity gets its own stop within the bound of 7.3; the fills are recorded when the
+broker reports them. When the entry finishes, the target is placed for the total
+filled (option A). Exits sell what the broker says is held (7.5). `fills_no_overfill` and `fills_close_within_entry` (existing)
 stop the records claiming more than was ordered or bought.
 
 ### 10.4 Rejection
@@ -570,7 +805,7 @@ stop the records claiming more than was ordered or bought.
 `Refused` or a `REJECTED` status is a final `rejected` event with the broker's reason,
 shown on the proposal's card. Not retried. A rejected **stop** is a halt and an alert on
 the dashboard: the position is unprotected and a person must act (place one by hand in
-the dashboard, decision 9, or exit).
+the dashboard, decision 9, taken, or exit).
 
 ### 10.5 Broker down or rate limited
 
@@ -617,7 +852,18 @@ whose times go backwards.
   one configured for that mode (`config/broker.toml`: `demo_account_id`,
   `live_account_id`). A key for the wrong account stops the worker.
 - This plan builds and tests paper only. Turning on live is a separate later PR
-  (decision 2), and live autopilot has its own extra key (see autopilot design).
+  (decision 2, taken), and live autopilot has its own extra key (see autopilot design).
+- **Live is blocked until the owner has read Trading 212's API terms and confirmed in
+  writing that they allow automated trading** (decision 12, taken). The live PR adds
+  `api_terms_confirmed` to `config/broker.toml`: the date and the version of the terms
+  the owner confirmed. A live broker refuses to start without it. The flag is set by the
+  owner in a reviewed PR, never by code.
+- A live broker also refuses to start unless its quote source is licensed for trading
+  (6.5, decision 16).
+- Trading 212 accounts "can only be set up for personal use" [T212-BIZ]. A live account
+  would therefore be in a person's own name, not the company's (decision 21). The
+  account type (Invest or Stocks ISA) is left open until then (decision 3, not yet
+  decided); an ISA can only be held by an individual in any case.
 
 ## 12. Keys
 
@@ -675,8 +921,9 @@ Recorded fixtures under `tests/fixtures/broker/trading212/`:
 - Recorded from the demo account by a script run by a person
   (`scripts/record_trading212.py`, needs the demo key in the environment): account
   summary, positions, instruments (cut to our universe), exchanges, one limit buy
-  placed, pending and then filled, one partly filled if the demo can produce one, a GTC
-  stop and a GTC limit sell on the same shares (3.3 item 3), a cancel, a DAY order
+  placed, pending and then filled, one partly filled if the demo can produce one, two
+  GTC stops and a GTC limit sell on the same shares (3.3 items 3 and 14), a US buy from
+  the GBP account (item 13), a stop above the bid (item 17), a cancel, a DAY order
   expired overnight, a 400 refusal, a 429 with its headers. The script drops the
   `Authorization` header, replaces the account id and money amounts it is told to, and
   writes the date recorded into each file.
@@ -706,77 +953,159 @@ Tests:
   then found, unknown then lost, two matches then halt; duplicate at the broker then
   halt; partial fill then one stop for the total; rejected stop then halt; clock skew
   then halt.
-- `tests/broker/test_protective.py`: stop placed after the entry fills; target placed
-  (option A) and the other cancelled when one fills; exit cancels both first; orphan
-  legs cancelled at start; no entry while a leg is open.
+- `tests/broker/test_protective.py`: target placed once the entry finishes (option A);
+  exit cancels every leg first; orphan legs cancelled at start; no entry while a leg is
+  open; no second entry while one is unfinished.
 - `tests/broker/test_reconcile.py`: clean; position mismatch; unknown pending order from
   `WEB`; missed fill picked up from history; snapshot written only on clean.
 - `tests/test_import_boundaries.py`: importing `finaethrex.broker` does not import the
   web stack.
+- `tests/broker/test_price_check.py`: `check_entry_price` passes inside the band and
+  refuses above it, below it, at the stop, below the stop, a quote from the previous
+  session, a stale quote, a wrong currency and no quote; limits outside their hard
+  bounds are refused at load; the database refuses an entry leg with no passed check or
+  one older than 300 s; `YahooQuoteSource` against a recorded fixture (no network).
+- `tests/broker/test_per_fill_stops.py`: fills of 30, then 50, then 20 seen on three
+  polls give three stops of 30, 50 and 20 and no cancel; two fills seen in one poll give
+  one stop; a restart after a crash between leg write and send places no second stop
+  for the same tranche (`order_legs_stop_tranche`); the send queue puts a stop ahead of
+  a waiting target and entry; with the placing budget at 1 per 2 s, the stop for a fill
+  is sent within one poll and one slot on the fake clock; the stop-count halt at
+  `max_stops_per_position`.
+- `tests/broker/test_consistency.py`: each case of 7.4 (target fills in full, in part;
+  one stop fills; all stops fill; worker down when one side fills) leaves pending
+  stops covering at least the holding and at most one stop over it; the database
+  refuses a stop that would push cover past the holding; partial exit re-places a stop
+  for the rest.
+- `tests/broker/test_through_stop.py`: an entry filled at or below its stop places the
+  stop (or a market sell, if the fake refuses a stop above the bid), records
+  `filled_through_stop`, and raises a halt.
+- `tests/broker/test_costs.py`: wallet-impact taxes stored per item in `fill_costs`;
+  `fills.fee` summed in the fill currency at the fill's `fxRate`; the costs report's
+  figures on a fixed set of fills.
+- `tests/broker/test_live_guards.py`: a live broker refuses to start without
+  `api_terms_confirmed`, or with a quote source not licensed for trading; a US entry
+  is refused while the US demo check (3.3 item 13) is not recorded as passed.
 - No test opens a socket: a `conftest.py` fixture in `tests/broker/` replaces
   `socket.socket.connect` with one that fails.
 
-## 15. Decisions needed from the owner
+## 15. Decisions taken (2026-12-08)
 
-1. **Approve this design** as the foundation for autopilot and crypto.
-2. **Live:** confirm that this plan builds paper (Trading 212 demo) only, and that
-   enabling live is a separate later PR you approve on its own.
-3. **Account type** for the later live account: Invest or Stocks ISA. (The API supports
-   both [T212-DOCS]; whether the demo can be an ISA is not confirmed.)
-4. **Target order:** option A (both stop and target rest at Trading 212, the platform
-   cancels the other) or option B (only the stop rests; the target is watched by the
-   worker). A depends on the demo test of 3.3 items 3 and 4.
-5. **Partly filled entry:** one stop once the DAY entry finishes (simpler, unprotected
-   until then; recommended) or a stop per fill, replaced as fills arrive.
-6. **Entry orders while the market is closed:** send DAY limits only during the
-   symbol's regular session (recommended), or let them queue.
-7. **Clock:** accept a 5-second skew limit, and refusing to start without time sync if
-   the broker gives no time reference.
-8. **Source of truth for the account:** once the broker is connected, the broker's
-   reconciled state replaces the pipeline's carried-forward snapshot for the gate at
-   approval and at send. Starting positions are the broker's positions at the moment
-   of connection. Also: the practice account is used only by the platform (orders placed
-   by hand in the app cause a halt).
-9. **Manual protective stop:** add a dashboard action to re-place a rejected or
-   cancelled stop at the proposal's stop price, after a halt (guarded, approve flow).
-10. **Dependency:** move `httpx` from the dev extras to the runtime dependencies.
-11. **Intervals:** reconcile every 300 s; refuse sends if the last clean reconciliation
-    is older than 120 s; unknown-order grace period 300 s.
-12. **API terms:** read Trading 212's API terms (PDF, not read for this design) before
-    live use.
-13. **Approvals that are never sent:** an approved entry not sent by the end of its
-    market day lapses, recorded in a new `approval_lapses` table, so old approvals do
-    not stack up ahead of new ones in the gate (`approved_unsent_orders`). Exits never
-    lapse.
-14. **Independent check for PR B1:** it handles the broker key but sends no orders;
-    stop it for the independent check too (recommended), or merge on review.
+The owner's answers, verbatim, and where this document applies them.
 
-## 16. Guarded files per PR
+| # | Owner's words | Applied in |
+| --- | --- | --- |
+| 1 | "Approved as the foundation, with the four additions at the end." | Additions A to D below. |
+| 2 | "Yes, paper only through the demo account. Live is a separate later PR." | Section 11; PR plan. |
+| 3 | "Not decided yet. See addition D: confirm what account types Trading 212 offers before this matters." | Open. Addition D answered in 3.1: individuals only. Section 11. |
+| 4 | "Option A if the demo check confirms points 3 and 4 in your "not confirmed" list. Otherwise option B." | 7.2. Per-fill stops add 3.3 item 14 to what option A needs. |
+| 5 | "Neither as written. Place a stop for each fill as it arrives, as an additional stop for the newly filled quantity. Never cancel and replace a stop to grow it, so no share is ever without a stop for more than one poll. The target is placed once the entry order is finished." | 7.1 to 7.5; 8.1 (`fill_mark`, `order_legs_stop_cover`); 10.3. |
+| 6 | "Yes." | 6.2 step 1: entries only during the regular session. |
+| 7 | "Yes." | 10.6: 5 s skew limit; no start without time sync if no broker time. |
+| 8 | "Yes." | 9.2: the broker's reconciled state is the account; practice account used only by the platform. |
+| 9 | "Yes, as guarded code." | Manual protective stop in the dashboard, PR B9, guarded. |
+| 10 | "Yes." | `httpx` becomes a runtime dependency, PR B1. |
+| 11 | "Yes." | Reconcile every 300 s; sends refused if the last clean one is over 120 s old; 300 s grace. |
+| 12 | "Yes, I'll read the API terms. Add to the design that live use is blocked until I've confirmed they allow automated trading." | Section 11: `api_terms_confirmed`, set only by the owner. |
+| 13 | "Yes." | Approved entries lapse at the end of their market day (`approval_lapses`, PR B3). Exits never lapse. |
+| 14 | "Yes." | PR B1 stops for the independent check. |
+
+Additions, verbatim:
+
+- **A.** "A price check at send time. The design sends a day limit order priced from the
+  last run's close and never checks the current price. If a share opens far below that
+  after bad news, the buy fills at the lower price and the stop, which is then above
+  the market, triggers at once. Add: before an entry is sent, the worker needs a current
+  price from a named source and refuses the entry if it is more than a configured
+  distance from the reference price in either direction, or at or below the stop. The
+  Trading 212 API has no quote endpoint in your list, so say where the price comes from.
+  If there is no usable source, say so and define what happens when an entry fills at
+  or below its stop." Applied in 6.5 (source: Yahoo via `yfinance`, practice account
+  only; live needs a licensed source), 8.1 (`price_checks`), decisions 16, 17 and 22.
+- **B.** "Add to the "not confirmed" list: whether a GBP account can buy US shares
+  through the API. The documentation says orders execute only in the primary account
+  currency and that multi-currency accounts are not supported. We screen 167 US shares,
+  so this decides whether Trading 212 can serve the US market at all." Applied in 3.3
+  item 13, 6.2 step 1, PR B0, decision 15.
+- **C.** "Costs. Record stamp duty and the currency conversion fee from each fill's wallet
+  impact, and feed the real conversion cost back into the risk config's
+  fx_conversion_cost_pct once measured." Applied in 8.4, 8.1 (`fill_costs`), PR B10,
+  decisions 19 and 20.
+- **D.** "Account types. State whether Trading 212 offers accounts to companies or only
+  to individuals, with the source. An ISA can only be held by an individual." Applied in
+  3.1: "Currently, a business account cannot be opened with Trading 212. Trading
+  accounts can only be set up for personal use." [T212-BIZ]. Section 11, decision 21.
+
+## 16. Decisions still needed from the owner
+
+3. **Account type** for the later live account: Invest or Stocks ISA (open, per the
+   owner's answer). Either way it is a personal account (decision 21).
+15. **US shares if the demo refuses them.** If a GBP account cannot buy US shares
+    through the API (3.3 item 13), Trading 212 serves LSE shares only. Choose: accept
+    LSE only for trading (US shares stay in research), or commission a separate design
+    for a second broker for US shares.
+16. **Quote source.** Yahoo through `yfinance` for the practice account only, and live
+    blocked until a quote source whose terms allow use for trading is chosen and
+    reviewed. The paid provider planned for about 2026-12-19 should be chosen with a
+    current-quote endpoint and terms that allow this use in mind.
+17. **Entry filled at or below its stop.** Recommended: let the approved stop sell at
+    once (or a market sell if Trading 212 refuses a stop above the bid), halt new
+    entries and alert. Alternative: place no sell, halt and wait for a person.
+18. **If the demo refuses several pending stops on one instrument** (3.3 item 14), the
+    per-fill stop design cannot work at Trading 212. The worker will not send entries
+    there until you choose again, with the demo result in hand.
+19. **Conversion cost from measurement.** Once at least 20 foreign-currency fills are
+    recorded, set `fx_conversion_cost_pct` to the highest measured value, rounded up to
+    0.05, in a reviewed PR that stops for the independent check.
+20. **Stamp duty in the gate.** Add a stamp duty cost on UK buys to the gate's
+    loss-at-stop and cash checks (guarded, risk gate), or keep recording and reporting
+    it only.
+21. **Who holds the live account.** Trading 212 opens accounts for individuals only
+    [T212-BIZ]. Live trading through Trading 212 would therefore be in a person's own
+    name, not the company's. Accept that, or look for a broker that offers company
+    accounts with an API before live. Whether a company may direct trading in a
+    person's account, and the tax treatment, need legal and accounting review.
+22. **Price check and stop values:** `max_entry_price_move_pct` 2 (bounds 0.5 to 5);
+    `max_quote_age_seconds` LSE 1500 and US 300 (bounds 60 to 1800), which with Yahoo's
+    20-minute London delay means no LSE entry in about the first 20 minutes of the
+    session; one entry in flight at a time; the unfinished entry polled every 2 s;
+    `max_stops_per_position` 10.
+
+## 17. Guarded files per PR
 
 | PR | Guarded files touched |
 | --- | --- |
-| B1 | None of the listed guarded areas; it handles the broker key (decision 14). |
-| B2 | `src/finaethrex/store/migrations/0011_broker.sql` (new), `src/finaethrex/store/store.py`, `src/finaethrex/store/models.py`, `src/finaethrex/store/__init__.py` |
-| B3 | `src/finaethrex/account.py` (gate input), `src/finaethrex/store/store.py` (snapshot and halt writes) |
-| B4 | `src/finaethrex/broker/send.py` (order sending), `src/finaethrex/api/decisions.py` and `src/finaethrex/api/queries.py` (moving `approved_unsent_orders`), `src/finaethrex/orders.py` (new), `src/finaethrex/store/migrations/0012_approval_lapses.sql` (if decision 13) |
-| B5 | `src/finaethrex/broker/protective.py` (sends stops, targets and exits), `src/finaethrex/broker/send.py` |
-| B6 | `src/finaethrex/api/app.py` and a new `src/finaethrex/api/halts.py` (halt clear and, if decision 9, manual stop: approve flow); `src/finaethrex/api/decisions.py` if the approve flow switches to `BrokerAccountProvider` |
+| B0 | None (doc only). |
+| B1 | None of the listed guarded areas; stops for the independent check because it handles the broker key (decision 14, taken). |
+| B2 | `src/finaethrex/store/migrations/0011_broker.sql` (new: legs, broker ids, leg events, `fills.leg_id`, `fill_costs`, their triggers), `src/finaethrex/store/store.py`, `src/finaethrex/store/models.py`, `src/finaethrex/store/__init__.py` |
+| B3 | `src/finaethrex/store/migrations/0012_broker_control.sql` (new: reconciliations, halts, halt clears, `price_checks`, `approval_lapses`, their triggers), `src/finaethrex/store/store.py`, `src/finaethrex/store/models.py` |
+| B4 | `src/finaethrex/account.py` (`BrokerAccountProvider`, gate input), `src/finaethrex/store/store.py` (snapshot and halt writes) |
+| B5 | `src/finaethrex/risk/price_check.py` (new), `src/finaethrex/risk/config.py` (new limits and hard bounds), `config/risk_limits.toml`, `src/finaethrex/risk/__init__.py` |
+| B6 | `src/finaethrex/broker/send.py` (order sending), `src/finaethrex/orders.py` (new), `src/finaethrex/api/decisions.py` and `src/finaethrex/api/queries.py` (moving `approved_unsent_orders`; lapses) |
+| B7 | `src/finaethrex/broker/protective.py` (per-fill stops), `src/finaethrex/broker/queue.py` (send queue), `src/finaethrex/broker/send.py` |
+| B8 | `src/finaethrex/broker/protective.py` (target, 7.4 consistency, exits, through-stop handling), `src/finaethrex/broker/send.py` |
+| B9 | `src/finaethrex/api/app.py`, new `src/finaethrex/api/halts.py` (halt clear and manual protective stop: approve flow), `src/finaethrex/api/decisions.py` (switch to `BrokerAccountProvider`) |
+| B10 | None: the costs report only reads. |
 
-## 17. PR plan
+## 18. PR plan
 
 Each PR under about 600 lines, one at a time, each merged before the next.
 "Stop" means: stop at green CI for the independent check, do not merge.
 
 | PR | Content | Approx. lines | Stop? |
 | --- | --- | --- | --- |
-| B0 | Before code: a person creates a demo key and runs the recorder for the read-only fixtures, and the manual demo checks for 3.3 items 1 to 5. Results written into this document. | doc only | merge on review |
-| B1 | `broker/interface.py`, `broker/models.py`, `broker/fake.py`, `broker/trading212.py` read-only (account, positions, orders, history, instruments, exchanges), path allow-list, rate limiting, key from env, `scripts/record_trading212.py`, fixtures, client tests, import-boundary test. `httpx` to runtime deps. No `place` or `cancel`. | ~550 | stop (decision 14) |
-| B2 | Migration `0011_broker.sql` (order_legs, leg_broker_ids, leg_events, fills.leg_id, reconciliations, broker_halts, broker_halt_clears, triggers), Store methods and models, migration tests. | ~550 | **stop** |
-| B3 | Reconciliation (read only), `BrokerAccountProvider`, `config/broker.toml`, symbol map and its generator, worker command `reconcile`, halts on mismatch. | ~500 | **stop** |
-| B4 | The send path: `finaethrex/orders.py`, send verdict, order row before send, `place`/`cancel` in the Trading 212 adapter (demo only), unknown/lost handling, polling and fills, worker lock, worker `run`. Approval lapses if decision 13. | ~600 | **stop** |
-| B5 | Protective legs: stop after fill, target per decision 4, cancel-the-other, exit cancels legs first, orphan clean-up on start, rejected-stop halt. | ~450 | **stop** |
-| B6 | Dashboard: order and leg status on the proposal card and trace, reconciliation status and halts with a clear form, the account source line, manual stop if decision 9. | ~500 | **stop** |
-| Later | Live (decision 2); fractional quantities (section 13, with crypto). | | **stop** |
+| B0 | Before code: a person creates a demo key with the scopes in 12.1 and, on the demo account, checks 3.3 items 1 to 5 and 13 to 17 (a US buy from the GBP account; several stops plus a target on one holding; a stop above the bid; partial fills in polling and history; costs in wallet impact). Results written into this document. The owner reads the API terms (decision 12). | doc only | merge on review |
+| B1 | `broker/interface.py`, `broker/models.py`, `broker/fake.py`, `broker/trading212.py` read-only (account, positions, orders, history, instruments, exchanges), path allow-list, rate limiting, key from env, `scripts/record_trading212.py`, fixtures, client tests, import-boundary test. `httpx` to runtime deps. No `place` or `cancel`. | ~550 | **stop** |
+| B2 | Migration `0011_broker.sql`: `order_legs` (with `fill_mark`, `reason`), `leg_broker_ids`, `leg_events`, `fills.leg_id`, `fill_costs`, their triggers; Store methods and models; migration tests. | ~550 | **stop** |
+| B3 | Migration `0012_broker_control.sql`: `reconciliations`, `broker_halts`, `broker_halt_clears`, `price_checks`, `approval_lapses`, their triggers; Store methods; tests. | ~450 | **stop** |
+| B4 | Reconciliation (read only), `BrokerAccountProvider`, `config/broker.toml`, symbol map and its generator, worker command `reconcile`, halts on mismatch. | ~500 | **stop** |
+| B5 | `QuoteSource`, `YahooQuoteSource` (practice only), `risk/price_check.py`, new risk limits with hard bounds, recorded quote fixture, tests. | ~450 | **stop** |
+| B6 | The send path: `finaethrex/orders.py`, preconditions, price check, send verdict, order row before send, `place`/`cancel` in the Trading 212 adapter (demo only), unknown/lost handling, polling and fill recording (with costs), worker lock, worker `run`, approval lapses. | ~600 | **stop** |
+| B7 | Per-fill stops: polling `filledQuantity`, one stop per rise, `fill_mark`, the prioritised send queue, missing stops placed first at start-up, stop-count halt, rejected-stop halt. | ~450 | **stop** |
+| B8 | Target per decision 4, 7.4 consistency cases, exits cancel all legs first, partial exit re-places a stop, entry filled through its stop (decision 17), orphan clean-up. | ~550 | **stop** |
+| B9 | Dashboard: order and leg status on the proposal card and trace, price check results, reconciliation status, halts with a clear form, manual protective stop (decision 9), the account source line, the approve flow on `BrokerAccountProvider`. | ~550 | **stop** |
+| B10 | `python -m finaethrex.broker costs`: measured conversion fee and stamp duty report. | ~250 | merge on review |
+| Later | Live (decision 2; blocked on the API terms, a licensed quote source and decision 21); `fx_conversion_cost_pct` from measurement (decision 19); stamp duty in the gate if decision 20; fractional quantities (section 13, with crypto). | | **stop** |
 
-After B6, the platform can trade the Trading 212 practice account end to end with every
-order approved by a person. Autopilot builds on B4 to B6.
+After B9, the platform can trade the Trading 212 practice account end to end with every
+order approved by a person. Autopilot builds on B6 to B9.
