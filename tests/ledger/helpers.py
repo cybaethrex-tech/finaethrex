@@ -13,11 +13,13 @@ from finaethrex.screener.models import Bar
 D = date(2026, 12, 4)
 CALENDAR = TradingCalendar([date(2026, 12, 25), date(2026, 12, 28), date(2027, 1, 1)])
 
-# Set from the close on D (100.50, the reference bar below), with the run's as_of also D.
+# Set from the close on D (100.50, the reference bar below), with the run's as_of also D,
+# made on D's evening: the first session that opens after it is Monday 7 December.
 TERMS = Terms(
     reference_date=D,
     reference_price=Decimal("100.5"),
     as_of=D,
+    earliest_fill=date(2026, 12, 7),
     limit=Decimal("100"),
     stop=Decimal("90"),
     target=Decimal("120"),

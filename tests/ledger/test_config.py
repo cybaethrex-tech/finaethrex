@@ -49,3 +49,12 @@ def test_the_hash_does_not_depend_on_how_a_number_is_written():
     one = rules_from_mapping(GOOD)
     assert rules_hash(one) == rules_hash(Rules(5, 63, Decimal("1.00")))
     assert rules_hash(one) != rules_hash(Rules(5, 63, Decimal("1.5")))
+
+
+def test_an_unreadable_file_is_a_config_error(tmp_path):
+    with pytest.raises(LedgerConfigError):
+        load_rules(tmp_path)  # a directory
+    binary = tmp_path / "ledger.toml"
+    binary.write_bytes(b"entry_window_sessions = 5\n\xff\xfe")
+    with pytest.raises(LedgerConfigError):
+        load_rules(binary)

@@ -53,6 +53,10 @@ def load_rules(path: str | Path) -> Rules:
         raise LedgerConfigError(f"ledger config not found: {path}") from exc
     except tomllib.TOMLDecodeError as exc:
         raise LedgerConfigError(f"ledger config is not valid TOML: {exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise LedgerConfigError(f"ledger config is not UTF-8 text: {path}") from exc
+    except OSError as exc:
+        raise LedgerConfigError(f"ledger config cannot be read: {path}: {exc.strerror}") from exc
     return rules_from_mapping(data)
 
 

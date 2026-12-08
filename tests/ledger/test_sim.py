@@ -20,12 +20,13 @@ from tests.ledger.helpers import (
     trading_days,
 )
 
-FAR = date(2027, 12, 31)
 
-
-def run(bars, *, rules=RULES, costs=NO_COSTS, evaluate_to=FAR, terms=TERMS, ref=True):
-    """Simulate ``bars``, with the reference bar on D in front unless ``ref`` is False."""
+def run(bars, *, rules=RULES, costs=NO_COSTS, evaluate_to=None, terms=TERMS, ref=True):
+    """Simulate ``bars``, with the reference bar on D in front unless ``ref`` is False,
+    evaluated to the last bar's date unless ``evaluate_to`` is given."""
     bars = ([reference()] if ref else []) + list(bars)
+    if evaluate_to is None:
+        evaluate_to = max((b.date for b in bars), default=D)
     return simulate(terms, bars, CALENDAR, rules, costs, evaluate_to)
 
 
@@ -60,6 +61,33 @@ def test_bars_between_the_reference_date_and_as_of_need_not_be_there():
 def test_as_of_cannot_be_before_the_reference_date():
     with pytest.raises(ValueError):
         replace(TERMS, as_of=date(2026, 12, 3))
+
+
+def test_the_earliest_fill_must_be_after_the_reference_date_and_as_of():
+    for day in (D, date(2026, 12, 3)):
+        with pytest.raises(ValueError):
+            replace(TERMS, earliest_fill=day)
+
+
+def test_no_fill_on_a_session_that_opened_before_the_run_was_made():
+    """A US run made in the London evening: A is Monday (the last finished New York
+    session), but Tuesday's session opened before the proposal existed, so the first
+    fill day is Wednesday, even though Tuesday's bar would have filled."""
+    monday = date(2026, 12, 7)
+    terms = replace(TERMS, reference_date=monday, as_of=monday, earliest_fill=date(2026, 12, 9))
+    bars = [bar(monday, 101, 102, 99, 100.5)]
+    bars += series((95, 96, 94, 95), (103, 104, 99, 102), start=monday)
+    result = run(then_quiet(bars), terms=terms, ref=False)
+    assert result.fill_day == 1
+    assert result.entry_date == date(2026, 12, 9)
+    assert result.entry_at is EntryAt.LIMIT
+
+
+def test_an_evaluation_date_before_the_earliest_fill_is_pending():
+    """Before the first fill day nothing can have happened, so nothing is checked yet."""
+    terms = replace(TERMS, earliest_fill=date(2026, 12, 8))
+    assert run([], terms=terms, ref=False, evaluate_to=date(2026, 12, 7)).ended is Ended.PENDING
+    assert run([], ref=False, evaluate_to=D).ended is Ended.PENDING
 
 
 # --- prices revised since the proposal ----------------------------------------------------
@@ -286,7 +314,7 @@ def test_a_missing_bar_on_a_trading_day_stops_the_simulation():
 def test_holidays_are_not_missing_bars():
     # Fill on Thursday 24 December; the next trading day is Tuesday 29 December.
     late = date(2026, 12, 23)
-    terms = replace(TERMS, reference_date=late, as_of=late)
+    terms = replace(TERMS, reference_date=late, as_of=late, earliest_fill=date(2026, 12, 24))
     bars = [bar(late, 101, 102, 99, 100.5)]
     bars += series((99, 101, 98, 100), (101, 121, 100, 110), start=late)
     assert [b.date for b in bars[1:]] == [date(2026, 12, 24), date(2026, 12, 29)]
@@ -295,7 +323,7 @@ def test_holidays_are_not_missing_bars():
 
 def test_a_bar_on_a_holiday_stops_the_simulation():
     late = date(2026, 12, 23)
-    terms = replace(TERMS, reference_date=late, as_of=late)
+    terms = replace(TERMS, reference_date=late, as_of=late, earliest_fill=date(2026, 12, 24))
     bars = [
         bar(late, 101, 102, 99, 100.5),
         bar(date(2026, 12, 24), 103, 104, 101, 102),
@@ -323,9 +351,9 @@ def test_a_calendar_without_trading_days_stops_rather_than_loops():
             return False
 
     bars = [reference()] + series((103, 104, 101, 102))
-    result = simulate(TERMS, bars, Closed(), RULES, NO_COSTS, FAR)
+    result = simulate(TERMS, bars, Closed(), RULES, NO_COSTS, bars[-1].date)
     assert result.ended is Ended.NOT_SIMULATED
-    assert "calendar" in result.reason
+    assert "calendar" in result.reason and str(TERMS.start) in result.reason
 
 
 # --- look-ahead ---------------------------------------------------------------------------
@@ -432,3 +460,79 @@ def test_rules_are_checked(field, value):
 
 def test_rules_types_match_the_engine():
     assert isinstance(RULES, Rules) and isinstance(TERMS, Terms)
+
+
+# --- malformed and extreme inputs never crash -----------------------------------------------
+
+
+def test_a_datetime_or_other_evaluation_date_is_not_simulated():
+    bars = [reference()] + then_quiet(series((96, 104, 95, 103)))
+    for bad in (datetime(2026, 12, 10, 21), "2026-12-10", None):
+        result = simulate(TERMS, bars, CALENDAR, RULES, NO_COSTS, bad)
+        assert result.ended is Ended.NOT_SIMULATED
+        assert "evaluate_to" in result.reason
+
+
+def test_a_bar_dated_with_a_datetime_or_not_a_bar_is_not_simulated():
+    good = series((96, 104, 95, 103))
+    timed = replace(good[0], date=datetime(2026, 12, 7, 16, 30))
+    for bad in (timed, object(), None):
+        result = run([bad] + good[1:], evaluate_to=date(2026, 12, 10))
+        assert result.ended is Ended.NOT_SIMULATED
+
+
+@pytest.mark.parametrize(
+    "price",
+    [Decimal("1E+999999"), Decimal("1E-999999"), Decimal("9E+400"), Decimal("1E-400")],
+)
+def test_extreme_prices_are_not_simulated_rather_than_raising(price):
+    first = series((96, 104, 95, 103))[0]
+    wild = replace(first, high=price) if price > 104 else replace(first, low=price)
+    result = run(then_quiet([wild]))
+    assert result.ended is Ended.NOT_SIMULATED
+
+
+def test_an_extreme_reference_close_is_not_simulated():
+    for close in (Decimal("1E+999999"), Decimal("1E-999999")):
+        ref = bar(D, 1, 1, 1, 1)
+        ref = replace(ref, open=close, high=close, low=close, close=close)
+        result = run([ref] + then_quiet(series((96, 104, 95, 103))), ref=False)
+        assert result.ended is Ended.NOT_SIMULATED
+
+
+def test_extreme_terms_are_refused_when_made():
+    for value in (Decimal("1E+999999"), Decimal("1E-999999")):
+        with pytest.raises(ValueError):
+            replace(TERMS, reference_price=value)
+    with pytest.raises(ValueError):
+        replace(TERMS, stop=Decimal("1E-999999"))
+
+
+def test_the_callers_decimal_context_does_not_change_the_result():
+    import decimal
+
+    bars = [reference()] + series((99, 101, 98, 100), (101, 121, 100, 110))
+    costs = Costs(buy_pct=Decimal("0.6"), sell_pct=Decimal("0.1"))
+    expected = simulate(TERMS, bars, CALENDAR, RULES, costs, bars[-1].date)
+    with decimal.localcontext() as ctx:
+        ctx.prec = 3
+        ctx.traps[decimal.Inexact] = True
+        assert simulate(TERMS, bars, CALENDAR, RULES, costs, bars[-1].date) == expected
+
+
+def test_bars_that_end_before_the_evaluation_date_stop_with_the_missing_day():
+    """The data runs to evaluate_to, so a symbol whose bars stop short is missing data,
+    not still open."""
+    bars = series((99, 101, 98, 100), (101, 103, 100, 102))
+    result = run(bars, evaluate_to=date(2026, 12, 10))
+    assert result.ended is Ended.NOT_SIMULATED
+    assert "no bar on 2026-12-09" in result.reason
+    pending = series((103, 104, 101, 102))
+    result = run(pending, evaluate_to=date(2026, 12, 8))
+    assert result.ended is Ended.NOT_SIMULATED
+    assert "no bar on 2026-12-08" in result.reason
+
+
+def test_an_evaluation_date_on_a_weekend_needs_no_weekend_bar():
+    bars = series(*[(103, 104, 101, 102)] * 4, (101, 102, 99, 100))
+    assert run(then_quiet(bars, 0), evaluate_to=date(2026, 12, 13)).ended is Ended.OPEN

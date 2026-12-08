@@ -89,3 +89,14 @@ def test_a_calendar_without_trading_days_gives_nothing():
             return False
 
     assert benchmark_window(SERIES, Closed(), TARGET) is None
+
+
+def test_an_exit_before_the_entry_gives_nothing():
+    backwards = replace(TARGET, entry_date=WED, exit_date=MON)
+    assert benchmark_window(SERIES, CALENDAR, backwards) is None
+
+
+def test_a_level_that_is_not_a_positive_decimal_gives_nothing():
+    for bad in (Decimal(0), Decimal(-1), Decimal("NaN"), 202.0):
+        broken = [replace(p, level=bad) if p.date == FRI else p for p in SERIES]
+        assert benchmark_window(broken, CALENDAR, TARGET) is None

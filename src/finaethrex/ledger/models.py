@@ -9,12 +9,15 @@ as they are, and so would a paid provider's.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol
 
 MAX_COST_PCT = Decimal(10)  # a leg costing more than 10% is a typo, not a cost
+# A non-zero number's decimal exponent must be within this, so that every sum, product
+# and quotient the engine makes stays far inside exact Decimal arithmetic.
+MAX_EXPONENT = 12
 
 
 class BarLike(Protocol):
@@ -32,9 +35,18 @@ class CalendarLike(Protocol):
     def is_trading_day(self, day: date) -> bool: ...
 
 
+def in_range(value: object) -> bool:
+    """A finite Decimal of a sane size: zero, or between 1e-12 and 1e13 in size."""
+    return (
+        isinstance(value, Decimal)
+        and value.is_finite()
+        and (value.is_zero() or abs(value.adjusted()) <= MAX_EXPONENT)
+    )
+
+
 def _decimal(value: object, name: str) -> Decimal:
-    if not isinstance(value, Decimal) or not value.is_finite():
-        raise ValueError(f"{name} must be a finite Decimal, got {value!r}")
+    if not in_range(value):
+        raise ValueError(f"{name} must be a finite Decimal of a sane size, got {value!r}")
     return value
 
 
@@ -48,12 +60,15 @@ def _day(value: object, name: str) -> date:
 class Terms:
     """A limit buy with its stop and target, as set by the proposer's rules from the
     close of ``reference_date`` (``reference_price``). ``as_of`` is the run's date in the
-    trade's market; nothing can fill until the session after the later of the two. The
-    ledger never sets or changes the levels."""
+    trade's market. ``earliest_fill`` is the first day whose session opened after the run
+    was made (worked out by the caller from the run's time and the market's hours). A
+    session can fill only if it is after both dates and on or after ``earliest_fill``.
+    The ledger never sets or changes the levels."""
 
     reference_date: date
     reference_price: Decimal
     as_of: date
+    earliest_fill: date
     limit: Decimal
     stop: Decimal
     target: Decimal
@@ -62,6 +77,11 @@ class Terms:
         reference_date = _day(self.reference_date, "reference_date")
         if _day(self.as_of, "as_of") < reference_date:
             raise ValueError(f"as_of {self.as_of} is before reference_date {reference_date}")
+        if _day(self.earliest_fill, "earliest_fill") <= self.as_of:
+            raise ValueError(
+                f"earliest_fill {self.earliest_fill} must be after as_of {self.as_of}: the "
+                "run is made after the close it reads"
+            )
         if _decimal(self.reference_price, "reference_price") <= 0:
             raise ValueError(f"reference_price must be positive, got {self.reference_price}")
         stop = _decimal(self.stop, "stop")
@@ -73,7 +93,7 @@ class Terms:
     @property
     def start(self) -> date:
         """The day after which the order can first fill."""
-        return max(self.reference_date, self.as_of)
+        return self.earliest_fill - timedelta(days=1)
 
     @property
     def risk(self) -> Decimal:
