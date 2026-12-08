@@ -32,9 +32,13 @@ from finaethrex.api.security import (
     is_loopback,
     token_from_env,
 )
+from finaethrex.data.benchmarks import BENCHMARKS_DIR
 from finaethrex.data.crypto_importer import SOURCES as CRYPTO_SOURCES
+from finaethrex.ledger import LedgerConfigError, load_rules
+from finaethrex.ledger.build import LedgerSetup
+from finaethrex.ledger.costs import load_costs
 from finaethrex.proposer import load_config as load_proposer_config
-from finaethrex.risk import load_limits
+from finaethrex.risk import RiskLimits, load_limits
 from finaethrex.screener import ScreenerConfigError
 from finaethrex.screener import load_config as load_screener_config
 from finaethrex.screener.calendar import TradingCalendar
@@ -96,6 +100,7 @@ def build(
         read_only=read_only,
         login_account=login_account,
         market_calendars=market_calendars,
+        ledger=ledger_setup(config_dir, limits, market_calendars, data_dir, environ),
         # Off unless asked for: Coinbase's terms forbid showing its data to others.
         crypto=CryptoSection.load(
             config_dir / "crypto.toml",
@@ -104,6 +109,36 @@ def build(
         )
         if crypto
         else None,
+    )
+
+
+def ledger_setup(
+    config_dir: Path,
+    limits: RiskLimits,
+    calendars: Mapping[str, TradingCalendar] | None,
+    data_dir: Path | None,
+    environ: Mapping[str, str],
+) -> LedgerSetup | None:
+    """What the outcome ledger's cards need; None (the cards say it is not set up) when
+    there is no data directory, no calendars, or config/ledger.toml cannot be used.
+    Display only, so none of these stops the dashboard."""
+    if data_dir is None or calendars is None:
+        return None
+    path = config_dir / "ledger.toml"
+    try:
+        rules, costs = load_rules(path), load_costs(path)
+    except LedgerConfigError as exc:
+        logger.warning("outcome ledger is off: %s", exc)
+        return None
+    return LedgerSetup(
+        rules=rules,
+        costs=costs,
+        calendars=calendars,
+        base_currency=limits.base_currency,
+        fx_conversion_cost_pct=limits.fx_conversion_cost_pct,
+        max_rate_age_weekdays=limits.max_rate_age_weekdays,
+        benchmarks_dir=data_dir / BENCHMARKS_DIR,
+        environ=environ,
     )
 
 

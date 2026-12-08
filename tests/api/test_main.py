@@ -1,6 +1,7 @@
 """Startup: the bind check, the token, and the mode wired into the store."""
 
 import shutil
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from finaethrex.api import FixedClock
 from finaethrex.api.main import build, main
 from finaethrex.api.security import DashboardConfigError, check_bind
+from finaethrex.screener.calendar import TradingCalendar
 from tests.api.helpers import NOW, TOKEN
 
 CONFIG = Path(__file__).resolve().parents[2] / "config"
@@ -81,3 +83,22 @@ def test_the_store_gets_allow_live_from_the_trading_mode(tmp_path, file_live, en
     assert app.state.deps.mode.live is live
     assert app.state.deps.store.allow_live is live
     app.state.deps.store.conn.close()
+
+
+def test_the_ledger_is_set_up_from_the_committed_config(tmp_path):
+    from finaethrex.api.main import ledger_setup
+    from finaethrex.risk import load_limits
+
+    config = Path(__file__).resolve().parents[2] / "config"
+    limits = load_limits(config / "risk_limits.toml")
+    calendars = {"LSE": TradingCalendar([]), "US": TradingCalendar([])}
+    env = {"FINAETHREX_PUBLISHER": "Example Operator Ltd"}
+    setup = ledger_setup(config, limits, calendars, tmp_path, env)
+    assert setup.rules.entry_window_sessions == 5
+    assert setup.costs.uk_stamp_duty_pct == Decimal("0.5")
+    assert setup.fx_conversion_cost_pct == limits.fx_conversion_cost_pct
+    assert setup.benchmarks_dir == tmp_path / "benchmarks"
+    assert setup.environ == env
+    assert ledger_setup(config, limits, None, tmp_path, env) is None
+    assert ledger_setup(config, limits, calendars, None, env) is None
+    assert ledger_setup(tmp_path, limits, calendars, tmp_path, env) is None  # no ledger.toml

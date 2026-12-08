@@ -1,0 +1,66 @@
+{% from "_ui.html" import card, missing %}
+{#- The outcome ledger (docs/design/outcome-ledger.md, L3): what a proposal would have
+    done if placed, simulated on daily prices. Every figure comes from the store and the
+    data source through finaethrex.ledger.build; when one is missing, its reason is shown
+    in its place. Figures after estimated costs come first, then before costs. -#}
+
+{% set ENDED = {
+  "target": "Reached the target",
+  "target_gap": "Opened above the target",
+  "stop": "Hit the stop",
+  "stop_gap": "Opened below the stop",
+  "time_limit": "Closed at the time limit",
+  "open": "Still open",
+  "pending": "Waiting for its entry window",
+  "cancelled": "Cancelled: opened at or below the stop before a fill",
+  "not_filled": "Not filled within the entry window",
+  "not_simulated": "Not simulated",
+} %}
+
+{% macro ended(o) -%}
+{%- if o is none -%}—{%- elif o.result is none -%}Not simulated{%- else -%}{{ ENDED[o.result.ended.value] }}{%- endif -%}
+{%- endmacro %}
+
+{% macro signed(fraction) -%}
+<span class="num {{ fraction | tone }}">{{ (fraction * 100) | signed_pct }}</span>
+{%- endmacro %}
+
+{#- One line of the symbol page's proposals table. -#}
+{% macro short(o) -%}
+{%- if o is none -%}—{%- elif o.result is none -%}{{ missing("Not simulated: " ~ o.reason) }}
+{%- else -%}{% set r = o.result %}{{ ended(o) }}{% if r.return_after_costs is not none %}<span class="cell-sub">{{ signed(r.return_after_costs) }} after estimated costs · {{ signed(r.return_before_costs) }} before</span>{% elif r.reason %}<span class="cell-sub">{{ r.reason }}</span>{% endif %}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro if_placed(o, rules) -%}
+{% call card("If it had been placed", id="if-placed", aside="simulated on daily prices") %}
+{% if o is none %}
+{{ missing("The outcome ledger is not set up: it needs the data directory, the market calendars and config/ledger.toml.") }}
+{% elif o.result is none %}
+<p><strong>Not simulated</strong>: {{ o.reason }}.</p>
+{% else %}{% set r = o.result %}
+<p class="ledger-outcome"><strong>{{ ended(o) }}</strong>{% if r.reason %}: {{ r.reason }}{% endif %}{% if r.ambiguous %} <span class="muted">(the same day went through both the stop and the target; counted as the stop)</span>{% endif %}</p>
+{% if r.ended.value != "not_simulated" %}
+<dl class="strip">
+  <div><dt>Entry</dt><dd>{% if r.entry_date %}{{ r.entry_price | money(o.currency) }}<span class="cell-sub">{{ r.entry_date | day }}, day {{ r.fill_day }} of {{ rules.entry_window_sessions }}, {{ "at the open" if r.entry_at.value == "open" else "at the limit" }}</span>{% else %}{{ missing("No fill; first possible day " ~ (o.terms.earliest_fill | day)) }}{% endif %}</dd></div>
+  <div><dt>{{ "Exit" if r.exit_date else "Last close" }}</dt><dd>{% if r.exit_date %}{{ r.exit_price | money(o.currency) }}<span class="cell-sub">{{ r.exit_date | day }}</span>{% elif r.mark_date %}{{ r.mark_price | money(o.currency) }}<span class="cell-sub">{{ r.mark_date | day }}</span>{% else %}—{% endif %}</dd></div>
+  <div><dt>Return after estimated costs</dt><dd>{% if r.return_after_costs is not none %}{{ signed(r.return_after_costs) }}<span class="cell-sub">{{ o.profit_after | signed_money(o.currency) }} on {{ o.qty | number }} shares</span>{% else %}—{% endif %}</dd></div>
+  <div><dt>Return before costs</dt><dd>{% if r.return_before_costs is not none %}{{ signed(r.return_before_costs) }}<span class="cell-sub">{{ o.profit_before | signed_money(o.currency) }}</span>{% else %}—{% endif %}</dd></div>
+  {% if r.r_after_costs is not none %}<div><dt>In R (risk per share)</dt><dd><span class="num">{{ r.r_after_costs | number(2) }}</span><span class="cell-sub">{{ r.r_before_costs | number(2) }} before costs</span></dd></div>{% endif %}
+  {% if o.pounds %}<div><dt>In pounds</dt><dd>{% if o.pounds.after is not none %}{{ o.pounds.after | signed_money("GBP") }}<span class="cell-sub">{{ o.pounds.before | signed_money("GBP") }} before costs; {{ o.pounds.pair }} {{ o.pounds.entry_rate.rate }} on {{ o.pounds.entry_rate.date | day }}, {{ o.pounds.exit_rate.rate }} on {{ o.pounds.exit_rate.date | day }}</span>{% else %}{{ missing(o.pounds.reason) }}{% endif %}</dd></div>{% endif %}
+</dl>
+{% if o.benchmarks %}
+<h3 class="small">Over the same days</h3>
+<ul class="ledger-benchmarks">
+  {% for b in o.benchmarks %}
+  <li><strong>{{ b.name }}</strong>: {% if b.window %}{{ signed(b.window.change) }} <span class="muted small">close {{ b.window.start_date | day }} to close {{ b.window.end_date | day }}</span>{% else %}{{ missing(b.reason) }}{% endif %}{% if b.stale %} <span class="muted small">({{ b.stale }})</span>{% endif %}{% if b.notice %}<br><span class="muted small">{{ b.notice }}</span>{% endif %}</li>
+  {% endfor %}
+  {% if o.excess_after is not none %}<li>Against the tracker: {{ signed(o.excess_after) }} after estimated costs, {{ signed(o.excess_before) }} before</li>{% endif %}
+</ul>
+<p class="muted small">The tracker's figures include reinvested dividends and the trades don't yet, so the comparison is slightly unfair to the trades.</p>
+{% endif %}
+{% endif %}
+<p class="muted small">Simulated on daily prices from the first session after the run finished ({{ o.terms.earliest_fill | day }}), up to {{ o.evaluate_to | day }}: an estimate of what the order would have done, not a fill. Estimated costs: {{ o.cost_notes | join("; ") }}.</p>
+{% endif %}
+{% endcall %}
+{%- endmacro %}
