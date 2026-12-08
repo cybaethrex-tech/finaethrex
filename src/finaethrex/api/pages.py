@@ -790,6 +790,7 @@ class Portfolio:
     loss_pct: Decimal | None
     curve: charts.Frame
     valued_from: datetime | None = None  # the snapshot's time, when valued from it
+    allocation_reason: str | None = None  # why there is no allocation chart
 
 
 def snapshots(store: Store) -> list:
@@ -833,6 +834,11 @@ def portfolio(
     rows, sort, direction = workspace.sort_rows(rows, workspace.SORT_KEYS, sort, direction)
     note = equity_note(snapshot)
     alloc = None if spread is None else holdings.allocation(spread)
+    alloc_reason = None
+    if spread is not None:
+        note = holdings.equity_note(spread, snapshot.run_id if snapshot else None)
+        if alloc is None:
+            alloc_reason = holdings.not_positive(spread)
     loss = reason = pct = None
     if snapshot is not None:
         base = snapshot.currency
@@ -852,7 +858,8 @@ def portfolio(
                 reason = workspace.mixed_reason(figures, base)
             else:
                 loss = figures[base]
-                pct = loss / snapshot.equity * 100 if snapshot.equity else None
+                whole = snapshot.equity if spread is None else spread.equity  # the cards'
+                pct = loss / whole * 100 if whole > 0 else None
     points, currency = equity_points(store)
     return Portfolio(
         note,
@@ -865,6 +872,7 @@ def portfolio(
         pct,
         charts.equity_curve(points, currency),
         None if spread is None else spread.from_snapshot,
+        alloc_reason,
     )
 
 

@@ -10,7 +10,7 @@
   <div class="span-12">{{ alert("warn", "No account snapshot is recorded.", "The portfolio appears after the first run that reaches its snapshot step.") }}</div>
   {% else %}
   {{ valued_from_snapshot(pf.valued_from) }}
-  <div class="span-12">{% if pf.note.uncounted %}{{ equity_note(pf.note) }}{% else %}<div class="muted">{{ term("equity_used_for_risk") }}: <strong class="num">{{ pf.note.equity | money(pf.note.currency) }}</strong>, every holding counted. From the snapshot taken {{ pf.note.taken_at | stamp }}.</div>{% endif %}</div>
+  <div class="span-12">{% if pf.note.uncounted %}{{ equity_note(pf.note) }}{% else %}<div class="muted">{{ term("equity_used_for_risk") }}: <strong class="num">{{ pf.note.equity | money(pf.note.currency) }}</strong>, every holding counted. {% if pf.note.live %}Measured {{ pf.note.taken_at | stamp }}, as the risk gate would measure an order now.{% else %}From the snapshot taken {{ pf.note.taken_at | stamp }}.{% endif %}</div>{% endif %}</div>
 
   {% call card("Positions", span=12, id="positions", aside=(pf.rows | length) ~ " held") %}
   {% if pf.rows %}
@@ -56,7 +56,7 @@
 
   {% call card("Allocation", span=8, id="allocation") %}
   {% if pf.allocation and pf.allocation.donut %}{{ donut_chart(pf.allocation, "allocation", shell.as_of if shell else none) }}{% elif pf.allocation %}{{ bars_chart(pf.allocation, "allocation", shell.as_of if shell else none) }}{% endif %}
-  {% if not pf.allocation %}{{ empty("No account state to value the holdings from.") }}{% endif %}
+  {% if pf.allocation_reason %}{{ missing(pf.allocation_reason) }}{% elif not pf.allocation %}{{ empty("No account state to value the holdings from.") }}{% endif %}
   {% endcall %}
 
   {% if holdings %}

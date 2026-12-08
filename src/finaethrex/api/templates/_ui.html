@@ -79,7 +79,7 @@
     {%- if tile.spark %}{{ sparkline(tile.spark) }}{% endif -%}
   </dd>
   {% if tile.note %}<span class="tile-stamp">{{ tile.note }}</span>{% endif %}
-  {% if tile.spark %}<span class="tile-stamp">Line: the last {{ tile.spark.count }} snapshots</span>{% endif %}
+  {% if tile.spark %}<span class="tile-stamp">{% if tile.live %}{% set n = tile.spark.count - 1 %}Line: the last {{ n }} snapshot{{ "s" if n != 1 }}, then now{% else %}Line: the last {{ tile.spark.count }} snapshots{% endif %}</span>{% endif %}
   {% if as_of %}<span class="tile-stamp">as of {{ as_of }}</span>{% endif %}
 </div>
 {%- endmacro %}
@@ -131,7 +131,7 @@
       {%- endif %}{{ help(u.term) }}</li>
     {% endfor %}
   </ul>
-  <p class="muted small">From the account snapshot taken {{ note.taken_at | stamp }}{% if note.run_id %} by run #{{ note.run_id }}{% endif %}.</p>
+  <p class="muted small">{% if note.live %}Measured {{ note.taken_at | stamp }}, as the risk gate would measure an order now, from the account{% else %}From the account snapshot taken {{ note.taken_at | stamp }}{% if note.run_id %} by run #{{ note.run_id }}{% endif %}{% endif %}.</p>
 </div>
 {%- endif -%}
 {%- endmacro %}

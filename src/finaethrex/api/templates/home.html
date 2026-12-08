@@ -43,7 +43,7 @@
   {{ valued_from_snapshot(h.valued_from) }}
   {% if h.tiles %}
   <dl class="tiles span-12" aria-label="Account">
-    {% for t in h.tiles %}{{ stat_tile(t, cur, h.note.taken_at | stamp if h.note else none) }}{% endfor %}
+    {% for t in h.tiles %}{{ stat_tile(t, cur, t.as_of | stamp if t.as_of else none) }}{% endfor %}
   </dl>
   {% if h.note and h.note.uncounted %}<div class="span-12">{{ equity_note(h.note) }}</div>{% endif %}
   {% else %}

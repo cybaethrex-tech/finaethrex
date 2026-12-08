@@ -199,7 +199,7 @@ class PositionRow:
 # figure totals only the account's (base) currency, and when others are present it is
 # withheld, with each currency's own figure in the reason. Converting at a rate, with the
 # rate and its date shown, is for a later change.
-CURRENCY_NOUNS = {"GBP": "pounds", "USD": "US dollars", "EUR": "euros"}
+CURRENCY_NOUNS = holdings.CURRENCY_NOUNS
 CURRENCY_ADJECTIVES = {"GBP": "pound", "USD": "US dollar", "EUR": "euro"}
 
 
@@ -344,6 +344,8 @@ class Tile:
     reason: str | None = None
     note: str | None = None
     spark: charts.Spark | None = None  # the recorded history, when there is one
+    as_of: datetime | None = None  # when its figure is from
+    live: bool = False  # its line ends at a value measured now, after the snapshots
 
 
 SPARK_SNAPSHOTS = 30  # the newest snapshots a tile's sparkline joins
@@ -353,6 +355,19 @@ def home_tiles_history(store: Store) -> dict[str, charts.Spark]:
     """A sparkline per account tile that has a recorded history: equity, cash and
     invested (equity less cash) at each of the newest snapshots in the latest snapshot's
     currency. Profit or loss has no stored history, so it gets none."""
+    sparks = {term: charts.sparkline(points) for term, points in home_tiles_points(store).items()}
+    return {term: spark for term, spark in sparks.items() if spark is not None}
+
+
+def ending_at(points: list[charts.Point], when: datetime, value: Decimal) -> list[charts.Point]:
+    """The recorded points up to ``when``, then the tile's own value at ``when``: a
+    snapshot's point at that very time (the fallback's) is replaced by it, so the line
+    always ends at the figure the tile shows."""
+    return [p for p in points if p.when < when] + [charts.Point(when, value)]
+
+
+def home_tiles_points(store: Store) -> dict[str, list[charts.Point]]:
+    """The recorded history behind each account tile's line."""
     rows = store.conn.execute(
         "SELECT taken_at, currency, cash, equity FROM account_snapshots"
         " ORDER BY taken_at DESC, id DESC LIMIT ?",
@@ -366,13 +381,11 @@ def home_tiles_history(store: Store) -> dict[str, charts.Spark]:
         for t, c, cash, equity in reversed(rows)
         if c == currency
     ]
-    series = {
+    return {
         "equity_used_for_risk": [charts.Point(t, e) for t, _, e in snaps],
         "cash": [charts.Point(t, c) for t, c, _ in snaps],
         "invested": [charts.Point(t, e - c) for t, c, e in snaps],
     }
-    sparks = {term: charts.sparkline(points) for term, points in series.items()}
-    return {term: spark for term, spark in sparks.items() if spark is not None}
 
 
 @dataclass(frozen=True)
@@ -619,10 +632,7 @@ def meters(
     )
     cash_limit, size_limit = f"{limits.min_cash_buffer_pct}%", f"{limits.max_position_pct}%"
     if equity <= 0:
-        why = (
-            f"Not measured: the equity used for risk is {fmt.money(equity, currency)}, "
-            "not above zero, so no share of it can be shown. The risk gate blocks every entry."
-        )
+        why = holdings.not_positive(b)
         out.append(Meter("cash_buffer", fmt.MISSING, cash_limit, None, False, why, "minimum"))
         out.append(Meter("largest_position", fmt.MISSING, size_limit, None, False, why))
         return tuple(out)
@@ -787,15 +797,19 @@ def home(
     if sh.latest is None and snapshot is None:
         return Home(True, None, (), (), (), [], "symbol", "asc", None, 0)
     note = equity_note(snapshot)
+    if spread is not None and snapshot is not None:  # the same measure as the cards
+        note = holdings.equity_note(spread, snapshot.run_id)
     rows = with_trends(position_rows(store, snapshot, provider), provider, today)
     rows, sort, direction = sort_rows(rows, SORT_KEYS, sort, direction)
     tiles: list[Tile] = []
     if snapshot is not None:
+        live = spread is not None and spread.from_snapshot is None
         if spread is not None:  # as the gate measures it: the holdings card's figures
             equity, cash = spread.equity, spread.cash.counted
-            measured = None if spread.from_snapshot else "Measured now, as the risk gate would"
+            when = spread.from_snapshot or spread.measured_at
         else:
-            equity, cash, measured = snapshot.equity, snapshot.cash, None
+            equity, cash, when = snapshot.equity, snapshot.cash, snapshot.taken_at
+        measured = "Measured now, as the risk gate would" if live else None
         invested = equity - cash
         basis = cost_basis(store)
         counted = [r for r in rows if r.kind == "counted"]
@@ -822,18 +836,19 @@ def home(
                 total_reason = mixed_reason(figures, snapshot.currency, signed=True)
             else:
                 total = figures.get(snapshot.currency, Decimal(0))
-        history = home_tiles_history(store)
+        history = home_tiles_points(store)
+
+        def account_tile(term: str, value: Decimal, note: str | None = None) -> Tile:
+            line = charts.sparkline(ending_at(history.get(term, []), when, value))
+            return Tile(term, value, note=note, spark=line, as_of=when, live=live)
+
+        taken = snapshot.taken_at
         tiles = [
-            Tile(
-                "equity_used_for_risk",
-                equity,
-                note=measured,
-                spark=history.get("equity_used_for_risk"),
-            ),
-            Tile("cash", cash, spark=history.get("cash")),
-            Tile("invested", invested, spark=history.get("invested")),
-            Tile("pnl_today", None, "signed_money", TODAY_UNKNOWN),
-            Tile("pnl_total", total, "signed_money", total_reason),
+            account_tile("equity_used_for_risk", equity, measured),
+            account_tile("cash", cash),
+            account_tile("invested", invested),
+            Tile("pnl_today", None, "signed_money", TODAY_UNKNOWN, as_of=taken),
+            Tile("pnl_total", total, "signed_money", total_reason, as_of=taken),
         ]
     waiting, expired = awaiting(store)
     return Home(

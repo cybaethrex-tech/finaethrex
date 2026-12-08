@@ -7,6 +7,7 @@ of the chart with its reason. So the Allocation total is always the holdings car
 "Equity used for risk", and so is the Largest position meter's measure.
 """
 
+import dataclasses
 import re
 from datetime import date, timedelta
 from decimal import Decimal
@@ -15,10 +16,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from finaethrex.account import AccountUnavailable, SnapshotAccountProvider
-from finaethrex.api import FixedClock, create_app, holdings, pages, workspace
+from finaethrex.api import FixedClock, charts, create_app, holdings, pages, workspace
 from finaethrex.api import format as fmt
 from finaethrex.api.holdings import measure
-from finaethrex.risk import ExchangeRate, Position, equity_for_risk
+from finaethrex.risk import AccountState, ExchangeRate, Position, equity_for_risk
 from finaethrex.risk.fx import conversions
 from tests.api.helpers import BASE, LIMITS, NOW, PAPER, TOKEN, ZONE, login, make_client
 from tests.api.test_holdings_breakdown import (
@@ -334,7 +335,8 @@ def test_the_home_tile_says_when_it_is_from_the_snapshot():
         login(client)
         shown = text(client.get("/").text)
     assert shown.count(FROM_SNAPSHOT) == 1
-    assert "whether each is stale, are as of that snapshot" in shown
+    assert "whether each price is stale are as of that snapshot" in shown
+    assert "exchange rates are judged fresh or expired as of now" in shown
     assert fmt.money(b.equity, "GBP") in shown and fmt.money(Decimal(70000), "GBP") not in shown
 
 
@@ -352,3 +354,126 @@ def test_the_largest_position_meter_sizes_a_stale_holding_as_the_gate_does():
     state = account(AZN, STALE)
     gate = STALE.last_price * STALE.qty / equity_for_risk(state, LIMITS, NOW) * 100
     assert meters_of(store)["largest_position"].used_text == f"{gate:.2f}%"
+
+
+# round 4: tile times and lines, the Portfolio header, equity not above zero ------------------
+
+
+def two_snapshots(positions, rates, equity=Decimal(70000)):
+    store = empty_store()
+    for minutes, eq in ((60 * 24, Decimal(65000)), (1, equity)):
+        store.add_snapshot(
+            taken_at=NOW - timedelta(minutes=minutes),
+            currency="GBP",
+            cash=Decimal(50000),
+            equity=eq,
+            positions=positions,
+            fx_rates=rates,
+        )
+    return store
+
+
+def home_view(store, provider=None):
+    return workspace.home(
+        store,
+        limits=LIMITS,
+        account=provider or SnapshotAccountProvider(store, ZONE),
+        provider=None,
+        now=NOW,
+        today=NOW.date(),
+    )
+
+
+ACCOUNT_TILES = ("equity_used_for_risk", "cash", "invested")
+
+
+def test_live_account_tiles_are_stamped_now_and_their_lines_end_at_the_value():
+    store = two_snapshots((AZN, BIG), (RATE,))
+    b = measure(account(AZN, BIG, rates=(RATE,)), LIMITS, where, NOW)
+    view = home_view(store)
+    tiles = {t.term: t for t in view.tiles}
+    shown = {"equity_used_for_risk": b.equity, "cash": Decimal(50000)}
+    shown["invested"] = b.equity - Decimal(50000)
+    history = workspace.home_tiles_points(store)
+    for term in ACCOUNT_TILES:
+        t = tiles[term]
+        assert t.as_of == NOW and t.value == shown[term], term
+        expected = workspace.ending_at(history[term], NOW, shown[term])
+        assert expected[-1] == charts.Point(NOW, shown[term])
+        assert t.spark == charts.sparkline(expected), term
+    snap = store.latest_snapshot().taken_at
+    assert tiles["pnl_today"].as_of == snap  # not a measure of the account now
+
+
+def test_fallback_account_tiles_are_stamped_with_the_snapshot_and_end_at_the_value():
+    store = two_snapshots((AZN, BIG), (RATE,))
+    snap = store.latest_snapshot().taken_at
+    b = measure(account(AZN, BIG, rates=(RATE,)), LIMITS, where, NOW)
+    view = home_view(store, Unreadable())
+    tiles = {t.term: t for t in view.tiles}
+    history = workspace.home_tiles_points(store)
+    t = tiles["equity_used_for_risk"]
+    assert t.as_of == snap and t.value == b.equity and t.note is None
+    expected = workspace.ending_at(history["equity_used_for_risk"], snap, b.equity)
+    assert len(expected) == len(history["equity_used_for_risk"])  # the snapshot's own point
+    assert t.spark == charts.sparkline(expected)
+
+
+@pytest.mark.parametrize("live", [True, False], ids=["live", "fallback"])
+@pytest.mark.parametrize("positions, rates", CASES.values(), ids=CASES.keys())
+def test_portfolio_header_equity_is_the_cards_total(positions, rates, live):
+    store = snapshot_store(positions, rates, equity=Decimal(70000))  # its own figure
+    b = measure(account(*positions, rates=rates), LIMITS, where, NOW)
+    spread = holdings.breakdown(
+        SnapshotAccountProvider(store, ZONE) if live else Unreadable(),
+        LIMITS,
+        where,
+        NOW,
+        store.latest_snapshot(),
+    )
+    view = pages.portfolio(store, None, spread=spread)
+    assert view.note.equity == b.equity
+    assert view.note.taken_at == (NOW if live else store.latest_snapshot().taken_at)
+    assert {u.position.symbol for u in view.note.uncounted} == {n.symbol for n in b.not_counted}
+    with client_with(store, SnapshotAccountProvider(store, ZONE) if live else Unreadable()) as c:
+        login(c)
+        shown = text(c.get("/portfolio").text)
+    # the stored figure is only in the Equity card's history, dated as that snapshot's
+    assert fmt.money(Decimal(70000), "GBP") not in shown[: shown.index("Equity used for risk at")]
+    assert f"{fmt.money(b.equity, 'GBP')} equity used for risk" in allocation_card(shown)
+    assert equity_used(shown) == fmt.money(b.equity, "GBP")
+
+
+def test_allocation_without_positive_equity_shows_no_shares():
+    old = ExchangeRate("GBPUSD", Decimal("1.25"), NOW.date() - timedelta(days=30))
+    state = AccountState(
+        cash=Decimal(-1000),
+        positions=(BIG,),
+        start_of_day_equity=Decimal(1),
+        pnl_today=Decimal(0),
+        fx_rates=(old,),
+    )
+    b = measure(state, LIMITS, where, NOW)
+    assert b.equity < 0
+    assert holdings.allocation(b) is None
+    assert "Not measured" in holdings.not_positive(b)
+    store = snapshot_store((BIG,), (old,), cash=Decimal(-1000), equity=Decimal(15000))
+    with client_with(store, SnapshotAccountProvider(store, ZONE)) as c:
+        login(c)
+        card = text(c.get("/portfolio").text)
+    card = card[card.index("Allocation") :].split("Holdings by country")[0]
+    assert "Not measured" in card and "%" not in card
+
+
+def test_not_added_uses_the_currency_noun():
+    """An account in US dollars holding a share in pounds without a USDGBP rate."""
+    usd = dataclasses.replace(LIMITS, base_currency="USD")
+    state = AccountState(
+        cash=Decimal(1000),
+        positions=(AZN,),
+        start_of_day_equity=Decimal(1000),
+        pnl_today=Decimal(0),
+    )
+    b = measure(state, usd, where, NOW)
+    note = " ".join(holdings.allocation(b).notes)
+    assert "not added to US dollars" in note

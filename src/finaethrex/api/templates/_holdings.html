@@ -68,7 +68,7 @@
 
 {#- Said once per page, above its cards, when the account could not be read now. -#}
 {% macro valued_from_snapshot(at) -%}
-{% if at %}<div class="span-12">{{ alert("warn", "Valued from the account snapshot taken " ~ (at | stamp) ~ ", because the account could not be read now.", "Cash, holdings, the equity used for risk and the limits in use are as of that snapshot; prices, and whether each is stale, are as of that snapshot too.") }}</div>{% endif %}
+{% if at %}<div class="span-12">{{ alert("warn", "Valued from the account snapshot taken " ~ (at | stamp) ~ ", because the account could not be read now.", "Cash, holdings, prices and whether each price is stale are as of that snapshot; its exchange rates are judged fresh or expired as of now, as the risk gate would judge them.") }}</div>{% endif %}
 {%- endmacro %}
 
 {% macro rates_note(b) -%}
