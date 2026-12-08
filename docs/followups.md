@@ -201,3 +201,12 @@ Rated below important. One line each.
 - `test_screen_reader_text_takes_no_room` crashes with AttributeError if the `.sr-only` rule is renamed or combined; assert the match first.
 - The scroll-box guard only reads overflow auto/scroll in app.css; inline styles, login.css and `max-height` with `overflow: hidden/clip` aren't checked.
 - `.sr-only` still hides with the deprecated `clip` alone; add `clip-path: inset(50%)`. (Pre-existing.)
+
+## From the review of PR #48 (database backups)
+
+- One broken foreign key in the live database makes every backup fail from then on (a faithful copy has the same violation); fail only on violations the source doesn't have, or say plainly the source is the problem.
+- A second run deletes a running backup's temp file; take a lock (`flock`) or only delete temp files older than a set age.
+- After the database moves, its old copies (old path hash) are never pruned; document it and write the resolved path into the sidecar.
+- A `--dest` written with `..` through the repo folder is refused though it resolves outside; test only the resolved path.
+- Two runs in the same UTC second: the second fails; add a counter or treat it as success.
+- A leftover sidecar without its copy is overwritten silently; check it too.
