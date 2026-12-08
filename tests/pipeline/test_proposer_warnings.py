@@ -24,3 +24,12 @@ def test_the_proposers_warnings_are_in_the_runs_notes(monkeypatch):
     result = run(new_store())
     assert result.run.status.value == "succeeded"
     assert WARNING in result.notes
+
+
+def test_a_market_without_a_calendar_does_not_fail_the_proposer_step(monkeypatch):
+    """The pipeline gives the proposer a calendar only for the markets it has one for;
+    a missing one must not fail the run (no exit would be proposed)."""
+    monkeypatch.setattr(weekly, "MARKETS", {"LSE": weekly.MARKETS["LSE"]})
+    result = run(new_store())
+    assert result.run.status.value == "succeeded"
+    assert result.proposer is not None

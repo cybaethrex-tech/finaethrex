@@ -213,9 +213,10 @@ def _check_inputs(
     config.check_against(limits)
     if not isinstance(calendars, Mapping):
         raise ProposerInputError("calendars must be a mapping of market to TradingCalendar")
-    for market in MARKETS:
-        if not isinstance(calendars.get(market), TradingCalendar):
-            raise ProposerInputError(f"calendars must have a TradingCalendar for {market}")
+    # Only London's calendar is required: it is the run's own. Another market without
+    # one has its entries skipped (calendar_not_covered); its exits need no calendar.
+    if not isinstance(calendars.get(BASE_MARKET), TradingCalendar):
+        raise ProposerInputError(f"calendars must have a TradingCalendar for {BASE_MARKET}")
     if not isinstance(bars, Mapping):
         raise ProposerInputError("bars must be a mapping of symbol to a sequence of Bar")
     if not isinstance(account, AccountState):
@@ -268,7 +269,8 @@ def propose(
 ) -> ProposerSummary:
     """Build, gate and log the run's proposals. Same inputs, same proposals, same order.
 
-    ``calendars`` has each market's trading calendar; ``market_dates`` each other
+    ``calendars`` has each market's trading calendar (London's is required; a market
+    without one has its entries skipped, never its exits); ``market_dates`` each other
     market's date (``as_of`` is London's, the run's)."""
     days = _check_inputs(
         store, run_id, bars, account, limits, config, calendars, as_of, market_dates, now
@@ -388,8 +390,14 @@ def propose(
             detail = "foreign exposure cannot be measured: a foreign holding has no fresh rate"
             skip(a, SkipReason.FX_RATE_MISSING, detail)
             continue
+        m = market_of[a.id]
+        if not isinstance(calendars.get(m), TradingCalendar):
+            detail = f"no calendar for market {m}: its entries cannot be priced"
+            skip(a, SkipReason.CALENDAR_NOT_COVERED, detail)
+            if detail not in warnings:
+                warnings.append(detail)
+            continue
         try:
-            m = market_of[a.id]
             prices = price_entry(known[a.symbol], config, calendars[m], days[m], m)
         except _Skipped as exc:
             skip(a, exc.reason, exc.detail)

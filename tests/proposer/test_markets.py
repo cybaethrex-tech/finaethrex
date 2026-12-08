@@ -231,8 +231,8 @@ def test_a_sell_with_us_entries_off_exits_even_without_a_snapshot(scenario):
 @pytest.mark.parametrize(
     ("changes", "match"),
     [
-        ({"calendars": {"LSE": CALENDAR}}, "calendars must have a TradingCalendar for US"),
-        ({"calendars": {**CALENDARS, "US": "nyse"}}, "for US"),
+        ({"calendars": {"US": US_CALENDAR}}, "calendars must have a TradingCalendar for LSE"),
+        ({"calendars": {**CALENDARS, "LSE": "lse"}}, "for LSE"),
         ({"market_dates": {"US": date(2026, 11, 30)}}, "after the run's as_of"),
         ({"market_dates": {"XETRA": date(2026, 11, 25)}}, "unknown market XETRA"),
         ({"market_dates": {"US": "2026-11-25"}}, "the US date must be a date"),
@@ -312,3 +312,26 @@ def test_a_london_gap_inside_the_window_skips_the_entry_not_the_exits(scenario):
     assert [(p.symbol, p.order.intent) for p in summary.proposals] == [("ZZZ", "exit")]
     assert skips(summary) == [("AAA", SkipReason.CALENDAR_NOT_COVERED)]
     assert "no holidays are listed for 2025" in summary.warnings[0]
+
+
+@pytest.mark.parametrize("us", [None, "nyse", "missing"])
+def test_a_market_without_a_calendar_skips_only_its_entries(scenario, us):
+    """One missing piece never blocks exits: with no US calendar the US buy is skipped
+    with a warning, while the US holding's agreed sell and the London buy go ahead."""
+    _one_slot_left(scenario)
+    calendars = {"LSE": CALENDAR} if us == "missing" else {"LSE": CALENDAR, "US": us}
+    summary = scenario.propose(calendars=calendars)
+    assert [(p.symbol, p.order.intent) for p in summary.proposals] == [
+        ("AAPL.US", "exit"),
+        ("AAA", "entry"),
+    ]
+    (skip,) = summary.skipped
+    assert (skip.symbol, skip.reason, skip.market) == (
+        "MSFT.US",
+        SkipReason.CALENDAR_NOT_COVERED,
+        "US",
+    )
+    assert skip.detail == "no calendar for market US: its entries cannot be priced"
+    assert summary.warnings == (skip.detail,)
+    stored = {p.order.symbol: p for p in scenario.store.get_proposals(scenario.run.id)}
+    assert (stored["AAPL.US"].market, stored["AAPL.US"].order.currency) == ("US", "USD")
