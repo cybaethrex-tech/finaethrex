@@ -15,10 +15,11 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from finaethrex.account import AccountProvider, AccountUnavailable
-from finaethrex.api import charts, queries
+from finaethrex.account import AccountProvider
+from finaethrex.api import charts, holdings, queries
 from finaethrex.api import format as fmt
 from finaethrex.api.equity import EquityNote, equity_note, uncounted
+from finaethrex.api.listing import UNKNOWN, Listing
 from finaethrex.data import DataError, DataProvider
 from finaethrex.risk import Decision, RiskLimits
 from finaethrex.store import AccountSnapshot, FillSide, Run, RunStatus, Store
@@ -28,6 +29,7 @@ HUNDRED = Decimal(100)
 NO_FILLS = "No fills recorded: the broker module does not send orders yet."
 NO_DATA_DIR = "Names need the data source: start the dashboard with --data-dir."
 TODAY_UNKNOWN = "Not known: an account snapshot is taken once per run and holds no intraday P&L."
+UNREAD = "Not known: the account could not be read now."
 OLD_DATA_DAYS = 7  # data older than this many calendar days is called out on Home
 
 
@@ -197,7 +199,7 @@ class PositionRow:
 # figure totals only the account's (base) currency, and when others are present it is
 # withheld, with each currency's own figure in the reason. Converting at a rate, with the
 # rate and its date shown, is for a later change.
-CURRENCY_NOUNS = {"GBP": "pounds", "USD": "US dollars", "EUR": "euros"}
+CURRENCY_NOUNS = holdings.CURRENCY_NOUNS
 CURRENCY_ADJECTIVES = {"GBP": "pound", "USD": "US dollar", "EUR": "euro"}
 
 
@@ -342,6 +344,8 @@ class Tile:
     reason: str | None = None
     note: str | None = None
     spark: charts.Spark | None = None  # the recorded history, when there is one
+    as_of: datetime | None = None  # when its figure is from
+    live: bool = False  # its line ends at a value measured now, after the snapshots
 
 
 SPARK_SNAPSHOTS = 30  # the newest snapshots a tile's sparkline joins
@@ -351,6 +355,19 @@ def home_tiles_history(store: Store) -> dict[str, charts.Spark]:
     """A sparkline per account tile that has a recorded history: equity, cash and
     invested (equity less cash) at each of the newest snapshots in the latest snapshot's
     currency. Profit or loss has no stored history, so it gets none."""
+    sparks = {term: charts.sparkline(points) for term, points in home_tiles_points(store).items()}
+    return {term: spark for term, spark in sparks.items() if spark is not None}
+
+
+def ending_at(points: list[charts.Point], when: datetime, value: Decimal) -> list[charts.Point]:
+    """The recorded points up to ``when``, then the tile's own value at ``when``: a
+    snapshot's point at that very time (the fallback's) is replaced by it, so the line
+    always ends at the figure the tile shows."""
+    return [p for p in points if p.when < when] + [charts.Point(when, value)]
+
+
+def home_tiles_points(store: Store) -> dict[str, list[charts.Point]]:
+    """The recorded history behind each account tile's line."""
     rows = store.conn.execute(
         "SELECT taken_at, currency, cash, equity FROM account_snapshots"
         " ORDER BY taken_at DESC, id DESC LIMIT ?",
@@ -364,13 +381,11 @@ def home_tiles_history(store: Store) -> dict[str, charts.Spark]:
         for t, c, cash, equity in reversed(rows)
         if c == currency
     ]
-    series = {
+    return {
         "equity_used_for_risk": [charts.Point(t, e) for t, _, e in snaps],
         "cash": [charts.Point(t, c) for t, c, _ in snaps],
         "invested": [charts.Point(t, e - c) for t, c, e in snaps],
     }
-    sparks = {term: charts.sparkline(points) for term, points in series.items()}
-    return {term: spark for term, spark in sparks.items() if spark is not None}
 
 
 @dataclass(frozen=True)
@@ -422,6 +437,7 @@ class Home:
     direction: str
     panel: RunPanel | None
     expired: int
+    valued_from: datetime | None = None  # the snapshot's time, when the account was unread
 
 
 def awaiting(store: Store) -> tuple[list[queries.ProposalView], int]:
@@ -550,21 +566,28 @@ def _count(value: int) -> str:
     return f"{value:,}"
 
 
+def _no_listing(_symbol: str) -> Listing:
+    return UNKNOWN  # the meter needs no countries
+
+
 def meters(
     snapshot: AccountSnapshot | None,
     limits: RiskLimits,
     account: AccountProvider,
     now: datetime,
+    spread: holdings.Breakdown | None = None,
 ) -> tuple[Meter, ...]:
+    """The limits in use. Every share is of the one equity used for risk that the
+    holdings card and the Allocation chart show (api/holdings.py), measured from the
+    same state: the account now, or the snapshot when the account cannot be read."""
     if snapshot is None:
         return ()
-    try:
-        state = account.account_state(now)
-    except AccountUnavailable:
+    b = spread or holdings.breakdown(account, limits, _no_listing, now, snapshot)
+    if b is None or b.state is None:
         return ()
-    equity = snapshot.equity
+    state, equity, currency = b.state, b.equity, b.base
     out = []
-    held = len(snapshot.positions)
+    held = len(state.positions)
     out.append(
         Meter(
             "open_positions",
@@ -574,58 +597,77 @@ def meters(
             held > limits.max_open_positions,
         )
     )
-    week = sum(1 for o in state.placed_this_week if o.intent == "entry")
-    out.append(
-        Meter(
-            "new_trades_week",
-            _count(week),
-            _count(limits.max_new_trades_per_week),
-            Decimal(week) / limits.max_new_trades_per_week,
-            week > limits.max_new_trades_per_week,
+    if b.from_snapshot is not None:  # a snapshot holds no orders placed since
+        out.append(
+            Meter(
+                "new_trades_week",
+                fmt.MISSING,
+                _count(limits.max_new_trades_per_week),
+                None,
+                False,
+                reason=UNREAD,
+            )
         )
-    )
+    else:
+        week = sum(1 for o in state.placed_this_week if o.intent == "entry")
+        out.append(
+            Meter(
+                "new_trades_week",
+                _count(week),
+                _count(limits.max_new_trades_per_week),
+                Decimal(week) / limits.max_new_trades_per_week,
+                week > limits.max_new_trades_per_week,
+            )
+        )
     budget = state.start_of_day_equity * limits.max_daily_loss_pct / HUNDRED
     out.append(
         Meter(
             "daily_loss_budget",
             fmt.MISSING,
-            fmt.money(budget, snapshot.currency),
+            fmt.MISSING if b.from_snapshot else fmt.money(budget, currency),
             None,
             False,
-            reason=TODAY_UNKNOWN,
+            reason=UNREAD if b.from_snapshot else TODAY_UNKNOWN,
         )
     )
-    if equity > 0:
-        cash_pct = state.cash / equity * HUNDRED
-        out.append(
-            Meter(
-                "cash_buffer",
-                f"{cash_pct:.2f}%",
-                f"{limits.min_cash_buffer_pct}%",
-                min(Decimal(1), cash_pct / HUNDRED),
-                cash_pct < limits.min_cash_buffer_pct,
-                connector="minimum",
-            )
+    cash_limit, size_limit = f"{limits.min_cash_buffer_pct}%", f"{limits.max_position_pct}%"
+    if equity <= 0:
+        why = holdings.not_positive(b)
+        out.append(Meter("cash_buffer", fmt.MISSING, cash_limit, None, False, why, "minimum"))
+        out.append(Meter("largest_position", fmt.MISSING, size_limit, None, False, why))
+        return tuple(out)
+    cash_pct = state.cash / equity * HUNDRED
+    out.append(
+        Meter(
+            "cash_buffer",
+            f"{cash_pct:.2f}%",
+            cash_limit,
+            min(Decimal(1), cash_pct / HUNDRED),
+            cash_pct < limits.min_cash_buffer_pct,
+            connector="minimum",
         )
-        counted = [
-            p.last_price * p.qty
-            for p in snapshot.positions
-            if not p.stale and p.currency == snapshot.currency
-        ]
-        largest = max(counted, default=Decimal(0)) / equity * HUNDRED
-        if limits.max_position_pct > 0:
-            ratio = largest / limits.max_position_pct
-        else:  # a zero limit (no positions allowed): any holding fills the bar
-            ratio = Decimal(1) if largest > 0 else Decimal(0)
-        out.append(
-            Meter(
-                "largest_position",
-                f"{largest:.2f}%",
-                f"{limits.max_position_pct}%",
-                ratio,
-                largest > limits.max_position_pct,
-            )
+    )
+    big = b.largest
+    if big is None or big.pct is None or big.unmeasured:
+        names = ", ".join(big.unmeasured) if big else ""
+        why = f"Can't be measured: {names} {'has' if ',' not in names else 'have'} no fresh rate."
+        out.append(Meter("largest_position", fmt.MISSING, size_limit, None, False, why))
+        return tuple(out)
+    # As the gate's position-size check measures one: at the most it could be worth.
+    largest = big.pct
+    if limits.max_position_pct > 0:
+        ratio = largest / limits.max_position_pct
+    else:  # a zero limit (no positions allowed): any holding fills the bar
+        ratio = Decimal(1) if largest > 0 else Decimal(0)
+    out.append(
+        Meter(
+            "largest_position",
+            f"{largest:.2f}%",
+            size_limit,
+            ratio,
+            largest > limits.max_position_pct,
         )
+    )
     return tuple(out)
 
 
@@ -744,17 +786,31 @@ def home(
     today: date,
     sort: str = "symbol",
     direction: str = "asc",
+    spread: holdings.Breakdown | None = None,
 ) -> Home:
+    """``spread``: the page's one measure of the account (holdings.breakdown); measured
+    here when not given. The equity, cash and invested tiles and the meters take it."""
     sh = shell(store)
     snapshot = store.latest_snapshot()
+    if spread is None and snapshot is not None:
+        spread = holdings.breakdown(account, limits, _no_listing, now, snapshot)
     if sh.latest is None and snapshot is None:
         return Home(True, None, (), (), (), [], "symbol", "asc", None, 0)
     note = equity_note(snapshot)
+    if spread is not None and snapshot is not None:  # the same measure as the cards
+        note = holdings.equity_note(spread, snapshot.run_id)
     rows = with_trends(position_rows(store, snapshot, provider), provider, today)
     rows, sort, direction = sort_rows(rows, SORT_KEYS, sort, direction)
     tiles: list[Tile] = []
     if snapshot is not None:
-        invested = snapshot.equity - snapshot.cash
+        live = spread is not None and spread.from_snapshot is None
+        if spread is not None:  # as the gate measures it: the holdings card's figures
+            equity, cash = spread.equity, spread.cash.counted
+            when = spread.from_snapshot or spread.measured_at
+        else:
+            equity, cash, when = snapshot.equity, snapshot.cash, snapshot.taken_at
+        measured = "Measured now, as the risk gate would" if live else None
+        invested = equity - cash
         basis = cost_basis(store)
         counted = [r for r in rows if r.kind == "counted"]
         unrealised = [r.pnl for r in counted]
@@ -780,15 +836,19 @@ def home(
                 total_reason = mixed_reason(figures, snapshot.currency, signed=True)
             else:
                 total = figures.get(snapshot.currency, Decimal(0))
-        history = home_tiles_history(store)
+        history = home_tiles_points(store)
+
+        def account_tile(term: str, value: Decimal, note: str | None = None) -> Tile:
+            line = charts.sparkline(ending_at(history.get(term, []), when, value))
+            return Tile(term, value, note=note, spark=line, as_of=when, live=live)
+
+        taken = snapshot.taken_at
         tiles = [
-            Tile(
-                "equity_used_for_risk", snapshot.equity, spark=history.get("equity_used_for_risk")
-            ),
-            Tile("cash", snapshot.cash, spark=history.get("cash")),
-            Tile("invested", invested, spark=history.get("invested")),
-            Tile("pnl_today", None, "signed_money", TODAY_UNKNOWN),
-            Tile("pnl_total", total, "signed_money", total_reason),
+            account_tile("equity_used_for_risk", equity, measured),
+            account_tile("cash", cash),
+            account_tile("invested", invested),
+            Tile("pnl_today", None, "signed_money", TODAY_UNKNOWN, as_of=taken),
+            Tile("pnl_total", total, "signed_money", total_reason, as_of=taken),
         ]
     waiting, expired = awaiting(store)
     return Home(
@@ -796,10 +856,11 @@ def home(
         note=note,
         tiles=tuple(tiles),
         actions=actions(store, sh, snapshot, waiting, today),
-        meters=meters(snapshot, limits, account, now),
+        meters=meters(snapshot, limits, account, now, spread),
         positions=rows,
         sort=sort,
         direction=direction,
         panel=None if sh.latest is None else run_panel(store, sh.latest),
         expired=expired,
+        valued_from=None if spread is None else spread.from_snapshot,
     )

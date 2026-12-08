@@ -67,6 +67,7 @@ class EquityNote:
     taken_at: datetime
     run_id: int | None
     uncounted: tuple[Uncounted, ...]
+    live: bool = False  # measured from the account now, not from the snapshot
 
     def totals(self) -> list[tuple[str, Decimal]]:
         """Uncounted value per currency, never added across currencies."""

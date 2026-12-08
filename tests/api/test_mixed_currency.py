@@ -150,15 +150,14 @@ def test_portfolio_loss_at_the_stops_is_withheld_when_dollars_are_present(mixed)
     assert MIXED in text
 
 
-def test_portfolio_allocation_leaves_dollar_holdings_out_with_a_reason(mixed):
-    view = pages.portfolio(mixed, None)
-    labels = [b.label for b in view.allocation.rows]
-    assert "HLDA" in labels and "AAPL.US" not in labels
+def test_portfolio_allocation_adds_dollar_holdings_only_at_the_gates_rate(mixed):
+    """The snapshot's fresh GBPUSD rate: AAPL.US's $2,000.00 is a slice in pounds at the
+    gate's rate (tests/api/test_allocation_agrees.py), never $2,000.00 read as pounds."""
     with client_for(mixed) as client:
         text = client.get("/portfolio").text
-    assert "£2,000.00" not in text  # AAPL.US's $2,000.00 never printed as pounds
-    assert "$2,000.00" in text  # its own row still shows it, in dollars
-    assert "Not in the chart: AAPL.US, held in US dollars" in text
+    assert "£2,000.00" not in text
+    assert "$2,000.00" in text
+    assert "AAPL.US ($2,000.00) converted at GBPUSD 1.2500" in text
 
 
 # Performance: average win and loss -------------------------------------------------------------

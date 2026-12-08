@@ -12,12 +12,12 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from finaethrex.api import charts, heatmap, movers, queries, workspace
+from finaethrex.api import charts, heatmap, holdings, movers, queries, workspace
 from finaethrex.api.equity import EquityNote, equity_note
 from finaethrex.api.listing import LISTINGS, UNKNOWN, Listing
 from finaethrex.api.reasons import plain
 from finaethrex.data import DataError, DataProvider
-from finaethrex.risk import Decision
+from finaethrex.risk import Decision, RiskLimits
 from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.store import ApprovalDecision, Run, RunStatus, Store, StoreError
 
@@ -789,9 +789,8 @@ class Portfolio:
     loss_reason: str | None
     loss_pct: Decimal | None
     curve: charts.Frame
-    # Counted holdings in another currency: not in the allocation chart, whose shares
-    # are of the equity in the account's currency.
-    not_charted: tuple[workspace.PositionRow, ...] = ()
+    valued_from: datetime | None = None  # the snapshot's time, when valued from it
+    allocation_reason: str | None = None  # why there is no allocation chart
 
 
 def snapshots(store: Store) -> list:
@@ -817,24 +816,33 @@ def portfolio(
     sort: str = "symbol",
     direction: str = "asc",
     today: date | None = None,
+    spread: holdings.Breakdown | None = None,
+    limits: RiskLimits | None = None,
+    now: datetime | None = None,
 ) -> Portfolio:
+    """``spread``: the holdings card's breakdown (api/holdings.py). The Allocation chart
+    is drawn from it, so both value every holding alike, at the gate's own figures.
+    Without one, given the ``limits`` and ``now``, the latest snapshot is measured the
+    same way (holdings.measure)."""
     snapshot = store.latest_snapshot()
+    if spread is None and snapshot is not None and limits is not None and now is not None:
+        state = holdings.snapshot_state(snapshot)
+        spread = holdings.measure(state, limits, lambda _s: UNKNOWN, now, snapshot.taken_at)
     rows = workspace.position_rows(store, snapshot, provider)
     if today is not None:
         rows = workspace.with_trends(rows, provider, today)
     rows, sort, direction = workspace.sort_rows(rows, workspace.SORT_KEYS, sort, direction)
     note = equity_note(snapshot)
-    alloc = None
+    alloc = None if spread is None else holdings.allocation(spread)
+    alloc_reason = None
+    if spread is not None:
+        note = holdings.equity_note(spread, snapshot.run_id if snapshot else None)
+        if alloc is None:
+            alloc_reason = holdings.not_positive(spread)
     loss = reason = pct = None
-    not_charted: tuple[workspace.PositionRow, ...] = ()
     if snapshot is not None:
         base = snapshot.currency
         counted_rows = [r for r in rows if r.kind == "counted"]
-        # A holding counted at an exchange rate is valued in its own currency here: it
-        # is not drawn as a share of the equity, which is in the account's currency.
-        charted = [(r.symbol, r.value) for r in counted_rows if r.currency == base]
-        not_charted = tuple(r for r in counted_rows if r.currency != base)
-        alloc = charts.allocation(charted, snapshot.cash, snapshot.equity, base)
         if not counted_rows:
             loss, reason = Decimal(0), None
         elif any(r.stop is None for r in counted_rows):
@@ -850,7 +858,8 @@ def portfolio(
                 reason = workspace.mixed_reason(figures, base)
             else:
                 loss = figures[base]
-                pct = loss / snapshot.equity * 100 if snapshot.equity else None
+                whole = snapshot.equity if spread is None else spread.equity  # the cards'
+                pct = loss / whole * 100 if whole > 0 else None
     points, currency = equity_points(store)
     return Portfolio(
         note,
@@ -862,7 +871,8 @@ def portfolio(
         reason,
         pct,
         charts.equity_curve(points, currency),
-        not_charted,
+        None if spread is None else spread.from_snapshot,
+        alloc_reason,
     )
 
 

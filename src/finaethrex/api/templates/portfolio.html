@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_ui.html" import alert, badge, card, empty, equity_note, help, missing, pnl, sort_th, symbol, term %}
 {% from "_charts.html" import bars_chart, chart_frame, donut_chart, trend_cell %}
-{% from "_holdings.html" import holdings_full %}
+{% from "_holdings.html" import holdings_full, valued_from_snapshot %}
 {% block subtitle %}<p class="subtitle">What is held, how the equity used for risk is spread, what every stop would cost, and how equity has moved.</p>{% endblock %}
 {% block content %}
 {% set pf = portfolio %}
@@ -9,7 +9,8 @@
   {% if pf.note is none %}
   <div class="span-12">{{ alert("warn", "No account snapshot is recorded.", "The portfolio appears after the first run that reaches its snapshot step.") }}</div>
   {% else %}
-  <div class="span-12">{% if pf.note.uncounted %}{{ equity_note(pf.note) }}{% else %}<div class="muted">{{ term("equity_used_for_risk") }}: <strong class="num">{{ pf.note.equity | money(pf.note.currency) }}</strong>, every holding counted. From the snapshot taken {{ pf.note.taken_at | stamp }}.</div>{% endif %}</div>
+  {{ valued_from_snapshot(pf.valued_from) }}
+  <div class="span-12">{% if pf.note.uncounted %}{{ equity_note(pf.note) }}{% else %}<div class="muted">{{ term("equity_used_for_risk") }}: <strong class="num">{{ pf.note.equity | money(pf.note.currency) }}</strong>, every holding counted. {% if pf.note.live %}Measured {{ pf.note.taken_at | stamp }}, as the risk gate would measure an order now.{% else %}From the snapshot taken {{ pf.note.taken_at | stamp }}.{% endif %}</div>{% endif %}</div>
 
   {% call card("Positions", span=12, id="positions", aside=(pf.rows | length) ~ " held") %}
   {% if pf.rows %}
@@ -55,8 +56,7 @@
 
   {% call card("Allocation", span=8, id="allocation") %}
   {% if pf.allocation and pf.allocation.donut %}{{ donut_chart(pf.allocation, "allocation", shell.as_of if shell else none) }}{% elif pf.allocation %}{{ bars_chart(pf.allocation, "allocation", shell.as_of if shell else none) }}{% endif %}
-  {% if pf.note and pf.note.uncounted %}<p class="chart-note">Not in the chart: {{ pf.note.uncounted | map(attribute="position.symbol") | join(", ") }}, which count as zero in the equity used for risk.</p>{% endif %}
-  {% if pf.not_charted %}<p class="chart-note">Not in the chart: {% for r in pf.not_charted %}{{ r.symbol }}, held in {{ currency_noun(r.currency) }}{% if not loop.last %}; {% endif %}{% endfor %}: not added to {{ currency_noun(pf.note.currency) }} without an exchange rate, so the chart does not add up to the whole equity.</p>{% endif %}
+  {% if pf.allocation_reason %}{{ missing(pf.allocation_reason) }}{% elif not pf.allocation %}{{ empty("No account state to value the holdings from.") }}{% endif %}
   {% endcall %}
 
   {% if holdings %}

@@ -16,19 +16,23 @@ data source's listings (api/listing.py); a symbol it does not list is "unknown".
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 
 from finaethrex.account import AccountProvider, AccountUnavailable
+from finaethrex.api import charts
 from finaethrex.api import format as fmt
+from finaethrex.api.equity import EquityNote, Uncounted
 from finaethrex.api.listing import Listing
 from finaethrex.risk import AccountState, Position, RiskLimits, equity_for_risk, foreign_exposure
 from finaethrex.risk.fx import Conversion, conversions, holdings_value
+from finaethrex.store import AccountSnapshot
 
 HUNDRED = Decimal(100)
 SERIES = ("series-1", "series-2", "series-3", "series-4")  # app.css: the palette's series
 CURRENCY_NAMES = {"GBP": "Pounds", "USD": "US dollars", "EUR": "Euros"}
+CURRENCY_NOUNS = {"GBP": "pounds", "USD": "US dollars", "EUR": "euros"}  # within a sentence
 
 
 def _pct_text(value: Decimal) -> str:
@@ -96,6 +100,17 @@ class Row:
 
 
 @dataclass(frozen=True)
+class Held:
+    """One counted holding: its value in its own currency and as the gate counts it."""
+
+    symbol: str
+    currency: str
+    value: Decimal  # in its own currency, at the last price
+    counted: Decimal  # in the base currency: risk.fx.holdings_value of this holding alone
+    rate: RateUsed | None  # None in the base currency
+
+
+@dataclass(frozen=True)
 class NotCounted:
     symbol: str
     currency: str
@@ -137,6 +152,18 @@ class Exposure:
 
 
 @dataclass(frozen=True)
+class Largest:
+    """The largest position as the gate's position-size check measures one: at the most
+    it could be worth in the base currency (``Conversion.value_max`` of its last price,
+    times its quantity), as a % of the equity used for risk. A holding in a currency
+    with no fresh rate cannot be measured, and is named instead."""
+
+    pct: Decimal | None  # None when the equity is not positive
+    symbol: str | None  # None when nothing measurable is held
+    unmeasured: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Breakdown:
     base: str
     equity: Decimal  # the equity used for risk, as the gate measures it now
@@ -147,6 +174,11 @@ class Breakdown:
     not_counted: tuple[NotCounted, ...]
     exposure: Exposure
     rates: tuple[RateUsed, ...]
+    held: tuple[Held, ...] = ()  # each counted holding, in the order of the account
+    largest: Largest | None = None  # the largest position, as the gate sizes one
+    state: AccountState | None = None  # the account state measured
+    # When the account could not be read now: the snapshot's time, whose state this is.
+    from_snapshot: datetime | None = None
 
     def share_of(self, amount: Decimal) -> Decimal | None:
         return amount / self.equity * HUNDRED if self.equity > 0 else None
@@ -175,14 +207,29 @@ def breakdown(
     limits: RiskLimits,
     listing: Callable[[str], Listing],
     now: datetime,
+    snapshot: AccountSnapshot | None = None,
 ) -> Breakdown | None:
-    """The breakdown of the account the gate would check an order against at ``now``;
-    None when there is no account state."""
+    """The breakdown of the account the gate would check an order against at ``now``.
+    When the account cannot be read now, the latest ``snapshot``'s state, measured the
+    same way and marked as such; None when there is neither."""
     try:
-        state = account.account_state(now)
+        return measure(account.account_state(now), limits, listing, now)
     except AccountUnavailable:
-        return None
-    return measure(state, limits, listing, now)
+        if snapshot is None:
+            return None
+        return measure(snapshot_state(snapshot), limits, listing, now, snapshot.taken_at)
+
+
+def snapshot_state(snapshot: AccountSnapshot) -> AccountState:
+    """A snapshot's cash, holdings and rates as an account state; nothing placed since
+    is known from it, and its equity stands for the start of the day's."""
+    return AccountState(
+        cash=snapshot.cash,
+        positions=snapshot.positions,
+        start_of_day_equity=snapshot.equity,
+        pnl_today=Decimal(0),
+        fx_rates=snapshot.fx_rates,
+    )
 
 
 def _not_counted_reason(p: Position, convs: dict[str, Conversion], problems, base: str) -> str:
@@ -199,6 +246,7 @@ def measure(
     limits: RiskLimits,
     listing: Callable[[str], Listing],
     now: datetime,
+    from_snapshot: datetime | None = None,
 ) -> Breakdown:
     base = limits.base_currency
     convs, problems = conversions(state.fx_rates, limits, now)
@@ -281,6 +329,86 @@ def measure(
         unmeasured,
     )
     rates = tuple(r for c in sorted(convs) if (r := _rate_used(convs[c], limits)) is not None)
-    return Breakdown(
-        base, equity, now, cash, by_currency, by_country, tuple(left_out), exposure, rates
+    held = tuple(
+        Held(p.symbol, p.currency, p.last_price * p.qty, v, _rate_used(convs[p.currency], limits))
+        for p, _, v in counted
     )
+    # As the gate's size check: the lots of a symbol added up, its size the absolute
+    # quantity at the most its last price could be worth in the base currency.
+    lots: dict[str, tuple[int, Position]] = {}
+    for p in state.positions:
+        if p.currency in convs:
+            lots[p.symbol] = (lots.get(p.symbol, (0, p))[0] + p.qty, p)
+    sized = {s: convs[p.currency].value_max(p.last_price) * abs(q) for s, (q, p) in lots.items()}
+    top = max(sorted(sized), key=lambda sym: sized[sym], default=None)
+    largest = Largest(
+        None if equity <= 0 else (sized[top] if top else Decimal(0)) / equity * HUNDRED,
+        top,
+        tuple(p.symbol for p in state.positions if p.currency not in convs),
+    )
+    return Breakdown(
+        base, equity, now, cash, by_currency, by_country, tuple(left_out), exposure, rates,
+        held, largest, state, from_snapshot,
+    )  # fmt: skip
+
+
+def not_positive(b: Breakdown) -> str:
+    """Why no share of the equity used for risk is shown when it is not above zero."""
+    return (
+        f"Not measured: the equity used for risk is {fmt.money(b.equity, b.base)}, not "
+        "above zero, so no share of it can be shown. The risk gate blocks every entry."
+    )
+
+
+def equity_note(b: Breakdown, run_id: int | None) -> EquityNote:
+    """The equity line above a page's cards, from this breakdown: its equity, its time
+    (now, or the snapshot's when the account could not be read) and every holding it
+    leaves out, with the holdings card's own kinds."""
+    kinds = {n.symbol: n for n in b.not_counted}
+    left_out = []
+    for p in b.state.positions if b.state else ():
+        n = kinds.get(p.symbol)
+        if n is None:
+            continue
+        if n.symbol in b.exposure.unmeasured:
+            left_out.append(Uncounted("foreign", p))
+        elif p.price_date is None:
+            left_out.append(Uncounted("unpriced", p))
+        else:
+            left_out.append(Uncounted("stale", p))
+    when = b.from_snapshot or b.measured_at
+    return EquityNote(b.equity, b.base, when, run_id, tuple(left_out), b.from_snapshot is None)
+
+
+def allocation(b: Breakdown) -> charts.Bars | None:
+    """The Allocation card: each counted holding at the value this breakdown counts it
+    at (the gate's own), plus cash, as shares of the same equity used for risk, so its
+    total is the holdings card's. A converted slice is noted with the rate; a holding
+    the gate cannot value stays out of the chart, with the reason. None when the equity
+    is not above zero: no share of it is shown (``not_positive`` says why)."""
+    if b.equity <= 0:
+        return None
+    notes = [
+        f"{h.symbol} ({fmt.money(h.value, h.currency)}) converted {h.rate.text}, as the risk "
+        f"gate values {h.currency} holdings."
+        for h in b.held
+        if h.rate is not None
+    ]
+    base_name = CURRENCY_NOUNS.get(b.base, b.base)
+    for n in b.not_counted:
+        noun = CURRENCY_NOUNS.get(n.currency, n.currency)
+        held_in = "" if n.currency == b.base else f", held in {noun}"
+        # the gate has no fresh rate for it: the only case pounds are not added
+        why = (
+            f"not added to {base_name}: {n.reason}"
+            if n.symbol in b.exposure.unmeasured
+            else n.reason
+        )
+        notes.append(
+            f"Not in the chart: {n.symbol}{held_in}: {why}, so it counts as zero in the equity "
+            "used for risk."
+        )
+    chart = charts.allocation(
+        [(h.symbol, h.counted) for h in b.held], b.cash.counted, b.equity, b.base
+    )
+    return replace(chart, notes=tuple(notes))
