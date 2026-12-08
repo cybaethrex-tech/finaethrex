@@ -18,6 +18,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from finaethrex.markets import MARKETS
 from finaethrex.risk.hashing import canonical
 from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.screener.models import COMPONENTS
@@ -67,6 +68,7 @@ class Weights:
 class ScreenerConfig:
     base_currency: str
     top_n: int
+    min_per_market: int  # at least this many from each market (all if it has fewer)
     score_precision: int
     max_bad_data_pct: Decimal
     eligibility: Eligibility
@@ -107,6 +109,12 @@ class ScreenerConfig:
                 errors.append(f"{name} must be {bound}, got {value}")
 
         need_int(self, "top_n", 1)
+        need_int(self, "min_per_market", 0)
+        if not errors and self.min_per_market * len(MARKETS) > self.top_n:
+            errors.append(
+                f"min_per_market {self.min_per_market} for each of {len(MARKETS)} markets "
+                f"is more than top_n {self.top_n}"
+            )
         need_int(self, "score_precision", 0, MAX_SCORE_PRECISION)
         need_decimal(self, "max_bad_data_pct", Decimal(0), Decimal(100))
 
@@ -183,6 +191,7 @@ class ScreenerConfig:
             {
                 "base_currency",
                 "top_n",
+                "min_per_market",
                 "score_precision",
                 "max_bad_data_pct",
                 "eligibility",
@@ -198,6 +207,7 @@ class ScreenerConfig:
         return cls(
             base_currency=top["base_currency"],
             top_n=top["top_n"],
+            min_per_market=top["min_per_market"],
             score_precision=top["score_precision"],
             max_bad_data_pct=_decimal(top["max_bad_data_pct"]),
             eligibility=_table(Eligibility, top["eligibility"], "eligibility"),

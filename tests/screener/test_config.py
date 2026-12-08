@@ -21,6 +21,7 @@ def test_repo_config_loads():
     c = load_config(REPO_CONFIG)
     assert c.base_currency == "GBP"
     assert c.top_n == 40
+    assert c.min_per_market == 10
     assert c.eligibility.min_price == Decimal("0.10")
     assert c.eligibility.min_median_traded_value == Decimal(500000)
     assert c.lse_holidays == tuple(sorted(c.lse_holidays))
@@ -55,6 +56,7 @@ def test_invalid_toml(tmp_path):
     ("mutate", "message"),
     [
         (lambda d: d.pop("top_n"), "config: missing keys: top_n"),
+        (lambda d: d.pop("min_per_market"), "config: missing keys: min_per_market"),
         (lambda d: d.update(extra=1), "config: unknown keys: extra"),
         (lambda d: d["eligibility"].pop("min_price"), "eligibility: missing keys: min_price"),
         (lambda d: d["weights"].update(value=1), "weights: unknown keys: value"),
@@ -84,6 +86,10 @@ def test_integer_money_values_become_decimal():
         ({"base_currency": "gbp"}, "3-letter code"),
         ({"top_n": 0}, "top_n must be >= 1"),
         ({"top_n": True}, "top_n must be an integer"),
+        ({"min_per_market": -1}, "min_per_market must be >= 0"),
+        ({"min_per_market": True}, "min_per_market must be an integer"),
+        ({"min_per_market": 3}, "min_per_market 3 for each of 2 markets is more than top_n 5"),
+        ({"top_n": 3}, "min_per_market 2 for each of 2 markets is more than top_n 3"),
         ({"score_precision": 13}, "score_precision must be in 0..12"),
         ({"max_bad_data_pct": Decimal(101)}, "max_bad_data_pct must be in 0..100"),
         ({"max_bad_data_pct": 5.0}, "max_bad_data_pct must be a finite Decimal"),
@@ -129,6 +135,7 @@ def test_config_hash_is_stable_and_sensitive():
     assert len(c.config_hash()) == 64
     changed = [
         config(top_n=6),
+        config(min_per_market=1),
         config(eligibility__min_price=Decimal("0.1")),  # same value, different digits
         config(weights__trend=Decimal("0.26")),
         config(lse_holidays=c.lse_holidays[:-1]),
@@ -140,4 +147,4 @@ def test_config_hash_is_stable_and_sensitive():
 def test_config_is_frozen():
     with pytest.raises(AttributeError):
         config().top_n = 3  # type: ignore[misc]
-    assert replace(config(), top_n=3).top_n == 3
+    assert replace(config(), top_n=4).top_n == 4

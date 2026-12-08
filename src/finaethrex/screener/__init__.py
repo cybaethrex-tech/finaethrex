@@ -26,10 +26,12 @@ from finaethrex.screener.models import (
     ExclusionCode,
     Fundamentals,
     Instrument,
+    MarketSummary,
     QualityMissing,
     RawValues,
     ScoredInstrument,
     ScreenResult,
+    SelectedBy,
 )
 from finaethrex.screener.persist import candidate_scores, record_screen
 from finaethrex.screener.screen import screen
@@ -43,6 +45,7 @@ __all__ = [
     "ExclusionCode",
     "Fundamentals",
     "Instrument",
+    "MarketSummary",
     "QualityMissing",
     "RawValues",
     "ScoredInstrument",
@@ -51,6 +54,7 @@ __all__ = [
     "ScreenerConfigError",
     "ScreenerInputError",
     "Scoring",
+    "SelectedBy",
     "TradingCalendar",
     "Weights",
     "candidate_scores",

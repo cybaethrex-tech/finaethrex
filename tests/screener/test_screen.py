@@ -222,7 +222,7 @@ def test_tie_break_does_not_follow_input_order():
     tiea = by_symbol("TIEA")
     twins = [replace(tiea, symbol="ZED"), replace(tiea, symbol="ALF"), replace(tiea, symbol="MID")]
     for order in (twins, twins[::-1]):
-        result = screen(order, AS_OF, config(top_n=2))
+        result = screen(order, AS_OF, config(top_n=2, min_per_market=1))
         assert [s.symbol for s in result.scored] == ["ALF", "MID", "ZED"]
         assert [s.symbol for s in result.selected] == ["ALF", "MID"]
         assert len({s.combined for s in result.scored}) == 1

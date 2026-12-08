@@ -3,6 +3,7 @@
 
 base_currency = "GBP"
 top_n = 5
+min_per_market = 2           # at most top_n // 2: there are two markets
 score_precision = 6
 max_bad_data_pct = 5
 

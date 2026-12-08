@@ -46,6 +46,29 @@ def test_writes_the_full_result_and_the_selected_candidates(store, result):
         assert c.scores["rank"] == item.rank
         assert c.scores["as_of"] == "2026-11-27"
         assert c.scores["config_hash"] == result.config_hash
+        assert (c.scores["market_rank"], c.scores["selected_by"]) == (item.rank, "score")
+        assert c.scores["displaced"] is False
+
+
+def test_the_stored_result_carries_the_markets_and_each_place(store, result):
+    run = store.start_run(NOW)
+    screen_run, _ = record_screen(store, run.id, result, NOW)
+    stored = store.get_screen_run(run.id).result
+    assert stored["min_per_market"] == 2
+    assert stored["markets"] == {
+        "LSE": {
+            "as_of": "2026-11-27",
+            "universe": 22,
+            "eligible": 14,
+            "selected": 5,
+            "by_minimum": 0,
+            "displaced": 0,
+        }
+    }
+    for row in stored["scored"]:
+        assert row["market_rank"] == row["rank"]
+        assert row["selected_by"] == ("score" if row["rank"] <= 5 else None)
+        assert row["displaced"] is False
 
 
 def test_quality_missing_flag_reaches_the_candidate(store, result):
@@ -104,7 +127,7 @@ def test_the_config_is_logged_with_the_result(store, result):
 
 def test_a_result_whose_config_does_not_match_its_hash_is_refused(store, result):
     run = store.start_run(NOW)
-    tampered = replace(result, config=config(top_n=1).canonical())
+    tampered = replace(result, config=config(top_n=1, min_per_market=0).canonical())
     with pytest.raises(ValueError, match="config does not match its hash"):
         record_screen(store, run.id, tampered, NOW)
     with pytest.raises(StoreError, match="no screen run"):
