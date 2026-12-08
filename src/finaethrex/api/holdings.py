@@ -155,12 +155,30 @@ class Exposure:
 class Largest:
     """The largest position as the gate's position-size check measures one: at the most
     it could be worth in the base currency (``Conversion.value_max`` of its last price,
-    times its quantity), as a % of the equity used for risk. A holding in a currency
-    with no fresh rate cannot be measured, and is named instead."""
+    times its quantity), as a % of the equity used for risk, among the holdings that can
+    be valued. A holding in a currency with no fresh rate cannot be sized, and is named
+    in ``not_sized`` with why (once per symbol, however many lots) instead."""
 
     pct: Decimal | None  # None when the equity is not positive
     symbol: str | None  # None when nothing measurable is held
-    unmeasured: tuple[str, ...]
+    not_sized: tuple[tuple[str, str], ...] = ()  # (symbol, why), in the account's order
+
+    @property
+    def not_sized_text(self) -> str | None:
+        """The holdings left out, grouped by why: "AAPL.US and MSFT.US (no fresh GBPUSD
+        rate) are not sized."; None when every holding is sized."""
+        if not self.not_sized:
+            return None
+        groups: dict[str, list[str]] = {}
+        for symbol, why in self.not_sized:
+            groups.setdefault(why, []).append(symbol)
+        parts = [f"{_and(names)} ({why})" for why, names in groups.items()]
+        verb = "is" if len(self.not_sized) == 1 else "are"
+        return f"{_and(parts)} {verb} not sized."
+
+
+def _and(items: list[str]) -> str:
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
 @dataclass(frozen=True)
@@ -341,10 +359,15 @@ def measure(
             lots[p.symbol] = (lots.get(p.symbol, (0, p))[0] + p.qty, p)
     sized = {s: convs[p.currency].value_max(p.last_price) * abs(q) for s, (q, p) in lots.items()}
     top = max(sorted(sized), key=lambda sym: sized[sym], default=None)
+    not_sized = {
+        p.symbol: f"no fresh {base}{p.currency} rate"
+        for p in state.positions
+        if p.currency not in convs
+    }
     largest = Largest(
         None if equity <= 0 else (sized[top] if top else Decimal(0)) / equity * HUNDRED,
         top,
-        tuple(p.symbol for p in state.positions if p.currency not in convs),
+        tuple(not_sized.items()),
     )
     return Breakdown(
         base, equity, now, cash, by_currency, by_country, tuple(left_out), exposure, rates,

@@ -85,7 +85,7 @@
 {%- endmacro %}
 
 {#- A meter of used against limit. The bar is SVG (inline style is blocked by the CSP);
-    both numbers are always written out. -#}
+    both numbers are always written out. A reason beside a figure says what it leaves out. -#}
 {% macro meter(m) -%}
 <div class="meter{{ ' is-over' if m.over else '' }}">
   <div class="meter-head">
@@ -100,6 +100,7 @@
     <rect class="meter-track" x="0" y="0" width="100" height="6"/>
     <rect class="meter-fill" x="0" y="0" width="{{ '%.2f' | format(w) }}" height="6"/>
   </svg>
+  {% if m.reason %}<p class="meter-note muted">{{ m.reason }}</p>{% endif %}
   {% endif %}
 </div>
 {%- endmacro %}

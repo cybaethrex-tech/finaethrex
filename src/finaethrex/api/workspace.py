@@ -648,12 +648,14 @@ def meters(
         )
     )
     big = b.largest
-    if big is None or big.pct is None or big.unmeasured:
-        names = ", ".join(big.unmeasured) if big else ""
-        why = f"Can't be measured: {names} {'has' if ',' not in names else 'have'} no fresh rate."
+    left_out = big.not_sized_text if big else None
+    if big is None or big.pct is None or (big.symbol is None and left_out):
+        # something is held, but no holding can be valued
+        why = f"Can't be measured: no holding can be valued. {left_out or ''}".rstrip()
         out.append(Meter("largest_position", fmt.MISSING, size_limit, None, False, why))
         return tuple(out)
-    # As the gate's position-size check measures one: at the most it could be worth.
+    # As the gate's position-size check measures one: at the most it could be worth,
+    # among the holdings that can be valued; those that can't are named.
     largest = big.pct
     if limits.max_position_pct > 0:
         ratio = largest / limits.max_position_pct
@@ -666,6 +668,7 @@ def meters(
             size_limit,
             ratio,
             largest > limits.max_position_pct,
+            f"Of the holdings that can be valued. {left_out}" if left_out else None,
         )
     )
     return tuple(out)

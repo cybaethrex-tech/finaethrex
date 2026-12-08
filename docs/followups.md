@@ -9,7 +9,6 @@ Rated important by review, but outside the lines of the final fix round and outs
 guarded areas (approve, reject, manual exit, login and sessions, the risk gate, sizing,
 paper/live mode), so they did not block the merge. Fix these before other follow-ups.
 
-- From the last review of PR #42 (display only; the risk gate still enforces every limit): the Largest position meter blanks to "—" whenever any foreign holding has no fresh rate, so it can hide a measured holding already over the limit. Show the largest measured share and its over-limit flag, and name the unmeasured holdings in the reason (`api/workspace.py` `meters`).
 - From the last review of PR #42: Portfolio's "loss at the stops" adds up the snapshot's positions but divides by the equity measured from the live account. Take both from the same state (`api/pages.py`).
 - From the last review of PR #42: in the snapshot fallback, `snapshot_state` treats the snapshot's cash and equity as the limits' base currency, ignoring `snapshot.currency`. Refuse to measure (and say why) when they differ (`api/holdings.py`).
 - One helper for the latest verdict: ProposalView.latest and the four risk_verdicts[-1] reads in decisions.py should all go through queries.latest_verdict, as its own small PR with a test that the approve path follows the shared rule.
@@ -178,6 +177,5 @@ Rated below important. One line each.
 ## From the last review of PR #42 (allocation agrees)
 
 - A Home tile's line joins stored snapshot equities, each measured at its own time's rates, to a point measured now; an expired rate makes it look like a fall nobody traded. Mark the last point as a different measure, or leave it off when the measure or currency differs.
-- The Largest position reason can name a symbol twice when it's held in two lots ("AAPL.US, AAPL.US have no fresh rate"); deduplicate.
 - The open-positions meter counts lots, but the gate counts distinct symbols (`run.slots`); count `len({p.symbol for p in state.positions})`. (Pre-existing.)
 - `equity_note` marks every lot of a symbol as not counted when only one lot is; decide per position.
