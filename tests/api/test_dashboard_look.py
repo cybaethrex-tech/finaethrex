@@ -15,7 +15,7 @@ from finaethrex.risk import Position
 from tests.api.helpers import NOW, add_snapshot
 from tests.api.test_charts import TEMPLATES
 
-NAV = ("Home", "Recommendations", "Research", "Crypto", "Portfolio", "Performance", "Activity")
+NAV = ("Home", "Recommendations", "Research", "Portfolio", "Performance", "Activity")
 
 
 def ui(macro: str, *args, **kwargs) -> str:
@@ -148,7 +148,7 @@ def test_every_performance_tile_has_an_icon_beside_its_label(client):
 def test_every_navigation_item_has_an_icon_and_keeps_its_label(client):
     nav = re.search(r'<ul class="nav">(.*?)</ul>', client.get("/").text, re.S).group(1)
     items = re.findall(r"<a [^>]*>(.*?)</a>", nav, re.S)
-    assert len(items) == 8
+    assert len(items) == 7
     for item in items:
         assert re.search(r'<svg[^>]*aria-hidden="true"', item)
         label = re.sub(r"<[^>]+>", "", item).strip()

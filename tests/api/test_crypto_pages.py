@@ -168,11 +168,14 @@ def test_a_missing_folder_shows_no_crypto_data_yet(store, tmp_path):
     assert "crypto_importer" in page.text
 
 
-def test_without_a_data_directory_or_config_the_page_still_explains(store, tmp_path):
-    with client_for(store, None) as c:
+def test_without_a_data_directory_the_page_still_explains(store, tmp_path):
+    with client_for(store, section(tmp_path, None)) as c:
         page = c.get("/crypto")
     assert page.status_code == 200
     assert "No crypto data yet" in page.text and RESEARCH_ONLY in page.text
+
+
+def test_with_a_broken_config_the_page_says_so(store, tmp_path):
     bad = tmp_path / "bad.toml"
     bad.write_text("pairs = [")
     with client_for(store, CryptoSection.load(bad, tmp_path, SOURCES)) as c:
@@ -284,7 +287,9 @@ def test_a_coin_page_is_not_found_when_crypto_is_not_set_up(store):
 
 
 def test_the_stale_sentence_is_left_out_without_a_config(store, tmp_path):
-    with client_for(store, None) as c:
+    bad = tmp_path / "bad.toml"
+    bad.write_text("pairs = [")
+    with client_for(store, CryptoSection.load(bad, tmp_path, SOURCES)) as c:
         text = c.get("/crypto").text
     assert "hours old" not in text and "too many" not in text
 
@@ -321,13 +326,19 @@ def test_a_time_at_the_edge_of_the_calendar_is_unreadable_not_a_500(
     assert "could not be read" in overview.text and "could not be read" in coin.text
 
 
-def test_with_a_broken_config_a_coin_page_shows_the_problem(store, tmp_path, folder):
+def test_with_a_broken_config_a_coin_page_shows_the_problem_but_is_not_a_coin_page(
+    store, tmp_path, folder
+):
+    """The pair cannot be checked against a config that could not be read, so the page
+    is not a 200 for it: a not-found page with a generic heading that gives the reason."""
     bad = tmp_path / "bad.toml"
     bad.write_text("pairs = [")
     with client_for(store, CryptoSection.load(bad, folder, SOURCES)) as c:
-        page = c.get("/crypto/BTC-GBP")
-    assert page.status_code == 200
+        page = c.get("/crypto/XRP-GBP")
+    assert page.status_code == 404
     assert "config/crypto.toml could not be used" in page.text
+    assert "XRP-GBP" not in re.search(r"<h1>.*?</h1>", page.text, flags=re.S).group(0)
+    assert "XRP-GBP" not in re.search(r"<title>.*?</title>", page.text).group(0)
 
 
 def test_a_failed_fetch_also_says_when_the_last_trade_is_too_old(store, tmp_path, folder):
@@ -351,3 +362,65 @@ def test_an_unexpected_config_error_is_logged_with_its_traceback(tmp_path, caplo
         got = CryptoSection.load(tmp_path / "x.toml", None, SOURCES)
     assert got.config is None and "RuntimeError" in got.problem
     assert any(r.exc_info for r in caplog.records)
+
+
+# Round 3, and the owner's default: off unless the local dashboard turns it on. -------------
+
+
+def test_crypto_is_off_by_default_no_routes_no_nav(store):
+    with client_for(store, None) as c:
+        home = c.get("/").text
+        assert c.get("/crypto").status_code == 404
+        assert c.get("/crypto/BTC-GBP").status_code == 404
+    assert 'href="/crypto"' not in home and "<span>Crypto</span>" not in home
+
+
+def test_the_dashboard_build_leaves_crypto_off_unless_asked(tmp_path):
+    import shutil
+
+    from finaethrex.api.main import build
+
+    config = tmp_path / "config"
+    shutil.copytree(Path(__file__).resolve().parents[2] / "config", config)
+
+    def paths(**kw):
+        app = build(
+            db=str(tmp_path / "x.db"),
+            host="127.0.0.1",
+            config_dir=config,
+            environ={},
+            clock=FixedClock(NOW),
+            data_dir=tmp_path / "market_data",
+            **kw,
+        )
+        app.state.deps.store.conn.close()
+        return {getattr(r, "path", "") for r in app.routes}
+
+    assert "/crypto" not in paths()  # the default: no setting at all
+    assert "/crypto" not in paths(crypto=False)
+    assert {"/crypto", "/crypto/{pair}"} <= paths(crypto=True)
+
+
+def test_the_command_line_switch_is_off_unless_given():
+    from finaethrex.api.main import parser
+
+    assert parser().parse_args([]).crypto is False
+    assert parser().parse_args(["--crypto"]).crypto is True
+
+
+def test_the_config_problem_shown_has_no_absolute_path(store, tmp_path):
+    bad = tmp_path / "bad.toml"
+    bad.write_text("pairs = [")
+    with client_for(store, CryptoSection.load(bad, tmp_path, SOURCES)) as c:
+        text = c.get("/crypto").text
+    assert "could not be used" in text and str(tmp_path) not in text
+
+
+def test_a_future_time_with_a_failed_fetch_says_both(store, tmp_path, folder):
+    later = NOW + timedelta(hours=1)
+    refresh(source(fail="HTTP 503 from the exchange"), folder, "BTC-GBP", later)
+    edit_snapshot(folder, "BTC-GBP", fetched_at=(NOW + timedelta(days=2)).isoformat())
+    with client_for(store, section(tmp_path, folder), at=later) as c:
+        text = c.get("/crypto/BTC-GBP").text
+    assert "in the future" in text
+    assert "the last fetch failed: HTTP 503 from the exchange" in text

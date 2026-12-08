@@ -241,7 +241,8 @@ def create_app(
     cards show their usual hours, as the others do.
 
     ``crypto``: the read-only Crypto section's config and folder of fetched prices;
-    display only, read from files. Without it the section says there is no data."""
+    display only, read from files. None (the default) turns the section off: no route,
+    no nav link."""
     if public_url is not None and token is None and login_account is None:
         raise DashboardConfigError(
             f"--public-url needs an account or {TOKEN_ENV} set: the portal must not be "
@@ -327,6 +328,7 @@ def create_app(
             no_token=not deps.sessions.enabled,
             account_login=deps.sessions.uses_account,
             demo=read_only,
+            crypto_nav=crypto is not None,
             token_env=TOKEN_ENV,
             message=None if message is None else {"level": message[0], "text": message[1]},
             path=request.url.path,
@@ -684,18 +686,24 @@ def create_app(
             return page_error(request, 404, f"Nothing is recorded for {symbol}.")
         return render(request, "symbol.html", title=symbol, sv=sv)
 
-    @app.get("/crypto")
-    async def crypto_page(request: Request):
-        view = crypto_view.page(crypto, deps.clock.now())
-        return render(request, "crypto.html", title="Crypto", crypto=view)
+    # The Crypto section exists only when the dashboard is started with it (local use:
+    # Coinbase's terms forbid showing its data to anyone else). Off, there is no route.
+    if crypto is not None:
 
-    @app.get("/crypto/{pair}")
-    async def crypto_coin(request: Request, pair: str):
-        pair = pair.upper()
-        view = crypto_view.detail(crypto, pair, deps.clock.now())
-        if view is None:
-            return page_error(request, 404, "No such coin in the Crypto section.")
-        return render(request, "crypto_coin.html", title=pair, pair=pair, crypto=view)
+        @app.get("/crypto")
+        async def crypto_page(request: Request):
+            view = crypto_view.page(crypto, deps.clock.now())
+            return render(request, "crypto.html", title="Crypto", crypto=view)
+
+        @app.get("/crypto/{pair}")
+        async def crypto_coin(request: Request, pair: str):
+            pair = pair.upper()
+            view = crypto_view.detail(crypto, pair, deps.clock.now())
+            if view is None:
+                return page_error(request, 404, "No such coin in the Crypto section.")
+            if crypto.config is None:  # the pair cannot be checked: not a page for it
+                return page_error(request, 404, view.problem or "Crypto is not set up.")
+            return render(request, "crypto_coin.html", title=pair, pair=pair, crypto=view)
 
     @app.get("/portfolio")
     async def portfolio(request: Request, sort: str = "symbol", dir: str = "asc"):

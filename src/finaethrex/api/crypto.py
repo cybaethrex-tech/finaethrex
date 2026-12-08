@@ -49,8 +49,9 @@ class CryptoSection:
         try:
             return cls(folder, load_crypto_config(path, sources))
         except CryptoConfigError as exc:
-            reason = str(exc)
-            logger.warning("crypto section: %s", reason)
+            logger.warning("crypto section: %s", exc)
+            # The page shows the file's name only; the full path stays in the log.
+            reason = str(exc).replace(str(path), Path(path).name)
         except Exception as exc:  # display only: whatever went wrong, start without it
             reason = type(exc).__name__
             logger.warning("crypto section: %s", reason, exc_info=True)
@@ -110,9 +111,14 @@ def coin_view(section: CryptoSection, pair: str, now: datetime, chart: bool = Fa
     future = max(fetched, traded)
     if future > now + FUTURE_SLACK:
         state = "stale"
+        failed = (
+            f"; the last fetch failed: {coin.last_error} (tried {fmt.stamp(coin.last_attempt_at)})"
+            if coin.last_error is not None
+            else ""
+        )
         text = (
             f"Stale: its fetch or last trade is dated {fmt.stamp(future)}, in the future, "
-            "so how old the figures are is unknown."
+            f"so how old the figures are is unknown{failed}."
         )
     elif coin.last_error is not None:
         state = "stale"

@@ -54,6 +54,7 @@ def build(
     data_dir: Path | None = None,
     public_url: str | None = None,
     read_only: bool = False,
+    crypto: bool = False,
 ) -> FastAPI:
     """Check the settings, open the store and build the app. Raises on a bad setting."""
     login_account = account_from_env(environ)
@@ -95,11 +96,14 @@ def build(
         read_only=read_only,
         login_account=login_account,
         market_calendars=market_calendars,
+        # Off unless asked for: Coinbase's terms forbid showing its data to others.
         crypto=CryptoSection.load(
             config_dir / "crypto.toml",
             None if data_dir is None else data_dir / "crypto",
             CRYPTO_SOURCES,
-        ),
+        )
+        if crypto
+        else None,
     )
 
 
@@ -115,7 +119,7 @@ def _market_calendars(path: Path) -> dict[str, TradingCalendar] | None:
     return {market: screener.calendar_for(market) for market in ("LSE", "US")}
 
 
-def main(argv: list[str] | None = None) -> int:
+def parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Tradaethrex review dashboard")
     parser.add_argument("--db", default="finaethrex.db", help="SQLite database file")
     parser.add_argument("--host", default="127.0.0.1")
@@ -137,7 +141,17 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="a demo: refuse every change but logging in and out, and hide the controls",
     )
-    args = parser.parse_args(argv)
+    parser.add_argument(
+        "--crypto",
+        action="store_true",
+        help="show the read-only Crypto section (local dashboard only: Coinbase's market "
+        "data terms forbid showing its data to anyone outside your organisation)",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     try:
         app = build(
@@ -149,6 +163,7 @@ def main(argv: list[str] | None = None) -> int:
             data_dir=args.data_dir,
             public_url=args.public_url,
             read_only=args.read_only,
+            crypto=args.crypto,
         )
     except (DashboardConfigError, TradingModeError) as exc:
         print(f"dashboard not started: {exc}", file=sys.stderr)

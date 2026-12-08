@@ -26,12 +26,12 @@
           ("/", "Home", "overview", path == "/"),
           ("/proposals", "Recommendations", "proposals", path.startswith("/proposals")),
           ("/research", "Research", "search", path == "/research" or path.startswith("/symbols/")),
-          ("/crypto", "Crypto", "coin", path == "/crypto" or path.startswith("/crypto/")),
+          ("/crypto", "Crypto", "coin", path == "/crypto" or path.startswith("/crypto/")) if crypto_nav else (none, none, none, none),
           ("/portfolio", "Portfolio", "pie", path == "/portfolio"),
           ("/performance", "Performance", "trend", path == "/performance"),
           ("/activity", "Activity", "history", path == "/activity"),
           ("/attention", "Needs attention", "attention", path == "/attention"),
-      ] %}
+      ] if href %}
       <li><a href="{{ href }}"{{ ' aria-current=page' if match else '' }}>{{ icon(glyph) }}<span>{{ label }}</span></a></li>
       {% endfor %}
     </ul>
