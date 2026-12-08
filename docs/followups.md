@@ -324,3 +324,11 @@ Rated below important. One line each.
 ## From the review of PR #71 (Crypto Trading page)
 
 Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety wording, step-state styles, `allow_options`, units for crypto limits, "are view only"). The crypto routes are registered in read-only mode too; that is covered by the High priority entry from PR #65.
+
+## From the review of PR #72 (Crypto Trading page display fixes)
+
+- In paper mode the safety rule repeats itself ("Paper trading: no real orders can be recorded. Paper only: no real money moves."); add the second sentence only when the flags disagree, or shorten one.
+- The Daily prices step's green "Working" badge can suggest an automatic fetch; label it "Files up to date" instead.
+- `.pipe-step.is-not-reached .pipe-name` in app.css changes nothing (the parent rule already mutes it); drop it.
+- `crypto_allowed_pairs`' "pairs" unit is never shown and an empty list renders blank; show "None".
+- The trading-mode test imports `seeded_store` inside the function and wraps its connection in a second Store; move the import up and use a fixture.
