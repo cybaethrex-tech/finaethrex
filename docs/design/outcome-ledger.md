@@ -6,7 +6,9 @@ review rounds:
 - round 1: start day, touch rules, split check, benchmark window, cash rates, the
   baseline's config, guarding;
 - round 2: no fill on a session that opened before the run, avoid calls judged before
-  costs, twins dropped together, costs moved to L3, config decoding.
+  costs, twins dropped together, costs moved to L3, config decoding;
+- round 4: pairs dropped when either half fails, every baseline candidate checked for
+  revised prices, unfinished runs, the cache key, duck typing for `price_entry`.
 Source: audit of 8 December 2026, Top 10 items 1 to 3, and its sections on track record
 and benchmarks.
 
@@ -73,11 +75,24 @@ The two should agree, because both use that run's config. The baseline never mix
 stored and recomputed terms. Only the baseline has no quantity: it reports returns and
 R, not money.
 
-**Twins are dropped together.** If a proposal is "not simulated" because its prices
-were revised (section 2), its baseline twin (same run, same candidate) is dropped
-from the baseline too, with the same reason. A baseline entry's own levels come from
-the current data and would otherwise pass. Keeping one twin and dropping the other
-would change which candidates each group contains.
+**The comparison holds the same candidates on both sides.** These rules keep the
+AI-vs-screener comparison from holding different candidates:
+
+- **Pairs go together.** A proposal and its baseline twin (same run, same candidate)
+  are dropped together whenever **either** half is "not simulated", for any reason
+  and in either direction. Each half then shows the other's reason. The same happens
+  when the twin's recomputed reference date differs from the proposal's stored one.
+  That can happen when bars before A were backfilled after the run; a test covers it.
+- **Revised prices drop every candidate, not only twins.** Each candidate row records
+  the last close the screener saw (`scores_json.raw.last_close`). The baseline
+  compares it with the stored close of the last bar on or before the candidate's data
+  date. A difference beyond `price_revision_pct` means that symbol's prices were
+  revised after the run, by a split or by a backfill that changed the last bar. That
+  candidate is then "not simulated: prices were revised since its run", whatever the
+  AI said. Its levels would otherwise come from the current data and pass silently.
+- **Unfinished runs are not used.** A run whose `finished_at` is empty gives "not
+  simulated: the run has not finished" for every row of it, since there is no time to
+  start from.
 
 ## 2. Simulation rules (one proposal or baseline entry)
 
@@ -90,7 +105,7 @@ dividend-adjusted `adj_close` is **never read** by the ledger (L). Days are the 
 **Start.** D is the reference date. A is the run's as_of in that market: the run's as_of
 for London, the run's recorded market date otherwise. The first day that can fill is
 **the first trading day after both D and A whose session opens strictly after the run
-finished** (`runs.finished_at`). The opening times are 08:00 Europe/London for LSE and
+finished** (`runs.finished_at`; a run that has not finished is not simulated). The opening times are 08:00 Europe/London for LSE and
 09:30 America/New_York for US, each in the market's own zone. The build layer works
 this day out and passes it to the engine as `earliest_fill`.
 
@@ -299,7 +314,7 @@ positions **hold** and **sell**. Failed calls are counted, not measured.
 
 **Base price:** the **open of the first fill day of section 2**: the first trading day
 after the call's data date and the run's as_of in that market whose session opens
-after the run finished. A call is made after the close, so the close itself could not
+strictly after the run finished. A call is made after the close, so the close itself could not
 have been traded.
 
 **Horizons:** 1, 4, 13 and 26 weeks, which are 5, 20, 63 and 126 trading days in the
@@ -342,8 +357,8 @@ explained in words.
 ## 6. Look-ahead
 
 - **Fills.** A proposal's levels are its stored ones, set from bars on or before D. The
-  ledger fills only on **traded** prices of sessions after D and A that opened after
-  the run finished (L), and never reads the dividend-adjusted close.
+  ledger fills only on **traded** prices of sessions after D and A that opened
+  strictly after the run finished (L), and never reads the dividend-adjusted close.
   - Test: a US run in the London evening cannot fill at the session that opened before
     it.
   - Test: bars before D, and the bars between D and A, change nothing, even when they
@@ -365,7 +380,8 @@ explained in words.
 **First (decision H): nowhere new.** The ledger and the outcomes view are computed from
 two places: the store (read only, through its existing methods) and the data directory.
 The cache is in memory, keyed by the data directory's fingerprint, the store's latest
-run and approval, and the ledger config's hash, so a page doesn't recompute per
+run (its id, status and `finished_at`) and latest approval, and the ledger config's
+hash, so a page doesn't recompute per
 request. **No migration, no store change: not guarded.** Being deterministic, the same
 inputs give the same figures anywhere.
 
@@ -388,16 +404,26 @@ The engine lives in `src/finaethrex/ledger/`:
 - `sim.py`:
   - `simulate(terms, bars, calendar, rules, costs, evaluate_to) -> TradeResult`;
   - `benchmark_window(series, calendar, result)` over a plain series of
-    `BenchmarkPoint`. It returns None unless the exact points of section 2 exist;
+    `BenchmarkPoint`. It returns `Unavailable(reason)` unless the exact points of
+    section 2 exist. Its change is worked out once, in the engine's own Decimal
+    context;
+  - only the bars a result uses are checked, so rows appended after the evaluation
+    date, or dated before the reference date, never change a result. A row without a
+    plain date is left out; inside the window it shows as a missing day;
 - `forward.py` (L5): `call_returns(...)`;
 - `config.py`: loads `config/ledger.toml` (unknown keys refused, hashed with Decimals
   normalised).
 
 It imports nothing from `risk`, `proposer`, `broker`, `api`, `store`, `screener` or
 `data`; a boundary test enforces that. Bars and calendars come in through small
-protocols. Decimal throughout, no floats. A separate `ledger/build.py` (L3) reads the
-store and the data source, prices the baseline with `proposer.price_entry`, and calls
-the engine. The API calls only `build`.
+protocols. Decimal throughout, no floats, in the engine's own Decimal context.
+
+A separate `ledger/build.py` (L3) reads the store and the data source, prices the
+baseline with `proposer.price_entry`, and calls the engine. The API calls only `build`.
+`price_entry` takes a `ProposerConfig`, but it only reads six attributes, so `build`
+passes its small decoded value by duck typing, without changing `proposer.py`. An L3
+test pins that attribute set: it fails if `price_entry` starts reading another one.
+If that is not acceptable, a `Protocol` for the six fields moves into the guarded P1.
 
 ## 9. Where it's shown
 
@@ -432,7 +458,7 @@ Each PR is under about 600 lines of source; tests come on top. L3 does **not** c
 | L1 | Pure engine (`ledger/models.py`, `sim.py`, `config.py`, `config/ledger.toml`) and its rule tests: every row of section 2, start day, price-revision check, fill day, both cost figures, benchmark window, prefix and future-bars tests, boundary test | No |
 | L2 | Benchmarks: `benchmarks.csv`, importer support, the `market_data/benchmarks/` reader, SONIA and SOFR source classes with the cash-to-level rule, fixtures | No |
 | P1 | Only if L3 needs it: public skip types from `proposer.price_entry` (today it raises the private `_Skipped` and `_CalendarNotCovered`), and any new read-only store query for the cache key. Small, nothing else in it | **Yes** (proposer, store): stops at green CI |
-| L3 | `ledger/build.py`: reads the store (existing methods only) and the data source, keeps an in-memory cache, works out `earliest_fill`, and prices the baseline via `price_entry` with each run's recorded pricing fields. Also the **`[costs]` block** in `config/ledger.toml` (spreads with a cited source, or placeholders the owner has confirmed and that the page flags as such), the proposal-page card and the symbol-page list | No (display only; the approve flow is not touched) |
+| L3 | `ledger/build.py`: reads the store (existing methods only) and the data source, keeps an in-memory cache, works out `earliest_fill`, and prices the baseline via `price_entry` with each run's recorded pricing fields. Also the **`[costs]` block** in `config/ledger.toml` (spreads with a cited source, or placeholders the owner has confirmed and that the page flags as such), with `ledger/config.py` extended to accept and check that table (L1's loader refuses unknown keys today), the proposal-page card and the symbol-page list | No (display only; the approve flow is not touched) |
 | L4 | Performance: ledger table on both bases, trackers on the equity chart | No |
 | L5 | Outcomes view: `ledger/forward.py`, the baseline by AI group, universe and index comparison, groups, calibration | No |
 | L6 | Optional: migration 0014 with `ledger_runs` and `ledger_outcomes`, and a `ledger record` command | **Yes** (store) |
@@ -446,7 +472,7 @@ anything.
 
 | | Decision | Approved |
 | --- | --- | --- |
-| A | When does a simulated order start: after the data date (all proposals alike), or after your approval (approved ones only)? | **After the data date, for all**: the first trading day after the reference date and the run's as_of in that market whose session opens after the run finished. Approved, rejected and expired are then compared on equal terms. Approval timing is measured later, from real fills. |
+| A | When does a simulated order start: after the data date (all proposals alike), or after your approval (approved ones only)? | **After the data date, for all**: the first trading day after the reference date and the run's as_of in that market whose session opens strictly after the run finished. Approved, rejected and expired are then compared on equal terms. Approval timing is measured later, from real fills. |
 | B | Entry window for the limit order | **5 trading days**, and the fill day is recorded, so results can be shown for "filled on day 1 only" (the broker's day orders) as well as "within 5 days". |
 | C | Does a touch of the limit or target fill? | **No, trade-through only**, including an open exactly at the limit or target. A stop triggers on a touch. |
 | D | Time limit for an open trade | **63 trading days (13 weeks)**, a config value. |
@@ -457,4 +483,4 @@ anything.
 | I | Same-bar stop-and-target | **Stop first, flagged ambiguous and counted on the page.** |
 | J | Calibration threshold | **20 resolved calls per band** before a hit rate is shown. |
 | K | Screener-only baseline | **Every screener candidate is simulated, whatever the AI said**, on a hypothetical entry from the proposer's pricing rule at its data date, with the pricing fields recorded for its run (section 1). A proposal dropped for revised prices takes its baseline twin with it. |
-| L | No look-ahead | **Only traded prices dated after the start day**, never dividend-adjusted prices; a split shows as revised prices and stops the simulation; a test appends future bars to show a resolved outcome doesn't change. |
+| L | No look-ahead | **Only traded prices, from the start day on**, never dividend-adjusted prices; a split shows as revised prices and stops the simulation; a test appends future bars to show a resolved outcome doesn't change. |
