@@ -46,8 +46,12 @@ BASE = "/opt/finaethrex"
 RELEASES = f"{BASE}/releases"
 APP = f"{BASE}/app"
 PREVIOUS = f"{BASE}/previous"
-DB = f"{BASE}/data/finaethrex.db"
+DATA = f"{BASE}/data"
+DB = f"{DATA}/finaethrex.db"
 BACKUPS = f"{BASE}/backups"
+# The deploy's own backups: a folder of their own, so the scheduled backups' rotation
+# (--keep in backups/) never deletes the one a failed deploy points to.
+DEPLOY_BACKUPS = f"{BACKUPS}/deploy"
 SERVICE = "finaethrex"
 SERVICE_USER = "finaethrex"
 PORT = 8000
@@ -60,6 +64,19 @@ q = shlex.quote
 
 # Run on the server as the service user with the system python, read-only:
 # "<migration> <runs>".
+# Run as root on a file with no -wal (a backup, a fresh copy): "ok|damaged <migration>
+# <runs>"; exit 1 unless whole. immutable=1 opens it without creating side files.
+CHECK = (
+    'import sqlite3, sys; c = sqlite3.connect("file:" + sys.argv[1] + "?immutable=1", uri=True); '
+    'ok = c.execute("pragma integrity_check").fetchone()[0]; '
+    'print(ok if ok == "ok" else "damaged", '
+    'c.execute("select max(version) from schema_migrations").fetchone()[0], '
+    'c.execute("select count(*) from runs").fetchone()[0]); sys.exit(ok != "ok")'
+)
+STOP = (
+    f"systemctl stop {SERVICE} && ! systemctl is-active -q {SERVICE}"
+    ' || { echo "stop failed: nothing moved"; exit 1; }'
+)
 DB_INFO = (
     'import sqlite3, sys; c = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True); '
     'print(c.execute("select max(version) from schema_migrations").fetchone()[0], '
@@ -150,17 +167,38 @@ def stamp_now() -> str:
     return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
+def restore_script(backup: str, before: int) -> str:
+    """A script, run as root on the server, that puts ``backup`` in place of the database:
+    absolute paths (no cd), stops at the first failure, checks the backup before anything
+    is moved, moves nothing unless the service is stopped, moves the database and its
+    -wal/-shm aside as a set, installs only if none of them is left, and checks the
+    result. It leaves the service stopped: ``rollback`` starts the previous release."""
+    check = f"python3 -c {q(CHECK)}"
+    each = 'for s in "" -wal -shm; do if [ -e "$DB$s" ]; then'
+    lines = [
+        "set -euo pipefail",
+        f"DB={DB}; B={backup}; F=$(date -u +%Y%m%dT%H%M%SZ)",
+        'test -f "$B" && test ! -L "$B" && test ! -e "$B-wal"'
+        ' || { echo "$B is not a plain backup file: nothing moved"; exit 1; }',
+        f'out=$({check} "$B") || {{ echo "$B is damaged or unreadable: nothing moved"; exit 1; }}',
+        f'set -- $out; [ "$2" = {before} ]'
+        f' || {{ echo "$B is at migration $2, not {before}: nothing moved"; exit 1; }}',
+        STOP,
+        f'{each} mv -T "$DB$s" "$DB.failed-$F$s"; fi; done',
+        f'{each} echo "$DB$s is still there: not installing"; exit 1; fi; done',
+        f'install -o {SERVICE_USER} -g {SERVICE_USER} -m 640 "$B" "$DB"',
+        f'out=$({check} "$DB"); set -- $out; [ "$2" = {before} ]',
+        f'echo "restored $B (migration {before}); the replaced files are $DB.failed-$F*;'
+        ' the service is stopped"',
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def manual_restore(backup: str, before: int) -> str:
-    """The steps to put the pre-deploy backup back by hand, then roll the code back."""
+    """The exact steps to put the pre-deploy backup back by hand, then roll back."""
     return (
-        "To put the database back by hand (docs/deploy-demo.md §4, 'Putting the previous "
-        "database back'), on the server:\n"
-        f"  sudo systemctl stop {SERVICE}\n"
-        f"  cd {BASE}/data && t=$(date -u +%Y%m%dT%H%M%SZ) && for s in '' -wal -shm; do"
-        " if sudo test -e finaethrex.db$s; then sudo mv -T finaethrex.db$s"
-        " finaethrex.db.failed-$t$s; fi; done\n"
-        f"  sudo install -o {SERVICE_USER} -g {SERVICE_USER} -m 640 {backup} {DB}\n"
-        f"  sudo -u {SERVICE_USER} python3 -c '{DB_INFO}' {DB}   # must start with {before}\n"
+        "To put the database back (docs/deploy-demo.md §4), run on the server:\n"
+        f"  sudo bash -c {q(restore_script(backup, before))}\n"
         "then from this machine: python scripts/deploy.py ... rollback"
     )
 
@@ -182,6 +220,10 @@ def resolve_commit(commit: str) -> str:
 
 
 def is_merged(sha: str) -> bool:
+    try:
+        git("fetch", "-q", "origin", "main")
+    except subprocess.CalledProcessError as exc:
+        raise DeployError(f"git fetch origin main failed: {exc.stderr.strip()}") from exc
     done = subprocess.run(
         ["git", "-C", str(REPO), "merge-base", "--is-ancestor", sha, "origin/main"]
     )
@@ -292,13 +334,19 @@ class Deployer:
         return version
 
     def release_migrations(self, release: str) -> int:
-        """The newest migration a release's code knows (they are numbered 1..n)."""
+        """The highest migration number a release's code has."""
         folder = f"{RELEASES}/{release}/src/finaethrex/store/migrations"
         out = self.run(
-            as_service(f"ls -1 {q(folder)} | grep -c '^[0-9]\\{{4\\}}_.*\\.sql$'"),
+            as_service(
+                f"ls -1 {q(folder)} | sed -n 's/^\\([0-9]\\{{4\\}}\\)_.*\\.sql$/\\1/p'"
+                " | sort -n | tail -1"
+            ),
             dry_output="0",
         ).out.strip()
-        return int(out)
+        try:
+            return int(out)
+        except ValueError as exc:
+            raise DeployError(f"no migrations found in {folder}") from exc
 
     # steps --------------------------------------------------------------------------
 
@@ -321,12 +369,13 @@ class Deployer:
         """A copy of the database into backups/, made by the installed backup command
         (it only reads the database); (path, migration)."""
         out = self.run(
-            as_service(f"{APP}/.venv/bin/finaethrex-backup --db {DB} --dest {BACKUPS}"),
-            dry_output=f"backup ok: {BACKUPS}/<backup>.db size=0 migration=0 runs=0",
+            as_service(f"{APP}/.venv/bin/finaethrex-backup --db {DB} --dest {DEPLOY_BACKUPS}"),
+            dry_output=f"backup ok: {DEPLOY_BACKUPS}/<backup>.db size=0 migration=0 runs=0",
         ).out
         match = re.search(r"^backup ok: (\S+) .*\bmigration=(\d+)", out, re.M)
         if match is None:
             raise DeployError(f"the backup did not print 'backup ok': {out.strip()}")
+        self.run(root(f"test -f {q(match.group(1))}"))
         return match.group(1), int(match.group(2))
 
     def check_release(self, release: str) -> None:
@@ -401,7 +450,9 @@ class Deployer:
                 self.run(root(f"rm -rf -- {RELEASES}/{name}"))
 
     def clean_upload(self) -> None:
-        self.run(f"rm -rf -- {q(f'{self.home()}/{UPLOADS}/{self.stamp}')}")
+        """Best effort, never raises: the upload folder is only a staging copy."""
+        if self._home is not None:
+            self.run(f"rm -rf -- {q(f'{self._home}/{UPLOADS}/{self.stamp}')}", check=False)
 
     # commands ---------------------------------------------------------------------
 
@@ -413,9 +464,17 @@ class Deployer:
         if sha == previous:
             raise DeployError(f"{sha} is the previous release: use `rollback`")
         self.say(f"1. upload {archive.name} (live: {current})")
-        staged = self.upload(archive, "release.tar.gz", digest)
-        self.say(f"2. install in {release} (the running release is not touched)")
         try:
+            self._code(sha, release, archive, digest, current, previous)
+        finally:
+            self.clean_upload()
+
+    def _code(
+        self, sha: str, release: str, archive: Path, digest: str, current: str, previous: str | None
+    ) -> None:
+        try:
+            staged = self.upload(archive, "release.tar.gz", digest)
+            self.say(f"2. install in {release} (the running release is not touched)")
             self.run(
                 root(
                     f"rm -rf -- {release} && install -d -o {SERVICE_USER} -g {SERVICE_USER}"
@@ -455,10 +514,11 @@ class Deployer:
                 raise DeployError(f"the service is not healthy on {sha}")
         except DeployError as exc:
             self.back_out(sha, current, previous, known_old, backup, before, exc)
-        self.say("6. tidy up")
-        self.prune()
-        self.clean_upload()
         self.say(f"DONE: {sha} is live; {current} is the previous release; backup {backup}")
+        try:
+            self.prune()
+        except DeployError as exc:
+            self.say(f"WARNING: removing old releases failed (the deploy is done): {exc}")
 
     def back_out(
         self,
@@ -470,32 +530,48 @@ class Deployer:
         before: int,
         cause: Exception,
     ) -> None:
-        """After a failed check. The tool never restores the database: it switches the
-        code back only if the old release knows the database's migration. Otherwise the
-        new release stays linked (the old code would refuse the database, so switching
-        back could not bring the site up either) and the manual steps are printed."""
+        """After a failed check. The tool never restores the database. It stops the
+        service first (a failing release may still be migrating), then reads the
+        database's migration: if the old release knows it, it switches back and starts;
+        otherwise it leaves the new release linked and the service stopped (the old code
+        would refuse the database, so starting it could not bring the site up). Every
+        message names the backup and gives the manual restore steps."""
         self.say(f"FAILED: {cause}")
+        steps = (
+            f"The backup from just before the switch is {backup} (migration {before}).\n"
+            + manual_restore(backup, before)
+        )
+        if self.run(root(STOP), check=False).code:
+            raise DeployError(
+                f"deploy failed: {cause}\nthe service could not be stopped, so nothing else "
+                f"was done: {sha} is linked.\n{steps}"
+            )
         version = self.db_migration()
         if not self.dry and (version is None or version > known_old):
             state = "could not be read" if version is None else f"is at migration {version}"
             raise DeployError(
-                f"deploy failed: {cause}\n{sha} is left in place: the database {state} and "
-                f"{current} knows up to {known_old}, so switching back would not start either."
-                f"\nThe backup from just before the switch is {backup} (migration {before}).\n"
-                + manual_restore(backup, before)
+                f"deploy failed: {cause}\n{sha} is left linked and the service is stopped: the "
+                f"database {state} and {current} knows up to {known_old}, so it could not "
+                f"start either.\n{steps}"
             )
         self.say(f"  the database is at migration {version}: switching back to {current}")
         try:
             self.switch(current, previous)
-            self.run(root(f"systemctl restart {SERVICE}"))
+            self.run(root(f"systemctl start {SERVICE}"))
             back = self.healthy(current)
         except DeployError as exc:
             raise DeployError(
-                f"deploy failed: {cause}\nTHE SWITCH BACK FAILED TOO: {exc}\nCheck `status`; "
-                f"the old release is {current}, the backup from before the switch {backup}"
+                f"deploy failed: {cause}\nTHE SWITCH BACK FAILED TOO: {exc}\nCheck `status`.\n"
+                f"{steps}"
             ) from exc
-        state = "is live again" if back else "DID NOT COME BACK: see journalctl -u finaethrex"
-        raise DeployError(f"deploy failed: {cause}\n{current} {state}; database untouched")
+        if back:
+            raise DeployError(
+                f"deploy failed: {cause}\n{current} is live again; database untouched"
+            )
+        raise DeployError(
+            f"deploy failed: {cause}\n{current} DID NOT COME BACK: see journalctl -u finaethrex"
+            f"; database untouched.\n{steps}"
+        )
 
     def rollback(self) -> None:
         """Switch to the previous release; any failure after the switch switches back."""
@@ -509,7 +585,7 @@ class Deployer:
             raise DeployError(
                 f"the database is at migration {version} but {previous} knows {known}: put "
                 f"back the backup named in {RELEASES}/{current}/.deploy.json by hand first "
-                "(docs/deploy-demo.md §4)"
+                "(the steps a failed deploy prints, or docs/deploy-demo.md §4)"
             )
         self.say(f"switch {APP} -> {previous} (previous becomes {current})")
         try:
@@ -541,22 +617,36 @@ class Deployer:
         if kind != "dir":
             raise DeployError(f"{APP} is not a plain folder ({kind or 'missing'}): nothing to do")
         self.run(root(f"test ! -e {release}"))
+        try:
+            self._convert(sha, release, listing, digest)
+        finally:
+            self.clean_upload()
+
+    def _convert(self, sha: str, release: str, listing: Path, digest: str) -> None:
         self.say(f"1. check that {APP} is commit {sha}")
         staged = self.upload(listing, "manifest.md5", digest)
         self.run(root(f"cd {APP} && md5sum --quiet -c {q(staged)}"))
         self.say(f"2. copy it to {release} and check it")
-        self.run(
-            root(
-                f"install -d -o {SERVICE_USER} -g {SERVICE_USER} -m 750 {RELEASES}"
-                f" && cp -a -T {APP} {release}"
-                f" && printf '%s\\n' {sha} > {release}/VERSION"
-                f" && chown {SERVICE_USER}:{SERVICE_USER} {release}/VERSION"
+        try:
+            self.run(
+                root(
+                    f"install -d -o {SERVICE_USER} -g {SERVICE_USER} -m 750 {RELEASES}"
+                    f" && cp -a -T {APP} {release}"
+                    f" && printf '%s\\n' {sha} > {release}/VERSION"
+                    f" && chown {SERVICE_USER}:{SERVICE_USER} {release}/VERSION"
+                )
             )
-        )
-        self.check_release(sha)
-        self.say("3. back up the database (a copy into backups/)")
-        backup, _ = self.backup()
-        self.say(f"  {backup}")
+            self.check_release(sha)
+            self.say("3. back up the database (a copy into backups/deploy/)")
+            backup, _ = self.backup()
+            self.say(f"  {backup}")
+        except DeployError as exc:
+            # Nothing links to the copy yet (app is still the folder): remove it, so a
+            # second try starts clean.
+            self.run(root(f"test -d {APP} && test ! -L {APP} && rm -rf -- {release}"), check=False)
+            raise DeployError(
+                f"{exc}\nNothing was switched; the half-made copy is removed."
+            ) from exc
         old = f"{BASE}/app.pre-release-{self.stamp}"
         self.say(f"4. switch: {APP} -> {release}; the folder is kept as {old}")
         # A folder cannot be renamed over by a link, so there are two renames, a moment
@@ -592,11 +682,12 @@ class Deployer:
                     else f"putting the original folder back hit errors: {'; '.join(errors)}"
                 )
             ) from exc
-        self.clean_upload()
         self.say(f"DONE: {APP} -> {release}. Delete {old} once the next deploy has worked.")
 
     def status(self) -> None:
-        self.say(f"app -> {self.current()}\nprevious -> {self.previous()}")
+        current = self.current()
+        self.say(f"app -> {current} (newest migration {self.release_migrations(current)})")
+        self.say(f"previous -> {self.previous()}")
         self.say(self.run(root(f"ls -1t {RELEASES}"), dry_output="").out.strip())
         self.say(f"database migration: {self.db_migration()}")
 

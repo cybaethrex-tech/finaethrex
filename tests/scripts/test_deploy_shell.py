@@ -11,7 +11,9 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -21,7 +23,7 @@ from pathlib import Path
 import pytest
 
 from finaethrex.store import connect, load_migrations, migrate
-from tests.scripts.test_deploy import deploy
+from tests.scripts.test_deploy import ROOT, deploy
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="GNU ln -T and mv -T")
 
@@ -30,13 +32,18 @@ LIVE = "7a94638" + "0" * 33
 MIGRATIONS = len(load_migrations())
 
 SHIMS = {
+    # Keeps whether the service is stopped, so `is-active` answers as systemd would.
     "systemctl": (
-        'echo "$@" >> "$FAKE_LOG"; '
-        'if [ "$1" = is-active ]; then echo active; exit 0; fi; '
-        'if [ "$1" = restart ] && [ -e "$FAKE_BASE/fail-restart" ]; then exit 1; fi; '
+        'echo "$@" >> "$FAKE_LOG"; down="$FAKE_FAILS/../service-stopped"\n'
+        'if [ "$1" = is-active ]; then\n'
+        '  if [ -e "$down" ]; then [ "$2" = -q ] || echo inactive; exit 3; fi\n'
+        '  [ "$2" = -q ] || echo active; exit 0; fi\n'
+        'if [ "$1" = restart ] && [ -e "$FAKE_BASE/fail-restart" ]; then exit 1; fi\n'
         # one-shot: fails the next `systemctl <verb>` once
-        'if [ -e "$FAKE_FAILS/systemctl-$1" ]; then rm "$FAKE_FAILS/systemctl-$1"; exit 1; fi'
+        'if [ -e "$FAKE_FAILS/systemctl-$1" ]; then rm "$FAKE_FAILS/systemctl-$1"; exit 1; fi\n'
+        'case "$1" in stop) touch "$down";; start|restart) rm -f "$down";; esac'
     ),
+    "runuser": 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"',
     # one-shot: an mv whose arguments contain a line of $FAKE_FAILS/mv fails once
     "mv": (
         'if [ -f "$FAKE_FAILS/mv" ]; then while IFS= read -r pat; do\n'
@@ -212,7 +219,8 @@ def test_convert_then_deploy_then_a_failed_deploy_then_rollback(shell, tmp_path)
     with pytest.raises(deploy.DeployError, match=f"{NEW} is live again; database untouched"):
         _deployer(shell, "20261208T200200Z").code(NEWER, archive, digest)
     assert (_link(shell, "app"), _link(shell, "previous")) == (NEW, LIVE)
-    assert shell.restarts() == restarts + 2
+    assert shell.restarts() == restarts + 1  # into the new one; back with stop and start
+    assert shell.last_systemctl().startswith("is-active")
     assert (shell.base / f"releases/{LIVE}").is_dir()
 
     _deployer(shell, "20261208T200300Z").rollback()
@@ -302,3 +310,243 @@ def test_each_release_carries_its_commit(shell, tmp_path):
     _deployer(shell, "20261208T200100Z").code(NEW, archive, digest)
     for sha in (LIVE, NEW):
         assert (shell.base / f"releases/{sha}/VERSION").read_text() == f"{sha}\n"
+
+
+# the database steps a person runs by hand (review of a935070) -----------------------------
+
+STAMP = "20261208T200000Z"
+DB_ = "/opt/finaethrex/data/finaethrex.db"
+
+
+def _rows(path: Path, sql: str):
+    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as check:
+        return check.execute(sql).fetchall()
+
+
+def _live_with_pending_wal(shell, tmp_path) -> None:
+    """The live database as a running service leaves it: its last commit is only in
+    its -wal."""
+    work = tmp_path / "live-src"
+    work.mkdir()
+    _db(work / "live.db")
+    conn = sqlite3.connect(work / "live.db")
+    conn.execute("pragma wal_autocheckpoint=0")
+    conn.execute("create table marker (x)")
+    conn.execute("insert into marker values ('only in the wal')")
+    conn.commit()
+    data = shell.base / "data"
+    for suffix in ("", "-wal"):
+        shutil.copyfile(work / f"live.db{suffix}", data / f"finaethrex.db{suffix}")
+    conn.close()
+    (data / "finaethrex.db-shm").unlink(missing_ok=True)
+    data.chmod(0o750)  # as on the server: only root and finaethrex get in
+
+
+def _sums(shell, prefix="finaethrex.db") -> dict[str, str]:
+    data = shell.base / "data"
+    return {
+        s: hashlib.md5((data / f"{prefix}{s}").read_bytes()).hexdigest()
+        for s in ("", "-wal")
+        if (data / f"{prefix}{s}").exists()
+    }
+
+
+def _backup_file(shell, count=None) -> str:
+    folder = shell.base / "backups/deploy"
+    folder.mkdir(parents=True, exist_ok=True)
+    conn = connect(folder / "kept.db")
+    migrate(conn, datetime(2026, 12, 1, tzinfo=UTC), load_migrations()[:count] if count else None)
+    conn.execute("pragma journal_mode=delete")
+    conn.close()
+    return "/opt/finaethrex/backups/deploy/kept.db"
+
+
+def _run(shell, script: str):
+    return shell.run(f"sudo bash -c {shlex.quote(script)}", check=False)
+
+
+def test_the_printed_restore_steps_put_the_backup_in_place_and_keep_the_set(shell, tmp_path):
+    _converted(shell, tmp_path)
+    _live_with_pending_wal(shell, tmp_path)
+    live = _sums(shell)
+    printed = deploy.manual_restore(_backup_file(shell), MIGRATIONS)
+    command = printed.split("run on the server:\n  ", 1)[1].split("\nthen from this machine")[0]
+    assert command.startswith("sudo bash -c ")  # the exact command a person pastes
+    done = shell.run(command, check=False)
+    assert done.code == 0, done.out + done.err
+    data = shell.base / "data"
+    assert _rows(data / "finaethrex.db", "select max(version) from schema_migrations") == [
+        (MIGRATIONS,)
+    ]
+    (failed,) = [p.name for p in data.glob("finaethrex.db.failed-*") if p.name[-4:] != "-wal"]
+    assert _sums(shell, failed) == live  # the old file and its -wal moved as a set
+    assert not (data / "finaethrex.db-wal").exists()
+    assert "stopped" in done.out and shell.last_systemctl().startswith("is-active")
+
+
+def test_the_printed_steps_move_nothing_if_the_stop_fails(shell, tmp_path):
+    _converted(shell, tmp_path)
+    _live_with_pending_wal(shell, tmp_path)
+    live = _sums(shell)
+    shell.fail_systemctl("stop")
+    done = _run(shell, deploy.restore_script(_backup_file(shell), MIGRATIONS))
+    assert done.code != 0 and "stop failed: nothing moved" in done.out
+    assert _sums(shell) == live and not list((shell.base / "data").glob("*.failed-*"))
+
+
+def test_the_printed_steps_refuse_a_backup_at_another_migration_before_stopping(shell, tmp_path):
+    _converted(shell, tmp_path)
+    live = _sums(shell)
+    done = _run(shell, deploy.restore_script(_backup_file(shell, count=10), MIGRATIONS))
+    assert done.code != 0 and "not 12" in done.out.replace(str(MIGRATIONS), "12")
+    assert _sums(shell) == live and "stop" not in shell.log.read_text().split()[-2:]
+
+
+def test_the_printed_steps_never_install_next_to_a_left_over_wal(shell, tmp_path):
+    _converted(shell, tmp_path)
+    _live_with_pending_wal(shell, tmp_path)
+    shell.fail_mv(f"{DB_}-wal ")
+    done = _run(shell, deploy.restore_script(_backup_file(shell), MIGRATIONS))
+    assert done.code != 0
+    data = shell.base / "data"
+    assert (data / "finaethrex.db-wal").exists()  # the -wal that could not be moved
+    assert not (data / "finaethrex.db").exists()  # and no backup installed beside it
+
+
+def test_the_printed_steps_run_from_any_folder_without_cd():
+    script = deploy.restore_script("/opt/finaethrex/backups/deploy/x.db", 12)
+    assert "cd " not in script
+    for line in script.splitlines()[1:]:
+        for word in re.findall(r"(?<![\w$])/opt/\S+", line):
+            assert word.startswith("/opt/finaethrex/")
+
+
+def _doc_block(name: str) -> str:
+    text = (ROOT / "docs/deploy-demo.md").read_text()
+    match = re.search(
+        rf"<!-- server-block: {name} -->\n```bash\nsudo bash <<'EOF'\n"
+        r"(set -euo pipefail\n.*?)\nEOF\n```",
+        text,
+        re.S,
+    )
+    assert match, f"docs/deploy-demo.md has no server block {name!r}"
+    return match.group(1)
+
+
+def _filled(shell, name: str, **values: str) -> str:
+    script = _doc_block(name).replace("/home/ubuntu", str(shell.home))
+    for key, value in values.items():
+        script, n = re.subn(rf"^{key}=\S*", f"{key}={value}", script, flags=re.M)
+        assert n == 1, key
+    return script
+
+
+def _uploads(shell, tmp_path, t: str) -> dict[str, str]:
+    """What section 4 has you build and upload: a whole copy and the market data."""
+    src = _db(tmp_path / "laptop.db")
+    copy = shell.home / f"finaethrex-{t}.db"
+    with sqlite3.connect(src) as s, sqlite3.connect(copy) as d:
+        s.backup(d)
+        d.execute("pragma journal_mode=delete")
+    market = tmp_path / "market_data"
+    market.mkdir()
+    (market / "universe.json").write_text('{"new": true}')
+    tgz = shell.home / f"market_data-{t}.tgz"
+    with tarfile.open(tgz, "w:gz") as tar:
+        tar.add(market, arcname="market_data")
+    md5 = {p: hashlib.md5(p.read_bytes()).hexdigest() for p in (copy, tgz)}
+    return {"DB_MD5": md5[copy], "MD_MD5": md5[tgz], "MIGRATION": str(MIGRATIONS), "RUNS": "0"}
+
+
+@pytest.fixture
+def server(shell, tmp_path):
+    _converted(shell, tmp_path)
+    (shell.base / "data/market_data").mkdir()
+    (shell.base / "data/market_data/universe.json").write_text('{"old": true}')
+    _live_with_pending_wal(shell, tmp_path)
+    return shell
+
+
+def _marker(path: Path):
+    return _rows(path, "select x from marker")
+
+
+def test_the_documented_replace_installs_and_keeps_the_previous_set(server, tmp_path):
+    values = _uploads(server, tmp_path, STAMP)
+    done = _run(server, _filled(server, "replace", T=STAMP, **values))
+    assert done.code == 0, done.out + done.err
+    data = server.base / "data"
+    assert hashlib.md5((data / "finaethrex.db").read_bytes()).hexdigest() == values["DB_MD5"]
+    # the previous file with its own -wal (the backup step may have checkpointed it)
+    assert _marker(data / f"finaethrex.db.prev-{STAMP}") == [("only in the wal",)]
+    assert not (data / "finaethrex.db-wal").exists()
+    assert list((server.base / "backups/manual").glob("*.db"))
+    assert json.loads((data / "market_data/universe.json").read_text()) == {"new": True}
+    assert (data / f"market_data.prev-{STAMP}/universe.json").exists()
+
+
+@pytest.mark.parametrize("wrong", ["DB_MD5", "MIGRATION"])
+def test_the_documented_replace_changes_nothing_on_a_wrong_upload(server, tmp_path, wrong):
+    live = _sums(server)
+    values = _uploads(server, tmp_path, STAMP)
+    values[wrong] = "0" * 32 if wrong == "DB_MD5" else "10"
+    done = _run(server, _filled(server, "replace", T=STAMP, **values))
+    assert done.code != 0 and "nothing changed" in done.out
+    assert _sums(server) == live and "stop" not in server.log.read_text()
+
+
+def test_the_documented_replace_moves_nothing_if_the_stop_fails(server, tmp_path):
+    values = _uploads(server, tmp_path, STAMP)
+    server.fail_systemctl("stop")
+    done = _run(server, _filled(server, "replace", T=STAMP, **values))
+    assert done.code != 0 and "stop failed: nothing moved" in done.out
+    data = server.base / "data"
+    assert _marker(data / "finaethrex.db") == [("only in the wal",)]
+    assert not list(data.glob("*.prev-*")) and (server.home / f"finaethrex-{STAMP}.db").exists()
+
+
+def test_the_documented_put_back_restores_the_previous_set(server, tmp_path):
+    values = _uploads(server, tmp_path, STAMP)
+    assert _run(server, _filled(server, "replace", T=STAMP, **values)).code == 0
+    done = _run(server, _filled(server, "put-back", T=STAMP, BACKUP=""))
+    assert done.code == 0, done.out + done.err
+    data = server.base / "data"
+    # the commit that was only in the old file's -wal is there again
+    assert _rows(data / "finaethrex.db", "select x from marker") == [("only in the wal",)]
+    assert json.loads((data / "market_data/universe.json").read_text()) == {"old": True}
+    assert server.last_systemctl() == "start finaethrex"
+
+
+def test_the_documented_put_back_can_install_a_backup(server, tmp_path):
+    done = _run(server, _filled(server, "put-back", T=STAMP, BACKUP=_backup_file(server)))
+    assert done.code == 0, done.out + done.err
+    data = server.base / "data"
+    assert _rows(
+        data / "finaethrex.db", "select count(*) from sqlite_schema where name = 'marker'"
+    ) == [(0,)]
+    assert list(data.glob("finaethrex.db.failed-*"))
+
+
+@pytest.mark.parametrize("case", ["no .prev set", "stop fails", "backup too new"])
+def test_the_documented_put_back_moves_nothing_unless_it_can_finish(server, tmp_path, case):
+    live = _sums(server)
+    backup = ""
+    if case == "stop fails":
+        server.fail_systemctl("stop")
+        backup = _backup_file(server)
+    if case == "backup too new":
+        folder = server.base / "backups/deploy"
+        folder.mkdir(parents=True, exist_ok=True)
+        _db(folder / "new.db")
+        conn = sqlite3.connect(folder / "new.db")
+        conn.execute("pragma journal_mode=delete")
+        conn.execute(
+            "insert into schema_migrations values (99, 'future', ?, '2026-12-08T00:00:00Z')",
+            ("0" * 64,),
+        )
+        conn.commit()
+        conn.close()
+        backup = "/opt/finaethrex/backups/deploy/new.db"
+    done = _run(server, _filled(server, "put-back", T=STAMP, BACKUP=backup))
+    assert done.code != 0 and "nothing moved" in done.out
+    assert _sums(server) == live and not list((server.base / "data").glob("*.failed-*"))

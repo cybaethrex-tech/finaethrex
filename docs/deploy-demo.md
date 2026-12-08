@@ -86,28 +86,38 @@ first. A real run, in order, stopping at the first failure:
    and the new code must know the database's migration (a database that cannot be read
    stops the deploy here).
 4. The database is backed up with the installed `finaethrex-backup`, which must print
-   `backup ok` (it only reads the database and writes a copy into `backups/`). This is
-   the last step before the switch, so the backup is as recent as it can be. Its path
-   and migration are written to `releases/<sha>/.deploy.json`.
+   `backup ok` (it only reads the database and writes a copy into `backups/deploy/`, a
+   folder of its own so the scheduled backups' rotation never deletes it; the tool checks
+   the file is there). This is the last step before the switch, so the backup is as
+   recent as it can be. Its path and migration are written to `releases/<sha>/.deploy.json`.
 5. `previous` and then `app` are switched, each by renaming a new link over the old one
    (`ln -s` to a temporary name, `mv -T`), so `app` always points at a whole release. If
    `app` cannot be switched, `previous` is put back as it was in the same command. Then
    `systemctl restart finaethrex` and the check, over SSH on the server, for up to a
    minute: `systemctl is-active finaethrex` says `active`, `curl` of
    `http://127.0.0.1:8000/login` answers 200, and `app/VERSION` is the new commit.
-6. Old releases are removed, keeping `--keep` (default 3), never the live or previous one.
+6. After `DONE`, old releases are removed, keeping `--keep` (default 3), never the live or
+   previous one; if that fails it is only a warning. The upload folder in `~ubuntu` is
+   removed whatever happens.
 
 If anything fails before step 5, nothing was switched and the old release still runs.
 
-If the check in step 5 fails, the tool reads the database's migration:
+If the check in step 5 fails, the tool first **stops the service** and checks
+`systemctl is-active` says it is not running (a failing release may still be migrating).
+If it cannot be stopped, the tool does nothing more. Then it reads the database's
+migration:
 
 - if the old release knows it (no migration ran, or none the old code lacks), it
-  switches `app` back, restarts, checks again and says whether the old release is live;
+  switches `app` back, starts, checks again and says whether the old release is live;
 - otherwise (the new code migrated the database, or it cannot be read), it **leaves the
-  new release linked and restores nothing**: the old code would refuse a database at a
-  migration it does not know, so switching back could not bring the site up either. It
-  prints the backup's path and migration and the manual steps: put the backup back as
-  in section 4, "Putting the previous database back", then `rollback`.
+  new release linked, the service stopped, and restores nothing**: the old code would
+  refuse a database at a migration it does not know, so switching back could not bring
+  the site up either.
+
+Every failure after the switch prints the backup's path and migration and the exact
+command that puts it back (one `sudo bash -c` script: it checks the backup, moves
+nothing unless the service is stopped, sets the database aside with its `-wal`/`-shm`,
+and leaves the service stopped), then `rollback`.
 
 **Once, to start using release folders** (`convert`): the server deployed before this
 tool has a plain `/opt/finaethrex/app` folder, at commit `7a94638`. This turns it into the
@@ -160,8 +170,8 @@ md5sum "$W/finaethrex.db" "$W/market_data.tgz"
 ```
 
 Both lines must say `ok`, with the same migration and run count; the migration must be
-the newest one in the live release (`ls /opt/finaethrex/app/src/finaethrex/store/migrations`
-on the server, or `scripts/deploy.py ... status`). Your own database is opened read-only
+the newest one in the live release (`sudo -u finaethrex ls /opt/finaethrex/app/src/finaethrex/store/migrations`
+on the server, or `scripts/deploy.py ... status`; the replace block checks it again). Your own database is opened read-only
 and not touched.
 
 `market_data` must come from an importer that writes each symbol's market (US market
@@ -178,54 +188,110 @@ scp -i <key>.pem "$W/market_data.tgz" ubuntu@<server-ip>:market_data-$T.tgz
 ssh -i <key>.pem ubuntu@<server-ip> "md5sum finaethrex-$T.db market_data-$T.tgz"
 ```
 
-Then on the server (`ssh -i <key>.pem ubuntu@<server-ip>`, and set `T` to the same value):
+Then on the server (`ssh -i <key>.pem ubuntu@<server-ip>`). Each block below is one
+script run by root under `set -euo pipefail`: it stops at the first failed step, checks
+everything it can **before** the service is stopped, moves nothing unless the stop
+worked, and moves a database only together with its own `-wal`/`-shm`. Fill in the
+values at the top (from your machine), then paste the whole block.
 
+<!-- server-block: replace -->
 ```bash
-D=/opt/finaethrex/data
-# 1. Back up with the installed command; it must print "backup ok".
-sudo -u finaethrex /opt/finaethrex/app/.venv/bin/finaethrex-backup \
-  --db $D/finaethrex.db --dest /opt/finaethrex/backups
-# 2. Stop, and keep the previous database (with its -wal/-shm, together) and market data.
-sudo systemctl stop finaethrex
-for s in '' -wal -shm; do if sudo test -e $D/finaethrex.db$s; then
-  sudo mv -T $D/finaethrex.db$s $D/finaethrex.db.prev-$T$s; fi; done
-sudo mv -T $D/market_data $D/market_data.prev-$T
-# 3. Install; nothing may be left at finaethrex.db-wal/-shm (step 2 moved them).
-sudo install -o finaethrex -g finaethrex -m 640 ~/finaethrex-$T.db $D/finaethrex.db
-sudo install -d -o finaethrex -g finaethrex -m 750 $D/market_data
-sudo tar -C $D/market_data --strip-components=1 --no-same-owner -xzf ~/market_data-$T.tgz
-sudo chown -R finaethrex:finaethrex $D/market_data
-# 4. Check the installed copy: the migration and run count printed on your machine.
-sudo md5sum $D/finaethrex.db
-sudo -u finaethrex python3 -c 'import sqlite3; c = sqlite3.connect("file:/opt/finaethrex/data/finaethrex.db?mode=ro", uri=True); print(c.execute("select max(version) from schema_migrations").fetchone()[0], c.execute("select count(*) from runs").fetchone()[0])'
-# 5. Start, and check as in section 8.
-sudo systemctl start finaethrex
-systemctl is-active finaethrex && curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/login
-rm ~/finaethrex-$T.db ~/market_data-$T.tgz
+sudo bash <<'EOF'
+set -euo pipefail
+T=              # the T from your machine
+DB_MD5=         # md5 of finaethrex.db, printed on your machine
+MD_MD5=         # md5 of market_data.tgz, printed on your machine
+MIGRATION=      # the migration printed on your machine
+RUNS=           # the run count printed on your machine
+D=/opt/finaethrex/data; U=/home/ubuntu
+for v in T DB_MD5 MD_MD5 MIGRATION RUNS; do [ -n "${!v}" ] || { echo "set $v: nothing changed"; exit 1; }; done
+NEW=$U/finaethrex-$T.db; MD=$U/market_data-$T.tgz
+info() { python3 -c 'import sqlite3, sys; c = sqlite3.connect("file:" + sys.argv[1] + "?" + sys.argv[2], uri=True); ok = c.execute("pragma integrity_check").fetchone()[0]; print(ok if ok == "ok" else "damaged", c.execute("select max(version) from schema_migrations").fetchone()[0], c.execute("select count(*) from runs").fetchone()[0]); sys.exit(ok != "ok")' "$@"; }
+NEWEST=$(ls /opt/finaethrex/app/src/finaethrex/store/migrations | sed -n 's/^\([0-9]\{4\}\)_.*\.sql$/\1/p' | sort -n | tail -1)
+# 1. Check the uploads; nothing has changed yet.
+[ "$(md5sum < "$NEW" | cut -d' ' -f1)" = "$DB_MD5" ] || { echo "$NEW: checksum differs: nothing changed"; exit 1; }
+[ "$(md5sum < "$MD" | cut -d' ' -f1)" = "$MD_MD5" ] || { echo "$MD: checksum differs: nothing changed"; exit 1; }
+[ ! -e "$NEW-wal" ] && [ "$(info "$NEW" immutable=1 || true)" = "ok $MIGRATION $RUNS" ] || { echo "$NEW is not ok at migration $MIGRATION with $RUNS runs: nothing changed"; exit 1; }
+[ "$MIGRATION" = "$((10#$NEWEST))" ] || { echo "the live release's newest migration is $NEWEST, not $MIGRATION: nothing changed"; exit 1; }
+trap 'echo "FAILED at line $LINENO: the previous files are $D/*.prev-$T; put them back with the next block (same T)"' ERR
+# 2. Back up with the installed command; it must print "backup ok".
+runuser -u finaethrex -- /opt/finaethrex/app/.venv/bin/finaethrex-backup --db $D/finaethrex.db --dest /opt/finaethrex/backups/manual
+# 3. Stop. Nothing below runs unless the service is stopped.
+systemctl stop finaethrex && ! systemctl is-active -q finaethrex || { echo "stop failed: nothing moved"; exit 1; }
+# 4. Keep the previous database with its -wal/-shm, as a set, and the market data.
+for s in '' -wal -shm; do if [ -e $D/finaethrex.db$s ]; then mv -T $D/finaethrex.db$s $D/finaethrex.db.prev-$T$s; fi; done
+for s in '' -wal -shm; do if [ -e $D/finaethrex.db$s ]; then echo "$D/finaethrex.db$s is still there: not installing"; exit 1; fi; done
+if [ -e $D/market_data ]; then mv -T $D/market_data $D/market_data.prev-$T; fi
+# 5. Install, and check the installed copy.
+install -o finaethrex -g finaethrex -m 640 "$NEW" $D/finaethrex.db
+[ "$(md5sum < $D/finaethrex.db | cut -d' ' -f1)" = "$DB_MD5" ]
+install -d -o finaethrex -g finaethrex -m 750 $D/market_data
+tar -C $D/market_data --strip-components=1 --no-same-owner -xzf "$MD"
+chown -R finaethrex:finaethrex $D/market_data
+# 6. Start.
+systemctl start finaethrex
+rm -- "$NEW" "$MD"
+echo "replaced; the previous files are $D/finaethrex.db.prev-$T* and $D/market_data.prev-$T"
+EOF
 ```
 
-If step 4 does not print the same migration and run count, or step 5 does not answer
-`active` and 200, put the previous files back:
+Then check as in section 8 (`active`, and 200 from `/login`). If the block stopped with
+FAILED, or the check fails, put the previous files back with the next block.
 
-**Putting the previous database back** (also after a code deploy whose new release
-migrated the database; then the file is the backup the deploy printed, and you finish
-with `scripts/deploy.py ... rollback`):
+**Putting the previous database back.** Use the same `T` to put back the `.prev-$T`
+files of a replace, or set `BACKUP` to a whole backup file instead: one in
+`/opt/finaethrex/backups/`, or the one a failed code deploy printed (it also prints
+these steps, filled in). The replacement is checked before anything is moved; the live
+files are kept as `.failed-<time>`. The service is started only if the database is at
+the newest migration the live release knows; otherwise it stays stopped (after a failed
+deploy, finish with `scripts/deploy.py ... rollback`, which starts the release that
+matches).
 
+<!-- server-block: put-back -->
 ```bash
-sudo systemctl stop finaethrex
-# Set the current one aside with its -wal/-shm, together.
-F=$(date -u +%Y%m%dT%H%M%SZ)
-for s in '' -wal -shm; do if sudo test -e $D/finaethrex.db$s; then
-  sudo mv -T $D/finaethrex.db$s $D/finaethrex.db.failed-$F$s; fi; done
-# Either the kept previous file and its own -wal/-shm, moved back together:
-for s in '' -wal -shm; do if sudo test -e $D/finaethrex.db.prev-$T$s; then
-  sudo mv -T $D/finaethrex.db.prev-$T$s $D/finaethrex.db$s; fi; done
-# or a backup from /opt/finaethrex/backups (a whole file, no -wal), copied in:
-#   sudo install -o finaethrex -g finaethrex -m 640 /opt/finaethrex/backups/<file>.db $D/finaethrex.db
-# Market data, if it was replaced:
-sudo mv -T $D/market_data $D/market_data.failed-$F && sudo mv -T $D/market_data.prev-$T $D/market_data
-# Check the migration as in step 4, then start and check.
-sudo systemctl start finaethrex
+sudo bash <<'EOF'
+set -euo pipefail
+T=              # the T of the replace to undo, or leave empty and set BACKUP
+BACKUP=         # or a whole backup file, e.g. /opt/finaethrex/backups/deploy/<file>.db
+D=/opt/finaethrex/data; F=$(date -u +%Y%m%dT%H%M%SZ)
+info() { python3 -c 'import sqlite3, sys; c = sqlite3.connect("file:" + sys.argv[1] + "?" + sys.argv[2], uri=True); ok = c.execute("pragma integrity_check").fetchone()[0]; print(ok if ok == "ok" else "damaged", c.execute("select max(version) from schema_migrations").fetchone()[0], c.execute("select count(*) from runs").fetchone()[0]); sys.exit(ok != "ok")' "$@"; }
+NEWEST=$((10#$(ls /opt/finaethrex/app/src/finaethrex/store/migrations | sed -n 's/^\([0-9]\{4\}\)_.*\.sql$/\1/p' | sort -n | tail -1)))
+# 1. Check the replacement; nothing has changed yet.
+if [ -n "$BACKUP" ]; then
+  [ -f "$BACKUP" ] && [ ! -L "$BACKUP" ] && [ ! -e "$BACKUP-wal" ] || { echo "$BACKUP is not a whole backup file: nothing moved"; exit 1; }
+  out=$(info "$BACKUP" immutable=1) || { echo "$BACKUP is damaged or unreadable: nothing moved"; exit 1; }
+elif [ -n "$T" ] && [ -f $D/finaethrex.db.prev-$T ] && [ ! -L $D/finaethrex.db.prev-$T ]; then
+  out=$(info $D/finaethrex.db.prev-$T mode=ro) || { echo "$D/finaethrex.db.prev-$T is damaged or unreadable: nothing moved"; exit 1; }
+else
+  echo "no $D/finaethrex.db.prev-$T and no BACKUP: nothing moved"; exit 1
+fi
+set -- $out
+[ "$2" -le "$NEWEST" ] || { echo "the replacement is at migration $2, newer than the live release's $NEWEST: nothing moved"; exit 1; }
+# 2. Stop. Nothing below runs unless the service is stopped.
+systemctl stop finaethrex && ! systemctl is-active -q finaethrex || { echo "stop failed: nothing moved"; exit 1; }
+# 3. Set the live database aside with its -wal/-shm, as a set.
+for s in '' -wal -shm; do if [ -e $D/finaethrex.db$s ]; then mv -T $D/finaethrex.db$s $D/finaethrex.db.failed-$F$s; fi; done
+for s in '' -wal -shm; do if [ -e $D/finaethrex.db$s ]; then echo "$D/finaethrex.db$s is still there: not installing"; exit 1; fi; done
+# 4. Put the replacement in: a backup is copied; a .prev set moves back whole, with the market data.
+if [ -n "$BACKUP" ]; then
+  install -o finaethrex -g finaethrex -m 640 "$BACKUP" $D/finaethrex.db
+else
+  for s in '' -wal -shm; do if [ -e $D/finaethrex.db.prev-$T$s ]; then mv -T $D/finaethrex.db.prev-$T$s $D/finaethrex.db$s; fi; done
+  if [ -e $D/market_data.prev-$T ]; then
+    if [ -e $D/market_data ]; then mv -T $D/market_data $D/market_data.failed-$F; fi
+    mv -T $D/market_data.prev-$T $D/market_data
+  fi
+fi
+# 5. Start only if the database is whole and at the live release's newest migration.
+[ -f $D/finaethrex.db ] && out=$(info $D/finaethrex.db mode=ro) || { echo "$D/finaethrex.db is missing or damaged: not starting"; exit 1; }
+set -- $out
+if [ "$2" = "$NEWEST" ]; then
+  systemctl start finaethrex
+  echo "put back (migration $2, $3 runs) and started; the replaced files are $D/*.failed-$F*"
+else
+  echo "put back (migration $2); the live release knows $NEWEST, so the service stays stopped: run scripts/deploy.py ... rollback"
+fi
+EOF
 ```
 
 Never put a database file next to a `-wal` or `-shm` that belongs to another file: move
@@ -352,9 +418,10 @@ python scripts/deploy.py --host <server-ip> --key <key>.pem rollback
 It refuses if the database is at a migration the previous release does not know, or
 cannot be read; then put back the backup made just before the current release went live
 (its path is in `/opt/finaethrex/releases/<sha>/.deploy.json`, and the deploy printed it)
-as in section 4, "Putting the previous database back", and run `rollback` again. If the
+with the command the deploy printed (or section 4, "Putting the previous database back",
+with `BACKUP=` that file), and run `rollback` again. If the
 previous release does not come up, the tool switches back. `status` shows the links, the
-releases and the database's migration, and changes nothing.
+releases, the live release's newest migration and the database's, and changes nothing.
 
 ## 10. Teardown
 

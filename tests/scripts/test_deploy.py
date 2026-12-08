@@ -34,6 +34,7 @@ class FakeServer:
         self.unreadable = False  # the database does not answer the probe
         self.fail = []  # substrings of commands that fail
         self.md5 = {}  # server path -> md5 answered (default: what was uploaded)
+        self.stopped = False
         self.commands: list[str] = []
         self.puts: list[tuple[Path, str]] = []
 
@@ -77,9 +78,12 @@ class FakeServer:
             return ok(0, f"{self.migration} 5\n")
         if "finaethrex-backup" in c and "--dest" in c:
             return ok(0, f"backup ok: {BACKUP} size=1 migration={self.migration} runs=5\n")
-        if "grep -c" in c:
+        if "sort -n | tail -1" in c:
             release = re.search(rf"{REL}/(\w+)/src", c).group(1)
-            return ok(0, f"{self.migrations.get(release, 12)}\n")
+            return ok(0, f"{self.migrations.get(release, 12):04d}\n")
+        if "systemctl stop" in c:
+            self.stopped = True
+            return ok(0)
         if "systemctl restart" in c or "systemctl start" in c:
             if self.links[deploy.APP] == NEW and self.migrate_to is not None:
                 self.migration = self.migrate_to
@@ -149,8 +153,8 @@ def test_the_backup_is_the_last_step_before_the_switch():
     code(server)
     s = server.index
     between = server.commands[s("finaethrex-backup --db") + 1 : s("app.new")]
-    assert len(between) == 1 and ".deploy.json" in between[0]
-    record = between[0].replace("'\"'\"'", "'")
+    assert len(between) == 2 and "test -f" in between[0] and ".deploy.json" in between[1]
+    record = between[1].replace("'\"'\"'", "'")
     assert json.dumps({"sha": NEW, "previous": A, "backup": BACKUP, "migration": 12}) in record
 
 
@@ -209,9 +213,10 @@ def test_a_failed_check_switches_back_when_the_old_release_knows_the_database():
     with pytest.raises(deploy.DeployError, match=f"{A} is live again; database untouched"):
         code(server)
     assert server.links == {deploy.APP: A, deploy.PREVIOUS: B}
-    restarts = [c for c in server.commands if "systemctl restart" in c]
-    assert len(restarts) == 2  # into the new release, and back into the old one
-    assert server.touches_the_database() == [] and not server.has("systemctl stop")
+    # restarted into the new release; stopped, then started back on the old one
+    assert len([c for c in server.commands if "systemctl restart" in c]) == 1
+    assert server.index("systemctl stop") < server.index("systemctl start")
+    assert server.touches_the_database() == []
 
 
 def test_the_wrong_release_answering_counts_as_a_failure():
@@ -236,9 +241,9 @@ def test_after_a_migration_the_new_release_stays_and_the_manual_steps_are_printe
     with pytest.raises(deploy.DeployError) as raised:
         code(server)
     message = str(raised.value)
-    assert f"{NEW} is left in place" in message and "migration 12" in message
+    assert f"{NEW} is left linked" in message and "migration 12" in message
     assert BACKUP in message and "(migration 11)" in message
-    assert f"install -o finaethrex -g finaethrex -m 640 {BACKUP} {deploy.DB}" in message
+    assert deploy.restore_script(BACKUP, 11) in message.replace("'\"'\"'", "'")
     assert "rollback" in message
     # nothing restored, and the code is not switched back
     assert server.links[deploy.APP] == NEW and server.touches_the_database() == []
@@ -492,3 +497,155 @@ def test_dry_run_prints_every_remote_command_and_runs_none(monkeypatch, capsys, 
     assert "app.pre-release-" in capsys.readouterr().out
     assert not work.exists()
     assert set(called) <= {"git"}
+
+
+# review of #62 (a935070) ----------------------------------------------------------------
+
+UPLOAD = "/home/ubuntu/finaethrex-upload/20261208T200000Z"
+
+
+def _failing_after_restart(server, *, unreadable=False):
+    server.health[NEW] = ("failed", "000")
+    original = server.answer
+
+    def answer(c):
+        if "systemctl restart" in c and server.links[deploy.APP] == NEW and unreadable:
+            server.unreadable = True
+        return original(c)
+
+    server.answer = answer
+
+
+def test_a_failed_check_stops_the_service_before_reading_the_migration():
+    server = FakeServer()
+    _failing_after_restart(server)
+    with pytest.raises(deploy.DeployError):
+        code(server)
+    s = server.index
+    stop = s("systemctl stop")
+    assert "! systemctl is-active -q finaethrex" in server.commands[stop]
+    probes = [i for i, c in enumerate(server.commands) if "schema_migrations" in c]
+    assert probes[-1] > stop > s("systemctl restart")
+    # back to the old release with a start, not a restart of whatever runs
+    assert server.links[deploy.APP] == A and s("app.new") < stop < len(server.commands)
+
+
+def test_if_the_stop_fails_nothing_else_is_done_and_the_steps_are_printed():
+    server = FakeServer()
+    _failing_after_restart(server)
+    server.fail = ["systemctl stop"]
+    with pytest.raises(deploy.DeployError, match="could not be stopped") as raised:
+        code(server)
+    stop = server.index("systemctl stop")
+    assert not any("schema_migrations" in c for c in server.commands[stop:])
+    assert server.links[deploy.APP] == NEW
+    assert BACKUP in str(raised.value) and "sudo bash -c" in str(raised.value)
+
+
+def test_after_a_migration_the_service_stays_stopped():
+    server = FakeServer(migration=11)
+    server.migrations[A] = 11
+    server.migrate_to = 12
+    _failing_after_restart(server)
+    with pytest.raises(deploy.DeployError, match="service is stopped"):
+        code(server)
+    stop = server.index("systemctl stop")
+    assert not any("systemctl start" in c or "restart" in c for c in server.commands[stop:])
+
+
+@pytest.mark.parametrize("path", ["migrated", "unreadable", "switch back fails", "not back"])
+def test_every_failure_after_the_switch_names_the_backup_and_the_steps(path):
+    server = FakeServer(migration=11 if path == "migrated" else 12)
+    if path == "migrated":
+        server.migrations[A] = 11
+        server.migrate_to = 12
+    _failing_after_restart(server, unreadable=path == "unreadable")
+    if path == "switch back fails":
+        original = server.answer
+        switches = []
+
+        def answer(c):
+            if "app.new" in c:
+                switches.append(c)
+                if len(switches) == 2:
+                    return deploy.Result(1, "", "lost connection")
+            return original(c)
+
+        server.answer = answer
+    if path == "not back":
+        server.health[A] = ("failed", "000")
+    with pytest.raises(deploy.DeployError) as raised:
+        code(server)
+    message = str(raised.value)
+    assert BACKUP in message and "sudo bash -c" in message and "rollback" in message
+
+
+def test_the_printed_steps_use_absolute_paths_and_stop_at_the_first_failure():
+    script = deploy.restore_script(BACKUP, 11)
+    assert "cd " not in script and script.startswith("set -euo pipefail")
+    assert f"DB={deploy.DB};" in script and f"B={BACKUP};" in script
+    assert "! systemctl is-active -q finaethrex" in script
+    assert script.index("is-active") < script.index("mv -T")
+    assert script.index("still there") < script.index("install -o")
+
+
+def test_the_highest_migration_number_is_read_not_a_count():
+    server = FakeServer()
+    server.migrations[A] = 14
+    assert deployer(server).release_migrations(A) == 14
+    assert "sort -n | tail -1" in server.commands[-1]
+
+
+def test_the_deploy_backup_goes_to_its_own_folder_and_must_exist():
+    server = FakeServer()
+    code(server)
+    backup = server.commands[server.index("finaethrex-backup --db")]
+    assert f"--dest {deploy.BACKUPS}/deploy" in backup
+    assert server.index("finaethrex-backup --db") + 1 == server.index(f"test -f {BACKUP}")
+
+
+def test_the_upload_folder_is_cleaned_even_when_the_deploy_fails():
+    server = FakeServer()
+    server.fail = ["pip install"]
+    with pytest.raises(deploy.DeployError):
+        code(server)
+    assert server.commands[-1] == f"rm -rf -- {UPLOAD}"
+
+
+def test_a_failed_tidy_up_after_a_healthy_switch_is_only_a_warning():
+    server = FakeServer()
+    said = []
+    server.fail = ["ls -1t"]
+    deploy.Deployer(
+        server, stamp="20261208T200000Z", say=said.append, sleep=lambda _: None, health_tries=3
+    ).code(NEW, Path("release.tar.gz"), "goodmd5")
+    assert server.links[deploy.APP] == NEW
+    done = next(i for i, line in enumerate(said) if line.startswith("DONE"))
+    assert any(line.startswith("WARNING") for line in said[done:])
+
+
+def test_convert_removes_a_half_made_copy_when_a_check_fails():
+    server = convert_server()
+    server.fail = ["--read-only"]
+    with pytest.raises(deploy.DeployError, match="half-made copy is removed"):
+        deployer(server).convert(A, Path("manifest.md5"), "goodmd5")
+    cleanup = server.commands[server.index(f"rm -rf -- {REL}/{A}")]
+    assert f"test ! -L {deploy.APP}" in cleanup  # only while nothing links to it
+    assert not server.has("app.new")
+
+
+def test_status_shows_the_live_release_newest_migration():
+    server = FakeServer()
+    said = []
+    deploy.Deployer(server, say=said.append).status()
+    assert f"app -> {A} (newest migration 12)" in said
+
+
+def test_merged_is_checked_against_a_fresh_origin_main(monkeypatch):
+    calls = []
+    monkeypatch.setattr(deploy, "git", lambda *a: calls.append(a) or "")
+    monkeypatch.setattr(
+        deploy.subprocess, "run", lambda *a, **k: deploy.subprocess.CompletedProcess(a, 0)
+    )
+    assert deploy.is_merged(NEW)
+    assert calls == [("fetch", "-q", "origin", "main")]
