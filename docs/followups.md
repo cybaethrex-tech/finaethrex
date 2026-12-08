@@ -307,3 +307,20 @@ Rated below important. One line each.
 
 - A local clock a few minutes slow marks every coin "in the future" because the exchange's trade time is held to the local clock with 5 minutes' slack; apply the future check to the local fetch time only, or widen the tolerance for trade time.
 - Unexpected config-loading errors become a page message with only a WARNING log; log at ERROR, or catch only OSError and ValueError.
+
+## From the last review of PR #62 (deploy tool)
+
+- When the switch back itself fails in `rollback_failed`, the error still says "switched back"; track whether the switch happened and say "the switch back failed; app -> <previous>".
+- The "DID NOT COME BACK" message after a failed deploy no longer names the backup path; keep one line naming it (without the restore script), as the test's name promises.
+- The switch back trusts `max(version)` in `schema_migrations`; confirm migrations run inside one transaction in `store`, or note the assumption in the docstring.
+- `--health-wait` accepts 0, negative or odd values and rounds them silently; refuse values below 2 or document the rounding.
+
+## From the last review of PR #67 (benchmarks, L2)
+
+- If `market_data/benchmarks` is itself a symlink, the two importers lock different files; lock the data directory before resolving `out`, or refuse a symlinked benchmarks directory.
+- `Series.notice` holds the raw template with `{publisher}`; keep it private, or expose the notice only through a method that calls `notice_text()`.
+- Every cash series now has a Gap on its first rate's date; check the ledger does not count it as missing data.
+
+## From the review of PR #71 (Crypto Trading page)
+
+Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety wording, step-state styles, `allow_options`, units for crypto limits, "are view only"). The crypto routes are registered in read-only mode too; that is covered by the High priority entry from PR #65.
