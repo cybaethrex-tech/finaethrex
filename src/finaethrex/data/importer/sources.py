@@ -76,7 +76,7 @@ class CashDownload:
     notice: str | None = None  # what the source's terms require beside its figures
 
 
-PLAIN_RATE = re.compile(r"(0|[1-9][0-9]*)(\.[0-9]+)?")
+PLAIN_RATE = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?")  # signed: rates can be 0 or below
 
 
 def cash_download(
@@ -89,13 +89,18 @@ def cash_download(
 ) -> CashDownload:
     """A CashDownload from (day, rate text) pairs; a day of None is an unreadable row.
     A value dated on or after the fetch day (not yet final), on a weekend, repeated,
-    or not plain positive decimal text is dropped and counted. Raises SourceError
+    or not plain decimal text (a sign and zero are fine) is dropped and counted. Raises SourceError
     naming ``what`` when nothing is usable."""
     rows: dict[date, dict[str, str]] = {}
     dropped = 0
     for day, value in values:
-        usable = PLAIN_RATE.fullmatch(value) and value.strip("0.") != ""
-        if day is None or not usable or day >= fetched_on or day.weekday() >= 5 or day in rows:
+        if (
+            day is None
+            or not PLAIN_RATE.fullmatch(value)
+            or day >= fetched_on
+            or day.weekday() >= 5
+            or day in rows
+        ):
             dropped += 1
             continue
         rows[day] = {"date": day.isoformat(), "rate": value}

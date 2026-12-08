@@ -5,7 +5,7 @@ Layout, in its own directory beside the screened data (``market_data/benchmarks/
     manifest.json     {"benchmarks": {"VUKG": {"name": "...", "currency": "GBP",
                                                "market": "LSE", "role": "index"}}}
     bars/VUKG.csv     date,open,high,low,close,adj_close,volume   (role "index")
-    cash/SONIA.csv    date,rate   (role "cash": percent a year, one row per business day)
+    cash/SONIA.csv    date,rate   (role "cash": percent a year, signed; one per business day)
 
 A cash entry may carry ``"notice"``: the text its source requires beside its figures.
 
@@ -15,22 +15,36 @@ strict checks as the screened data (:func:`finaethrex.data.files.read_bars` and
 manifest, so a benchmark can never be screened, analysed or proposed.
 
 :func:`series` gives a benchmark's **total-return** level per day in its own currency, cut
-at an as_of: an index tracker's level is its adjusted close (dividends reinvested; the
+at an as_of. An index tracker's level is its adjusted close (dividends reinvested; the
 adjusted open is the open scaled by that day's ``adj_close / close``). A cash rate
-(SONIA for pounds, SOFR for dollars, so each trade is compared in its own currency) is a
-level on each publication day, compounded from the earlier rates (:func:`_accrue`).
+(SONIA for pounds, SOFR for dollars, so each trade is compared in its own currency) has
+a level on every session of its market's calendar, compounded only from rates dated
+before that session (:func:`_accrue`).
+
+**Levels are only comparable within one fetch.** Yahoo's adjusted closes are rescaled
+back through history whenever a new dividend is paid, so the same day's adjusted close
+differs between two downloads; only a ratio of two levels read from the same directory
+is meaningful. Callers (the ledger's build, L3) must recompute from the current files
+and never store absolute levels to compare with a later fetch. Cash levels restart at 1
+after a break in the rates (:attr:`Level.chain`), so they are no better.
+
 :func:`converted` (or :func:`in_base`, which reads the platform's own stored rates
 through the data source) turns a series into pounds at the rate on or before each day.
-
 Nothing is guessed or filled: a day without a level is a :class:`Gap` with the reason.
-A cash source's required notice is stored with its series (``notice``), for the pages.
+
+A cash source's required notice is stored with its series (``notice``). It may name the
+publisher as ``{publisher}``: :func:`notice_text` fills that in from the environment
+(:data:`PUBLISHER_ENV`, the legal name of whoever operates the site) and refuses with
+:class:`PublisherNotConfigured` when it is not set, so no page can show the figures
+without a complete notice.
 """
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
@@ -38,11 +52,14 @@ from typing import TYPE_CHECKING, Any, Literal, TypeVar
 from finaethrex.data.files import (
     BARS_DIR,
     MANIFEST,
+    RATES_HEADER,
+    _check_order,
+    _date,
+    _decimal_text,
     _exact_keys,
     _read_json,
     check_currency,
     read_bars,
-    read_rates,
 )
 from finaethrex.data.fx import FxRate, RateRow, check_pair, mark_rate
 from finaethrex.data.provider import DataError
@@ -53,6 +70,7 @@ from finaethrex.screener.models import Bar
 
 if TYPE_CHECKING:
     from finaethrex.data.provider import DataProvider
+    from finaethrex.screener.calendar import TradingCalendar
 
 BENCHMARKS_DIR = "benchmarks"
 CASH_DIR = "cash"
@@ -62,6 +80,14 @@ OPTIONAL_KEYS = {"notice"}
 COMMAND = "python -m finaethrex.data.importer.benchmarks --data <data directory>"
 # Days in a year for a cash rate, by currency: SONIA is ACT/365, SOFR ACT/360.
 DAY_BASIS = {"GBP": 365, "USD": 360}
+# A cash rate older than this many weekdays on a session ends its chain: a hole in the
+# published rates, not a weekend or a bank holiday. Separate from FX staleness.
+MAX_RATE_GAP_WEEKDAYS = 4
+PUBLISHER_ENV = "FINAETHREX_PUBLISHER"
+
+
+class PublisherNotConfigured(DataError):
+    """A notice names the site's publisher, and none is configured."""
 
 
 @dataclass(frozen=True)
@@ -92,6 +118,7 @@ class Level:
     open: Decimal
     close: Decimal
     rate: FxRate | None = None
+    chain: int = 0  # cash: levels restart at 1 after a break; never compare across chains
 
 
 @dataclass(frozen=True)
@@ -124,15 +151,23 @@ class Series:
                 return item
         if self.role == INDEX:
             return Gap(day, f"no {self.symbol} bar on {day}")
-        last = self.levels[-1].date if self.levels else None
-        return Gap(day, f"no {self.symbol} level on {day}: levels are on its publication "
-                        f"days, the last on {last}")  # fmt: skip
+        return Gap(day, f"no {self.symbol} level on {day}: not a session, or no rate")
 
-    def points(self, point: Callable[[date, Decimal], P] = _pair) -> tuple[P, ...]:
+    def points(
+        self, point: Callable[[date, Decimal], P] = _pair, *, around: date | None = None
+    ) -> tuple[P, ...]:
         """``point(date, level at the close)`` per level, oldest first: the plain,
         already-cut series the ledger engine takes. Pass L1's ``BenchmarkPoint`` to get
-        exactly its type. Days without a level are left out, never filled."""
-        return tuple(point(lv.date, lv.close) for lv in self.levels)
+        exactly its type. Days without a level are left out, never filled. ``around``:
+        only the chain holding that day's level (none if it has no level), so a window
+        that starts there never spans a break in the rates."""
+        levels = self.levels
+        if around is not None:
+            at = self.at(around)
+            levels = (
+                () if isinstance(at, Gap) else tuple(lv for lv in levels if lv.chain == at.chain)
+            )
+        return tuple(point(lv.date, lv.close) for lv in levels)
 
     def change(
         self,
@@ -151,7 +186,25 @@ class Series:
             return first
         if isinstance(last, Gap):
             return last
+        if first.chain != last.chain:
+            return Gap(end, f"{start} to {end} spans a break in the {self.symbol} rates")
         return getattr(last, end_at) / getattr(first, start_at) - 1
+
+
+def notice_text(item: Series | Benchmark, environ: Mapping[str, str]) -> str | None:
+    """The notice to show beside ``item``'s figures, with ``{publisher}`` filled in from
+    :data:`PUBLISHER_ENV`; None when its source needs none. Raises
+    :class:`PublisherNotConfigured` when the notice names the publisher and none is set:
+    the figures must not be shown without their complete notice."""
+    if item.notice is None or "{publisher}" not in item.notice:
+        return item.notice
+    publisher = (environ.get(PUBLISHER_ENV) or "").strip()
+    if not publisher:
+        raise PublisherNotConfigured(
+            f"publisher not configured: set {PUBLISHER_ENV} to the legal name of the person "
+            f"or company operating the site before showing {item.symbol}"
+        )
+    return item.notice.replace("{publisher}", publisher)
 
 
 # reading ------------------------------------------------------------------------------
@@ -210,9 +263,28 @@ def load_benchmarks(root: Path) -> dict[str, Benchmark]:
 
 
 def _read_cash(path: Path) -> tuple[RateRow, ...]:
-    if not path.is_file():
-        raise DataError(f"{path}: file not found")
-    return read_rates(path)
+    """A cash rate's file: like an exchange rate's, but a rate may be zero or negative."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise DataError(f"{path}: file not found") from exc
+    lines = text.splitlines()
+    if not lines or lines[0].split(",") != RATES_HEADER:
+        raise DataError(f"{path}: the header must be {','.join(RATES_HEADER)}")
+    rows = []
+    for n, line in enumerate(lines[1:], start=2):
+        where = f"{path} line {n}"
+        fields = line.split(",")
+        if len(fields) != 2:
+            raise DataError(f"{where}: expected 2 fields, got {len(fields)}")
+        day = _date(fields[0], f"{where} date")
+        if day.weekday() >= 5:
+            raise DataError(f"{where}: {day} is a {day:%A}; rates are dated on weekdays")
+        rows.append(RateRow(day, _decimal_text(fields[1], f"{where} rate", negative=True)))
+    if not rows:
+        raise DataError(f"{path}: no rates")
+    _check_order([r.date for r in rows], str(path))
+    return tuple(rows)
 
 
 def index_for(benchmarks: Mapping[str, Benchmark], market: str) -> Benchmark:
@@ -234,51 +306,87 @@ def cash_for(benchmarks: Mapping[str, Benchmark], currency: str) -> Benchmark:
 # total-return series ------------------------------------------------------------------
 
 
-def series(benchmark: Benchmark, as_of: date, *, max_age: int) -> Series:
+def series(
+    benchmark: Benchmark,
+    as_of: date,
+    calendar: TradingCalendar | None,
+    *,
+    max_age: int,
+    max_gap: int = MAX_RATE_GAP_WEEKDAYS,
+) -> Series:
     """``benchmark``'s total-return levels in its own currency, from nothing dated after
-    ``as_of``. ``stale`` is set when its data ends more than ``max_age`` weekdays before
-    as_of; a cash level more than ``max_age`` weekdays after its last rate is a Gap.
-    Raises DataError when there is no data on or before as_of."""
+    ``as_of``. ``calendar`` is the market's trading calendar, required for cash (a level
+    on each session). ``stale`` is set when the last level is more than ``max_age``
+    weekdays before as_of. Raises DataError when there is no data on or before as_of."""
     if isinstance(as_of, datetime) or not isinstance(as_of, date):
         raise DataError("as_of must be a date")
     b = benchmark
     if b.role == INDEX:
-        bars = [bar for bar in b.bars if bar.date <= as_of]
-        last = bars[-1].date if bars else None
         levels = tuple(
-            Level(bar.date, bar.open * bar.adj_close / bar.close, bar.adj_close) for bar in bars
+            Level(bar.date, bar.open * bar.adj_close / bar.close, bar.adj_close)
+            for bar in b.bars
+            if bar.date <= as_of
         )
+        gaps: tuple[Gap, ...] = ()
+    elif calendar is None:
+        raise DataError(f"{b.symbol}: a cash series needs its market's trading calendar")
     else:
         rates = [r for r in b.rates if r.date <= as_of]
-        last = rates[-1].date if rates else None
-        levels = _accrue(rates, DAY_BASIS[b.currency], max_age)
-    if last is None:
+        levels, gaps = _accrue(b.symbol, rates, as_of, calendar, DAY_BASIS[b.currency], max_gap)
+    if not levels:
         raise DataError(f"no {b.symbol} data on or before {as_of}")
+    last = levels[-1].date
     age = weekdays_after(last, as_of)
     stale = (
         f"{b.symbol} data ends on {last}, {age} weekdays before {as_of} (more than {max_age})"
         if age > max_age
         else None
     )
-    return Series(b.symbol, b.role, b.market, b.currency, as_of, last, levels, (), stale, b.notice)
+    return Series(
+        b.symbol, b.role, b.market, b.currency, as_of, last, levels, gaps, stale, b.notice
+    )
 
 
-def _accrue(rates: Sequence[RateRow], basis: int, max_age: int) -> tuple[Level, ...]:
-    """A level on each publication day: 1 on the first, then each next level is the one
-    before grown by its rate for the calendar days between (simple, ACT/``basis``: a
-    Friday rate earns three days to Monday), as SONIA and SOFR are compounded. A level
-    on D never uses the rate dated D (published the next business day). Stops at a hole
-    of more than ``max_age`` weekdays: nothing after it can be chained honestly."""
-    if not rates:
-        return ()
-    level = Decimal(1)
-    out = [Level(rates[0].date, level, level)]
-    for prev, row in zip(rates, rates[1:], strict=False):
-        if weekdays_after(prev.date, row.date) > max_age:
-            break
-        level *= 1 + prev.rate * (row.date - prev.date).days / (100 * basis)
-        out.append(Level(row.date, level, level))
-    return tuple(out)
+def _accrue(
+    symbol: str,
+    rates: Sequence[RateRow],
+    as_of: date,
+    calendar: TradingCalendar,
+    basis: int,
+    max_gap: int,
+) -> tuple[tuple[Level, ...], tuple[Gap, ...]]:
+    """A level on every session from the first rate's day to as_of. A chain starts at 1
+    on a session with a rate dated on or before it at most ``max_gap`` weekdays old (its
+    value is not used). Each later session's level is the previous session's, grown by
+    the last rate dated BEFORE it for the calendar days between (simple, ACT/``basis``),
+    as SONIA and SOFR are compounded: a session never uses a rate dated on or after it,
+    so as_of has a level before its own rate is published. When that rate is more than
+    ``max_gap`` weekdays old, the session is a Gap and the chain ends; the next fresh
+    rate starts a new chain."""
+    levels: list[Level] = []
+    gaps: list[Gap] = []
+    dates = [r.date for r in rates]
+    chain, level, prev = -1, Decimal(1), None
+    day = dates[0] if dates else as_of + timedelta(days=1)
+    while day <= as_of:
+        if calendar.is_trading_day(day):
+            k = bisect_left(dates, day) - 1  # the last rate dated before the session
+            before = rates[k] if k >= 0 else None
+            if prev is not None and before and weekdays_after(before.date, day) <= max_gap:
+                level *= 1 + before.rate * (day - prev).days / (100 * basis)
+                levels.append(Level(day, level, level, None, chain))
+                prev = day
+            else:
+                latest = rates[bisect_right(dates, day) - 1]  # on or before the session
+                if prev is None and weekdays_after(latest.date, day) <= max_gap:
+                    chain, level, prev = chain + 1, Decimal(1), day
+                    levels.append(Level(day, level, level, None, chain))
+                else:
+                    prev = None
+                    gaps.append(Gap(day, f"no {symbol} rate within {max_gap} weekdays before "
+                                         f"{day}: the last is of {latest.date}"))  # fmt: skip
+        day += timedelta(days=1)
+    return tuple(levels), tuple(gaps)
 
 
 def converted(s: Series, base: str, rates: Sequence[RateRow], *, max_age: int) -> Series:
@@ -300,7 +408,9 @@ def converted(s: Series, base: str, rates: Sequence[RateRow], *, max_age: int) -
             gaps.append(Gap(lv.date, f"the {pair} rate of {rate.date} is {rate.age} weekdays "
                                      f"old on {lv.date} (more than {max_age})"))  # fmt: skip
         else:
-            levels.append(Level(lv.date, rate.to_base(lv.open), rate.to_base(lv.close), rate))
+            levels.append(
+                Level(lv.date, rate.to_base(lv.open), rate.to_base(lv.close), rate, lv.chain)
+            )
     gaps.sort(key=lambda g: g.date)
     return replace(s, currency=base, levels=tuple(levels), gaps=tuple(gaps))
 

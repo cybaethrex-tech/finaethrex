@@ -8,10 +8,12 @@ download that the pipeline would refuse is never left where the pipeline would r
 from __future__ import annotations
 
 import csv
+import fcntl
 import json
 import shutil
 import tempfile
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from finaethrex.data.benchmarks import BENCHMARKS_DIR
@@ -29,6 +31,34 @@ from finaethrex.data.files import (
 from finaethrex.data.importer.sources import Download, RateDownload
 from finaethrex.data.provider import DataError
 from finaethrex.data.quality import QUALITY
+
+LOCK_SUFFIX = ".import-lock"
+
+
+class ImportLocked(RuntimeError):
+    """Another import is writing the same data directory."""
+
+
+@contextmanager
+def data_lock(data: Path) -> Iterator[None]:
+    """Hold the data directory's import lock, or raise ImportLocked at once. The screened
+    import and the benchmarks import both take it, so their swaps never race. The lock
+    file sits beside the directory (``.<name>.import-lock``), not inside it: the swap
+    renames the directory, and a lock inside would move with the old copy. It is never
+    deleted (deleting a lock file lets two holders lock different files)."""
+    path = data.parent / f".{data.name}{LOCK_SUFFIX}"
+    data.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ImportLocked(
+                f"another import is writing {data}; nothing written: try again when it ends"
+            ) from None
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def check_download(download: Download) -> None:
@@ -60,36 +90,39 @@ def write_directory(
     in place, a failure to delete the previous copy is passed to ``warn``, not raised:
     the download succeeded. A copy left beside ``out`` by an earlier run is never
     deleted, because it may be the only good one. ``out/benchmarks/`` (written by
-    :mod:`finaethrex.data.importer.benchmarks`) is copied into the new directory."""
+    :mod:`finaethrex.data.importer.benchmarks`) is copied into the new directory. The
+    whole build, check, copy and swap holds :func:`data_lock`: ImportLocked if another
+    import holds it."""
     downloads = sorted(downloads, key=lambda d: d.symbol)
     if not downloads:
         raise ValueError("nothing to write: no symbol was downloaded")
     if out.exists() and not replace:
         raise FileExistsError(f"{out} exists: pass --replace to overwrite it")
     out.parent.mkdir(parents=True, exist_ok=True)
-    fresh = Path(tempfile.mkdtemp(prefix=f".{out.name}.new-", dir=out.parent))
-    old = None
-    try:
-        _write(downloads, fresh)
-        _write_rates(list(rates), fresh)
-        load_directory(fresh)  # the pipeline's own checks, before anything is replaced
-        _, rate_errors = load_rates(fresh)
-        if rate_errors:
-            raise DataError("; ".join(rate_errors.values()))
-        if report is not None:
-            _json(fresh / QUALITY, report)
-        if (out / BENCHMARKS_DIR).is_dir():  # fetched separately, never screened: kept
-            shutil.copytree(out / BENCHMARKS_DIR, fresh / BENCHMARKS_DIR, symlinks=True)
-        if out.exists():
-            old = Path(tempfile.mkdtemp(prefix=f".{out.name}.old-", dir=out.parent))
-            old.rmdir()  # only its unique name is wanted
-            out.rename(old)
-        fresh.rename(out)
-    except BaseException:
-        if old is not None and old.exists() and not out.exists():
-            old.rename(out)  # put the previous copy back
-        shutil.rmtree(fresh, ignore_errors=True)
-        raise
+    with data_lock(out):  # one import at a time, from the build through the swap
+        fresh = Path(tempfile.mkdtemp(prefix=f".{out.name}.new-", dir=out.parent))
+        old = None
+        try:
+            _write(downloads, fresh)
+            _write_rates(list(rates), fresh)
+            load_directory(fresh)  # the pipeline's own checks, before anything is replaced
+            _, rate_errors = load_rates(fresh)
+            if rate_errors:
+                raise DataError("; ".join(rate_errors.values()))
+            if report is not None:
+                _json(fresh / QUALITY, report)
+            if (out / BENCHMARKS_DIR).is_dir():  # fetched separately, never screened: kept
+                shutil.copytree(out / BENCHMARKS_DIR, fresh / BENCHMARKS_DIR, symlinks=True)
+            if out.exists():
+                old = Path(tempfile.mkdtemp(prefix=f".{out.name}.old-", dir=out.parent))
+                old.rmdir()  # only its unique name is wanted
+                out.rename(old)
+            fresh.rename(out)
+        except BaseException:
+            if old is not None and old.exists() and not out.exists():
+                old.rename(out)  # put the previous copy back
+            shutil.rmtree(fresh, ignore_errors=True)
+            raise
     if old is not None:
         try:
             shutil.rmtree(old)

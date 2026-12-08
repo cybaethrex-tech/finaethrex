@@ -27,7 +27,7 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -51,6 +51,7 @@ from finaethrex.data.importer.sources import (
     UniverseEntry,
     make_source,
 )
+from finaethrex.data.importer.writer import ImportLocked, data_lock
 from finaethrex.data.provider import DataError
 from finaethrex.markets import MARKETS
 from finaethrex.screener import load_config as load_screener_config
@@ -100,41 +101,58 @@ def load_benchmark_universe(path: Path) -> list[BenchmarkRow]:
     return out
 
 
-def write_benchmarks(indexes: list[Download], cash: list[CashDownload], out: Path) -> None:
-    """Build the set beside ``out``, check it with the reader, then swap it in."""
-    fresh = Path(tempfile.mkdtemp(prefix=f".{out.name}.new-", dir=out.parent))
-    old = None
-    try:
-        manifest = {
-            d.symbol: {"name": d.name, "currency": d.currency, "market": d.market, "role": role}
-            | ({"notice": d.notice} if getattr(d, "notice", None) else {})
-            for role, group in ((INDEX, indexes), (CASH, cash))
-            for d in group
-        }
-        (fresh / MANIFEST).write_text(json.dumps({"benchmarks": manifest}, indent=1) + "\n")
-        for folder, header, items in (
-            (BARS_DIR, BARS_HEADER, [(d.symbol, d.bars) for d in indexes]),
-            (CASH_DIR, RATES_HEADER, [(c.symbol, c.rows) for c in cash]),
-        ):
-            (fresh / folder).mkdir()
-            for symbol, rows in items:
-                with open(fresh / folder / f"{symbol}.csv", "w", newline="") as fh:
-                    w = csv.DictWriter(fh, fieldnames=header, lineterminator="\n")
-                    w.writeheader()
-                    w.writerows(rows)
-        load_benchmarks(fresh)  # the reader's own checks, before anything is replaced
-        if out.exists():
-            old = Path(tempfile.mkdtemp(prefix=f".{out.name}.old-", dir=out.parent))
-            old.rmdir()
-            out.rename(old)
-        fresh.rename(out)
-    except BaseException:
-        if old is not None and old.exists() and not out.exists():
-            old.rename(out)
-        shutil.rmtree(fresh, ignore_errors=True)
-        raise
+def write_benchmarks(
+    indexes: list[Download],
+    cash: list[CashDownload],
+    out: Path,
+    *,
+    warn: Callable[[str], None] = lambda message: None,
+) -> None:
+    """Build the set beside ``out``, check it with the reader, then swap it in, all under
+    the data directory's import lock (ImportLocked if another import holds it). A failure
+    to delete the previous set afterwards is passed to ``warn``."""
+    with data_lock(out.parent):
+        fresh = Path(tempfile.mkdtemp(prefix=f".{out.name}.new-", dir=out.parent))
+        old = None
+        try:
+            _write_set(indexes, cash, fresh)
+            load_benchmarks(fresh)  # the reader's own checks, before anything is replaced
+            if out.exists():
+                old = Path(tempfile.mkdtemp(prefix=f".{out.name}.old-", dir=out.parent))
+                old.rmdir()
+                out.rename(old)
+            fresh.rename(out)
+        except BaseException:
+            if old is not None and old.exists() and not out.exists():
+                old.rename(out)
+            shutil.rmtree(fresh, ignore_errors=True)
+            raise
     if old is not None:
-        shutil.rmtree(old, ignore_errors=True)
+        try:
+            shutil.rmtree(old)
+        except OSError as exc:
+            warn(f"the new benchmarks are in place, but the previous copy {old} could not "
+                 f"be deleted ({exc}); remove it yourself")  # fmt: skip
+
+
+def _write_set(indexes: list[Download], cash: list[CashDownload], root: Path) -> None:
+    manifest = {
+        d.symbol: {"name": d.name, "currency": d.currency, "market": d.market, "role": role}
+        | ({"notice": d.notice} if getattr(d, "notice", None) else {})
+        for role, group in ((INDEX, indexes), (CASH, cash))
+        for d in group
+    }
+    (root / MANIFEST).write_text(json.dumps({"benchmarks": manifest}, indent=1) + "\n")
+    for folder, header, items in (
+        (BARS_DIR, BARS_HEADER, [(d.symbol, d.bars) for d in indexes]),
+        (CASH_DIR, RATES_HEADER, [(c.symbol, c.rows) for c in cash]),
+    ):
+        (root / folder).mkdir()
+        for symbol, rows in items:
+            with open(root / folder / f"{symbol}.csv", "w", newline="") as fh:
+                w = csv.DictWriter(fh, fieldnames=header, lineterminator="\n")
+                w.writeheader()
+                w.writerows(rows)
 
 
 def main(
@@ -205,14 +223,19 @@ def main(
         return REFUSED
     target = args.data / BENCHMARKS_DIR
     try:
-        write_benchmarks(indexes, cash, target)
+        write_benchmarks(
+            indexes, cash, target, warn=lambda message: print(f"warning: {message}", file=err)
+        )
+    except ImportLocked as exc:
+        print(f"refused: {exc}", file=err)
+        return REFUSED
     except (DataError, OSError) as exc:
         print(f"refused: the benchmarks did not pass the checks: {exc}; nothing written", file=err)
         return REFUSED
     print(f"wrote {len(entries)} benchmarks to {target}", file=out)
     for c in cash:
         if c.notice:
-            print(f"{c.symbol}: {c.notice}", file=out)
+            print(f"{c.symbol}: its source's required notice is stored with it", file=out)
     return 0
 
 

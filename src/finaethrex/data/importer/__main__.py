@@ -51,7 +51,7 @@ from finaethrex.data.importer.sources import (
     UniverseEntry,
     make_source,
 )
-from finaethrex.data.importer.writer import check_download, write_directory
+from finaethrex.data.importer.writer import ImportLocked, check_download, write_directory
 from finaethrex.data.provider import DataError
 from finaethrex.data.quality import REPAIRED, build_report, summary_line
 from finaethrex.markets import MARKETS, US_SUFFIX
@@ -288,6 +288,9 @@ def main(
             warn=lambda message: print(f"warning: {message}", file=err),
             rates=rates,
         )
+    except ImportLocked as exc:
+        print(f"refused: {exc}", file=err)
+        return REFUSED
     except (DataError, OSError, ValueError) as exc:
         print(f"refused: the download did not pass the data checks: {exc}", file=err)
         return REFUSED

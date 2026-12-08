@@ -15,6 +15,7 @@ import pytest
 
 from finaethrex.data.benchmarks import BENCHMARKS_DIR, load_benchmarks
 from finaethrex.data.importer import benchmarks as cli
+from finaethrex.data.importer import writer
 from finaethrex.data.importer.boe import SONIA_NOTICE, BoeSource, parse_series, series_url
 from finaethrex.data.importer.nyfed import SOFR_NOTICE, NyFedSource, parse_rates, rates_url
 from finaethrex.data.importer.sources import (
@@ -23,7 +24,7 @@ from finaethrex.data.importer.sources import (
     SourceError,
     UniverseEntry,
 )
-from finaethrex.data.importer.writer import write_directory
+from finaethrex.data.importer.writer import ImportLocked, data_lock, write_directory
 from finaethrex.data.importer.yahoo import convert
 from tests.data.test_importer import CALENDARS, downloads
 
@@ -256,6 +257,8 @@ def test_the_command_writes_the_reference_set_the_reader_loads(monkeypatch, tmp_
     assert bench["SONIA"].notice == SONIA_NOTICE and bench["SOFR.US"].notice == SOFR_NOTICE
     assert bench["VUKG"].notice is None
     assert "newyorkfed.org" in SOFR_NOTICE and "DTCC Solutions" in SOFR_NOTICE
+    # the publisher is the site's operator, configured outside the repo, never a default
+    assert "{publisher}" in SOFR_NOTICE and "Finaethrex" not in SOFR_NOTICE
     assert "Open Government Licence v3.0" in SONIA_NOTICE
 
 
@@ -291,3 +294,97 @@ def test_replacing_the_screened_data_keeps_the_benchmarks(monkeypatch, tmp_path)
     _, _, _, root = run(monkeypatch, tmp_path)
     write_directory(downloads(), tmp_path / "market_data", replace=True)
     assert sorted(load_benchmarks(root)) == ["IVV.US", "SOFR.US", "SONIA", "VUKG"]
+
+
+# one import at a time ---------------------------------------------------------------
+
+
+def fetched_set():
+    yahoo, boe, nyfed = FakeYahoo(), FakeBoe(), FakeNyFed()
+    indexes = [yahoo.fetch(e, FETCHED, FETCHED) for e in (VUKG, IVV)]
+    return indexes, [
+        boe.fetch_cash(SONIA, FETCHED, FETCHED),
+        nyfed.fetch_cash(SOFR, FETCHED, FETCHED),
+    ]
+
+
+def test_the_benchmarks_write_refuses_while_the_screened_import_is_swapping(monkeypatch, tmp_path):
+    data = tmp_path / "market_data"
+    data.mkdir()
+    indexes, cash = fetched_set()
+    refused, real = [], writer.load_directory
+
+    def overlapping(root):  # the screened import's check, while it holds the lock
+        try:
+            cli.write_benchmarks(indexes, cash, data / BENCHMARKS_DIR)
+        except ImportLocked as exc:
+            refused.append(str(exc))
+        return real(root)
+
+    monkeypatch.setattr(writer, "load_directory", overlapping)
+    write_directory(downloads(), data, replace=True)
+    assert len(refused) == 1 and "another import is writing" in refused[0]
+    assert not (data / BENCHMARKS_DIR).exists()
+    monkeypatch.setattr(writer, "load_directory", real)
+    cli.write_benchmarks(indexes, cash, data / BENCHMARKS_DIR)  # the lock was released
+    assert sorted(load_benchmarks(data / BENCHMARKS_DIR)) == ["IVV.US", "SOFR.US", "SONIA", "VUKG"]
+
+
+def test_the_screened_import_refuses_while_the_benchmarks_are_swapping(monkeypatch, tmp_path):
+    data = tmp_path / "market_data"
+    data.mkdir()
+    indexes, cash = fetched_set()
+    refused, real = [], cli.load_benchmarks
+
+    def overlapping(root):
+        try:
+            write_directory(downloads(), data, replace=True)
+        except ImportLocked as exc:
+            refused.append(str(exc))
+        return real(root)
+
+    monkeypatch.setattr(cli, "load_benchmarks", overlapping)
+    cli.write_benchmarks(indexes, cash, data / BENCHMARKS_DIR)
+    assert len(refused) == 1 and not (data / "manifest.json").exists()
+    assert (data / BENCHMARKS_DIR / "manifest.json").exists()
+
+
+def test_both_commands_refuse_clearly_while_the_lock_is_held(monkeypatch, tmp_path):
+    from finaethrex.data.importer import __main__ as screened
+    from tests.data.test_importer import Fake
+
+    data = tmp_path / "market_data"
+    data.mkdir()
+    with data_lock(data):
+        code, _, err, _ = run(monkeypatch, tmp_path)
+        assert code == cli.REFUSED and "another import is writing" in err
+        monkeypatch.setitem(SOURCES, "fake", (lambda env, cal: Fake(), ()))
+        universe = tmp_path / "u.csv"
+        universe.write_text("symbol,name,market,fake\nVOD,Vodafone Group,LSE,VOD.L\n")
+        out, err = io.StringIO(), io.StringIO()
+        args = ["--provider", "fake", "--universe", str(universe), "--out", str(data), "--replace"]
+        code = screened.main(args, {}, out=out, err=err, sleep=lambda s: None)
+        assert code == screened.REFUSED and "another import is writing" in err.getvalue()
+
+
+def test_a_failed_clean_up_of_the_old_set_is_a_warning(monkeypatch, tmp_path):
+    data = tmp_path / "market_data"
+    data.mkdir()
+    indexes, cash = fetched_set()
+    cli.write_benchmarks(indexes, cash, data / BENCHMARKS_DIR)
+
+    def fail(path, *args, **kwargs):
+        raise OSError("busy")
+
+    monkeypatch.setattr(cli.shutil, "rmtree", fail)
+    warnings = []
+    cli.write_benchmarks(indexes, cash, data / BENCHMARKS_DIR, warn=warnings.append)
+    assert len(warnings) == 1 and "could not be deleted" in warnings[0]
+    assert sorted(load_benchmarks(data / BENCHMARKS_DIR)) == ["IVV.US", "SOFR.US", "SONIA", "VUKG"]
+
+
+def test_zero_and_negative_cash_rates_are_kept():
+    text = "DATE,IUDSOIA\n01 Oct 2026,0\n02 Oct 2026,-0.05\n05 Oct 2026,0.10\n"
+    d = parse_series(SONIA, text, FETCHED)
+    assert [r["rate"] for r in d.rows] == ["0", "-0.05", "0.10"]
+    assert d.dropped == 0

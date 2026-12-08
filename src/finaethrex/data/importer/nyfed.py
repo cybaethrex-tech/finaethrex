@@ -32,16 +32,18 @@ from finaethrex.data.importer.sources import (
 PROVIDER = "nyfed"
 BASE_URL = "https://markets.newyorkfed.org/api/rates/secured"
 COLUMNS = ("Effective Date", "Rate Type", "Rate (%)")
-# The notice and disclaimer the Terms of Use require with reference rate data, filled in,
-# and the DTCC Solutions licence note for SOFR from the same section.
+# The notice and disclaimer the Terms of Use require with reference rate data, and the
+# DTCC Solutions licence note for SOFR from the same section. {publisher} is the legal
+# person or company operating the site, filled in at display time from the environment
+# (finaethrex.data.benchmarks.notice_text); nothing shows SOFR without it.
 SOFR_NOTICE = (
     "The SOFR data is subject to the Terms of Use posted at newyorkfed.org. The New York "
-    "Fed is not responsible for publication of the SOFR data by Finaethrex, does not "
+    "Fed is not responsible for publication of the SOFR data by {publisher}, does not "
     "sanction or endorse any particular republication, and has no liability for your use. "
     "SOFR data is calculated using data provided under a license granted to the New York "
     "Fed by DTCC Solutions LLC, an affiliate of The Depository Trust & Clearing "
     "Corporation; Solutions, its affiliates, and third parties from which they obtained "
-    "data have no liability for the content of this material. Finaethrex is not "
+    "data have no liability for the content of this material. {publisher} is not "
     "affiliated with the New York Fed."
 )
 
