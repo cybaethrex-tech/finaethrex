@@ -419,3 +419,16 @@ def test_dot_and_a_symlink_take_the_same_lock_as_the_plain_path(monkeypatch, tmp
         err = io.StringIO()
         code = cli.main(["--data", "."], {}, out=io.StringIO(), err=err, sleep=lambda s: None)
         assert code == cli.REFUSED and "another import is writing" in err.getvalue()
+
+
+def test_a_symlinked_data_directory_stays_a_link_and_its_target_is_written(tmp_path):
+    data = tmp_path / "market_data"
+    data.mkdir()
+    link = tmp_path / "md-link"
+    link.symlink_to(data, target_is_directory=True)
+    indexes, cash = fetched_set()
+    cli.write_benchmarks(indexes, cash, link / BENCHMARKS_DIR)
+    write_directory(downloads(), link, replace=True)
+    assert link.is_symlink() and link.resolve() == data.resolve()
+    assert (data / "manifest.json").exists()
+    assert sorted(load_benchmarks(data / BENCHMARKS_DIR)) == ["IVV.US", "SOFR.US", "SONIA", "VUKG"]

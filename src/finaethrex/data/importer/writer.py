@@ -97,6 +97,7 @@ def write_directory(
     :mod:`finaethrex.data.importer.benchmarks`) is copied into the new directory. The
     whole build, check, copy and swap holds :func:`data_lock`: ImportLocked if another
     import holds it."""
+    out = Path(out).resolve()  # swap the real directory, never a symlink to it
     downloads = sorted(downloads, key=lambda d: d.symbol)
     if not downloads:
         raise ValueError("nothing to write: no symbol was downloaded")

@@ -111,6 +111,7 @@ def write_benchmarks(
     """Build the set beside ``out``, check it with the reader, then swap it in, all under
     the data directory's import lock (ImportLocked if another import holds it). A failure
     to delete the previous set afterwards is passed to ``warn``."""
+    out = Path(out).resolve()  # swap the real directory, never a symlink to it
     with data_lock(out.parent):
         fresh = Path(tempfile.mkdtemp(prefix=f".{out.name}.new-", dir=out.parent))
         old = None

@@ -372,7 +372,10 @@ def test_a_rate_dated_on_the_day_never_starts_a_chain_that_day(tmp_path):
         assert [lv.date for lv in s.levels][-1] == date(2026, 11, 6)
         assert isinstance(s.at(date(2026, 11, 10)), Gap)
     # the very first rate's day has no level either: nothing is dated before it
-    assert isinstance(s.at(date(2026, 11, 2)), Gap)
+    assert s.levels[0].date == date(2026, 11, 3)
+    assert s.at(date(2026, 11, 2)) == Gap(
+        date(2026, 11, 2), "no SONIA rate dated before 2026-11-02"
+    )
 
 
 def test_a_hole_in_the_rates_ends_a_chain_and_returns_across_it_are_gaps(tmp_path):
@@ -396,10 +399,13 @@ def test_a_hole_in_the_rates_ends_a_chain_and_returns_across_it_are_gaps(tmp_pat
     # the points of one chain, for the engine: that of the first level on or after the day
     new = [date(2026, 11, 11), date(2026, 11, 12), date(2026, 11, 13)]
     assert [d for d, _ in s.points(around=date(2026, 11, 11))] == new
-    assert [d for d, _ in s.points(around=date(2026, 11, 9))] == new  # 9 Nov: a gap
-    assert [d for d, _ in s.points(around=date(2026, 11, 4))][-1] == date(2026, 11, 6)
-    assert [d for d, _ in s.points(around=date(2026, 11, 1))][0] == date(2026, 11, 3)
-    assert s.points(around=date(2026, 11, 14)) == ()
+    assert [d for d, _ in s.points(around=date(2026, 11, 4))] == [
+        date(2026, 11, d) for d in (3, 4, 5, 6)
+    ]
+    # the ledger needs a level on the day a window starts: none on a gap, a weekend, the
+    # first rate's own day, or after as_of
+    for day in (9, 10, 7, 2, 14):
+        assert s.points(around=date(2026, 11, day)) == ()
 
 
 def test_stale_cash_is_judged_from_its_last_level(bench):
@@ -541,22 +547,48 @@ def test_a_notice_without_a_publisher_or_no_notice_needs_no_configuration(bench)
     )
 
 
-def test_no_sofr_level_is_given_out_without_a_publisher(bench):
-    for environ in (None, {}, {PUBLISHER_ENV: " "}):
+def test_no_sofr_level_is_given_out_without_a_publisher(bench, monkeypatch):
+    monkeypatch.delenv(PUBLISHER_ENV, raising=False)
+    sofr = bench["SOFR.US"]
+    with pytest.raises(PublisherNotConfigured, match="publisher not configured"):
+        series(sofr, date(2026, 11, 6), US_CAL, max_age=MAX_AGE)  # the process environment
+    for environ in ({}, {PUBLISHER_ENV: " "}):
         with pytest.raises(PublisherNotConfigured, match="publisher not configured"):
-            series(bench["SOFR.US"], date(2026, 11, 6), US_CAL, max_age=MAX_AGE, environ=environ)
-    s = series(bench["SOFR.US"], date(2026, 11, 6), US_CAL, max_age=MAX_AGE, environ=PUB)
-    assert s.notice.endswith("published by Example Operator Ltd.")
+            series(sofr, date(2026, 11, 6), US_CAL, max_age=MAX_AGE, environ=environ)
+    monkeypatch.setenv(PUBLISHER_ENV, "Example Operator Ltd")
+    assert series(sofr, date(2026, 11, 6), US_CAL, max_age=MAX_AGE).levels
+    s = series(sofr, date(2026, 11, 6), US_CAL, max_age=MAX_AGE, environ=PUB)
+    # the series' notice is shown only through notice_text, which asks again
+    assert notice_text(s, PUB).endswith("published by Example Operator Ltd.")
+    with pytest.raises(PublisherNotConfigured):
+        notice_text(s, {})
+    rates = [RateRow(date(2026, 11, d), Decimal("1.25")) for d in (3, 4, 5, 6)]
+    with pytest.raises(PublisherNotConfigured):  # in pounds too
+        notice_text(converted(s, "GBP", rates, max_age=MAX_AGE), {})
     # SONIA and the trackers need none
-    assert series(bench["SONIA"], date(2026, 11, 6), CAL, max_age=MAX_AGE).levels
-    assert series(bench["IVV.US"], date(2026, 11, 6), None, max_age=MAX_AGE).levels
+    assert series(bench["SONIA"], date(2026, 11, 6), CAL, max_age=MAX_AGE, environ={}).levels
+    assert series(bench["IVV.US"], date(2026, 11, 6), None, max_age=MAX_AGE, environ={}).levels
+
+
+def test_no_level_says_why(bench):
+    with pytest.raises(Exception, match=r"no SONIA data on or before 2026-10-30$"):
+        series(bench["SONIA"], date(2026, 10, 30), CAL, max_age=MAX_AGE)
+    with pytest.raises(Exception, match="no SONIA data on or before 2026-11-02: no session after"):
+        series(bench["SONIA"], date(2026, 11, 2), CAL, max_age=MAX_AGE)
+
+
+def test_a_malformed_sofr_currency_is_a_data_error(tmp_path):
+    manifest = json.loads(json.dumps(MANIFEST))
+    manifest["benchmarks"]["SOFR.US"]["currency"] = ["USD"]
+    with pytest.raises(Exception, match="must be a string"):
+        load_benchmarks(write_benchmarks(tmp_path / "b", manifest=manifest))
 
 
 def test_a_set_with_a_hard_coded_sofr_publisher_must_be_fetched_again(tmp_path):
     manifest = json.loads(json.dumps(MANIFEST))
     manifest["benchmarks"]["SOFR.US"]["notice"] = (
         "The SOFR data is subject to the Terms of Use posted at newyorkfed.org. The New "
-        "York Fed is not responsible for publication of the SOFR data by Finaethrex."
+        "York Fed is not responsible for publication of the SOFR data by Example Operator Ltd."
     )
     root = write_benchmarks(tmp_path / "b", manifest=manifest)
     with pytest.raises(Exception, match="fetch it again"):
