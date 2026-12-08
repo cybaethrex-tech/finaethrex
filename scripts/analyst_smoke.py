@@ -39,6 +39,7 @@ def build_pack():
 
     return EvidencePack(
         symbol="ZZQX",
+        market="LSE",
         currency="GBP",
         as_of=date(2026, 11, 27),
         scores={"momentum": 0.81, "trend": 0.74, "quality": 0.66, "volatility": 0.52},

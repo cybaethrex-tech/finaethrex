@@ -66,13 +66,16 @@ class EvidenceItem:
 
 @dataclass(frozen=True)
 class EvidencePack:
-    """Everything the analyst may see about one symbol, as knowable on ``as_of``.
+    """Everything the analyst may see about one symbol, as knowable on ``as_of``: the
+    date of the symbol's own market (for a US share, the US date; the run's date stays
+    on the run). Prices and amounts are in ``currency``.
 
     ``scores`` and ``raw_values`` come from the screener and may be empty for a held
     position the screener did not select.
     """
 
     symbol: str
+    market: str  # "LSE" or "US" (finaethrex.markets), from the candidate row
     currency: str
     as_of: date
     scores: Mapping[str, float]
@@ -80,6 +83,10 @@ class EvidencePack:
     price: PriceSummary
     fundamentals: tuple[FundamentalsSnapshot, ...]
     evidence: tuple[EvidenceItem, ...]
+    # The screener's rank within the market (1 is best) and how many shares of the
+    # market were eligible; both None for a held position the screener did not rank.
+    market_rank: int | None = None
+    market_eligible: int | None = None
 
 
 @dataclass(frozen=True)
