@@ -13,3 +13,11 @@
 {%- else -%}{{ badge("neutral", "No data") }}{%- endif -%}
 {%- if c.view_only %} {{ badge("info", "View only") }}{% endif -%}
 {%- endmacro %}
+
+{% macro crypto_tabs(current) -%}
+<nav class="tabs" aria-label="Crypto section">
+  {% for href, label in [("/crypto", "Prices"), ("/crypto/trading", "Trading")] %}
+  <a href="{{ href }}"{% if current == href %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{%- endmacro %}

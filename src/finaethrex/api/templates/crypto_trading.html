@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% from "_ui.html" import badge, card, empty %}
+{% from "_crypto.html" import crypto_tabs, research_only, state_badge %}
+{% block heading %}Crypto trading{% endblock %}
+{% block subtitle %}<p class="subtitle">How a crypto trade would go through this platform, and how far each step has got. Read from the config files and the fetched coin files; nothing on this page can trade.</p>{% endblock %}
+{% block content %}
+{{ crypto_tabs("/crypto/trading") }}
+{{ research_only() }}
+<div class="grid">
+  {% call card("How a trade would go", span=12, id="steps") %}
+  <ol class="pipeline crypto-steps" aria-label="Steps of a crypto trade">
+    {% for s in t.steps %}
+    <li class="pipe-step is-{{ 'done' if s.status == 'working' else s.status | replace(' ', '-') }}">
+      <span class="pipe-name">{{ loop.index }}. {{ s.name }}</span>
+      {%- if s.status == "working" %}{{ badge("ok", "Working", "✓") }}
+      {%- elif s.status == "needs attention" %}{{ badge("warn", "Needs attention", "!") }}
+      {%- elif s.status == "waiting" %}{{ badge("warn", "Waiting", "…") }}
+      {%- elif s.status == "not set up" %}{{ badge("block", "Not set up", "✕") }}
+      {%- else %}{{ badge("neutral", "Planned") }}{% endif %}
+      <span class="pipe-summary">{{ s.summary }}</span>
+    </li>
+    {% endfor %}
+  </ol>
+  {% endcall %}
+
+  {% call card("Safety rules", span=6, id="rules") %}
+  <ul class="crypto-rules">
+    <li><strong>Paper only.</strong> Trading mode now: {{ mode.label }}. No real money moves.</li>
+    <li><strong>Live trading is off by default.</strong> It needs <code>live_trading = true</code> in <code>config/trading.toml</code> and <code>LIVE_TRADING_ENABLED=true</code> in the environment; nothing on the dashboard can change either.</li>
+    <li><strong>Every order passes the risk gate.</strong> The risk module alone sets the size and checks the stop and limits; the AI never does.</li>
+    <li><strong>Every order waits for the owner.</strong> Nothing is sent until the owner has looked at it and agreed.</li>
+    <li><strong>Every decision is logged</strong> with its inputs, its reasoning and its outcome.</li>
+  </ul>
+  {% endcall %}
+
+  {% call card("Prices now", span=6, id="prices") %}
+  {% if t.prices.problem %}
+  {{ empty(t.prices.problem) }}
+  {% else %}
+  <div class="table-scroll"><table class="data">
+    <thead><tr><th scope="col">Pair</th><th scope="col" class="num">Price</th><th scope="col">State</th></tr></thead>
+    <tbody>
+    {% for c in t.prices.coins %}{% set s = c.coin.snapshot if c.coin else none %}
+    <tr>
+      <th scope="row"><a class="sym num" href="/crypto/{{ c.pair | urlencode }}">{{ c.pair }}</a></th>
+      <td class="num">{% if s %}{{ s.price | money("GBP") }}{% else %}<span class="muted">none</span>{% endif %}</td>
+      <td>{{ state_badge(c) }}<p class="crypto-status muted">{{ c.status }}</p></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+  <p class="table-note">Would be screened: {{ t.screen_pairs | join(", ") or "none" }}. View only, never screened or traded: {{ t.view_only | join(", ") or "none" }}. From <code>config/crypto.toml</code>.</p>
+  {% endcall %}
+
+  {% call card("Risk limits that apply to every order", span=6, id="limits") %}
+  <table class="data">
+    <tbody>
+    {% for l in t.account_limits %}
+    <tr id="limit-{{ l.key }}"><th scope="row">{{ l.label }} <code class="muted small">{{ l.key }}</code></th><td class="num">{{ l.value }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="table-note">The values in <code>config/risk_limits.toml</code>, as loaded. Currency limits are left out: every pair is in pounds.</p>
+  {% endcall %}
+
+  {% call card("Crypto's own limits", span=6, id="crypto-limits") %}
+  <table class="data">
+    <tbody>
+    {% for l in t.crypto_limits %}
+    <tr id="limit-{{ l.key }}"><th scope="row">{{ l.label }} <code class="muted small">{{ l.key }}</code></th><td>{% if l.value == not_set %}<span class="muted">{{ l.value }}</span>{% else %}{{ l.value }}{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="table-note">Planned: no crypto order can be checked until these are set, with ceilings in code that config cannot pass.</p>
+  {% endcall %}
+</div>
+{% endblock %}
