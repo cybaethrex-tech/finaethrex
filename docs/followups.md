@@ -231,3 +231,11 @@ Rated below important. One line each.
 - Funnel rows missing from the screen figures all get the "written before markets" reason; only true for `unknown`.
 - The Analyst step's "N analysed" and the funnel's Analysed column count differently; align or label.
 - Any limits change hides the gate's pounds figure (hash of all limits) and still shows the check icon; compare only the FX limits, drop the icon when withheld.
+
+## From the review of PR #58 (Research and Home per market)
+
+- "At least k from each market" reads wrong when a market is thin or has fewer than k eligible; word it from the stored per-market counts.
+- `rank_note` and the displaced branch print "minimum of None" when `min_per_market` is missing from the result; leave the figure out instead.
+- The thin-market texts print "only None shares were eligible" when `eligible` is missing; leave the count out instead.
+- `rec_card` reads the screen run twice (`_screen_entry` and `_min_per_market`); read it once.
+- Two tests check the implementation, not the behaviour: `inspect.getsource` for DISTINCT in `budget_skips`, and a manual patch of `queries.budget_skips` instead of `monkeypatch`.

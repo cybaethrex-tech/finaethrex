@@ -461,6 +461,7 @@ def research(
         st, reason, detail, verdict, confidence, pid = _row_status(
             store, run.id, s["symbol"], s, result
         )
+        candidate = store.find_candidate(run.id, s["symbol"])
         rows.append(
             ResearchRow(
                 s.get("rank"),
@@ -474,6 +475,7 @@ def research(
                 reason,
                 detail,
                 pid,
+                held=candidate is not None and candidate.origin == "held",
                 debt_assumed_zero=(s.get("raw") or {}).get("debt_assumed_zero") is True,
                 market=s.get("market"),
                 market_rank=s.get("market_rank"),

@@ -614,3 +614,43 @@ def test_a_malformed_warnings_key_shows_only_its_text_items(warnings, shown):
 
     store = with_warnings(mixed_store(stopped_by=None), warnings)
     assert [a.detail for a in _proposer_warnings(store, 2)] == shown
+
+
+def test_a_held_share_the_screen_also_scored_is_never_research_only():
+    import copy
+
+    result = copy.deepcopy(RESULT)
+    result["scored"].append(
+        {
+            **result["scored"][-1],
+            "symbol": "TALS.US",
+            "rank": 9,
+            "market_rank": 3,
+            "selected": False,
+            "selected_by": None,
+            "displaced": False,
+        }
+    )
+    result["markets"]["US"]["eligible"] = 3
+    store = mixed_store(stopped_by=None)
+    run = store.start_run(RUN_AT + timedelta(minutes=1))
+    store.add_screen_run(
+        run.id, as_of=AS_OF, config_hash="c0" * 32, result=result, created_at=RUN_AT
+    )
+    at = RUN_AT + timedelta(minutes=2)
+    store.add_candidate(run.id, "TALS.US", "USD", {}, at, market="US", origin="held")
+    store.add_proposer_run(
+        run.id,
+        as_of=AS_OF,
+        config_hash="cd" * 32,
+        config={"entry_markets": ["LSE"]},
+        result={"proposals": [], "skipped": [], "needs_attention": []},
+        created_at=at,
+    )
+    store.finish_run(run.id, "succeeded", RUN_AT + timedelta(minutes=3))
+    text = page(store, "/research?run=2")
+    tals = row(text, "TALS.US")
+    assert "held" in tals and "Research only" not in tals
+    filtered = page(store, "/research?run=2&status=research+only")
+    assert 'href="/symbols/TALS.US"' not in filtered
+    assert 'href="/symbols/TALQ.US"' in filtered  # an unheld US share is still marked
