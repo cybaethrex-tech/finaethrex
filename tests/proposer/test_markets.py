@@ -246,17 +246,6 @@ def test_bad_calendars_or_market_dates_are_refused(scenario, changes, match):
         scenario.propose(**changes)
 
 
-def test_a_us_entry_needs_the_us_holiday_list_for_its_years(scenario):
-    from finaethrex.screener import TradingCalendar
-
-    scenario.account = replace(account(), fx_rates=(RATE,))
-    scenario.market_dates = {"US": date(2026, 11, 25)}
-    us_buy(scenario, bars=us_bars(date(2026, 11, 25)))
-    stale_us = {**CALENDARS, "US": TradingCalendar([date(2025, 12, 25)])}
-    with pytest.raises(ProposerInputError, match="no holidays are listed for 2026"):
-        scenario.propose(calendars=stale_us)
-
-
 def test_same_inputs_same_proposals_across_markets():
     def fresh():
         conn = connect(":memory:")
@@ -267,3 +256,59 @@ def test_same_inputs_same_proposals_across_markets():
         return outline(s.propose(config=replace(CONFIG, entry_markets=("LSE",))))
 
     assert fresh() == fresh()
+
+
+# a market's holiday list that does not cover the window ---------------------------------
+
+
+def test_a_us_calendar_without_the_year_skips_only_the_us_entry(scenario):
+    """US holidays listed only to 2025, a run in 2026: the US buy is skipped with its
+    reason and a run warning; the US holding's sell and the London buy still go ahead."""
+    from finaethrex.screener import TradingCalendar
+
+    _one_slot_left(scenario)
+    stale_us = {**CALENDARS, "US": TradingCalendar([date(2025, 12, 25)])}
+    summary = scenario.propose(calendars=stale_us)
+    assert [p.symbol for p in summary.proposals] == ["AAPL.US", "AAA"]
+    (skip,) = summary.skipped
+    assert (skip.symbol, skip.reason, skip.market) == (
+        "MSFT.US",
+        SkipReason.CALENDAR_NOT_COVERED,
+        "US",
+    )
+    assert "no US holidays are listed for 2026" in skip.detail
+    assert summary.warnings == (skip.detail,)
+    logged = scenario.store.get_proposer_run(scenario.run.id).result
+    assert logged["warnings"] == [skip.detail]
+    assert logged["skipped"][0]["reason"] == "calendar_not_covered"
+
+
+def test_a_candidate_without_a_market_gets_its_own_skip_detail(scenario, monkeypatch):
+    """A candidate written before migration 0011 has no market. The proposer reads only
+    this run's candidates, which now always have one; the old shape is forced here."""
+    from dataclasses import replace as dc_replace
+
+    us_buy(scenario)
+    store = scenario.store
+    original = store.get_candidate
+    monkeypatch.setattr(store, "get_candidate", lambda cid: dc_replace(original(cid), market=None))
+    (skip,) = scenario.propose().skipped
+    assert skip.reason is SkipReason.MARKET_NOT_TRADED
+    assert skip.detail == "candidate predates markets (migration 0011); no market recorded"
+    assert skip.market is None
+
+
+def test_a_london_gap_inside_the_window_skips_the_entry_not_the_exits(scenario):
+    """London lists 2026 (as_of's year) but not 2025, where AAA's window starts: AAA is
+    skipped with the reason and the held share's sell still exits."""
+    from finaethrex.screener import TradingCalendar
+
+    scenario.as_of = date(2026, 1, 6)
+    scenario.account = account(positions=(Position("ZZZ", 100, D("10"), "GBP"),))
+    scenario.review("ZZZ")
+    scenario.buy("AAA", bars=flat(count=30, end=date(2026, 1, 6)))
+    london_2026 = TradingCalendar([date(2026, 1, 1)])
+    summary = scenario.propose(calendars={**CALENDARS, "LSE": london_2026})
+    assert [(p.symbol, p.order.intent) for p in summary.proposals] == [("ZZZ", "exit")]
+    assert skips(summary) == [("AAA", SkipReason.CALENDAR_NOT_COVERED)]
+    assert "no holidays are listed for 2025" in summary.warnings[0]
