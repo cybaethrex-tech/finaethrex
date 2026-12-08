@@ -26,15 +26,17 @@ Two more that the platform needs:
 ✓ = confirmed on the provider's own page, ✗ = confirmed absent there, partial = part of
 the requirement, n/c = not confirmed. A mark followed by † comes only from a search snippet or
 a third-party copy, not the provider's own page: treat it as unconfirmed. EODHD's prices are
-in pounds on its own page (re-read 2026-12-08); the others are in dollars as published.
+in pounds on its own page as read from the UK (re-read 2026-12-08; confirm the billing
+currency in the quote); Interactive Brokers' figure is in pounds from a snippet; the others
+are in dollars as published.
 
 | Provider | Cheapest business price / month | Quotes (LSE / US / Xetra) | For trading decisions | LSE | US | Xetra | Euronext | Tokyo | Hong Kong | Sector + country | Corporate actions | Fundamentals with filing date | 10+ years of bars | Crypto in GBP | Display to viewers | Free trial |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | **EODHD** | £499 internal-only (no display outside the company); £2,499 Enterprise (5 seats, display terms not stated); Custom from £499 | 15–20 min delayed; real-time streaming only on Custom | ✗ (terms: "not appropriate for trading purposes") | ✓ | ✓ | ✓ | ✓ | n/c | partial | ✓ (country is where registered) | ✓ splits and dividends; delisted from 2018; symbol changes US only | ✓ `filing_date`, from 2000 outside the US | ✓ 30+ years | n/c | ✗ on internal tier; n/c on others | Free tier |
-| **Twelve Data** | $149 (Venture, "External display") | Real-time US; Europe via a Cboe Europe licence (Cboe fees); Xetra end-of-day only† | n/c | partial (via Cboe UK) | ✓ | partial† (end-of-day) | partial (via Cboe) | n/c | n/c | n/c | ✓ splits and dividends; delistings n/c | ✗ only `fiscal_date` | n/c | n/c | partial (help page contradicts itself) | No paid trial |
-| **Financial Modeling Prep** | n/c (needs a "Data Display and Licensing Agreement") | n/c | n/c | ✓† | ✓† | n/c | n/c | n/c | n/c | n/c | n/c | n/c | ✓† 30 years | n/c | Enterprise only | Free tier |
-| **Massive** (Polygon.io, renamed 30 Oct 2025) | $2,499 + $699 for financials | US real-time, no exchange fees | n/c | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ | n/c | ✓ | n/c | ✓ 20+ years | n/c | n/c | No |
-| **Finnhub** | Enterprise only, price n/c | LSE 15 min delayed†; others end-of-day† | n/c | ✓† | ✓† | partial† | partial† | n/c | n/c | n/c | n/c | n/c | n/c | n/c | Enterprise only† | Free tier |
+| **Twelve Data** | $149 (Venture, "External display") | Real-time US; Europe via a Cboe Europe licence (Cboe fees); Xetra end-of-day only† | n/c | partial (via Cboe UK) | ✓ | partial† (end-of-day) | partial (via Cboe) | n/c | n/c | n/c | ✓ splits and dividends; delistings n/c | ✗ only `fiscal_date` | n/c | n/c | partial (pricing page says external display; help page contradicts it) | No paid trial; free tier n/c |
+| **Financial Modeling Prep** | n/c (needs a "Data Display and Licensing Agreement") | n/c | n/c | ✓† | ✓† | n/c | n/c | n/c | n/c | n/c | n/c | n/c | ✓† 30 years | n/c | Enterprise only† | Free tier† |
+| **Massive** (Polygon.io, renamed 30 Oct 2025) | $2,499 + $699 for financials | US real-time, no exchange fees | n/c | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ | n/c | ✓ | n/c | ✓ 20+ years | n/c | n/c | No paid trial; free tier n/c |
+| **Finnhub** | Enterprise only†, price n/c | LSE 15 min delayed†; others end-of-day† | n/c | ✓† | ✓† | partial† | partial† | n/c | n/c | n/c | n/c | n/c | n/c | n/c | Enterprise only† | Free tier |
 | **Marketstack** | $149.99 (Business, "Commercial Use") | Real-time stated, exchanges not named; US intraday from IEX | n/c | n/c | ✓ | n/c | n/c | n/c | n/c | n/c | n/c | n/c (looks SEC-only) | ✓ 15+ years | n/c | n/c | Free tier |
 | **Interactive Brokers** (with a broker account) | Professional rates per exchange; LSE Level I+ about £50† | Real-time with a subscription† | ✓† for own trading | ✓† | ✓† | ✓† | ✓† | ✓† | ✓† | n/c | n/c | ✗† | n/c | n/c | n/c (normally not allowed) | n/a |
 
@@ -43,7 +45,7 @@ Ruled out:
 - **Tiingo:** "Internal use only" at $50 a month for commercial use; US and Chinese shares.
 - **Intrinio:** US only; display rights from $333 to $999 a month.
 - **Alpha Vantage:** premium page covers US data only and states no commercial or display terms.
-- **Databento:** US equities $4,000 a month, no fundamentals.
+- **Databento:** US equities $4,000 a month†, no fundamentals.
 - **LSEG Workspace / Data Platform:** no published price; third-party estimates about
   $12k–$40k per seat a year.
 - **FactSet, Morningstar:** quote-only institutional contracts.
@@ -65,10 +67,11 @@ end-of-day only; European real-time comes from Cboe Europe (its own fees), not t
 exchanges; non-US prices need "additional approval for commercial use"; its help page both
 allows and forbids commercial display to third parties.
 
-**Interactive Brokers.** From search snippets only (its pages refused automated reading):
-the only option with real-time quotes on every market listed, meant for trading. A company pays professional rates per exchange, there are no fundamentals, and
-showing the data on a website is almost certainly not allowed (n/c). It could feed live quotes
-next to a research provider; it can't be the main source.
+**Interactive Brokers.** From search snippets only (its pages refused automated reading): the
+only option with real-time quotes on every market listed, meant for trading. A company pays
+professional rates per exchange, there are no fundamentals, and showing the data on a website
+is almost certainly not allowed (n/c). It could feed live quotes next to a research provider;
+it can't be the main source.
 
 ## Recommendation
 
