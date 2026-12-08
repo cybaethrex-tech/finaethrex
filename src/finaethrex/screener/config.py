@@ -3,6 +3,10 @@
 Every key is required and unknown keys are rejected; nothing falls back to a default.
 Money thresholds and weights are Decimal (TOML floats are read as Decimal). Window
 lengths count bars; staleness and gaps count trading days (see ``calendar``).
+
+Price and liquidity thresholds are per market and per price currency (``[markets.US.USD]``):
+a currency listed for a market is screened there, in that currency's own amounts; any
+other is excluded. No amount in one currency is ever compared with one in another.
 """
 
 from __future__ import annotations
@@ -25,6 +29,10 @@ from finaethrex.screener.models import COMPONENTS
 
 CURRENCY_RE = re.compile(r"[A-Z]{3}")
 PENCE_CURRENCY = "GBX"
+# The price currencies a market's table may list: the ones the data source gives (the
+# FTSE 100 and US universes are priced in these three). A code outside this set is
+# refused at load, so a typo such as "GPB" cannot silently exclude a whole market.
+KNOWN_CURRENCIES = frozenset({"GBP", "USD", "EUR"})
 MAX_SCORE_PRECISION = 12
 # The lowest min_eligible_per_market the config may set: percentiles over fewer shares
 # than this are too coarse to rank a market on.
@@ -41,9 +49,23 @@ class Eligibility:
     max_stale_trading_days: int
     max_gap_trading_days: int
     gap_lookback_trading_days: int
-    min_price: Decimal
     liquidity_window: int
-    min_median_traded_value: Decimal
+
+
+@dataclass(frozen=True)
+class Thresholds:
+    """A market's thresholds for lines priced in one currency, in that currency's unit."""
+
+    min_price: Decimal  # last close
+    min_median_traded_value: Decimal  # median of close * volume per day
+
+
+@dataclass(frozen=True)
+class MarketRules:
+    """The price currencies a market is screened in, each with its thresholds. A line in
+    a currency not listed here is excluded for its currency."""
+
+    thresholds: Mapping[str, Thresholds]  # by ISO currency code
 
 
 @dataclass(frozen=True)
@@ -69,7 +91,6 @@ class Weights:
 
 @dataclass(frozen=True)
 class ScreenerConfig:
-    base_currency: str
     top_n: int
     min_per_market: int  # at least this many from each market (all if it has fewer)
     min_eligible_per_market: int  # a market with fewer eligible is thin: not ranked
@@ -78,6 +99,7 @@ class ScreenerConfig:
     eligibility: Eligibility
     scoring: Scoring
     weights: Weights
+    markets: Mapping[str, MarketRules]  # every market in MARKETS, and no other
     lse_holidays: tuple[date, ...]  # London Stock Exchange closures
     us_holidays: tuple[date, ...]  # NYSE and Nasdaq closures
 
@@ -89,12 +111,6 @@ class ScreenerConfig:
     def validate(self) -> list[str]:
         """Return every problem with this config; empty if valid."""
         errors: list[str] = []
-        if self.base_currency == PENCE_CURRENCY:
-            errors.append("base_currency cannot be GBX: prices must be in pounds (GBP)")
-        elif not isinstance(self.base_currency, str) or not CURRENCY_RE.fullmatch(
-            self.base_currency
-        ):
-            errors.append(f"base_currency must be a 3-letter code, got {self.base_currency!r}")
 
         def need_int(owner: Any, name: str, low: int, high: int | None = None) -> None:
             value = getattr(owner, name)
@@ -104,13 +120,15 @@ class ScreenerConfig:
                 bound = f">= {low}" if high is None else f"in {low}..{high}"
                 errors.append(f"{name} must be {bound}, got {value}")
 
-        def need_decimal(owner: Any, name: str, low: Decimal, high: Decimal | None = None):
+        def need_decimal(
+            owner: Any, name: str, low: Decimal, high: Decimal | None = None, where: str = ""
+        ):
             value = getattr(owner, name)
             if not isinstance(value, Decimal) or not value.is_finite():
-                errors.append(f"{name} must be a finite Decimal, got {value!r}")
+                errors.append(f"{where}{name} must be a finite Decimal, got {value!r}")
             elif value < low or (high is not None and value > high):
                 bound = f">= {low}" if high is None else f"in {low}..{high}"
-                errors.append(f"{name} must be {bound}, got {value}")
+                errors.append(f"{where}{name} must be {bound}, got {value}")
 
         def valid(name: str, low: int) -> bool:
             """need_int, and whether the value passed (so later checks can use it)."""
@@ -144,8 +162,7 @@ class ScreenerConfig:
         need_int(e, "max_gap_trading_days", 0)
         need_int(e, "gap_lookback_trading_days", 1)
         need_int(e, "liquidity_window", 1)
-        need_decimal(e, "min_price", Decimal(0))
-        need_decimal(e, "min_median_traded_value", Decimal(0))
+        errors.extend(_market_errors(self.markets, need_decimal))
         need_int(s, "momentum_lookback", 2)
         need_int(s, "momentum_skip", 0)
         need_int(s, "sma_short", 1)
@@ -186,6 +203,11 @@ class ScreenerConfig:
                 errors.append(f"{name} contains duplicates")
         return errors
 
+    def thresholds(self, market: str, currency: str) -> Thresholds | None:
+        """``market``'s thresholds for a line priced in ``currency``, or None if that
+        market is not screened in that currency."""
+        return self.markets[market].thresholds.get(currency)
+
     def calendar_for(self, market: str) -> TradingCalendar:
         """The trading calendar of ``market`` ("LSE" or "US"); KeyError for another."""
         days = {"LSE": self.lse_holidays, "US": self.us_holidays}[market]
@@ -205,7 +227,6 @@ class ScreenerConfig:
             data,
             "config",
             {
-                "base_currency",
                 "top_n",
                 "min_per_market",
                 "min_eligible_per_market",
@@ -214,6 +235,7 @@ class ScreenerConfig:
                 "eligibility",
                 "scoring",
                 "weights",
+                "markets",
                 "calendar",
             },
         )
@@ -222,7 +244,6 @@ class ScreenerConfig:
             if not isinstance(calendar[name], list):
                 raise ScreenerConfigError(f"calendar.{name} must be a list of dates")
         return cls(
-            base_currency=top["base_currency"],
             top_n=top["top_n"],
             min_per_market=top["min_per_market"],
             min_eligible_per_market=top["min_eligible_per_market"],
@@ -231,9 +252,71 @@ class ScreenerConfig:
             eligibility=_table(Eligibility, top["eligibility"], "eligibility"),
             scoring=_table(Scoring, top["scoring"], "scoring"),
             weights=_table(Weights, top["weights"], "weights"),
+            markets=_markets(top["markets"]),
             lse_holidays=tuple(sorted(calendar["lse_holidays"], key=_sort_key)),
             us_holidays=tuple(sorted(calendar["us_holidays"], key=_sort_key)),
         )
+
+
+def _market_errors(markets: Any, need_decimal: Any) -> list[str]:
+    """Every problem with the per-market currency rules (design section 3.2)."""
+    if not isinstance(markets, Mapping):
+        return ["markets must be a table of markets"]
+    errors = [f"markets: no table for {m}" for m in MARKETS if m not in markets]
+    for market, rules in markets.items():
+        where = f"markets.{market}"
+        if market not in MARKETS:
+            errors.append(f"{where}: unknown market (known: {', '.join(MARKETS)})")
+            continue
+        if not isinstance(rules, MarketRules) or not isinstance(rules.thresholds, Mapping):
+            errors.append(f"{where} must be a table of currencies")
+            continue
+        table = rules.thresholds
+        if not table:
+            errors.append(f"{where} lists no currency: none of its shares could be screened")
+        need = MARKETS[market]
+        listed = ", ".join(sorted(table, key=str)) or "none"
+        if need.currency not in table:
+            errors.append(
+                f"{where} must list {need.currency}, the currency {market} shares are "
+                f"priced in, got {listed}"
+            )
+        if need.currency_required and set(table) != {need.currency}:
+            errors.append(
+                f"{where}: {market} shares are priced only in {need.currency}, "
+                f"so it lists exactly {need.currency}, got {listed}"
+            )
+        for currency, limits in table.items():
+            if currency == PENCE_CURRENCY:
+                errors.append(f"{where}.{currency}: GBX (pence) is not screened; use GBP")
+            elif not isinstance(currency, str) or not CURRENCY_RE.fullmatch(currency):
+                errors.append(f"{where}: {currency!r} is not a 3-letter currency code")
+            elif currency not in KNOWN_CURRENCIES:
+                known = ", ".join(sorted(KNOWN_CURRENCIES))
+                errors.append(f"{where}: {currency!r} is not a known currency ({known})")
+            elif not isinstance(limits, Thresholds):
+                errors.append(f"{where}.{currency} must be a table of thresholds")
+            else:
+                for name in ("min_price", "min_median_traded_value"):
+                    need_decimal(limits, name, Decimal(0), where=f"{where}.{currency}.")
+    return errors
+
+
+def _markets(data: Any) -> dict[str, MarketRules]:
+    """``[markets.<MARKET>.<CURRENCY>]`` tables; validate() checks what they hold."""
+    if not isinstance(data, Mapping):
+        raise ScreenerConfigError("markets must be a table of markets")
+    out = {}
+    for market, table in data.items():
+        if not isinstance(table, Mapping):
+            raise ScreenerConfigError(f"markets.{market} must be a table of currencies")
+        out[market] = MarketRules(
+            {
+                currency: _table(Thresholds, limits, f"markets.{market}.{currency}")
+                for currency, limits in table.items()
+            }
+        )
+    return out
 
 
 def _sort_key(value: Any) -> tuple[str, str]:

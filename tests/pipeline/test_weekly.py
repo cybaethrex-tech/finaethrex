@@ -63,7 +63,6 @@ def test_full_weekly_run_on_the_sample_data(store):
     excluded = {e["symbol"]: e["code"] for e in screen.result["excluded"]}
     assert excluded == {
         "NEWQ": "insufficient_history",
-        "QXDL.US": "currency",
         "VELK": "stale",
         "ZOMB": "illiquid",
     }
@@ -86,7 +85,7 @@ def test_full_weekly_run_on_the_sample_data(store):
     assert [p.order.symbol for p in proposals] == EXPECTED_ENTRIES
 
     # every candidate and proposal carries the market the data layer set: London only,
-    # since US shares are still excluded by the currency filter
+    # since the one US share, screened in dollars, is alone in a thin market
     candidates = store.get_candidates(r.id)
     selected = [s["symbol"] for s in screen.result["scored"] if s["selected"]]
     assert [c.symbol for c in candidates] == selected

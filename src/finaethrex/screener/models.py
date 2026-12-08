@@ -94,7 +94,7 @@ class ExclusionCode(StrEnum):
     """Why an instrument was not scored. Checked in this order; the first one wins."""
 
     BAD_DATA = "bad_data"  # structurally invalid bars or fundamentals
-    CURRENCY = "currency"  # not the base currency
+    CURRENCY = "currency"  # a currency its market is not screened in (config [markets])
     HISTORY = "insufficient_history"  # too few bars on or before as_of
     STALE = "stale"  # last bar too many trading days before as_of
     GAP = "gap"  # too many consecutive missing trading days in the last year

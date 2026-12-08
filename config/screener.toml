@@ -3,7 +3,6 @@
 # Windows over prices count bars; staleness and gaps count trading days
 # (weekdays minus the holidays listed below).
 
-base_currency = "GBP"        # GBX (pence) is rejected
 top_n = 40                   # candidates written to the store, all markets together
 min_per_market = 10          # at least this many from each market (fewer if it has fewer eligible)
 min_eligible_per_market = 20 # a market with fewer eligible gets no new candidates (at least 10)
@@ -15,12 +14,23 @@ min_history_bars = 252          # bars on or before as_of
 max_stale_trading_days = 5      # last bar no older than this
 max_gap_trading_days = 5        # longest run of missing trading days allowed...
 gap_lookback_trading_days = 252 # ...within this many trading days before as_of
+liquidity_window = 60           # bars for the median traded value
+
+# Which price currencies each market screens, and its thresholds in that currency's own
+# unit: no amount in one currency is compared with one in another. A line priced in a
+# currency not listed for its market is excluded (reason "currency"); GBX (pence) never
+# is screened. London lines that Yahoo prices in USD or EUR stay excluded (decision 1 of
+# docs/design/screening-per-market.md); adding [markets.LSE.USD] would screen them.
+[markets.LSE.GBP]
 # Last close, in pounds. Kept low on purpose: UK shares are commonly priced below one
 # pound without being penny stocks. This only screens out sub-10p prices; liquidity is
 # guarded by min_median_traded_value, not by price.
 min_price = 0.10
-liquidity_window = 60           # bars for the median traded value
 min_median_traded_value = 500000  # median of close * volume, in pounds per day
+
+[markets.US.USD]                  # US shares must be in dollars (markets.check_listing)
+min_price = 5.00                  # dollars (decision 2)
+min_median_traded_value = 1000000 # median of close * volume, in dollars per day (decision 2)
 
 [scoring]
 momentum_lookback = 252   # 12 months back...

@@ -261,9 +261,9 @@ def test_a_data_error_on_a_holdings_currency_marks_it_unpriced_and_the_run_goes_
 
 
 def third_market(store, monkeypatch) -> str:
-    """A third market whose symbols have no suffix (as London's), on London's calendar,
-    so a share can fit both: the case where the data source and a holding's corrected
-    market genuinely disagree."""
+    """A third market whose symbols have no suffix (as London's), on London's calendar
+    and London's currency rules, so a share can fit both: the case where the data source
+    and a holding's corrected market genuinely disagree."""
     from finaethrex.screener import TradingCalendar
     from finaethrex.screener.config import ScreenerConfig
     from tests.markets.helpers import add_third_market
@@ -274,7 +274,13 @@ def third_market(store, monkeypatch) -> str:
     def calendar_for(self, market):
         return TradingCalendar(self.lse_holidays) if market == other else real(self, market)
 
+    real_thresholds = ScreenerConfig.thresholds
+
+    def thresholds(self, market, currency):
+        return real_thresholds(self, "LSE" if market == other else market, currency)
+
     monkeypatch.setattr(ScreenerConfig, "calendar_for", calendar_for)
+    monkeypatch.setattr(ScreenerConfig, "thresholds", thresholds)
     return other
 
 

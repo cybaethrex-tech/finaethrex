@@ -121,8 +121,9 @@ def test_the_config_is_logged_with_the_result(store, result):
     logged = screen_run.result["config"]
     assert logged == config().canonical()
     assert canonical_hash(logged) == screen_run.config_hash == config().config_hash()
-    eligibility = logged["fields"]["eligibility"]["fields"]
-    assert eligibility["min_price"] == {"decimal": str(config().eligibility.min_price)}
+    markets = logged["fields"]["markets"]["fields"]
+    london = markets["LSE"]["fields"]["thresholds"]["fields"]["GBP"]["fields"]
+    assert london["min_price"] == {"decimal": str(config().thresholds("LSE", "GBP").min_price)}
     holidays = logged["fields"]["lse_holidays"]["seq"]
     assert len(holidays) == len(config().lse_holidays)
 
