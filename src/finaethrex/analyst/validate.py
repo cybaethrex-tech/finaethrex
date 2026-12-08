@@ -21,6 +21,7 @@ from finaethrex.analyst.models import (
     FundamentalsSnapshot,
     PriceSummary,
 )
+from finaethrex.markets import MarketError, check_listing
 
 EVIDENCE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
 CURRENCY_RE = re.compile(r"[A-Z]{3}")
@@ -173,12 +174,26 @@ def _check_evidence(items: Any, as_of: date) -> None:
             )
 
 
+def _check_market_rank(rank: Any, eligible: Any) -> None:
+    if rank is None and eligible is None:
+        return
+    for name, value in (("market_rank", rank), ("market_eligible", eligible)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise PackError(f"{name} must be a whole number of at least 1, got {value!r}")
+    if rank > eligible:
+        raise PackError(f"market_rank {rank} is past the {eligible} eligible in the market")
+
+
 def check_pack(pack: Any) -> EvidencePack:
     """Return ``pack`` if it is valid; raise :class:`PackError` with the first problem."""
     if not isinstance(pack, EvidencePack):
         raise PackError(f"expected an EvidencePack, got {type(pack).__name__}")
     if not isinstance(pack.symbol, str) or not pack.symbol.strip():
         raise PackError("symbol must be a non-empty string")
+    try:
+        check_listing(pack.symbol, pack.market, pack.currency, "pack")
+    except MarketError as exc:
+        raise PackError(str(exc)) from None
     if pack.currency == PENCE_CURRENCY:
         raise PackError("currency cannot be GBX: prices must be in pounds (GBP)")
     if not isinstance(pack.currency, str) or not CURRENCY_RE.fullmatch(pack.currency):
@@ -193,6 +208,7 @@ def check_pack(pack: Any) -> EvidencePack:
     for key, value in raw.items():
         if _is_date(value) and value > pack.as_of:
             raise PackError(f"raw_values.{key} {value} is after as_of {pack.as_of}")
+    _check_market_rank(pack.market_rank, pack.market_eligible)
     _check_price(pack.price, pack.as_of)
     _check_fundamentals(pack.fundamentals, pack.as_of)
     _check_evidence(pack.evidence, pack.as_of)

@@ -57,6 +57,7 @@ def _pack(subject: Mapping[str, Any], as_of: date) -> EvidencePack:
     close = Decimal(subject.get("close", "10.00"))
     return EvidencePack(
         symbol=subject["symbol"],
+        market=DEMO_MARKET,
         currency="GBP",
         as_of=as_of,
         scores=subject.get("scores", {}),

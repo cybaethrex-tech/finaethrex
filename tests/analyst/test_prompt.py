@@ -3,7 +3,8 @@
 import hashlib
 import json
 from dataclasses import replace
-from datetime import timedelta, timezone
+from datetime import date, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -51,6 +52,7 @@ def test_the_same_instant_in_another_timezone_gives_the_same_prompt():
             Mode.NEW,
         ),
         lambda p, c: (p, c, Mode.REVIEW),
+        lambda p, c: (replace(p, market="US"), c, Mode.NEW),
         lambda p, c: (p, config(model={"effort": "medium"}), Mode.NEW),
         lambda p, c: (p, config(model={"max_tokens": 8000}), Mode.NEW),
         lambda p, c: (p, config(model={"name": "claude-sonnet-5-5"}), Mode.NEW),
@@ -182,3 +184,47 @@ def test_the_prompt_says_when_no_debt_was_assumed():
     assumed = replace(P, fundamentals=(flagged, *P.fundamentals[1:]))
     out = fundamentals(user_message(assumed, Mode.NEW))
     assert [f.get("debt_assumed_zero") for f in out] == [True, None]
+
+
+# the market (design section 9.1) ------------------------------------------------------
+
+PROMPTS = Path(__file__).resolve().parent.parent / "fixtures" / "analyst" / "prompts"
+
+
+def test_the_prompt_names_the_market_and_the_currency_of_its_prices():
+    us = replace(P, symbol="XYZ.US", market="US", currency="USD", as_of=date(2026, 11, 25))
+    text = user_message(us, Mode.NEW)
+    assert text.startswith(
+        'Mode: "new". Symbol: XYZ.US. Market: US. Prices in USD. As of: 2026-11-25.\n'
+    )
+    start = text.index("<pack_data>\n") + len("<pack_data>\n")
+    data = json.loads(text[start : text.index("\n</pack_data>")])
+    assert (data["market"], data["currency"], data["as_of"]) == ("US", "USD", "2026-11-25")
+
+
+def test_the_system_prompt_says_amounts_are_in_the_packs_currency():
+    assert (
+        "Prices and amounts in the pack are in the currency it names, and the screener's "
+        "scores are percentiles within the stock's own market." in SYSTEM_PROMPT
+    )
+    assert "how much to buy" in SYSTEM_PROMPT  # still no size, price or stop
+
+
+@pytest.mark.parametrize(("name", "mode"), [("xyz", Mode.NEW), ("held", Mode.REVIEW)])
+def test_the_prompt_matches_its_snapshot(name, mode):
+    """Any change to a prompt shows here as a diff, and is made on purpose."""
+    expected = (PROMPTS / f"{name}_{mode.value}.txt").read_text(encoding="utf-8")
+    assert user_message(pack(name), mode) == expected
+
+
+def test_the_system_prompt_matches_its_snapshot():
+    assert SYSTEM_PROMPT == (PROMPTS / "system.txt").read_text(encoding="utf-8")
+
+
+def test_the_prompt_gives_the_rank_within_the_market():
+    us = replace(P, symbol="XYZ.US", market="US", currency="USD", market_rank=4, market_eligible=60)
+    assert '"screener_rank_within_market": "4 of 60 eligible US shares"' in user_message(
+        us, Mode.NEW
+    )
+    unranked = replace(P, market_rank=None, market_eligible=None)
+    assert '"screener_rank_within_market": null' in user_message(unranked, Mode.REVIEW)

@@ -46,6 +46,7 @@ def pack(name: str = "xyz") -> EvidencePack:
     p = data["price"]
     return EvidencePack(
         symbol=data["symbol"],
+        market=data["market"],
         currency=data["currency"],
         as_of=date.fromisoformat(data["as_of"]),
         scores=data["scores"],
@@ -76,6 +77,8 @@ def pack(name: str = "xyz") -> EvidencePack:
             )
             for e in data["evidence"]
         ),
+        market_rank=data.get("market_rank"),
+        market_eligible=data.get("market_eligible"),
     )
 
 

@@ -33,7 +33,7 @@ from finaethrex.analyst.models import Mode, Usage
 
 STUB_MODEL = "stub"
 STUB_FILE = "stub_verdicts.json"
-_HEADER = re.compile(r'Mode: "(new|review)"\. Symbol: (.+?)\. As of:')
+_HEADER = re.compile(r'Mode: "(new|review)"\. Symbol: (.+?)\. Market: ')
 
 
 class StubError(ValueError):

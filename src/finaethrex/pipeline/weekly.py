@@ -15,13 +15,14 @@ Steps, in order (``STEPS``):
 4. **packs**: stamp each held position with its market (its latest correction, else
    the one the previous snapshot stored, else the one it was bought in, else the data
    source's; a disagreement, a market that does not fit or a data-source failure is
-   noted and listed on Home, never fails the run) and mark it at its last close on or before
-   as_of, flagging it stale when that close is older than the screener's staleness
-   limit. Mark the exchange rate for each currency other than the base that the
-   universe or a holding uses, flagging it stale when it is older than
-   ``max_rate_age_weekdays`` (a risk limit: the gate ages the same rate again at each
-   later check). Build an evidence pack for each selected candidate and each held
-   position that is not stale and has a market.
+   noted and listed on Home, never fails the run) and mark it at its last close on or
+   before its market's date, flagging it stale when that close is older than the
+   screener's staleness limit on its market's calendar. Mark the exchange rate for each
+   currency other than the base that the universe or a holding uses, flagging it stale
+   when it is older than ``max_rate_age_weekdays`` (a risk limit: the gate ages the
+   same rate again at each later check). Build an evidence pack, cut at its market's
+   date, for each held position that is not stale and has a market, then each selected
+   candidate, the markets interleaved.
 5. **analyst**: run the analyst over them (two agreeing calls per symbol).
 6. **snapshot**: record the account for this run: cash, and the positions as marked and
    stamped in the packs step. Its equity is the equity used for risk: a stale or
@@ -59,8 +60,10 @@ from finaethrex.data import (
     DataProvider,
     apply_holding_markets,
     build_subjects,
+    check_held_currencies,
     holding_markets,
     mark_to_market,
+    marking_notes,
     own_markets,
 )
 from finaethrex.data.fx import FxRate, MissingRate, mark_rates
@@ -345,22 +348,27 @@ class WeeklyRun:
 
     def packs(self) -> None:
         state = self.account.account_state(self.clock())
-        held = mark_to_market(  # first: a currency mismatch is the plainer error
-            state.positions,
-            self.provider,
-            self.as_of,
-            self.configs.calendar,
-            max_stale=self.configs.screener.eligibility.max_stale_trading_days,
-        )
+        check_held_currencies(state.positions, self.provider)  # the plainer error first
         # Each holding keeps its own market (correction, stored, bought: as read in the
         # universe step); only one without is stamped from the data source. Nothing
         # here fails the run: a disputed or unfit market is noted and listed on Home.
+        # Stamped first: each holding is marked at its market's date and calendar.
         self.result.markets, notes, issues = holding_markets(
             state.positions,
             self.provider,
             self.result.stored_markets,
             corrections=self.result.corrections,
             bought=self.result.bought_markets,
+        )
+        calendars = {m: self.configs.screener.calendar_for(m) for m in MARKETS}
+        held = mark_to_market(
+            state.positions,
+            self.provider,
+            self.as_of,
+            calendars,
+            markets=self.result.markets,
+            market_dates=self.market_dates,
+            max_stale=self.configs.screener.eligibility.max_stale_trading_days,
         )
         # A holding the data source failed on is unpriced (one bad holding never fails
         # the run, PR #13): keep the error itself in a note.
@@ -377,6 +385,7 @@ class WeeklyRun:
                     )
         # Every holding left without a market, stale ones too, as Home lists them.
         unmarked = sorted({p.symbol for p in held if self.result.markets[p.symbol] is None})
+        notes += marking_notes(self.result.markets, calendars)
         self.result.notes += notes + tuple(
             f"{symbol} has no recorded market, so it is not reviewed; it can still be "
             "exited by hand"
@@ -405,6 +414,7 @@ class WeeklyRun:
             self.as_of,
             [p for p in held if not p.stale],
             markets=self.result.markets,
+            market_dates=self.market_dates,
             clock=self.clock,
             on_skip=skip,
         )

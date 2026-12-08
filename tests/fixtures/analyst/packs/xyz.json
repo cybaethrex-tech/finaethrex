@@ -1,5 +1,8 @@
 {
   "symbol": "XYZ",
+  "market": "LSE",
+  "market_rank": 3,
+  "market_eligible": 97,
   "currency": "GBP",
   "as_of": "2026-11-27",
   "scores": {

@@ -1,0 +1,43 @@
+Mode: "review". Symbol: HELD. Market: LSE. Prices in GBP. As of: 2026-11-27.
+
+<pack_data>
+{
+  "as_of": "2026-11-27",
+  "currency": "GBP",
+  "fundamentals": [
+    {
+      "period_end": "2026-06-30",
+      "published_on": "2026-09-18",
+      "values": {
+        "debt_to_equity": "1.90",
+        "revenue_growth": "-0.06",
+        "roe": "0.04"
+      }
+    }
+  ],
+  "market": "LSE",
+  "price": {
+    "high_52w": "6.20",
+    "last_close": "4.10",
+    "last_date": "2026-11-27",
+    "low_52w": "3.95",
+    "price_change_12m_excluding_dividends": -0.24,
+    "price_change_1m_excluding_dividends": -0.11
+  },
+  "screener_rank_within_market": null,
+  "screener_raw_values": {},
+  "screener_scores": {},
+  "symbol": "HELD"
+}
+</pack_data>
+
+<evidence_items>
+<evidence id="e1" kind="earnings" source="HELD plc" published_at="2026-09-18T06:00:00+00:00">
+Interim results: revenue down 6%; the company is reviewing its dividend and is in talks with lenders about covenant headroom.
+</evidence>
+<evidence id="n1" kind="news" source="Example Wire" published_at="2026-11-25T12:00:00+00:00">
+HELD plc lost its largest customer, which made up about a fifth of revenue, to a competitor.
+</evidence>
+</evidence_items>
+
+Give your verdict on HELD in mode "review": "hold" or "sell".

@@ -1,0 +1,67 @@
+Mode: "new". Symbol: XYZ. Market: LSE. Prices in GBP. As of: 2026-11-27.
+
+<pack_data>
+{
+  "as_of": "2026-11-27",
+  "currency": "GBP",
+  "fundamentals": [
+    {
+      "period_end": "2025-12-31",
+      "published_on": "2026-03-12",
+      "values": {
+        "debt_to_equity": "0.45",
+        "revenue_growth": "0.09",
+        "roe": "0.16"
+      }
+    },
+    {
+      "period_end": "2026-06-30",
+      "published_on": "2026-08-14",
+      "values": {
+        "debt_to_equity": "0.40",
+        "revenue_growth": "0.12",
+        "roe": "0.18"
+      }
+    }
+  ],
+  "market": "LSE",
+  "price": {
+    "high_52w": "13.10",
+    "last_close": "12.30",
+    "last_date": "2026-11-27",
+    "low_52w": "8.40",
+    "price_change_12m_excluding_dividends": 0.31,
+    "price_change_1m_excluding_dividends": 0.042
+  },
+  "screener_rank_within_market": "3 of 97 eligible LSE shares",
+  "screener_raw_values": {
+    "fundamentals_published_on": "2026-08-14",
+    "last_close": "12.30",
+    "momentum_return": 0.284,
+    "realised_volatility": 0.231,
+    "roe": "0.18"
+  },
+  "screener_scores": {
+    "combined": 0.79,
+    "momentum": 0.92,
+    "quality": 0.71,
+    "trend": 0.88,
+    "volatility": 0.55
+  },
+  "symbol": "XYZ"
+}
+</pack_data>
+
+<evidence_items>
+<evidence id="e1" kind="earnings" source="XYZ plc" published_at="2026-08-14T06:00:00+00:00">
+Half-year results: revenue up 12% to 210 million pounds; operating margin 14.1%, up from 12.8%. Order book at a record 1.1 billion pounds.
+</evidence>
+<evidence id="f1" kind="filing" source="RNS" published_at="2026-10-02T07:00:00+00:00">
+Trading update: XYZ plc expects full-year revenue in line with market expectations. Net debt fell to 0.4 times EBITDA.
+</evidence>
+<evidence id="n1" kind="news" source="Example Wire" published_at="2026-11-20T08:15:00+00:00">
+XYZ plc won a five-year contract to supply grid batteries to a regional utility, worth an estimated 40 million pounds a year.
+</evidence>
+</evidence_items>
+
+Give your verdict on XYZ in mode "new": "buy" or "avoid".
