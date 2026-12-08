@@ -499,25 +499,96 @@ class AttentionItem:
     analysis: Analysis | None
     held_qty: int | None
     pending_exit: int | None
+    # What the pending exit is doing, when it is not simply waiting (e.g. sent).
+    exit_state: str | None = None
 
 
 def exit_anchor(symbol: str) -> str:
     """The id of ``symbol``'s card on Needs attention, and Home's link fragment to it:
-    letters and digits kept, every other character as _<hex>, so it is safe in both and
-    two symbols never share one."""
-    return "exit-" + "".join(c if c.isascii() and c.isalnum() else f"_{ord(c):x}" for c in symbol)
+    ASCII letters and digits kept, every other character as _ and six hex digits, so it
+    is safe in both and two symbols never share one."""
+    return "exit-" + "".join(c if c.isascii() and c.isalnum() else f"_{ord(c):06x}" for c in symbol)
+
+
+# What became of one exit proposal. Live or on its way: the holding is being exited.
+LIVE_STATES = frozenset({"sent", "approved", "waiting", "blocked", "unchecked"})
+STATE_TEXT = {
+    "sent": "was sent to the broker and is awaiting its fill",
+    "approved": "is approved and not yet sent",
+    "waiting": "passed the risk gate and is waiting for your decision",
+    "blocked": "was blocked by the risk gate: re-check it or reject it",
+    "unchecked": "has not been checked by the risk gate yet",
+}
+STATE_TITLE = {
+    "sent": "exit sent, awaiting its fill",
+    "approved": "exit approved, not yet sent",
+    "waiting": "exit waiting for your decision",
+    "blocked": "exit blocked by the risk gate",
+    "unchecked": "exit not yet checked by the risk gate",
+}
+_DEAD_TEXT = {
+    "expired": "expired: a newer run has succeeded since",
+    "rejected": "was rejected by you",
+    "broker_rejected": "was rejected by the broker",
+    "broker_cancelled": "was cancelled at the broker",
+}
+
+
+def exit_state(store: Store, t: Trace, latest_succeeded: int | None) -> str:
+    """One of ``LIVE_STATES``, "filled", or a key of ``_DEAD_TEXT``."""
+    p = t.proposal
+    if t.order is not None:
+        if sum(f.qty for f in t.fills) >= p.order.qty:
+            return "filled"
+        last = t.order_events[-1].status.value if t.order_events else None
+        return f"broker_{last}" if last in ("rejected", "cancelled") else "sent"
+    if t.approval is not None:
+        return "approved" if t.approval.decision is ApprovalDecision.APPROVE else "rejected"
+    if p.source is ProposalSource.ANALYSIS and p.run_id != latest_succeeded:
+        return "expired"
+    if not t.risk_verdicts:
+        return "unchecked"
+    return "waiting" if t.risk_verdicts[-1].decision is Decision.PASS else "blocked"
 
 
 @dataclass(frozen=True)
 class SkippedSell:
-    """A holding whose latest AI review said sell, with no exit that passed the gate."""
+    """A holding whose latest AI review said sell, and whose own AI exit is not passed
+    and live, on its way or filled. ``state`` is that of the exit it is linked to (one
+    of ``LIVE_STATES``), or None when no exit is on its way: then it is exited by hand."""
 
     symbol: str
     reason: str  # in plain English, then what was recorded
-    blocked: bool  # True when the exit was proposed and the risk gate blocked it
+    blocked: bool  # its AI exit's latest risk verdict is BLOCK
+    proposed: bool  # an AI exit was proposed for it
+    state: str | None
+    exit_id: int | None  # the exit ``state`` is of
     analysis: Analysis
     held_qty: int
-    pending_exit: int | None
+
+    @property
+    def title(self) -> str:
+        if self.state is not None:
+            return f"{self.symbol}: the analyst said sell; {STATE_TITLE[self.state]}"
+        if self.blocked:
+            return f"{self.symbol}: the analyst said sell, but the risk gate blocked its exit"
+        if self.proposed:
+            return f"{self.symbol}: the analyst said sell, but its exit did not go through"
+        return f"{self.symbol}: the analyst said sell, but no exit was proposed"
+
+    @property
+    def badge(self) -> str:
+        if self.state == "sent":
+            return "exit sent"
+        if self.blocked:
+            return "exit blocked"
+        return "sell not exited" if self.proposed else "sell not proposed"
+
+    @property
+    def detail(self) -> str:
+        if self.state is None:
+            return f"{self.reason} Exit it by hand from Needs attention."
+        return f"{self.reason} Exit proposal #{self.exit_id} {STATE_TEXT[self.state]}."
 
 
 # The latest review outcome of a symbol from a finished run (a running run's proposer may
@@ -528,15 +599,6 @@ _LATEST_REVIEW = (
     " AND r.status != 'running' ORDER BY a.run_id DESC, a.id DESC LIMIT 1"
 )
 
-# An exit of the symbol, proposed after the review, filled in full.
-_FILLED_EXIT = (
-    "SELECT p.id FROM proposals p JOIN orders o ON o.proposal_id = p.id"
-    " JOIN fills f ON f.order_id = o.id"
-    " WHERE p.symbol = ? AND p.intent = 'exit'"
-    " AND p.created_at >= (SELECT created_at FROM analyses WHERE id = ?)"
-    " GROUP BY p.id HAVING sum(f.qty) >= p.qty LIMIT 1"
-)
-
 
 def _with_detail(text: str, detail: object) -> str:
     if isinstance(detail, str) and detail.strip():
@@ -544,54 +606,89 @@ def _with_detail(text: str, detail: object) -> str:
     return text
 
 
-def _no_exit(store: Store, analysis: Analysis) -> tuple[str, bool] | None:
-    """Why the sell ``analysis`` has no exit that passed the gate, and whether the gate
-    blocked one; None when it has one, or an exit of the holding has filled since."""
-    if store.conn.execute(_FILLED_EXIT, (analysis.symbol, analysis.id)).fetchone():
-        return None
-    rows = store.conn.execute(
-        "SELECT id FROM proposals WHERE analysis_id = ? AND intent = 'exit' ORDER BY id",
-        (analysis.id,),
-    ).fetchall()
-    blocks = []
-    for (pid,) in rows:
-        verdicts = store.trace(pid).risk_verdicts
-        if verdicts and verdicts[-1].decision is Decision.PASS:
-            return None
-        if verdicts:
-            blocks += [_with_detail(plain("risk", r.code), r.detail) for r in verdicts[-1].reasons]
-    if rows:
-        return "The risk gate blocked its exit. " + " ".join(blocks), True
+def _gate_reasons(t: Trace) -> str:
+    v = t.risk_verdicts[-1]
+    reasons = " ".join(_with_detail(plain("risk", r.code), r.detail) for r in v.reasons)
+    return f"The risk gate blocked its exit. {reasons}"
+
+
+def _skip_reason(store: Store, analysis: Analysis) -> str:
     pr = proposer_run(store, analysis.run_id)
     skipped = pr.result.get("skipped") if pr and isinstance(pr.result, dict) else None
     for entry in skipped if isinstance(skipped, list) else ():
         if isinstance(entry, dict) and entry.get("analysis_id") == analysis.id:
-            return _with_detail(plain("skip", entry.get("reason")), entry.get("detail")), False
+            return _with_detail(plain("skip", entry.get("reason")), entry.get("detail"))
     if pr is None:
-        return f"Run #{analysis.run_id} ended before the proposer built its exit.", False
-    return "The proposer recorded neither an exit nor a skip for it.", False
+        return f"Run #{analysis.run_id} ended before the proposer built its exit."
+    return "The proposer recorded neither an exit nor a skip for it."
+
+
+def _sell(store: Store, analysis: Analysis, qty: int, latest: int | None) -> SkippedSell | None:
+    """The item for a held sell review, or None when its own AI exit passed the gate and
+    is live, on its way or filled, or an exit of the holding has filled since."""
+    exits = [
+        store.trace(pid)
+        for (pid,) in store.conn.execute(
+            "SELECT id FROM proposals WHERE symbol = ? AND intent = 'exit' ORDER BY id DESC",
+            (analysis.symbol,),
+        ).fetchall()
+    ]
+    states = {t.proposal.id: exit_state(store, t, latest) for t in exits}
+    own = [t for t in exits if t.proposal.analysis_id == analysis.id]
+    for t in own:
+        if states[t.proposal.id] in ("waiting", "approved", "sent", "filled"):
+            return None
+    done = analysis.created_at
+    if any(states[t.proposal.id] == "filled" and t.proposal.created_at >= done for t in exits):
+        return None
+    if own:
+        t = own[0]
+        blocked = bool(t.risk_verdicts) and t.risk_verdicts[-1].decision is not Decision.PASS
+        state = states[t.proposal.id]
+        reason = _gate_reasons(t) if blocked else ""
+        if state in _DEAD_TEXT:
+            reason = f"Its exit (proposal #{t.proposal.id}) {_DEAD_TEXT[state]}. {reason}"
+        elif state == "unchecked":
+            reason = "Its exit has not been checked by the risk gate yet."
+        reason = reason.strip()
+    else:
+        blocked, reason = False, _skip_reason(store, analysis)
+    # Any exit of the holding on its way (sent first, then the newest live one) is
+    # linked instead of the form, so the holding is never sold twice.
+    live = [t for t in exits if states[t.proposal.id] == "sent"] + [
+        t for t in exits if states[t.proposal.id] in LIVE_STATES - {"sent"}
+    ]
+    linked = live[0] if live else None
+    return SkippedSell(
+        symbol=analysis.symbol,
+        reason=reason,
+        blocked=blocked,
+        proposed=bool(own),
+        state=None if linked is None else states[linked.proposal.id],
+        exit_id=None if linked is None else linked.proposal.id,
+        analysis=analysis,
+        held_qty=qty,
+    )
 
 
 def skipped_sells(store: Store) -> list[SkippedSell]:
     """Each holding still held (the latest snapshot, the account of record) whose latest
-    AI review, in whichever finished run made it, is an agreed sell without an exit that
-    passed the gate: skipped by the proposer for any reason, blocked by the gate, or
-    left by a run that ended before its proposer. Listed until a newer review supersedes
-    it or an exit of it fills. By symbol; each can be exited by hand."""
+    AI review, in whichever finished run made it, is an agreed sell whose own AI exit is
+    not passed and live, sent or filled: skipped by the proposer for any reason, blocked
+    by the gate, expired, rejected by you or by the broker, or left by a run that ended
+    before its proposer. Listed until a newer review supersedes it or an exit of it fills.
+    By symbol; each can be exited by hand unless another exit of it is on its way."""
     snap = store.latest_snapshot()
+    latest = store.latest_succeeded_run_id()
     found = []
     for p in sorted(() if snap is None else snap.positions, key=lambda p: p.symbol):
         row = store.conn.execute(_LATEST_REVIEW, (p.symbol,)).fetchone()
         analysis = None if row is None else store.get_analysis(row[0])
         if analysis is None or analysis.outcome != "agreed" or analysis.verdict != "sell":
             continue
-        why = _no_exit(store, analysis)
-        if why is not None:
-            found.append(
-                SkippedSell(
-                    p.symbol, why[0], why[1], analysis, p.qty, pending_exit(store, p.symbol)
-                )
-            )
+        item = _sell(store, analysis, p.qty, latest)
+        if item is not None:
+            found.append(item)
     return found
 
 
@@ -641,7 +738,9 @@ def foreign_reason(
     )
 
 
-def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
+def needs_attention(
+    store: Store, run_id: int, sells: list[SkippedSell] | None = None
+) -> list[AttentionItem]:
     """The proposer's needs-attention list for the run, its skipped sells, the holdings
     the run did not review because of their market, then every stale, unpriced or
     foreign-currency holding in the run's snapshot that is still held. When the newest
@@ -675,16 +774,18 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
     # A sell the proposer skipped, and a holding the run did not review because of its
     # market (``build_subjects``' on_skip, noted in holding_market_issues): both exited
     # by hand here.
-    for sell in skipped_sells(store):
+    for sell in skipped_sells(store) if sells is None else sells:
         if sell.symbol not in listed:
             items.append(
                 AttentionItem(
                     symbol=sell.symbol,
-                    outcome="sell not proposed",
+                    outcome=sell.badge,
                     failure_reason=sell.reason,
                     analysis=sell.analysis,
                     held_qty=sell.held_qty,
-                    pending_exit=sell.pending_exit,
+                    # An exit on its way replaces the form: never two sells.
+                    pending_exit=sell.exit_id,
+                    exit_state=None if sell.state is None else STATE_TEXT[sell.state],
                 )
             )
             listed.add(sell.symbol)

@@ -499,16 +499,8 @@ def actions(
     # exit form, or to the exit already waiting for it.
     sells = queries.skipped_sells(store)
     for sell in sells:
-        if sell.pending_exit is not None:
-            title = f"{sell.symbol}: the analyst said sell, and an exit is waiting"
-            detail = f"{sell.reason} Exit proposal #{sell.pending_exit} is waiting: decide it."
-            href = f"/proposals/{sell.pending_exit}"
-        else:
-            but = "the risk gate blocked its exit" if sell.blocked else "no exit was proposed"
-            title = f"{sell.symbol}: the analyst said sell, but {but}"
-            detail = f"{sell.reason} Exit it by hand from Needs attention."
-            href = exit_form(sell.symbol)
-        out.append(Action("attention", title, detail, href))
+        href = exit_form(sell.symbol) if sell.exit_id is None else f"/proposals/{sell.exit_id}"
+        out.append(Action("attention", sell.title, sell.detail, href))
     skipped = {sell.symbol for sell in sells}
     issues = {
         s: d
@@ -518,7 +510,7 @@ def actions(
     if sh.latest is not None:
         items = [
             i
-            for i in queries.needs_attention(store, sh.latest.id)
+            for i in queries.needs_attention(store, sh.latest.id, sells)
             if i.symbol not in skipped and i.symbol not in issues
         ]
         if items:

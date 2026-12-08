@@ -22,7 +22,7 @@
   <p class="why">{{ item.failure_reason | opt }}</p>
   <footer class="decision">
   {% if item.pending_exit is not none %}
-  <p class="callout">{{ icon("clock") }}<span>An exit is already waiting: <a href="/proposals/{{ item.pending_exit }}">proposal #{{ item.pending_exit }}</a>.</span></p>
+  <p class="callout">{{ icon("clock") }}<span>{% if item.exit_state %}Exit <a href="/proposals/{{ item.pending_exit }}">proposal #{{ item.pending_exit }}</a> {{ item.exit_state }}.{% else %}An exit is already waiting: <a href="/proposals/{{ item.pending_exit }}">proposal #{{ item.pending_exit }}</a>.{% endif %}</span></p>
   {% elif item.held_qty is none %}
   {% elif read_only %}
   <p class="muted">{{ icon("lock") }} Read-only: manual exits are disabled.</p>

@@ -116,7 +116,8 @@ def test_a_sell_skipped_for_a_holding_market_mismatch_is_listed_with_its_exit_fo
         p = exit_through_the_form(client, store, "OLDCO")
         # Once an exit is waiting, the item says so and points at it.
         ((_, href, text),) = items_for(client, "OLDCO")
-        assert href == f"/proposals/{p.id}" and f"Exit proposal #{p.id} is waiting" in text
+        assert href == f"/proposals/{p.id}"
+        assert f"Exit proposal #{p.id} passed the risk gate and is waiting for your" in text
         assert "Exit it by hand" not in text
     assert p.source is ProposalSource.MANUAL
     assert (p.order.symbol, p.order.intent, p.order.qty) == ("OLDCO", "exit", 25)
@@ -319,9 +320,11 @@ def test_an_ai_exit_the_risk_gate_blocked_is_listed_with_the_gates_reason(scenar
 def test_the_link_and_the_card_share_one_safe_anchor():
     from finaethrex.api.queries import exit_anchor
 
-    assert exit_anchor("AAPL.US") == "exit-AAPL_2eUS"
+    assert exit_anchor("AAPL.US") == "exit-AAPL_00002eUS"
     assert exit_anchor("A-B") != exit_anchor("A.B")
     assert all(c.isalnum() or c in "-_" for c in exit_anchor('X"<y> &.L'))
+    assert exit_anchor("A\u00e9") != exit_anchor("A_e9")  # fixed-width escapes
+    assert exit_anchor("A.2") != exit_anchor("A_2e2")
 
 
 def test_a_sell_from_a_run_that_failed_before_its_proposer_is_listed(scenario):
@@ -337,3 +340,110 @@ def test_a_sell_from_a_run_that_failed_before_its_proposer_is_listed(scenario):
         ((_, href, text),) = items_for(client, "OLDCO")
         assert f"Run #{later.run.id} ended before the proposer built its exit." in text
         exit_form_on_attention(client, href, "OLDCO")
+
+
+def propose_a_passed_sell(scenario):
+    """AAPL.US held and reviewed in US: the exit is proposed and passes the gate."""
+    snapshot(scenario, AAPL, markets={"AAPL.US": "US"})
+    scenario.review("AAPL.US", currency="USD", market="US")
+    scenario.account = account(positions=(AAPL,))
+    (proposed,) = scenario.propose().proposals
+    assert proposed.passed
+    finish(scenario)
+    return scenario.store.trace(proposed.proposal_id)
+
+
+def approve_and_send(store, t, *, at=REVIEW_AT):
+    verdict = t.risk_verdicts[-1]
+    approval = store.add_approval(verdict.id, "approve", at + timedelta(minutes=1))
+    return store.add_order(
+        approval.id,
+        verdict.id,
+        client_order_id=f"test-{t.proposal.id}",
+        broker="paper",
+        mode="paper",
+        payload={"symbol": t.proposal.order.symbol, "side": "sell", "qty": t.proposal.order.qty},
+        sent_at=at + timedelta(minutes=2),
+    )
+
+
+def listed_with_the_form(store, symbol: str, *words: str) -> None:
+    with make_client(store, FixedClock(REVIEW_AT + timedelta(hours=1))) as client:
+        login(client)
+        ((_, href, text),) = items_for(client, symbol)
+        for w in words:
+            assert w in text, text
+        exit_form_on_attention(client, href, symbol)
+
+
+def test_a_passed_ai_exit_that_expired_lists_the_sell_again(scenario):
+    t = propose_a_passed_sell(scenario)
+    next_run(scenario)  # a newer run succeeds without reviewing AAPL.US
+    listed_with_the_form(scenario.store, "AAPL.US", f"proposal #{t.proposal.id}", "expired")
+
+
+def test_a_passed_ai_exit_the_owner_rejected_lists_the_sell_again(scenario):
+    t = propose_a_passed_sell(scenario)
+    scenario.store.add_approval(t.risk_verdicts[-1].id, "reject", REVIEW_AT, note="not now")
+    listed_with_the_form(scenario.store, "AAPL.US", "was rejected by you")
+
+
+@pytest.mark.parametrize("status", ["rejected", "cancelled"])
+def test_a_passed_ai_exit_whose_order_the_broker_ended_lists_the_sell_again(scenario, status):
+    store = scenario.store
+    t = propose_a_passed_sell(scenario)
+    order = approve_and_send(store, t)
+    store.add_order_event(order.id, status, REVIEW_AT + timedelta(minutes=3))
+    word = "rejected by the broker" if status == "rejected" else "cancelled at the broker"
+    listed_with_the_form(store, "AAPL.US", word)
+
+
+def test_a_passed_ai_exit_that_was_sent_is_not_listed(scenario):
+    store = scenario.store
+    approve_and_send(store, propose_a_passed_sell(scenario))
+    with make_client(store, FixedClock(REVIEW_AT + timedelta(hours=1))) as client:
+        login(client)
+        assert not items_for(client, "AAPL.US")
+
+
+def test_a_manual_exit_sent_and_not_filled_replaces_the_form(scenario):
+    """The sell was skipped; the owner exited by hand, approved it, and it was sent.
+    Until it fills, Home says so and points at it, and no form is offered: a second
+    exit would sell the holding twice."""
+    store = scenario.store
+    skip_a_mismatched_sell(scenario)
+    with make_client(store, FixedClock(REVIEW_AT)) as client:
+        login(client)
+        manual = exit_through_the_form(client, store, "OLDCO")
+    approve_and_send(store, store.trace(manual.id))
+    with make_client(store, FixedClock(REVIEW_AT + timedelta(hours=1))) as client:
+        login(client)
+        ((_, href, text),) = items_for(client, "OLDCO")
+        page = client.get("/attention").text
+    assert href == f"/proposals/{manual.id}"
+    assert "exit sent, awaiting its fill" in text and "Exit it by hand" not in text
+    card = re.search(rf'<article [^>]*id="{exit_anchor_of("OLDCO")}".*?</article>', page, re.S)
+    assert card is not None and "/attention/exit" not in card[0]
+    assert "was sent to the broker and is awaiting its fill" in card[0]
+
+
+def test_a_blocked_ai_exit_is_badged_and_worded_as_blocked(scenario):
+    store = scenario.store
+    pence = Position("PNCE", 300, Decimal("150"), "GBX")
+    snapshot(scenario, pence, markets={"PNCE": "LSE"})
+    scenario.review("PNCE", currency="GBX", market="LSE")
+    scenario.account = account(positions=(pence,))
+    scenario.propose()
+    finish(scenario)
+    with make_client(store, FixedClock(REVIEW_AT)) as client:
+        login(client)
+        ((_, _, text),) = items_for(client, "PNCE")
+        page = client.get("/attention").text
+    assert "exit blocked by the risk gate" in text and "re-check it or reject it" in text
+    assert "exit blocked" in page
+
+
+def exit_anchor_of(symbol: str) -> str:
+    from finaethrex.api.queries import exit_anchor
+
+    return exit_anchor(symbol)
