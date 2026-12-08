@@ -221,19 +221,19 @@ broker implementation. Quantities are `int` now (section 13 for fractional).
 
 ```python
 class Broker(Protocol):
-    name: str                      # "trading212"
-    mode: OrderMode                # PAPER or LIVE, fixed at construction
+    name: str  # "trading212"
+    mode: OrderMode  # PAPER or LIVE, fixed at construction
     capabilities: Capabilities
 
-    def account(self) -> BrokerAccount: ...             # currency, cash free, cash reserved, total
+    def account(self) -> BrokerAccount: ...  # currency, cash free, cash reserved, total
     def positions(self) -> tuple[BrokerPosition, ...]: ...
     def open_orders(self) -> tuple[BrokerOrder, ...]: ...
-    def order(self, broker_order_id: str) -> BrokerOrder | None: ...   # None if not pending
-    def history(self, since: datetime) -> tuple[BrokerOrder, ...]: ... # finished orders with fills
+    def order(self, broker_order_id: str) -> BrokerOrder | None: ...  # None if not pending
+    def history(self, since: datetime) -> tuple[BrokerOrder, ...]: ...  # finished orders with fills
     def instruments(self) -> tuple[BrokerInstrument, ...]: ...
     def place(self, request: OrderRequest) -> PlaceResult: ...
     def cancel(self, broker_order_id: str) -> CancelResult: ...
-    def server_time(self) -> datetime | None: ...       # from the last response, if known
+    def server_time(self) -> datetime | None: ...  # from the last response, if known
 ```
 
 - `OrderRequest`: `client_order_id`, `symbol` (ours), `side`, `qty`, `kind`
