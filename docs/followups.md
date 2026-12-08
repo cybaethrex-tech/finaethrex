@@ -267,3 +267,10 @@ Rated below important. One line each.
 - A dropped candidate gets only a run note and no outcome row. CLAUDE.md says every decision is logged with its inputs, reasoning and outcome; record an outcome for it.
 - `eligible_by_market` accepts 0 or a negative count; require a positive one.
 - Dropped candidates give one note each; give one note per market instead, plus an Action needed item when a whole market is dropped.
+
+## From the review of PR #61 (currency mismatch)
+- Home's generic needs-attention item leaves out every item for a symbol with a currency issue, which can hide a proposer reason from another run. Filter by outcome ("currency mismatch") instead (`actions` in `api/workspace.py`).
+- `holding_markets`' docstring says a mismatched holding gets no market note, but the note for a `provider.market` DataError is still added (`data/packs.py`).
+- `on_unfit` always blames the held currency. Pass the MarketError text and keep the correction hint for an unfit market that is not about currency (`holding_markets`, `pipeline/weekly.py`).
+- `build_subjects(unreviewed=...)` covers every stale holding, and its drop note says "see its note" even when the holding has no note of its own.
+- `mark_to_market` indexes `currencies[p.symbol]` with no default, so a `currencies` mapping that is missing a holding raises KeyError. Treat a missing entry as unknown (unpriced).
