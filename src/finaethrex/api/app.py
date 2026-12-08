@@ -509,6 +509,11 @@ def create_app(
             moved = pages.home_movers(
                 deps.store, source, listings, now.date(), movers, market_calendars
             )
+            # The account is read once per page: the tiles, the meters and the holdings
+            # card all describe this one measure of it.
+            spread = holdings.breakdown(
+                deps.account, deps.limits, listings, now, deps.store.latest_snapshot()
+            )
             view = workspace.home(
                 deps.store,
                 limits=deps.limits,
@@ -518,12 +523,10 @@ def create_app(
                 today=now.date(),
                 sort=sort,
                 direction=dir,
+                spread=spread,
             )
             run = queries.latest_run(deps.store)
             flags = None if run is None else queries.run_flags(deps.store, run.id)
-            spread = holdings.breakdown(
-                deps.account, deps.limits, listings, now, deps.store.latest_snapshot()
-            )
         return render(
             request,
             "home.html",

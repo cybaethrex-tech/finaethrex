@@ -29,6 +29,7 @@ HUNDRED = Decimal(100)
 NO_FILLS = "No fills recorded: the broker module does not send orders yet."
 NO_DATA_DIR = "Names need the data source: start the dashboard with --data-dir."
 TODAY_UNKNOWN = "Not known: an account snapshot is taken once per run and holds no intraday P&L."
+UNREAD = "Not known: the account could not be read now."
 OLD_DATA_DAYS = 7  # data older than this many calendar days is called out on Home
 
 
@@ -423,6 +424,7 @@ class Home:
     direction: str
     panel: RunPanel | None
     expired: int
+    valued_from: datetime | None = None  # the snapshot's time, when the account was unread
 
 
 def awaiting(store: Store) -> tuple[list[queries.ProposalView], int]:
@@ -560,13 +562,14 @@ def meters(
     limits: RiskLimits,
     account: AccountProvider,
     now: datetime,
+    spread: holdings.Breakdown | None = None,
 ) -> tuple[Meter, ...]:
     """The limits in use. Every share is of the one equity used for risk that the
     holdings card and the Allocation chart show (api/holdings.py), measured from the
     same state: the account now, or the snapshot when the account cannot be read."""
     if snapshot is None:
         return ()
-    b = holdings.breakdown(account, limits, _no_listing, now, snapshot)
+    b = spread or holdings.breakdown(account, limits, _no_listing, now, snapshot)
     if b is None or b.state is None:
         return ()
     state, equity, currency = b.state, b.equity, b.base
@@ -589,7 +592,7 @@ def meters(
                 _count(limits.max_new_trades_per_week),
                 None,
                 False,
-                reason="Not known: the account could not be read now.",
+                reason=UNREAD,
             )
         )
     else:
@@ -608,10 +611,10 @@ def meters(
         Meter(
             "daily_loss_budget",
             fmt.MISSING,
-            fmt.money(budget, currency),
+            fmt.MISSING if b.from_snapshot else fmt.money(budget, currency),
             None,
             False,
-            reason=TODAY_UNKNOWN,
+            reason=UNREAD if b.from_snapshot else TODAY_UNKNOWN,
         )
     )
     cash_limit, size_limit = f"{limits.min_cash_buffer_pct}%", f"{limits.max_position_pct}%"
@@ -773,9 +776,14 @@ def home(
     today: date,
     sort: str = "symbol",
     direction: str = "asc",
+    spread: holdings.Breakdown | None = None,
 ) -> Home:
+    """``spread``: the page's one measure of the account (holdings.breakdown); measured
+    here when not given. The equity, cash and invested tiles and the meters take it."""
     sh = shell(store)
     snapshot = store.latest_snapshot()
+    if spread is None and snapshot is not None:
+        spread = holdings.breakdown(account, limits, _no_listing, now, snapshot)
     if sh.latest is None and snapshot is None:
         return Home(True, None, (), (), (), [], "symbol", "asc", None, 0)
     note = equity_note(snapshot)
@@ -783,7 +791,12 @@ def home(
     rows, sort, direction = sort_rows(rows, SORT_KEYS, sort, direction)
     tiles: list[Tile] = []
     if snapshot is not None:
-        invested = snapshot.equity - snapshot.cash
+        if spread is not None:  # as the gate measures it: the holdings card's figures
+            equity, cash = spread.equity, spread.cash.counted
+            measured = None if spread.from_snapshot else "Measured now, as the risk gate would"
+        else:
+            equity, cash, measured = snapshot.equity, snapshot.cash, None
+        invested = equity - cash
         basis = cost_basis(store)
         counted = [r for r in rows if r.kind == "counted"]
         unrealised = [r.pnl for r in counted]
@@ -812,9 +825,12 @@ def home(
         history = home_tiles_history(store)
         tiles = [
             Tile(
-                "equity_used_for_risk", snapshot.equity, spark=history.get("equity_used_for_risk")
+                "equity_used_for_risk",
+                equity,
+                note=measured,
+                spark=history.get("equity_used_for_risk"),
             ),
-            Tile("cash", snapshot.cash, spark=history.get("cash")),
+            Tile("cash", cash, spark=history.get("cash")),
             Tile("invested", invested, spark=history.get("invested")),
             Tile("pnl_today", None, "signed_money", TODAY_UNKNOWN),
             Tile("pnl_total", total, "signed_money", total_reason),
@@ -825,10 +841,11 @@ def home(
         note=note,
         tiles=tuple(tiles),
         actions=actions(store, sh, snapshot, waiting, today),
-        meters=meters(snapshot, limits, account, now),
+        meters=meters(snapshot, limits, account, now, spread),
         positions=rows,
         sort=sort,
         direction=direction,
         panel=None if sh.latest is None else run_panel(store, sh.latest),
         expired=expired,
+        valued_from=None if spread is None else spread.from_snapshot,
     )

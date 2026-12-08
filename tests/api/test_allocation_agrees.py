@@ -237,8 +237,8 @@ def test_from_the_snapshot_the_two_cards_still_show_the_same_total(positions, ra
     total = equity_used(shown)
     card = allocation_card(shown)
     assert f"{total} equity used for risk" in card
-    assert "valued from the snapshot taken" in card
-    assert "because the account could not be read now" in card
+    assert shown.count(FROM_SNAPSHOT) == 1  # said once, for the whole page
+    assert "measures it now" not in shown and "would measure an order now" not in shown
 
 
 def test_from_the_snapshot_the_breakdown_and_meters_agree():
@@ -251,12 +251,14 @@ def test_from_the_snapshot_the_breakdown_and_meters_agree():
     assert m["cash_buffer"].used_text == f"{Decimal(50000) / b.equity * 100:.2f}%"
     assert m["new_trades_week"].ratio is None  # not known from a snapshot
     shown = unreadable_page("/", (AZN, BIG), (RATE,))
-    assert "valued from the snapshot taken" in shown
+    assert shown.count(FROM_SNAPSHOT) == 1
+    assert "measures it now" not in shown
 
 
 def test_portfolio_without_a_breakdown_given_values_the_snapshot_itself():
     store = snapshot_store((AZN, AAPL), (RATE,))
     view = pages.portfolio(store, None, limits=LIMITS, now=NOW)
+    assert view.valued_from == store.latest_snapshot().taken_at
     b = measure(account(AZN, AAPL, rates=(RATE,)), LIMITS, where, NOW)
     assert view.allocation.donut.centre_value == fmt.money(b.equity, "GBP")
 
@@ -267,3 +269,86 @@ def test_a_rate_reason_is_said_once():
     note = next(n for n in alloc.notes if "AAPL.US" in n)
     assert "((" not in note and "))" not in note
     assert note.count("no fresh rate") + note.count("fresh exchange rate") == 1
+
+
+# one measure per page load -----------------------------------------------------------------
+
+FROM_SNAPSHOT = "Valued from the account snapshot taken"
+
+
+class Once:
+    """Reads the account once, then fails: a second read would describe another state."""
+
+    def __init__(self, store):
+        self.inner = SnapshotAccountProvider(store, ZONE)
+        self.calls = 0
+
+    def account_state(self, now):
+        self.calls += 1
+        if self.calls > 1:
+            raise AccountUnavailable("gone")
+        return self.inner.account_state(now)
+
+    def describe(self):
+        return self.inner.describe()
+
+
+def client_with(store, provider):
+    app = create_app(store, limits=LIMITS, mode=PAPER, account=provider,
+                     clock=FixedClock(NOW), token=TOKEN, data=Universe())  # fmt: skip
+    return TestClient(app, base_url=BASE, headers={"Origin": BASE})
+
+
+@pytest.mark.parametrize("path", ["/", "/portfolio"])
+def test_each_page_load_reads_the_account_once(path):
+    store = snapshot_store((AZN, BIG), (RATE,), equity=Decimal(70000))
+    provider = Once(store)
+    with client_with(store, provider) as client:
+        login(client)
+        provider.calls = 0
+        shown = text(client.get(path).text)
+    assert provider.calls == 1
+    assert FROM_SNAPSHOT not in shown  # the one read succeeded: nothing from the snapshot
+
+
+def test_home_tile_meters_and_holdings_card_share_one_measure():
+    store = snapshot_store((AZN, BIG), (RATE,), equity=Decimal(70000))  # snapshot's own
+    b = measure(account(AZN, BIG, rates=(RATE,)), LIMITS, where, NOW)
+    provider = Once(store)
+    with client_with(store, provider) as client:
+        login(client)
+        provider.calls = 0
+        shown = text(client.get("/").text)
+    total = fmt.money(b.equity, "GBP")
+    assert f"Shares of the equity used for risk, {total}" in shown  # the holdings card
+    assert re.search(r"Equity used for risk \? .*?" + re.escape(total), shown)  # the tile
+    assert fmt.money(Decimal(70000), "GBP") not in shown
+    cash = f"{Decimal(50000) / b.equity * 100:.2f}% minimum"
+    assert cash in shown  # the meters' share is of the same total
+
+
+def test_the_home_tile_says_when_it_is_from_the_snapshot():
+    store = snapshot_store((AZN, BIG), (RATE,), equity=Decimal(70000))
+    b = measure(account(AZN, BIG, rates=(RATE,)), LIMITS, where, NOW)
+    with client_with(store, Unreadable()) as client:
+        login(client)
+        shown = text(client.get("/").text)
+    assert shown.count(FROM_SNAPSHOT) == 1
+    assert "whether each is stale, are as of that snapshot" in shown
+    assert fmt.money(b.equity, "GBP") in shown and fmt.money(Decimal(70000), "GBP") not in shown
+
+
+def test_from_the_snapshot_the_daily_loss_budget_is_not_known():
+    store = snapshot_store((AZN,), ())
+    m = meters_of(store, Unreadable())
+    assert m["daily_loss_budget"].reason == "Not known: the account could not be read now."
+    assert m["daily_loss_budget"].limit_text == fmt.MISSING
+
+
+def test_the_largest_position_meter_sizes_a_stale_holding_as_the_gate_does():
+    """The gate's position-size check sizes a holding at its last price whether or not
+    that price is stale (risk/gate.py: prices holds every position's last price)."""
+    store = snapshot_store((AZN, STALE), ())
+    state = account(AZN, STALE)
+    gate = STALE.last_price * STALE.qty / equity_for_risk(state, LIMITS, NOW) * 100
+    assert meters_of(store)["largest_position"].used_text == f"{gate:.2f}%"

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_charts.html" import sparkline, trend_cell %}
 {% from "_world_markets.html" import world_markets %}
-{% from "_holdings.html" import holdings_compact %}
+{% from "_holdings.html" import holdings_compact, valued_from_snapshot %}
 {% from "_ui.html" import alert, badge, card, empty, equity_note, help, meter, missing, pnl, run_badge, sort_th, stat_tile, step_badge, symbol, term, duration %}
 {% macro quality_line(q) -%}
 {%- if q.report is not none -%}<span>{{ q.summary }}.</span> <a href="/data-quality">Details</a>
@@ -40,6 +40,7 @@
 {% else %}
 {% set cur = h.note.currency if h.note else "GBP" %}
 <div class="grid">
+  {{ valued_from_snapshot(h.valued_from) }}
   {% if h.tiles %}
   <dl class="tiles span-12" aria-label="Account">
     {% for t in h.tiles %}{{ stat_tile(t, cur, h.note.taken_at | stamp if h.note else none) }}{% endfor %}

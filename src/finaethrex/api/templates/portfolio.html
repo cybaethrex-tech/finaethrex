@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_ui.html" import alert, badge, card, empty, equity_note, help, missing, pnl, sort_th, symbol, term %}
 {% from "_charts.html" import bars_chart, chart_frame, donut_chart, trend_cell %}
-{% from "_holdings.html" import holdings_full %}
+{% from "_holdings.html" import holdings_full, valued_from_snapshot %}
 {% block subtitle %}<p class="subtitle">What is held, how the equity used for risk is spread, what every stop would cost, and how equity has moved.</p>{% endblock %}
 {% block content %}
 {% set pf = portfolio %}
@@ -9,6 +9,7 @@
   {% if pf.note is none %}
   <div class="span-12">{{ alert("warn", "No account snapshot is recorded.", "The portfolio appears after the first run that reaches its snapshot step.") }}</div>
   {% else %}
+  {{ valued_from_snapshot(pf.valued_from) }}
   <div class="span-12">{% if pf.note.uncounted %}{{ equity_note(pf.note) }}{% else %}<div class="muted">{{ term("equity_used_for_risk") }}: <strong class="num">{{ pf.note.equity | money(pf.note.currency) }}</strong>, every holding counted. From the snapshot taken {{ pf.note.taken_at | stamp }}.</div>{% endif %}</div>
 
   {% call card("Positions", span=12, id="positions", aside=(pf.rows | length) ~ " held") %}

@@ -789,6 +789,7 @@ class Portfolio:
     loss_reason: str | None
     loss_pct: Decimal | None
     curve: charts.Frame
+    valued_from: datetime | None = None  # the snapshot's time, when valued from it
 
 
 def snapshots(store: Store) -> list:
@@ -825,7 +826,7 @@ def portfolio(
     snapshot = store.latest_snapshot()
     if spread is None and snapshot is not None and limits is not None and now is not None:
         state = holdings.snapshot_state(snapshot)
-        spread = holdings.measure(state, limits, lambda _s: UNKNOWN, now)
+        spread = holdings.measure(state, limits, lambda _s: UNKNOWN, now, snapshot.taken_at)
     rows = workspace.position_rows(store, snapshot, provider)
     if today is not None:
         rows = workspace.with_trends(rows, provider, today)
@@ -863,6 +864,7 @@ def portfolio(
         reason,
         pct,
         charts.equity_curve(points, currency),
+        None if spread is None else spread.from_snapshot,
     )
 
 

@@ -2,7 +2,7 @@
     Every pound figure is the risk gate's own; a converted one always has its rate, the
     rate's date and the margin beside it. The bars are decoration: the legend and the
     tables carry every figure in words and numbers. -#}
-{% from "_ui.html" import badge, help, missing, symbol %}
+{% from "_ui.html" import alert, badge, help, missing, symbol %}
 {% from "_flags.html" import flag %}
 
 {% macro swatch(series) -%}
@@ -66,8 +66,9 @@
 {% if b.not_counted %}<p class="chart-note">Not counted, so not in the bars: {% for n in b.not_counted %}{{ n.symbol }} ({{ n.reason }}){% if not loop.last %}; {% endif %}{% endfor %}.</p>{% endif %}
 {%- endmacro %}
 
-{% macro snapshot_note(b) -%}
-{% if b.from_snapshot %}<p class="chart-note">Holdings valued from the snapshot taken {{ b.from_snapshot | stamp }}, because the account could not be read now.</p>{% endif %}
+{#- Said once per page, above its cards, when the account could not be read now. -#}
+{% macro valued_from_snapshot(at) -%}
+{% if at %}<div class="span-12">{{ alert("warn", "Valued from the account snapshot taken " ~ (at | stamp) ~ ", because the account could not be read now.", "Cash, holdings, the equity used for risk and the limits in use are as of that snapshot; prices, and whether each is stale, are as of that snapshot too.") }}</div>{% endif %}
 {%- endmacro %}
 
 {% macro rates_note(b) -%}
@@ -86,8 +87,7 @@
 {{ rates_note(b) }}
 {{ not_counted_note(b) }}
 {{ listing_note() }}
-<p class="chart-note">Shares of the equity used for risk, {{ b.equity | money(b.base) }}, as the risk gate measures it now. <a href="/portfolio#holdings">The figures in a table</a></p>
-{{ snapshot_note(b) }}
+<p class="chart-note">Shares of the equity used for risk, {{ b.equity | money(b.base) }}, {% if b.from_snapshot %}as of the snapshot{% else %}as the risk gate measures it now{% endif %}. <a href="/portfolio#holdings">The figures in a table</a></p>
 {%- endmacro %}
 
 {#- Portfolio: the bars and the limit, then the same figures in two tables. -#}
@@ -132,6 +132,5 @@
 </table></div>
 </div>
 {{ listing_note() }}
-<p class="chart-note">Measured {{ b.measured_at | stamp }}, as the risk gate would measure an order now. Countries are where the data source lists each share; a share it does not list is "unknown".</p>
-{{ snapshot_note(b) }}
+<p class="chart-note">{% if b.from_snapshot %}Measured from the snapshot taken {{ b.from_snapshot | stamp }}.{% else %}Measured {{ b.measured_at | stamp }}, as the risk gate would measure an order now.{% endif %} Countries are where the data source lists each share; a share it does not list is "unknown".</p>
 {%- endmacro %}

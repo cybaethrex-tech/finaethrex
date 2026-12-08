@@ -78,6 +78,7 @@
     {%- endif -%}
     {%- if tile.spark %}{{ sparkline(tile.spark) }}{% endif -%}
   </dd>
+  {% if tile.note %}<span class="tile-stamp">{{ tile.note }}</span>{% endif %}
   {% if tile.spark %}<span class="tile-stamp">Line: the last {{ tile.spark.count }} snapshots</span>{% endif %}
   {% if as_of %}<span class="tile-stamp">as of {{ as_of }}</span>{% endif %}
 </div>

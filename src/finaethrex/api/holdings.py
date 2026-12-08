@@ -348,13 +348,6 @@ def measure(
     )  # fmt: skip
 
 
-def snapshot_note(b: Breakdown) -> str:
-    return (
-        f"Holdings valued from the snapshot taken {fmt.stamp(b.from_snapshot)}, because the "
-        "account could not be read now."
-    )
-
-
 def allocation(b: Breakdown) -> charts.Bars:
     """The Allocation card: each counted holding at the value this breakdown counts it
     at (the gate's own), plus cash, as shares of the same equity used for risk, so its
@@ -379,8 +372,6 @@ def allocation(b: Breakdown) -> charts.Bars:
             f"Not in the chart: {n.symbol}{held_in}: {why}, so it counts as zero in the equity "
             "used for risk."
         )
-    if b.from_snapshot is not None:
-        notes.append(snapshot_note(b))
     chart = charts.allocation(
         [(h.symbol, h.counted) for h in b.held], b.cash.counted, b.equity, b.base
     )
