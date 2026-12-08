@@ -84,6 +84,14 @@ def test_full_weekly_run_on_the_sample_data(store):
     # proposals, each traced back through the whole chain
     proposals = store.get_proposals(r.id)
     assert [p.order.symbol for p in proposals] == EXPECTED_ENTRIES
+
+    # every candidate and proposal carries the market the data layer set: London only,
+    # since US shares are still excluded by the currency filter
+    candidates = store.get_candidates(r.id)
+    selected = [s["symbol"] for s in screen.result["scored"] if s["selected"]]
+    assert [c.symbol for c in candidates] == selected
+    assert {c.market for c in candidates} == {"LSE"}
+    assert {p.market for p in proposals} == {"LSE"}
     for p in proposals:
         t = store.trace(p.id)
         assert t.candidate.run_id == r.id
@@ -133,6 +141,8 @@ def test_held_positions_are_reviewed_and_marked_to_market(store):
     )
     assert (outcome.mode, outcome.verdict) == ("review", "hold")
     snap = store.latest_snapshot()
+    held_row = store.find_candidate(result.run.id, "QVRN")
+    assert held_row.market == "LSE"  # from the data source's listing
     (position,) = snap.positions
     last_close = FileDataProvider(SAMPLE).bars(["QVRN"], AS_OF)["QVRN"][-1].close
     assert position.last_price == last_close

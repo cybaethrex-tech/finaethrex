@@ -169,7 +169,6 @@ def test_raw_manual_exit_is_accepted(conn):
         {"reason": ""},
         {"reason": "  "},
         {"reason": None, "source": "rule"},
-        {"source": "analysis"},  # analysis source without an analysis_id
         {"source": "hunch"},
         {"source": None},
     ],
@@ -177,6 +176,17 @@ def test_raw_manual_exit_is_accepted(conn):
 def test_database_refuses_bad_non_analysis_proposals(conn, changes):
     with pytest.raises(sqlite3.IntegrityError, match="CHECK|NOT NULL"):
         insert_raw(conn, proposal_row(**changes))
+
+
+def test_database_refuses_an_analysis_proposal_without_an_analysis_id(conn):
+    """The market trigger (0011) refuses it first: it has no candidate to take a market
+    from. Without that trigger the CHECK still refuses it on its own."""
+    row = proposal_row(source="analysis", market="LSE")
+    with pytest.raises(sqlite3.IntegrityError, match="has its candidate's market"):
+        insert_raw(conn, row)
+    conn.execute("DROP TRIGGER proposals_analysis_market_is_the_candidates")
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        insert_raw(conn, row)
 
 
 def test_database_refuses_analysis_id_on_a_manual_proposal(store, conn):
@@ -195,7 +205,11 @@ def test_database_refuses_analysis_proposal_without_run(store, conn):
         insert_raw(
             conn,
             proposal_row(
-                source="analysis", analysis_id=chain.analysis.id, symbol="XYZ", intent="entry"
+                source="analysis",
+                analysis_id=chain.analysis.id,
+                symbol="XYZ",
+                intent="entry",
+                market="LSE",  # its candidate's, so only the missing run is wrong
             ),
         )
 
@@ -210,6 +224,7 @@ def test_database_still_ties_analysis_proposals_to_their_analysis(store, conn):
                 analysis_id=chain.analysis.id,
                 run_id=chain.run.id,
                 symbol="OTHER",
+                market="LSE",  # its candidate's, so only the symbol is wrong
             ),
         )
 

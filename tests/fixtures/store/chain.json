@@ -2,6 +2,7 @@
   "candidate": {
     "symbol": "XYZ",
     "currency": "GBP",
+    "market": "LSE",
     "scores": {"momentum": 0.82, "quality": 0.61, "rank": 3}
   },
   "analysis": {

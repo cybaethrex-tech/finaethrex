@@ -41,6 +41,12 @@ class DataProvider(Protocol):
         """The ISO currency the source prices ``symbol`` in. Raises DataError if unknown."""
         ...
 
+    def market(self, symbol: str) -> str:
+        """The market the source lists ``symbol`` in ("LSE" or "US"). Raises DataError if
+        unknown. This is the only way code outside the data layer learns a symbol's
+        market: nothing works it out from the symbol."""
+        ...
+
     def bars(self, symbols: Iterable[str], as_of: date) -> Mapping[str, tuple[Bar, ...]]:
         """Daily bars on or before ``as_of`` for each symbol, as the proposer takes them."""
         ...

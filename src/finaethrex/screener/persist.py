@@ -2,8 +2,8 @@
 
 ``screen_runs`` gets the full result (every exclusion with its reason, every eligible
 instrument with its scores, the as_of date, the config and its hash); ``candidates`` gets
-one row per selected instrument, in rank order. Either everything is written or
-nothing is.
+one row per selected instrument, in rank order, with the market the data layer set on
+its instrument. Either everything is written or nothing is.
 """
 
 from __future__ import annotations
@@ -36,7 +36,12 @@ def record_screen(
         )
         candidates = tuple(
             store.add_candidate(
-                run_id, item.symbol, item.currency, candidate_scores(result, item), created_at
+                run_id,
+                item.symbol,
+                item.currency,
+                candidate_scores(result, item),
+                created_at,
+                market=item.market,
             )
             for item in result.selected
         )

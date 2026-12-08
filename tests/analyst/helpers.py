@@ -126,11 +126,11 @@ class Clock:
         return self.now
 
 
-def screened(store: Store, run_id: int, p: EvidencePack) -> Subject:
-    candidate = store.add_candidate(run_id, p.symbol, p.currency, dict(p.scores), T0)
+def screened(store: Store, run_id: int, p: EvidencePack, market: str = "LSE") -> Subject:
+    candidate = store.add_candidate(run_id, p.symbol, p.currency, dict(p.scores), T0, market=market)
     return Subject(candidate.id, Mode.NEW, p)
 
 
-def held(store: Store, run_id: int, p: EvidencePack) -> Subject:
-    candidate = held_candidate(store, run_id, p.symbol, p.currency, T0)
+def held(store: Store, run_id: int, p: EvidencePack, market: str = "LSE") -> Subject:
+    candidate = held_candidate(store, run_id, p.symbol, p.currency, T0, market=market)
     return Subject(candidate.id, Mode.REVIEW, p)

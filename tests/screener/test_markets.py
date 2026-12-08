@@ -5,14 +5,15 @@ currency); these tests make sure they are measured correctly when PR 4 lets them
 that they never count as bad data or break a London run meanwhile."""
 
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 
-from finaethrex.screener import Instrument, ScreenerInputError, screen
+from finaethrex.screener import Instrument, ScreenerInputError, record_screen, screen
 from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.screener.models import ExclusionCode
+from finaethrex.store import Store, connect, migrate
 from tests.screener.helpers import AS_OF, config, flat_bar, universe
 
 THANKSGIVING = date(2026, 11, 26)
@@ -92,3 +93,48 @@ def test_us_holidays_must_cover_the_window_when_a_us_share_is_in_the_universe():
     screen(universe(), AS_OF, c)  # no US share: the US list is not needed
     with pytest.raises(ScreenerInputError, match="no US holidays are listed for 2026"):
         screen((*universe(), us_instrument()), AS_OF, c)
+
+
+# the market carried through the result (PR 4.1) ----------------------------------------
+
+
+def test_every_exclusion_and_score_carries_its_instruments_market():
+    result = screen((*universe(), us_instrument()), AS_OF, config())
+    markets = {e.symbol: e.market for e in result.excluded}
+    assert markets.pop("BOE.US") == "US"  # excluded for its currency until PR 4.6
+    assert set(markets.values()) == {"LSE"}
+    assert {s.market for s in result.scored} == {"LSE"}
+    data = result.to_dict()
+    assert {e["symbol"]: e["market"] for e in data["excluded"]}["BOE.US"] == "US"
+    assert {s["market"] for s in data["scored"]} == {"LSE"}
+
+
+def test_a_scored_us_share_carries_its_market_to_its_candidate_row():
+    us_date = date(2026, 11, 25)
+    usd = config(base_currency="USD", eligibility__max_stale_trading_days=0)
+    result = screen(
+        (*universe(), us_instrument(end=us_date)),
+        date(2026, 11, 26),
+        usd,
+        market_dates={"US": us_date},
+    )
+    (scored,) = [s for s in result.scored if s.symbol == "BOE.US"]
+    assert (scored.market, scored.to_dict()["market"]) == ("US", "US")
+
+    now = datetime(2026, 11, 27, 7, 0, tzinfo=UTC)
+    conn = connect()
+    migrate(conn, now)
+    store = Store(conn)
+    run = store.start_run(now)
+    _, candidates = record_screen(store, run.id, result, now)
+    assert {c.symbol: c.market for c in candidates} == {s.symbol: s.market for s in result.selected}
+    assert {c.symbol: c.market for c in candidates}["BOE.US"] == "US"
+    conn.close()
+
+
+def test_an_unknown_market_is_kept_on_its_exclusion():
+    (first, *rest) = universe()
+    odd = replace(first, market="XETRA")
+    result = screen((odd, *rest), AS_OF, config(max_bad_data_pct=Decimal(50)))
+    (ex,) = [e for e in result.excluded if e.symbol == first.symbol]
+    assert (ex.market, ex.to_dict()["market"]) == ("XETRA", "XETRA")

@@ -67,6 +67,7 @@ MIN_QUALITY_RANKED = 2  # fewer instruments with fundamentals than this: quality
 class _Eligible:
     symbol: str
     currency: str
+    market: str
     bars: tuple[Bar, ...]
     fundamentals: Fundamentals | None
 
@@ -252,11 +253,14 @@ def screen(
     for instrument in instruments:
         symbol = instrument.symbol
         currency = instrument.currency if isinstance(instrument.currency, str) else ""
-        view = views.get(instrument.market) if isinstance(instrument.market, str) else None
+        market = instrument.market if isinstance(instrument.market, str) else ""
+        view = views.get(market)
         if view is None:
             bad += 1
             detail = f"market {instrument.market!r} is not LSE or US"
-            excluded.append(Exclusion(symbol, currency, ExclusionCode.BAD_DATA, detail))
+            excluded.append(
+                Exclusion(symbol, currency, ExclusionCode.BAD_DATA, detail, market=market)
+            )
             continue
         try:
             data = known_data(
@@ -268,7 +272,9 @@ def screen(
             )
         except BadData as exc:
             bad += 1
-            excluded.append(Exclusion(symbol, currency, ExclusionCode.BAD_DATA, str(exc)))
+            excluded.append(
+                Exclusion(symbol, currency, ExclusionCode.BAD_DATA, str(exc), market=market)
+            )
             continue
         if not data.bars:
             failure = (
@@ -284,9 +290,11 @@ def screen(
             code, detail, value = failure
             if isinstance(value, Decimal):
                 value = _plain(value)
-            excluded.append(Exclusion(symbol, currency, code, detail, value))
+            excluded.append(Exclusion(symbol, currency, code, detail, value, market=market))
             continue
-        eligible.append(_Eligible(symbol, instrument.currency, data.bars, data.fundamentals))
+        eligible.append(
+            _Eligible(symbol, instrument.currency, market, data.bars, data.fundamentals)
+        )
 
     if Decimal(bad) * 100 > config.max_bad_data_pct * len(instruments):
         raise ScreenerInputError(
@@ -378,6 +386,7 @@ def _score(measured: dict[str, _Measured], config: ScreenerConfig) -> tuple[Scor
             ScoredInstrument(
                 symbol=symbol,
                 currency=m.eligible.currency,
+                market=m.eligible.market,
                 rank=i + 1,
                 selected=i < config.top_n,
                 combined=combined,

@@ -121,11 +121,13 @@ class Exclusion:
     code: ExclusionCode
     detail: str
     value: Any = None  # the value that failed (JSON-safe), if there is one
+    market: str = field(kw_only=True)  # the instrument's, as the data layer set it
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "symbol": self.symbol,
             "currency": self.currency,
+            "market": self.market,
             "code": self.code.value,
             "detail": self.detail,
             "value": self.value,
@@ -171,6 +173,7 @@ class ScoredInstrument:
     components: dict[str, float]  # percentile in [0, 1] for each of COMPONENTS
     raw: RawValues
     quality_missing: QualityMissing | None = None
+    market: str = field(kw_only=True)  # the instrument's, as the data layer set it
 
     @property
     def flags(self) -> tuple[str, ...]:
@@ -180,6 +183,7 @@ class ScoredInstrument:
         return {
             "symbol": self.symbol,
             "currency": self.currency,
+            "market": self.market,
             "rank": self.rank,
             "selected": self.selected,
             "combined": self.combined,

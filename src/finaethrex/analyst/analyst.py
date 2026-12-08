@@ -96,14 +96,17 @@ def estimated_cost(usage: Usage, config: AnalystConfig) -> Decimal:
 
 
 def held_candidate(
-    store: Store, run_id: int, symbol: str, currency: str, created_at: datetime
+    store: Store, run_id: int, symbol: str, currency: str, created_at: datetime, *, market: str
 ) -> Candidate:
     """The candidate row to review a held position under: the screener's row if it
-    selected the symbol in this run, otherwise a new row with origin "held"."""
+    selected the symbol in this run, otherwise a new row with origin "held" in ``market``
+    (the data layer's, never worked out from the symbol)."""
     existing = store.find_candidate(run_id, symbol)
     if existing is not None:
         return existing
-    return store.add_candidate(run_id, symbol, currency, {}, created_at, origin="held")
+    return store.add_candidate(
+        run_id, symbol, currency, {}, created_at, market=market, origin="held"
+    )
 
 
 @dataclass(frozen=True)

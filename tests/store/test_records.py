@@ -12,7 +12,7 @@ from tests.store.helpers import CHAIN, T0, at, build_proposal, fixture_order
 
 def test_analysis_with_unparsed_response_is_still_logged(store):
     run = store.start_run(T0)
-    candidate = store.add_candidate(run.id, "XYZ", "GBP", {}, at(1))
+    candidate = store.add_candidate(run.id, "XYZ", "GBP", {}, at(1), market="LSE")
     analysis = store.add_analysis(
         candidate.id,
         model="m",
@@ -32,7 +32,7 @@ def test_analysis_with_unparsed_response_is_still_logged(store):
 @pytest.mark.parametrize("confidence", [Decimal("1.01"), Decimal("-0.1"), 0.5])
 def test_confidence_must_be_a_decimal_between_0_and_1(store, confidence):
     run = store.start_run(T0)
-    candidate = store.add_candidate(run.id, "XYZ", "GBP", {}, at(1))
+    candidate = store.add_candidate(run.id, "XYZ", "GBP", {}, at(1), market="LSE")
     with pytest.raises(StoreError):
         store.add_analysis(
             candidate.id,
@@ -49,21 +49,21 @@ def test_confidence_must_be_a_decimal_between_0_and_1(store, confidence):
 
 def test_candidate_symbol_is_unique_per_run(store):
     run = store.start_run(T0)
-    store.add_candidate(run.id, "XYZ", "GBP", {}, at(1))
+    store.add_candidate(run.id, "XYZ", "GBP", {}, at(1), market="LSE")
     with pytest.raises(StoreError, match="candidates.run_id, candidates.symbol"):
-        store.add_candidate(run.id, "XYZ", "GBP", {}, at(2))
+        store.add_candidate(run.id, "XYZ", "GBP", {}, at(2), market="LSE")
 
 
 def test_candidate_needs_an_existing_run(store):
     with pytest.raises(StoreError, match="FOREIGN KEY"):
-        store.add_candidate(99, "XYZ", "GBP", {}, at(1))
+        store.add_candidate(99, "XYZ", "GBP", {}, at(1), market="LSE")
 
 
 @pytest.mark.parametrize("currency", ["gbp", "GBPX", "GB"])
 def test_currency_must_be_three_capitals(store, currency):
     run = store.start_run(T0)
     with pytest.raises(StoreError, match="CHECK"):
-        store.add_candidate(run.id, "XYZ", currency, {}, at(1))
+        store.add_candidate(run.id, "XYZ", currency, {}, at(1), market="LSE")
 
 
 def test_analysis_must_match_its_candidate_run_and_symbol(store, conn):

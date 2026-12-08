@@ -16,7 +16,7 @@ from tests.store.helpers import T0, at
 def _defer_fk_violation(store: Store) -> None:
     """Write a candidate for a run that does not exist; checked only at COMMIT."""
     store.conn.execute("PRAGMA defer_foreign_keys = ON")
-    store.add_candidate(999_999, "XYZ", "GBP", {}, at(1))
+    store.add_candidate(999_999, "XYZ", "GBP", {}, at(1), market="LSE")
 
 
 def test_failed_commit_rolls_back_and_leaves_no_transaction_open(store):
@@ -34,7 +34,7 @@ def test_store_is_usable_after_a_failed_commit(store):
             _defer_fk_violation(store)
     run = store.start_run(T0)
     with store.transaction():
-        store.add_candidate(run.id, "ABC", "GBP", {}, at(1))
+        store.add_candidate(run.id, "ABC", "GBP", {}, at(1), market="LSE")
     assert [c.symbol for c in store.get_candidates(run.id)] == ["ABC"]
 
 
@@ -46,9 +46,9 @@ def test_original_error_survives_when_sqlite_already_rolled_back(store):
     run = store.start_run(T0)
     with pytest.raises(StoreError, match="boom"):
         with store.transaction():
-            store.add_candidate(run.id, "XYZ", "GBP", {}, at(1))
+            store.add_candidate(run.id, "XYZ", "GBP", {}, at(1), market="LSE")
     assert not store.conn.in_transaction
     store.conn.execute("DROP TRIGGER boom")
     with store.transaction():
-        store.add_candidate(run.id, "ABC", "GBP", {}, at(1))
+        store.add_candidate(run.id, "ABC", "GBP", {}, at(1), market="LSE")
     assert [c.symbol for c in store.get_candidates(run.id)] == ["ABC"]

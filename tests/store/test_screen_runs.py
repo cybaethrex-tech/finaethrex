@@ -96,7 +96,7 @@ def test_transaction_commits(store):
     run = store.start_run(T0)
     with store.transaction():
         add(store, run.id)
-        store.add_candidate(run.id, "XYZ", "GBP", {"rank": 1}, at(1))
+        store.add_candidate(run.id, "XYZ", "GBP", {"rank": 1}, at(1), market="LSE")
     assert not store.conn.in_transaction
     assert store.get_screen_run(run.id).config_hash == HASH
     assert [c.symbol for c in store.get_candidates(run.id)] == ["XYZ"]
@@ -107,8 +107,8 @@ def test_transaction_rolls_back_every_write_on_error(store):
     with pytest.raises(StoreError, match="UNIQUE"):
         with store.transaction():
             add(store, run.id)
-            store.add_candidate(run.id, "XYZ", "GBP", {}, at(1))
-            store.add_candidate(run.id, "XYZ", "GBP", {}, at(1))  # duplicate
+            store.add_candidate(run.id, "XYZ", "GBP", {}, at(1), market="LSE")
+            store.add_candidate(run.id, "XYZ", "GBP", {}, at(1), market="LSE")  # duplicate
     assert not store.conn.in_transaction
     assert store.get_candidates(run.id) == ()
     with pytest.raises(StoreError, match="no screen run"):
@@ -126,6 +126,6 @@ def test_get_candidates_in_write_order(store):
     run = store.start_run(T0)
     other = store.start_run(T0)
     for symbol in ("ZZZ", "AAA", "MMM"):
-        store.add_candidate(run.id, symbol, "GBP", {}, at(1))
-    store.add_candidate(other.id, "QQQ", "GBP", {}, at(1))
+        store.add_candidate(run.id, symbol, "GBP", {}, at(1), market="LSE")
+    store.add_candidate(other.id, "QQQ", "GBP", {}, at(1), market="LSE")
     assert [c.symbol for c in store.get_candidates(run.id)] == ["ZZZ", "AAA", "MMM"]

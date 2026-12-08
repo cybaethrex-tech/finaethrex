@@ -60,7 +60,7 @@ def add_snapshot(store: Store, run_id: int | None):
 def test_no_candidate_after_the_run_finished(store, status):
     run = finished(store, status)
     with pytest.raises(StoreError, match="candidates: the run has finished"):
-        store.add_candidate(run.id, "XYZ", "GBP", {}, at(1100))
+        store.add_candidate(run.id, "XYZ", "GBP", {}, at(1100), market="LSE")
 
 
 @pytest.mark.parametrize("status", ["succeeded", "failed"])
@@ -72,7 +72,7 @@ def test_no_screen_result_after_the_run_finished(store, status):
 
 def test_no_analysis_after_the_run_finished(store):
     run = store.start_run(T0)
-    candidate = store.add_candidate(run.id, "XYZ", "GBP", {}, at(60))
+    candidate = store.add_candidate(run.id, "XYZ", "GBP", {}, at(60), market="LSE")
     store.finish_run(run.id, "succeeded", at(1000))
     with pytest.raises(StoreError, match="analyses: the run has finished"):
         add_analysis(store, candidate.id)
@@ -114,4 +114,4 @@ def test_every_per_run_write_works_while_the_run_is_running(store):
 
 def test_an_unknown_run_is_still_a_foreign_key_error(store):
     with pytest.raises(StoreError, match="FOREIGN KEY"):
-        store.add_candidate(99, "XYZ", "GBP", {}, at(0))
+        store.add_candidate(99, "XYZ", "GBP", {}, at(0), market="LSE")

@@ -112,14 +112,22 @@ def add_snapshot(store: Store, cash: str, positions: tuple[Position, ...], taken
 
 
 def add_entry(
-    store: Store, symbol: str, now: datetime, *, currency: str = "GBP", fx_rates=()
+    store: Store,
+    symbol: str,
+    now: datetime,
+    *,
+    currency: str = "GBP",
+    market: str = "LSE",
+    fx_rates=(),
 ) -> int:
     """A second priced entry like ACME's (995 at 10.05, stop 9.05, target 12.05), in a run
     of its own, with a PASS verdict from the real gate on a flat 100000 account."""
     from finaethrex.risk import AccountState
 
     run = store.start_run(now - timedelta(minutes=5))
-    c = store.add_candidate(run.id, symbol, currency, {"combined": 0.6}, now - timedelta(minutes=4))
+    c = store.add_candidate(
+        run.id, symbol, currency, {"combined": 0.6}, now - timedelta(minutes=4), market=market
+    )
     a = store.add_analysis(
         c.id,
         model="claude-opus-5-5",

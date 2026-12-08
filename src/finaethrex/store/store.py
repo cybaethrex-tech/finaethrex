@@ -17,7 +17,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from finaethrex.markets import BASE_MARKET, MARKETS
+from finaethrex.markets import BASE_MARKET, MARKETS, MarketError, check_listing
 from finaethrex.risk import (
     Code,
     Decision,
@@ -158,6 +158,7 @@ def _candidate(r: sqlite3.Row) -> Candidate:
         decode_json(r["scores_json"]),
         decode_ts(r["created_at"]),
         r["origin"],
+        r["market"],
     )
 
 
@@ -255,6 +256,7 @@ def _proposal(r: sqlite3.Row) -> Proposal:
         reference_date=None if r["reference_date"] is None else decode_date(r["reference_date"]),
         atr=decode_optional_decimal(r["atr"]),
         proposer_config_hash=r["proposer_config_hash"],
+        market=r["market"],
     )
 
 
@@ -654,19 +656,30 @@ class Store:
         scores: Any,
         created_at: datetime,
         *,
+        market: str,
         origin: str = "screener",
     ) -> Candidate:
         """``origin`` is "screener" for a screened symbol, or "held" for a position
-        already held that the screener did not select (it can only be reviewed)."""
+        already held that the screener did not select (it can only be reviewed).
+
+        ``market`` is required: the market the data layer listed the symbol in. It is
+        checked against the symbol's suffix and currency, never worked out from them."""
+        symbol = _text(symbol, "symbol")
+        currency = _text(currency, "currency")
+        try:
+            check_listing(symbol, market, currency, "candidate")
+        except MarketError as exc:
+            raise StoreError(str(exc)) from exc
         row_id = self._insert(
             "candidates",
             {
                 "run_id": _int(run_id, "run_id"),
-                "symbol": _text(symbol, "symbol"),
-                "currency": _text(currency, "currency"),
+                "symbol": symbol,
+                "currency": currency,
                 "scores_json": self._encode(encode_json, scores, "scores"),
                 "created_at": self._encode(encode_ts, created_at, "created_at"),
                 "origin": _text(origin, "origin"),
+                "market": market,
             },
         )
         return _candidate(self._get("candidates", row_id))
@@ -888,8 +901,10 @@ class Store:
         """Log a sized order caused by an analysis. Its symbol must match the analysis.
 
         The proposer passes the inputs behind its prices; the database checks that they
-        fit the proposal (migration 0005)."""
+        fit the proposal (migration 0005). The market is not an argument: it is copied
+        from the analysis's candidate, so no caller can pass a wrong one (0011)."""
         analysis = self._get("analyses", _int(analysis_id, "analysis_id"))
+        candidate = self._get("candidates", analysis["candidate_id"])
         values = self._proposal_values(order, created_at)
         if values["symbol"] != analysis["symbol"]:
             raise StoreError(
@@ -909,6 +924,7 @@ class Store:
             else self._encode(encode_date, reference_date, "reference_date"),
             atr=self._encode(encode_optional_decimal, atr, "atr"),
             proposer_config_hash=_text(proposer_config_hash, "proposer_config_hash", optional=True),
+            market=candidate["market"],
         )
         row_id = self._insert("proposals", values)
         return _proposal(self._get("proposals", row_id))

@@ -26,7 +26,7 @@ def run(store):
 
 @pytest.fixture
 def candidate(store, run):
-    return store.add_candidate(run.id, "XYZ", "GBP", {}, at(1))
+    return store.add_candidate(run.id, "XYZ", "GBP", {}, at(1), market="LSE")
 
 
 def call(store, candidate_id, **changes):
@@ -210,11 +210,11 @@ def test_a_string_is_not_a_list_of_risks(store, candidate):
 
 
 def test_candidates_are_screener_candidates_by_default(store, run):
-    assert store.add_candidate(run.id, "AAA", "GBP", {}, at(1)).origin == "screener"
+    assert store.add_candidate(run.id, "AAA", "GBP", {}, at(1), market="LSE").origin == "screener"
 
 
 def test_a_held_candidate_can_only_be_reviewed(store, run):
-    held = store.add_candidate(run.id, "HELD", "GBP", {}, at(1), origin="held")
+    held = store.add_candidate(run.id, "HELD", "GBP", {}, at(1), origin="held", market="LSE")
     assert store.find_candidate(run.id, "HELD") == held
     call(store, held.id, mode="review", verdict="sell")
     with pytest.raises(StoreError, match="can only be reviewed"):
@@ -223,7 +223,7 @@ def test_a_held_candidate_can_only_be_reviewed(store, run):
 
 def test_an_unknown_origin_is_refused(store, run):
     with pytest.raises(StoreError, match="CHECK"):
-        store.add_candidate(run.id, "AAA", "GBP", {}, at(1), origin="tip")
+        store.add_candidate(run.id, "AAA", "GBP", {}, at(1), origin="tip", market="LSE")
 
 
 # proposals need an agreed verdict that fits ---------------------------------------------
@@ -255,7 +255,7 @@ def test_nothing_else_can_back_an_entry(store, candidate, make):
 
 
 def test_an_agreed_sell_backs_an_exit_but_not_an_entry(store, run):
-    held = store.add_candidate(run.id, "XYZ", "GBP", {}, at(1), origin="held")
+    held = store.add_candidate(run.id, "XYZ", "GBP", {}, at(1), origin="held", market="LSE")
     sell = outcome(store, held.id, mode="review", verdict="sell")
     assert store.add_proposal(sell.id, exit_order("XYZ", 10), at(10)).order.intent == "exit"
     with pytest.raises(StoreError, match="needs an agreed analyst verdict"):
@@ -263,7 +263,7 @@ def test_an_agreed_sell_backs_an_exit_but_not_an_entry(store, run):
 
 
 def test_an_agreed_hold_backs_nothing(store, run):
-    held = store.add_candidate(run.id, "XYZ", "GBP", {}, at(1), origin="held")
+    held = store.add_candidate(run.id, "XYZ", "GBP", {}, at(1), origin="held", market="LSE")
     hold = outcome(store, held.id, mode="review", verdict="hold")
     with pytest.raises(StoreError, match="needs an agreed analyst verdict"):
         store.add_proposal(hold.id, exit_order("XYZ", 10), at(10))

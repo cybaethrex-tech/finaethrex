@@ -182,7 +182,7 @@ def test_proposals_show_the_full_label(with_data, store):
 
 
 def test_a_us_proposal_never_names_one_exchange(store, data):
-    add_entry(store, "WIDG.US", NOW, currency="USD")
+    add_entry(store, "WIDG.US", NOW, currency="USD", market="US")
     with make_client(store, FixedClock(NOW), data=data) as c:
         login(c)
         page = text(c.get(f"/proposals/{proposal_id(store, 'WIDG.US')}").text)
@@ -198,7 +198,7 @@ def test_without_a_data_source_pages_say_unknown(client, store):
 
 
 def test_a_us_looking_symbol_absent_from_the_source_is_unknown(store, data):
-    add_entry(store, "GHST.US", NOW, currency="USD")  # in the store only
+    add_entry(store, "GHST.US", NOW, currency="USD", market="US")  # in the store only
     with make_client(store, FixedClock(NOW), data=data) as c:
         login(c)
         page = text(c.get(f"/proposals/{proposal_id(store, 'GHST.US')}").text)

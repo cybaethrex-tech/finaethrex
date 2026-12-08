@@ -41,6 +41,7 @@ def test_writes_the_full_result_and_the_selected_candidates(store, result):
     assert store.get_candidates(run.id) == candidates
     for c, item in zip(candidates, result.selected, strict=True):
         assert c.currency == "GBP"
+        assert c.market == item.market == "LSE"  # the instrument's, set by the data layer
         assert c.scores == candidate_scores(result, item)
         assert c.scores["rank"] == item.rank
         assert c.scores["as_of"] == "2026-11-27"
@@ -58,7 +59,7 @@ def test_quality_missing_flag_reaches_the_candidate(store, result):
 
 def test_nothing_is_written_if_any_write_fails(store, result):
     run = store.start_run(NOW)
-    store.add_candidate(run.id, "CALM", "GBP", {}, NOW)  # will clash with the screen
+    store.add_candidate(run.id, "CALM", "GBP", {}, NOW, market="LSE")  # will clash with the screen
     with pytest.raises(StoreError, match="UNIQUE"):
         record_screen(store, run.id, result, NOW)
     with pytest.raises(StoreError, match="no screen run"):

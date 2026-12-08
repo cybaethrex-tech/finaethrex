@@ -19,7 +19,9 @@ def stuck_ai_exit(store, symbol: str, *, fail: bool = True) -> int:
     """A run that proposed an AI exit of ``symbol`` and then failed at ``finish``, or
     (``fail=False``) is still open."""
     run = store.start_run(NOW - timedelta(minutes=10))
-    c = store.add_candidate(run.id, symbol, "GBP", {"combined": 0.5}, NOW - timedelta(minutes=9))
+    c = store.add_candidate(
+        run.id, symbol, "GBP", {"combined": 0.5}, NOW - timedelta(minutes=9), market="LSE"
+    )
     a = store.add_analysis(
         c.id,
         model="claude-opus-5-5",
