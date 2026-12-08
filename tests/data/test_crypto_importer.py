@@ -175,7 +175,7 @@ def test_the_command_writes_every_configured_coin_and_says_which_failed(tmp_path
     assert code == 1
     printed = capsys.readouterr().out
     assert "BTC-GBP: ok" in printed and "ETH-GBP: ok" in printed
-    assert "SOL-GBP: failed: HTTP 404" in printed
+    assert "SOL-GBP: fetch failed: HTTP 404" in printed
     folder = out / "crypto"
     assert read_coin(folder, "ETH-GBP").snapshot.price == Decimal("160.00")
     assert read_coin(folder, "SOL-GBP").last_error.startswith("HTTP 404")
@@ -244,7 +244,8 @@ def test_the_command_goes_on_after_a_pair_that_cannot_be_written(tmp_path, capsy
     )
     assert code == 1
     printed = capsys.readouterr().out
-    assert "BTC-GBP: failed:" in printed and "ETH-GBP: ok" in printed
+    assert "BTC-GBP: fetched, but could not write its file:" in printed
+    assert "ETH-GBP: ok" in printed
     assert read_coin(out / "crypto", "ETH-GBP").last_error is None
 
 
@@ -256,16 +257,28 @@ def test_a_failed_write_leaves_the_old_file_and_no_temporary_file(tmp_path, monk
         raise OSError("disk full")
 
     monkeypatch.setattr(crypto.os, "replace", refuse)
-    with pytest.raises(OSError):
+    with pytest.raises(crypto.CoinWriteError) as caught:
         refresh(source(), tmp_path, "BTC-GBP", NOW + timedelta(hours=1))
+    assert caught.value.fetch_reason is None and "disk full" in str(caught.value)
     assert (tmp_path / "BTC-GBP.json").read_bytes() == before
     assert sorted(p.name for p in tmp_path.iterdir()) == ["BTC-GBP.json"]
 
 
-def test_candles_on_or_after_the_last_trade_s_day_are_left_out():
+def test_a_thin_pair_keeps_its_finished_days():
+    """The last trade was days ago, but the days since are over: their candles stay."""
     table = edited("BTC-GBP", "ticker", lambda t: {**t, "time": "2026-12-05T10:00:00Z"})
     snap = CoinbaseSource(get=offline(table), pause=0).fetch("BTC-GBP", NOW)
-    assert snap.candles[-1].day == date(2026, 12, 4)
+    assert snap.candles[-1].day == date(2026, 12, 7)
+
+
+def test_a_last_trade_ahead_of_our_clock_counts_as_the_time():
+    """Our clock is a minute slow: the exchange has already finished 8 December."""
+    late = datetime(2026, 12, 8, 23, 59, tzinfo=UTC)
+    table = edited("BTC-GBP", "ticker", lambda t: {**t, "time": "2026-12-09T00:00:30Z"})
+    snap = CoinbaseSource(get=offline(table), pause=0).fetch("BTC-GBP", late)
+    assert snap.candles[-1].day == date(2026, 12, 8)
+    # Without the skew, 8 December is still forming at 23:59 and is left out.
+    assert source().fetch("BTC-GBP", late).candles[-1].day == date(2026, 12, 7)
 
 
 def test_a_day_sent_twice_is_a_fetch_error():
@@ -300,3 +313,110 @@ def test_the_24h_change_is_none_without_a_positive_open():
     from dataclasses import replace
 
     assert replace(snap, open_24h=Decimal(0)).change_24h_pct is None
+
+
+# Round 2 ---------------------------------------------------------------------------------
+
+
+def test_a_failed_fetch_whose_file_cannot_be_written_reports_both(tmp_path, capsys):
+    config = tmp_path / "crypto.toml"
+    config.write_text(
+        'source = "coinbase"\nstale_after_hours = 36\npairs = ["BTC-GBP", "ETH-GBP"]\n'
+    )
+    out = tmp_path / "market_data"
+    (out / "crypto" / "BTC-GBP.json").mkdir(parents=True)
+    code = main(
+        ["--out", str(out), "--config", str(config)],
+        sources={"coinbase": lambda: source(fail="HTTP 503 from the exchange")},
+        now=lambda: NOW,
+    )
+    assert code == 1
+    printed = capsys.readouterr().out
+    assert "BTC-GBP: fetch failed: HTTP 503 from the exchange; and could not write its file:" in (
+        printed
+    )
+    assert "ETH-GBP: fetch failed: HTTP 503 from the exchange" in printed
+
+
+def test_an_unexpected_error_is_reported_neutrally_and_the_run_goes_on(
+    tmp_path, capsys, monkeypatch
+):
+    from finaethrex.data import crypto_importer
+
+    config = tmp_path / "crypto.toml"
+    config.write_text(
+        'source = "coinbase"\nstale_after_hours = 36\npairs = ["BTC-GBP", "ETH-GBP"]\n'
+    )
+    real = crypto_importer.refresh
+
+    def flaky(src, folder, pair, now):
+        if pair == "BTC-GBP":
+            raise ValueError("boom")
+        return real(src, folder, pair, now)
+
+    monkeypatch.setattr(crypto_importer, "refresh", flaky)
+    code = main(
+        ["--out", str(tmp_path / "md"), "--config", str(config)],
+        sources={"coinbase": lambda: source()},
+        now=lambda: NOW,
+    )
+    assert code == 1
+    printed = capsys.readouterr().out
+    assert "BTC-GBP: failed: ValueError: boom" in printed and "ETH-GBP: ok" in printed
+
+
+def test_deeply_nested_json_is_an_unreadable_file(tmp_path):
+    (tmp_path / "BTC-GBP.json").write_text("[" * 100000 + "]" * 100000)
+    with pytest.raises(crypto.CryptoFileError):
+        read_coin(tmp_path, "BTC-GBP")
+
+
+def test_a_failed_fetch_over_an_unreadable_old_file_keeps_the_fetch_reason(tmp_path, monkeypatch):
+    refresh(source(), tmp_path, "BTC-GBP", NOW)
+
+    def explode(folder, pair):
+        raise MemoryError()
+
+    monkeypatch.setattr(crypto, "read_coin", explode)
+    coin = refresh(source(fail="HTTP 503 from the exchange"), tmp_path, "BTC-GBP", NOW)
+    assert coin.last_error == "HTTP 503 from the exchange" and coin.snapshot is None
+
+
+def test_the_file_is_readable_by_others_like_any_data_file(tmp_path):
+    refresh(source(), tmp_path, "BTC-GBP", NOW)
+    assert (tmp_path / "BTC-GBP.json").stat().st_mode & 0o777 == 0o644
+
+
+def test_leftover_temporary_files_are_swept(tmp_path):
+    (tmp_path / ".BTC-GBP.abc123.tmp").write_text("half")
+    (tmp_path / ".ETH-GBP.abc123.tmp").write_text("not ours")
+    refresh(source(), tmp_path, "BTC-GBP", NOW)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".ETH-GBP.abc123.tmp", "BTC-GBP.json"]
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("fetched_at", "9999-12-31T23:59:59-05:00"),
+        ("last_attempt_at", "0001-01-01T00:00:00+05:00"),
+        ("price_time", "9999-12-31T23:59:59-05:00"),
+    ],
+)
+def test_a_time_that_cannot_be_put_in_utc_is_an_unreadable_file(tmp_path, key, value):
+    refresh(source(), tmp_path, "BTC-GBP", NOW)
+    path = tmp_path / "BTC-GBP.json"
+    body = json.loads(path.read_text())
+    (body["snapshot"] if key == "price_time" else body)[key] = value
+    path.write_text(json.dumps(body))
+    with pytest.raises(crypto.CryptoFileError):
+        read_coin(tmp_path, "BTC-GBP")
+
+
+def test_a_file_with_a_day_twice_is_refused(tmp_path):
+    refresh(source(), tmp_path, "BTC-GBP", NOW)
+    path = tmp_path / "BTC-GBP.json"
+    body = json.loads(path.read_text())
+    body["snapshot"]["candles"].append(body["snapshot"]["candles"][0])
+    path.write_text(json.dumps(body))
+    with pytest.raises(crypto.CryptoFileError):
+        read_coin(tmp_path, "BTC-GBP")

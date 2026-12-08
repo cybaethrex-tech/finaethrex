@@ -71,8 +71,10 @@ class CoinbaseSource:
         stats = _object(self._call(f"/products/{pair}/stats"), "stats")
         raw = self._call(f"/products/{pair}/candles?granularity={DAY_SECONDS}")
         price_time = _time(ticker.get("time"))
-        # A day is complete only once it is over both at the fetch and at the last trade.
-        before = min(now.astimezone(UTC).date(), price_time.date())
+        # A day is complete once it is over at the fetch. The last trade's time counts
+        # only when it is ahead of our clock (skew): then the exchange has moved on. A
+        # thin pair's old last trade never drops days that have since finished.
+        before = max(now.astimezone(UTC), price_time).date()
         return Snapshot(
             price=_positive(ticker, "price"),
             price_time=price_time,

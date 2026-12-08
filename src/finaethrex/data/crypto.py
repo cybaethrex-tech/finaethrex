@@ -19,7 +19,7 @@ import tempfile
 import tomllib
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Protocol
@@ -40,6 +40,17 @@ class CryptoFileError(ValueError):
 
 class FetchError(Exception):
     """A coin could not be fetched; the message is the reason shown on the page."""
+
+
+class CoinWriteError(Exception):
+    """A coin's file could not be written. ``fetch_reason`` is why its fetch failed
+    first, or None if the fetch worked, so neither reason is lost."""
+
+    def __init__(self, pair: str, fetch_reason: str | None, cause: BaseException) -> None:
+        detail = f"{type(cause).__name__}: {cause}" if str(cause) else type(cause).__name__
+        super().__init__(detail)
+        self.pair = pair
+        self.fetch_reason = fetch_reason
 
 
 @dataclass(frozen=True)
@@ -159,14 +170,15 @@ def coin_path(folder: Path, pair: str) -> Path:
 
 def refresh(source: CryptoSource, folder: Path, pair: str, now: datetime) -> CoinData:
     """Fetch one pair and write its file. If the fetch fails, for any reason, the last
-    good snapshot is kept and the reason recorded. Only writing the file can raise."""
+    good snapshot is kept and the reason recorded. Only writing the file can raise, as a
+    CoinWriteError that carries the fetch's reason too."""
     try:
         snapshot = source.fetch(pair, now)
         coin = CoinData(pair, source.name, source.listed_on, now, snapshot, now, None)
     except Exception as exc:  # an adapter's surprise must not lose the reason
         try:
             old = read_coin(folder, pair)
-        except (CryptoFileError, OSError):
+        except Exception:  # an unreadable old file must not hide why the fetch failed
             old = None
         reason = (_reason(exc) or "no reason given")[:MAX_ERROR_LEN]
         if old is None or old.snapshot is None:
@@ -175,7 +187,10 @@ def refresh(source: CryptoSource, folder: Path, pair: str, now: datetime) -> Coi
             coin = CoinData(
                 pair, old.source, old.listed_on, old.fetched_at, old.snapshot, now, reason
             )
-    write_coin(folder, coin)
+    try:
+        write_coin(folder, coin)
+    except Exception as exc:
+        raise CoinWriteError(pair, coin.last_error, exc) from exc
     return coin
 
 
@@ -227,9 +242,17 @@ def write_coin(folder: Path, coin: CoinData) -> None:
     }
     path = coin_path(folder, coin.pair)
     path.parent.mkdir(parents=True, exist_ok=True)
+    for left in path.parent.glob(f".{coin.pair}.*.tmp"):  # from a run that was killed
+        left.unlink(missing_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{coin.pair}.", suffix=".tmp", dir=path.parent)
     try:
-        with os.fdopen(fd, "w") as f:
+        os.fchmod(fd, 0o644)  # a data file like the others, not mkstemp's 0600
+        try:
+            f = os.fdopen(fd, "w")
+        except BaseException:
+            os.close(fd)
+            raise
+        with f:
             f.write(json.dumps(body, indent=1) + "\n")
             f.flush()
             os.fsync(f.fileno())
@@ -237,6 +260,21 @@ def write_coin(folder: Path, coin: CoinData) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+    _sync_dir(path.parent)
+
+
+def _sync_dir(folder: Path) -> None:
+    """Make the rename itself durable. Not every platform can open a directory."""
+    try:
+        dfd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(dfd)
+    except OSError:
+        pass
+    finally:
+        os.close(dfd)
 
 
 def read_coin(folder: Path, pair: str) -> CoinData | None:
@@ -246,7 +284,7 @@ def read_coin(folder: Path, pair: str) -> CoinData | None:
         body = json.loads(path.read_text())
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise CryptoFileError(f"{path.name}: {type(exc).__name__}") from None
     try:
         if body["pair"] != pair:
@@ -263,6 +301,9 @@ def read_coin(folder: Path, pair: str) -> CoinData | None:
                 _dec(s["volume_24h"]),
                 tuple(_candle(row) for row in s["candles"]),
             )
+            days = [c.day for c in snapshot.candles]
+            if len(set(days)) != len(days):
+                raise ValueError("a day twice")
         error = body["last_error"]
         if error is not None and not isinstance(error, str):
             raise ValueError("last_error")
@@ -275,7 +316,7 @@ def read_coin(folder: Path, pair: str) -> CoinData | None:
             _when(body["last_attempt_at"]),
             error,
         )
-    except (KeyError, TypeError, ValueError, InvalidOperation) as exc:
+    except (KeyError, TypeError, ValueError, InvalidOperation, OverflowError) as exc:
         raise CryptoFileError(f"{path.name} is not a coin file ({type(exc).__name__})") from None
 
 
@@ -302,7 +343,9 @@ def _candle(row: Any) -> Candle:
 
 
 def _when(value: Any) -> datetime:
+    """An aware time, in UTC. One that cannot be put in UTC (near year 1 or 9999) is
+    refused here, not left to overflow when a page shows it."""
     out = datetime.fromisoformat(value)
     if out.utcoffset() is None:
         raise ValueError("time")
-    return out
+    return out.astimezone(UTC)

@@ -21,7 +21,13 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
-from finaethrex.data.crypto import CryptoConfigError, CryptoSource, load_crypto_config, refresh
+from finaethrex.data.crypto import (
+    CoinWriteError,
+    CryptoConfigError,
+    CryptoSource,
+    load_crypto_config,
+    refresh,
+)
 from finaethrex.data.crypto_coinbase import CoinbaseSource
 
 # Every exchange adapter, by the name config/crypto.toml's ``source`` gives.
@@ -50,15 +56,24 @@ def main(
     for pair in config.pairs:
         try:
             coin = refresh(source, folder, pair, now())
-        except Exception as exc:  # e.g. the file could not be written: go on to the next
+        except CoinWriteError as exc:
             failed += 1
-            print(f"{pair}: failed: could not write its file: {type(exc).__name__}: {exc}")
+            if exc.fetch_reason is None:
+                print(f"{pair}: fetched, but could not write its file: {exc}")
+            else:
+                print(
+                    f"{pair}: fetch failed: {exc.fetch_reason}; and could not write its file: {exc}"
+                )
+            continue
+        except Exception as exc:  # one pair's surprise never stops the others
+            failed += 1
+            print(f"{pair}: failed: {type(exc).__name__}: {exc}")
             continue
         if coin.last_error is None:
             print(f"{pair}: ok")
         else:
             failed += 1
-            print(f"{pair}: failed: {coin.last_error}")
+            print(f"{pair}: fetch failed: {coin.last_error}")
     print(f"wrote {folder}; {failed} of {len(config.pairs)} failed")
     return 1 if failed else 0
 
