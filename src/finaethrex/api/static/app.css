@@ -157,10 +157,11 @@ pre {
   font-size: var(--fs-2); line-height: 1.5; white-space: pre-wrap; word-break: break-word;
   background: var(--surface-alt); color: var(--text); border: 1px solid var(--border);
   padding: var(--s3) var(--s4); border-radius: var(--radius); max-height: 28rem; overflow: auto;
+  position: relative;
 }
 .muted { color: var(--text-muted); }
 .small { font-size: var(--fs-1); }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .icon { flex: none; vertical-align: -3px; }
 .icon-xl { width: 32px; height: 32px; color: var(--text-muted); }
 .pos { color: var(--pos); }
@@ -400,8 +401,9 @@ pre {
 .action-run { border-left-color: var(--neg); }
 .action .muted { font-size: var(--fs-2); }
 
-/* data tables */
-.table-scroll { overflow-x: auto; max-height: 70vh; overflow-y: auto; }
+/* data tables. Every scroll box is positioned, so the hidden labels (.sr-only, absolute)
+   in its rows stay inside it instead of stretching the page below the footer */
+.table-scroll { position: relative; overflow-x: auto; max-height: 70vh; overflow-y: auto; }
 table.data { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-2); }
 table.data th, table.data td { padding: var(--s2) var(--s3); text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; vertical-align: top; }
 table.data thead th {
@@ -805,7 +807,7 @@ label, .label { font-size: var(--fs-1); color: var(--text-muted); font-weight: 6
 .step.passed .step-dot { background: var(--pos); }
 .step.dropped .step-dot { background: var(--neg); }
 .step-title { font-weight: 600; }
-.table-wrap { overflow-x: auto; }
+.table-wrap { position: relative; overflow-x: auto; }
 .table-wrap table { width: 100%; border-collapse: collapse; font-size: var(--fs-2); }
 .table-wrap th, .table-wrap td { padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); text-align: left; }
 .table-wrap thead th { background: var(--surface-alt); font-size: var(--fs-1); color: var(--text-muted); }

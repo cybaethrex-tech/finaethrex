@@ -180,3 +180,31 @@ def test_a_hover_lift_keeps_help_popovers_on_top():
             hovered = part.strip()
             focused = hovered.replace(":hover", ":focus-within")
             assert hovered in raised and focused in raised, hovered
+
+
+def test_every_scroll_box_holds_its_absolutely_placed_children():
+    """An absolutely placed child (the tables' .sr-only labels) is laid out against its
+    nearest positioned ancestor. If a scroll box is left static, its hidden rows' labels
+    escape it and stretch the page: /research scrolled about 25,000px of blank space past
+    the footer. So every box that scrolls (overflow auto or scroll) is positioned."""
+    from tests.api.test_contrast import PLAIN
+
+    css = re.sub(r"@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", "", PLAIN)
+    css = re.sub(r"@media[^{]*\{", "", css)
+    scrollers = [
+        (sel.strip(), body)
+        for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+        if re.search(r"overflow(?:-[xy])?:\s*(?:auto|scroll)", body)
+    ]
+    assert scrollers, "no scroll boxes found: update this test"
+    for sel, body in scrollers:
+        assert re.search(r"(?<![\w-])position:\s*(?:relative|absolute|sticky|fixed)", body), sel
+
+
+def test_screen_reader_text_takes_no_room():
+    """The usual visually-hidden recipe: no margin, padding or border to add a pixel."""
+    from tests.api.test_contrast import PLAIN
+
+    body = re.search(r"\.sr-only\s*\{([^}]*)\}", PLAIN).group(1)
+    for decl in ("margin: -1px", "padding: 0", "border: 0"):
+        assert decl in body, decl
