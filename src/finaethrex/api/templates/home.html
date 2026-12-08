@@ -180,7 +180,7 @@
       <td data-label="As of" class="num">{% if f.as_of is none %}{{ missing(no_screen) }}{% else %}{{ f.as_of | day }}{% endif %}</td>
       <td data-label="Screened" class="num">{% if f.universe is none %}{{ missing(no_screen) }}{% else %}{{ f.universe }}{% endif %}</td>
       <td data-label="Eligible" class="num">{% if f.eligible is none %}{{ missing(no_screen) }}{% else %}{{ f.eligible }}{% endif %}</td>
-      <td data-label="Selected" class="num">{% if f.selected is none %}{{ missing(no_screen) }}{% else %}{{ f.selected }}{% if f.by_minimum %}<span class="cell-sub">{{ f.selected - f.by_minimum }} by score, {{ f.by_minimum }} by minimum</span>{% endif %}{% endif %}</td>
+      <td data-label="Selected" class="num">{% if f.selected is none %}{{ missing(no_screen) }}{% elif f.thin %}{{ f.selected }}<span class="cell-sub">too few eligible{% if f.min_eligible is not none %}: fewer than {{ f.min_eligible }}{% endif %}</span>{% else %}{{ f.selected }}{% if f.by_minimum %}<span class="cell-sub">{{ f.selected - f.by_minimum }} by score, {{ f.by_minimum }} by minimum</span>{% endif %}{% endif %}</td>
       <td data-label="Analysed" class="num">{{ f.analysed }}<span class="cell-sub">{{ f.agreed_buy }} agreed buy</span></td>
       <td data-label="Entries proposed" class="num">{{ f.proposed }}</td>
       <td data-label="Passed the gate" class="num">{{ f.passed }}</td>

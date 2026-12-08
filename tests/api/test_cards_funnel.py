@@ -277,3 +277,33 @@ def test_an_old_run_without_per_market_figures_keeps_the_single_funnel():
         login(client)
         text = client.get("/").text
     assert "holdings-table market-funnel" not in text
+
+
+def test_a_thin_market_shows_its_counts_and_no_selection():
+    """US had too few eligible to be ranked (PR 4.4, thin market): its rows have no rank,
+    and the funnel shows its universe and eligible with 0 selected, too few eligible."""
+    store = empty_store()
+    at = NOW - timedelta(hours=1)
+    run = store.start_run(at)
+    result = screen_result(True)
+    result["min_eligible_per_market"] = 5
+    result["markets"]["US"].update(selected=0, by_minimum=0, thin=True)
+    result["markets"]["LSE"]["thin"] = False
+    result["scored"] += [
+        {"symbol": "T.US", "rank": None, "market_rank": None, "selected": False,
+         "not_ranked_reason": "thin_market", "market": "US"},
+    ]  # fmt: skip
+    store.add_screen_run(
+        run.id, as_of=NOW.date(), config_hash="ab" * 32, result=result, created_at=at
+    )
+    store.finish_run(run.id, RunStatus.SUCCEEDED, at + timedelta(minutes=5))
+    panel = workspace.run_panel(store, store.get_run(run.id))
+    us = {r.market: r for r in panel.funnel}["US"]
+    assert (us.universe, us.eligible, us.selected, us.thin) == (4, 2, 0, True)
+    assert us.min_eligible == 5
+    with make_client(store, FixedClock(NOW)) as client:
+        login(client)
+        text = client.get("/").text
+    table = text[text.index('class="data holdings-table market-funnel"') :]
+    table = table[: table.index("</table>")]
+    assert '0<span class="cell-sub">too few eligible: fewer than 5</span>' in table

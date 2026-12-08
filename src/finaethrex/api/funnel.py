@@ -36,6 +36,9 @@ class FunnelRow:
     agreed_buy: int
     proposed: int  # entries
     passed: int  # entries whose latest verdict is PASS
+    # Too few eligible to be ranked (PR 4.4): none of its shares was selected.
+    thin: bool = False
+    min_eligible: int | None = None  # the screen's min_eligible_per_market, when stored
 
 
 def screen_markets(result: Any) -> Mapping[str, Any] | None:
@@ -115,6 +118,8 @@ def market_funnel(
                 agreed_buy=agreed_buy[m],
                 proposed=proposed[m],
                 passed=passed[m],
+                thin=s.get("thin") is True,
+                min_eligible=_int(result.get("min_eligible_per_market")),
             )
         )
     return tuple(rows)
