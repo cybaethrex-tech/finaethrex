@@ -905,6 +905,11 @@ class Store:
         from the analysis's candidate, so no caller can pass a wrong one (0011)."""
         analysis = self._get("analyses", _int(analysis_id, "analysis_id"))
         candidate = self._get("candidates", analysis["candidate_id"])
+        if candidate["market"] is None:
+            raise StoreError(
+                f"candidate {candidate['id']} ({candidate['symbol']}) predates markets "
+                "(migration 0011) and has no market, so no proposal can be made from it"
+            )
         values = self._proposal_values(order, created_at)
         if values["symbol"] != analysis["symbol"]:
             raise StoreError(

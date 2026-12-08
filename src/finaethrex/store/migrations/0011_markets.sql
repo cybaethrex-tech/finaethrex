@@ -2,8 +2,11 @@
 --
 -- markets lists each market once: its code, the suffix its symbols end in ('' for London),
 -- the currency its shares must be priced in ('' where a market lists several: London has
--- lines in GBP, USD and EUR) and a name. Adding a market is one INSERT in a new migration;
--- no trigger names a market. A row's code, suffix and currency never change and a row is
+-- lines in GBP, USD and EUR) and a name. No trigger names a market. Adding a market is
+-- one INSERT in a new migration PLUS the matching entry in markets.MARKETS in the same PR:
+-- the screener and the data layer check manifests without the database.
+-- tests/store/test_markets.py (test_the_markets_table_equals_the_python_markets) fails
+-- until the two agree. A row's code, suffix and currency never change and a row is
 -- never deleted, because candidates and proposals point at it; its name may change.
 --
 -- market on candidates and proposals is set once by the data layer and copied, never
@@ -79,7 +82,9 @@ WHEN NEW.market IS NOT NULL
 BEGIN SELECT RAISE(ABORT, 'proposals: the market is not in the markets table'); END;
 
 CREATE TRIGGER proposals_analysis_market_is_the_candidates BEFORE INSERT ON proposals
-WHEN NEW.source = 'analysis' AND (NEW.market IS NULL OR NEW.market IS NOT
+WHEN NEW.source = 'analysis' AND NEW.analysis_id IS NOT NULL
+ AND EXISTS (SELECT 1 FROM analyses WHERE id = NEW.analysis_id)
+ AND (NEW.market IS NULL OR NEW.market IS NOT
     (SELECT c.market FROM analyses a JOIN candidates c ON c.id = a.candidate_id
      WHERE a.id = NEW.analysis_id))
 BEGIN SELECT RAISE(ABORT, 'proposals: a proposal from an analysis has its candidate''s market'); END;

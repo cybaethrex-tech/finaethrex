@@ -121,7 +121,7 @@ class Exclusion:
     code: ExclusionCode
     detail: str
     value: Any = None  # the value that failed (JSON-safe), if there is one
-    market: str = field(kw_only=True)  # the instrument's, as the data layer set it
+    market: str | None = field(kw_only=True)  # the instrument's; None if not a string
 
     def to_dict(self) -> dict[str, Any]:
         return {

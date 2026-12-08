@@ -140,9 +140,10 @@ def test_an_unknown_market_is_kept_on_its_exclusion():
     assert (ex.market, ex.to_dict()["market"]) == ("XETRA", "XETRA")
 
 
-def test_a_market_that_is_not_a_string_is_kept_as_its_repr():
+def test_a_market_that_is_not_a_string_is_none_on_its_exclusion():
     (first, *rest) = universe()
     odd = replace(first, market=None)
     result = screen((odd, *rest), AS_OF, config(max_bad_data_pct=Decimal(50)))
     (ex,) = [e for e in result.excluded if e.symbol == first.symbol]
-    assert (ex.code, ex.market, ex.to_dict()["market"]) == (ExclusionCode.BAD_DATA, "None", "None")
+    assert (ex.code, ex.market, ex.to_dict()["market"]) == (ExclusionCode.BAD_DATA, None, None)
+    assert "None" in ex.detail  # the repr stays in the detail

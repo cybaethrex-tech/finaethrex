@@ -3,7 +3,9 @@
 The market is set once by the data layer and copied; the store never works it out from
 the symbol. The markets table lists each market's suffix and required currency; the
 triggers look a row's market up there and only check that the symbol and currency agree.
-Adding a market is one INSERT into that table.
+Adding a market is one INSERT in a new migration plus the matching markets.MARKETS entry
+in the same PR (the screener and data layer check manifests without the database);
+test_the_markets_table_equals_the_python_markets enforces that.
 """
 
 import shutil
@@ -202,7 +204,7 @@ def test_the_migration_applies_to_a_copy_of_a_database_at_the_previous_number(tm
 
     # An old candidate has no market, so a new proposal from its analysis is refused:
     # the store copies the candidate's market and the trigger wants one.
-    with pytest.raises(StoreError, match="a proposal from an analysis has its candidate's"):
+    with pytest.raises(StoreError, match=r"candidate \d+ \(XYZ\) predates markets"):
         store.add_proposal(analysis.id, fixture_order(), at(300))
 
     # the copied original is untouched
@@ -320,6 +322,17 @@ def test_the_database_refuses_an_analysis_proposal_without_its_candidates_market
         market=market,
     )
     with pytest.raises(sqlite3.IntegrityError, match="has its candidate's market"):
+        insert(store.conn, "proposals", row)
+
+
+def test_an_analysis_proposal_with_an_unknown_analysis_names_the_foreign_key(store):
+    """The market trigger leaves a missing or unknown analysis_id to the CHECK and the
+    foreign key, so their errors name the real fault."""
+    run, _ = analysis_chain(store)
+    row = proposal_row(
+        store, fixture_order(), run_id=run.id, analysis_id=999, source="analysis", market="LSE"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
         insert(store.conn, "proposals", row)
 
 
