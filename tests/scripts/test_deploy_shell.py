@@ -1,8 +1,9 @@
 """scripts/deploy.py's real shell commands, run with bash against a temporary folder that
 stands in for /opt/finaethrex: the links, renames, tar, md5sum and SQLite steps really
 run. Only what needs root or the network is a stand-in on PATH: sudo (dropped), chown,
-install's owner flags, systemctl (logged), curl (answers for the linked release) and
-python3.12 (makes a fake venv). Any command that would still reach /opt fails the test."""
+install's owner flags, systemctl (logged), curl (/login answers 200 unless the linked
+release is marked unhealthy) and python3.12 (makes a fake venv). Any command that would
+still reach /opt fails the test."""
 
 from __future__ import annotations
 
@@ -11,7 +12,6 @@ import json
 import os
 import re
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -32,6 +32,7 @@ MIGRATIONS = len(load_migrations())
 SHIMS = {
     "systemctl": (
         'echo "$@" >> "$FAKE_LOG"; '
+        'if [ "$1" = is-active ]; then echo active; exit 0; fi; '
         'if [ "$1" = restart ] && [ -e "$FAKE_BASE/fail-restart" ]; then exit 1; fi; '
         # one-shot: fails the next `systemctl <verb>` once
         'if [ -e "$FAKE_FAILS/systemctl-$1" ]; then rm "$FAKE_FAILS/systemctl-$1"; exit 1; fi'
@@ -52,10 +53,7 @@ SHIMS = {
     ),
     "curl": (
         'v=$(basename "$(readlink "$FAKE_BASE/app")")\n'
-        'case "$*" in *healthz*)\n'
-        '  if [ -e "$FAKE_BASE/unhealthy-$v" ]; then printf "\\n000"\n'
-        '  else printf \'{"status": "ok", "version": "%s"}\\n200\' "$v"; fi;;\n'
-        '*) printf "\\n200";; esac'
+        'if [ -e "$FAKE_BASE/unhealthy-$v" ]; then printf "000\\n"; else printf "200\\n"; fi'
     ),
     "python3.12": 'mkdir -p .venv/bin && cp "$FAKE_VENV"/* .venv/bin/',
 }
@@ -241,47 +239,22 @@ def _converted(shell, tmp_path):
     )
 
 
-def _data_inputs(tmp_path):
-    copy, version, runs = deploy.build_db_copy(_db(tmp_path / "laptop.db"), tmp_path)
-    market = tmp_path / "market_data"
-    market.mkdir()
-    (market / "universe.json").write_text('{"new": true}')
-    tgz = deploy.build_market_archive(tmp_path, market)
-    db = (copy, hashlib.md5(copy.read_bytes()).hexdigest(), version, runs)
-    return db, (tgz, hashlib.md5(tgz.read_bytes()).hexdigest())
+def _db_md5(shell) -> str:
+    return hashlib.md5((shell.base / "data/finaethrex.db").read_bytes()).hexdigest()
 
 
-def test_data_swaps_in_the_new_files_and_keeps_the_old(shell, tmp_path):
+def test_the_database_file_is_never_changed_by_the_tool(shell, tmp_path):
+    before = _db_md5(shell)
     _converted(shell, tmp_path)
-    data = shell.base / "data"
-    (data / "market_data").mkdir()
-    (data / "market_data/universe.json").write_text('{"old": true}')
-    old_md5 = hashlib.md5((data / "finaethrex.db").read_bytes()).hexdigest()
-    db, market = _data_inputs(tmp_path)
-    _deployer(shell, "20261208T200000Z").data(db, market, None)
-    assert hashlib.md5((data / "finaethrex.db").read_bytes()).hexdigest() == db[1]
-    assert (data / "finaethrex.db.prev-20261208T200000Z").exists()
-    assert not (data / "finaethrex.db-wal").exists() and not (data / "finaethrex.db-shm").exists()
-    assert json.loads((data / "market_data/universe.json").read_text()) == {"new": True}
-    assert (data / "market_data.prev-20261208T200000Z/universe.json").exists()
-    prev = data / "finaethrex.db.prev-20261208T200000Z"
-    assert old_md5 != db[1] and prev.stat().st_size > 0
-    assert not list(data.glob("*.incoming-*"))
-
-
-def test_unhealthy_data_is_put_back(shell, tmp_path):
-    _converted(shell, tmp_path)
-    data = shell.base / "data"
-    (data / "market_data").mkdir()
-    (data / "market_data/universe.json").write_text('{"old": true}')
-    db, market = _data_inputs(tmp_path)
-    (shell.base / f"unhealthy-{LIVE}").touch()
-    with pytest.raises(deploy.DeployError, match="previous data back"):
-        _deployer(shell, "20261208T200000Z").data(db, market, None)
-    assert hashlib.md5((data / "finaethrex.db").read_bytes()).hexdigest() != db[1]
-    assert (data / "finaethrex.db.failed-20261208T200000Z").exists()
-    assert json.loads((data / "market_data/universe.json").read_text()) == {"old": True}
-    assert (data / "market_data.failed-20261208T200000Z").is_dir()
+    archive, digest = _archive(tmp_path, NEW)
+    _deployer(shell, "20261208T200100Z").code(NEW, archive, digest)
+    _deployer(shell, "20261208T200200Z").rollback()
+    assert _db_md5(shell) == before
+    # readers of a WAL-mode file may leave an empty -wal and a -shm; nothing else appears
+    names = {p.name for p in (shell.base / "data").iterdir()}
+    assert names <= {"finaethrex.db", "finaethrex.db-wal", "finaethrex.db-shm"}
+    wal = shell.base / "data/finaethrex.db-wal"
+    assert not wal.exists() or wal.stat().st_size == 0
 
 
 def test_convert_puts_the_folder_back_when_the_restart_fails(shell, tmp_path):
@@ -298,158 +271,18 @@ def test_convert_puts_the_folder_back_when_the_restart_fails(shell, tmp_path):
     assert not (shell.base / "app.new").exists()
 
 
-def test_restore_db_stages_then_swaps_the_files(shell, tmp_path):
-    _converted(shell, tmp_path)
-    data = shell.base / "data"
-    backup = shell.base / "backups/kept.db"
-    backup.parent.mkdir(exist_ok=True)
-    _db(backup)
-    (data / "finaethrex.db-wal").write_bytes(b"junk")  # a side file travels with its database
-    live = hashlib.md5((data / "finaethrex.db").read_bytes()).hexdigest()
-    _deployer(shell, "20261208T200000Z").restore_db("/opt/finaethrex/backups/kept.db", MIGRATIONS)
-    stamp = "20261208T200000Z"
-    # the copy is checkpointed on the way in, so compare what it holds, not its bytes
-    with sqlite3.connect(f"file:{data / 'finaethrex.db'}?mode=ro", uri=True) as check:
-        assert check.execute("select max(version) from schema_migrations").fetchone()[0] == (
-            MIGRATIONS
+def test_convert_puts_the_folder_back_when_the_second_rename_fails(shell, tmp_path):
+    live_archive, _ = _archive(tmp_path, LIVE)
+    listing = tmp_path / "manifest.md5"
+    listing.write_text(deploy.manifest(live_archive))
+    shell.fail_mv("/opt/finaethrex/app.new /opt/finaethrex/app")
+    with pytest.raises(deploy.DeployError, match="original folder again"):
+        _deployer(shell, "20261208T200000Z").convert(
+            LIVE, listing, hashlib.md5(listing.read_bytes()).hexdigest()
         )
-    assert hashlib.md5((data / "finaethrex.db").read_bytes()).hexdigest() != live
-    assert hashlib.md5((data / f"finaethrex.db.replaced-{stamp}").read_bytes()).hexdigest() == live
-    assert (data / f"finaethrex.db.replaced-{stamp}-wal").read_bytes() == b"junk"
-    assert backup.exists() and not list(data.glob("*.incoming-*"))
-    with sqlite3.connect(data / "finaethrex.db") as check:
-        assert check.execute("pragma integrity_check").fetchone()[0] == "ok"
-
-
-def test_a_backup_at_the_wrong_migration_leaves_everything_running(shell, tmp_path):
-    _converted(shell, tmp_path)
-    backup = shell.base / "backups/old.db"
-    backup.parent.mkdir(exist_ok=True)
-    conn = connect(backup)
-    migrate(conn, datetime(2026, 12, 1, tzinfo=UTC), load_migrations()[:10])
-    conn.close()
-    stops = shell.log.read_text().count("stop")
-    with pytest.raises(deploy.DeployError, match="migration 10"):
-        _deployer(shell, "20261208T200000Z").restore_db("/opt/finaethrex/backups/old.db", 12)
-    assert shell.log.read_text().count("stop") == stops
-    assert not list((shell.base / "data").glob("*.incoming-*"))
-
-
-# round 2 of the review: every failure point leaves the live database whole --------------
-
-STAMP = "20261208T200000Z"
-
-
-def _live_with_pending_wal(shell, tmp_path) -> dict[str, str]:
-    """Make the server's live database a WAL-mode file whose last commit is only in its
-    -wal (as a running service leaves it); return the md5 of the main file and -wal."""
-    work = tmp_path / "live-src"
-    work.mkdir()
-    _db(work / "live.db")
-    conn = sqlite3.connect(work / "live.db")
-    conn.execute("pragma wal_autocheckpoint=0")
-    conn.execute("create table marker (x)")
-    conn.execute("insert into marker values ('only in the wal')")
-    conn.commit()
-    data = shell.base / "data"
-    for suffix in ("", "-wal"):
-        shutil.copyfile(work / f"live.db{suffix}", data / f"finaethrex.db{suffix}")
-    conn.close()
-    (data / "finaethrex.db-shm").unlink(missing_ok=True)
-    return {
-        s: hashlib.md5((data / f"finaethrex.db{s}").read_bytes()).hexdigest() for s in ("", "-wal")
-    }
-
-
-def _assert_live_intact(shell, sums):
-    data = shell.base / "data"
-    for suffix, digest in sums.items():
-        assert hashlib.md5((data / f"finaethrex.db{suffix}").read_bytes()).hexdigest() == digest
-    with sqlite3.connect(f"file:{data / 'finaethrex.db'}?mode=ro", uri=True) as check:
-        assert check.execute("select x from marker").fetchone() == ("only in the wal",)
-    assert not list(data.glob("*.incoming-*"))
-
-
-def _backup(shell) -> str:
-    folder = shell.base / "backups"
-    folder.mkdir(exist_ok=True)
-    _db(folder / "kept.db")
-    return "/opt/finaethrex/backups/kept.db"
-
-
-DB_ = "/opt/finaethrex/data/finaethrex.db"
-
-
-@pytest.mark.parametrize(
-    "fault",
-    [
-        ("systemctl", "stop"),
-        ("mv", f"{DB_} {DB_}.replaced-{STAMP}"),  # the main file is not set aside
-        ("mv", f"{DB_}-wal {DB_}.replaced-{STAMP}-wal"),  # main aside, -wal not
-        ("mv", f"{DB_}.incoming-{STAMP} {DB_}"),  # the copy is not moved in
-    ],
-)
-def test_a_restore_that_fails_at_any_step_leaves_the_live_database_whole(shell, tmp_path, fault):
-    _converted(shell, tmp_path)
-    sums = _live_with_pending_wal(shell, tmp_path)
-    source = _backup(shell)
-    kind, what = fault
-    shell.fail_systemctl(what) if kind == "systemctl" else shell.fail_mv(what)
-    with pytest.raises(deploy.DeployError):
-        _deployer(shell, STAMP).restore_db(source, MIGRATIONS)
-    _assert_live_intact(shell, sums)
-    assert shell.last_systemctl() == "start finaethrex"
-
-
-def test_a_restore_whose_start_fails_puts_the_live_database_back(shell, tmp_path):
-    _converted(shell, tmp_path)
-    sums = _live_with_pending_wal(shell, tmp_path)
-    shell.fail_systemctl("start")
-    with pytest.raises(deploy.DeployError, match="put back"):
-        _deployer(shell, STAMP).restore_db(_backup(shell), MIGRATIONS)
-    _assert_live_intact(shell, sums)
-    assert (shell.base / f"data/finaethrex.db.failed-restore-{STAMP}").exists()
-    assert shell.last_systemctl() == "start finaethrex"
-
-
-def test_an_unhealthy_rollback_with_a_restore_puts_the_live_database_back(shell, tmp_path):
-    _converted(shell, tmp_path)
-    archive, digest = _archive(tmp_path, NEW)
-    _deployer(shell, "20261208T195000Z").code(NEW, archive, digest)
-    sums = _live_with_pending_wal(shell, tmp_path)
-    (shell.base / f"unhealthy-{LIVE}").touch()  # the previous release does not come up
-    with pytest.raises(deploy.DeployError, match=f"switched back to {NEW}"):
-        _deployer(shell, STAMP).rollback(_backup(shell))
-    _assert_live_intact(shell, sums)
-    assert (_link(shell, "app"), _link(shell, "previous")) == (NEW, LIVE)
-
-
-def test_restoring_a_kept_file_keeps_the_commits_in_its_wal(shell, tmp_path):
-    _converted(shell, tmp_path)
-    _live_with_pending_wal(shell, tmp_path)
-    data = shell.base / "data"
-    kept = "finaethrex.db.replaced-20261201T100000Z"
-    for suffix in ("", "-wal"):
-        shutil.copyfile(data / f"finaethrex.db{suffix}", data / f"{kept}{suffix}")
-    _db(tmp_path / "other.db")
-    for suffix in ("", "-wal", "-shm"):
-        (data / f"finaethrex.db{suffix}").unlink(missing_ok=True)
-    shutil.copyfile(tmp_path / "other.db", data / "finaethrex.db")
-    _deployer(shell, STAMP).restore_db(f"/opt/finaethrex/data/{kept}", MIGRATIONS)
-    with sqlite3.connect(f"file:{data / 'finaethrex.db'}?mode=ro", uri=True) as check:
-        assert check.execute("select x from marker").fetchone() == ("only in the wal",)
-    assert (data / f"{kept}-wal").exists()  # the kept pair is left as it was
-
-
-def test_a_symlinked_restore_source_is_refused(shell, tmp_path):
-    _converted(shell, tmp_path)
-    folder = shell.base / "backups"
-    folder.mkdir(exist_ok=True)
-    (folder / "link.db").symlink_to(shell.base / "data/finaethrex.db")
-    with pytest.raises(deploy.DeployError):
-        _deployer(shell, STAMP).restore_db("/opt/finaethrex/backups/link.db", MIGRATIONS)
-    assert not (shell.base / f"data/finaethrex.db.replaced-{STAMP}").exists()
-    assert "stop" not in shell.last_systemctl()
+    app = shell.base / "app"
+    assert app.is_dir() and not app.is_symlink() and (app / "pyproject.toml").exists()
+    assert shell.last_systemctl() == "restart finaethrex"
 
 
 def test_a_failed_app_rename_leaves_previous_as_it_was(shell, tmp_path):
@@ -458,37 +291,14 @@ def test_a_failed_app_rename_leaves_previous_as_it_was(shell, tmp_path):
     _deployer(shell, "20261208T195000Z").code(NEW, archive, digest)
     shell.fail_mv("/opt/finaethrex/app.new /opt/finaethrex/app")
     with pytest.raises(deploy.DeployError):
-        _deployer(shell, STAMP).switch(LIVE, NEW)
+        _deployer(shell, "20261208T200000Z").switch(LIVE, NEW)
     assert (_link(shell, "app"), _link(shell, "previous")) == (NEW, LIVE)
     assert not (shell.base / "app.new").exists()
 
 
-@pytest.mark.parametrize(
-    "fault",
-    [
-        ("systemctl", "stop"),
-        ("mv", f"{DB_} {DB_}.prev-{STAMP}"),
-        ("mv", f"{DB_}.incoming-{STAMP} {DB_}"),
-        ("mv", "/opt/finaethrex/data/market_data /opt/finaethrex/data/market_data.prev-"),
-        ("mv", f"/opt/finaethrex/data/market_data.new-{STAMP} /opt/finaethrex/data/market_data"),
-        ("systemctl", "start"),
-    ],
-)
-def test_a_data_deploy_that_fails_at_any_step_leaves_the_live_files(shell, tmp_path, fault):
+def test_each_release_carries_its_commit(shell, tmp_path):
     _converted(shell, tmp_path)
-    data = shell.base / "data"
-    (data / "market_data").mkdir()
-    (data / "market_data/universe.json").write_text('{"old": true}')
-    live = hashlib.md5((data / "finaethrex.db").read_bytes()).hexdigest()
-    db, market = _data_inputs(tmp_path)
-    kind, what = fault
-    shell.fail_systemctl(what) if kind == "systemctl" else shell.fail_mv(what)
-    with pytest.raises(deploy.DeployError):
-        _deployer(shell, STAMP).data(db, market, None)
-    # the live database may have been checkpointed (same data, other bytes): compare rows
-    assert hashlib.md5((data / "finaethrex.db").read_bytes()).hexdigest() != db[1] or live == db[1]
-    with sqlite3.connect(f"file:{data / 'finaethrex.db'}?mode=ro", uri=True) as check:
-        assert check.execute("select max(version) from schema_migrations").fetchone()[0]
-    assert json.loads((data / "market_data/universe.json").read_text()) == {"old": True}
-    assert not list(data.glob("*.incoming-*")) and not list(data.glob("market_data.new-*"))
-    assert shell.last_systemctl() == "start finaethrex"
+    archive, digest = _archive(tmp_path, NEW)
+    _deployer(shell, "20261208T200100Z").code(NEW, archive, digest)
+    for sha in (LIVE, NEW):
+        assert (shell.base / f"releases/{sha}/VERSION").read_text() == f"{sha}\n"

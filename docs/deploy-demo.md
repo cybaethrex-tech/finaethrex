@@ -54,13 +54,15 @@ sudo install -d -o finaethrex -g finaethrex -m 750 /opt/finaethrex/data
 
 Code is deployed from your machine with `scripts/deploy.py`, from the merged `main`, with
 no GitHub credentials on the server. The host and key are given on the command line each
-time; nothing about the server is stored in the repository.
+time; nothing about the server is stored in the repository. The tool deploys code only:
+it never moves, replaces or restores the database and never deploys market data
+(section 4 does those by hand).
 
 ```
 /opt/finaethrex/
   app -> releases/<sha>          the live release (the service runs from here)
   previous -> releases/<sha>     the release before it, for rollback
-  releases/<sha>/                one folder per commit: the code and its own .venv
+  releases/<sha>/                one folder per commit: the code, its .venv, VERSION
   data/finaethrex.db             the database (and market_data/)
   backups/                       dated database backups
 ```
@@ -75,44 +77,37 @@ first. A real run, in order, stopping at the first failure:
 
 1. `git archive` of the commit into a new folder under `deploy-work/` (gitignored; never
    `/tmp`), uploaded and checked by md5 on the server.
-2. Unpacked into `releases/<sha>`, beside the running release, which is not touched. The
-   venv is installed there as the `finaethrex` user, in its own shell (`/opt/finaethrex`
-   is mode 750: a `cd` there as `ubuntu` fails). Only the app: not `[dev]`, not
-   `[yfinance]`.
-3. Checked with the release's own interpreter: `python -m finaethrex.api.main --help`
-   must offer `--read-only`, the backup module must import, and the new code must know
-   the database's migration (a database that cannot be read stops the deploy here).
+2. Unpacked into `releases/<sha>`, beside the running release, which is not touched, with
+   a `VERSION` file holding the commit. The venv is installed there as the `finaethrex`
+   user, in its own shell (`/opt/finaethrex` is mode 750: a `cd` there as `ubuntu`
+   fails). Only the app: not `[dev]`, not `[yfinance]`.
+3. Checked with the release's own interpreter: `python -m finaethrex.api.main --help` must
+   offer `--read-only`, the backup module must import, `VERSION` must name the commit,
+   and the new code must know the database's migration (a database that cannot be read
+   stops the deploy here).
 4. The database is backed up with the installed `finaethrex-backup`, which must print
-   `backup ok`. This is the last step before the switch, so the backup is as recent as
-   it can be. The backup's path and migration are written to
-   `releases/<sha>/.deploy.json`.
+   `backup ok` (it only reads the database and writes a copy into `backups/`). This is
+   the last step before the switch, so the backup is as recent as it can be. Its path
+   and migration are written to `releases/<sha>/.deploy.json`.
 5. `previous` and then `app` are switched, each by renaming a new link over the old one
    (`ln -s` to a temporary name, `mv -T`), so `app` always points at a whole release. If
-   `app` cannot be switched, `previous` is put back as it was in the same command.
-   Then `systemctl restart finaethrex`, and `/healthz` must answer `ok` with the new
-   commit as its version (within a minute).
+   `app` cannot be switched, `previous` is put back as it was in the same command. Then
+   `systemctl restart finaethrex` and the check, over SSH on the server, for up to a
+   minute: `systemctl is-active finaethrex` says `active`, `curl` of
+   `http://127.0.0.1:8000/login` answers 200, and `app/VERSION` is the new commit.
 6. Old releases are removed, keeping `--keep` (default 3), never the live or previous one.
 
 If anything fails before step 5, nothing was switched and the old release still runs.
-If step 5 fails, the tool switches `app` back, and restarts the old release. If the
-database's migration is a number other than the one the backup was made at, the new code
-migrated it (the old code would refuse it), so the tool restores the backup: it first
-copies the backup (and its `-wal`, if it has one) in beside the live file, checkpoints
-the copy so it is whole on its own, and checks its migration (nothing is stopped yet),
-then stops the service, sets the migrated file aside (`finaethrex.db.replaced-<time>`,
-with its `-wal`/`-shm`), moves the copy in and starts again. If any step fails, the
-tool works out from the files on the server how far it got: the database that was live
-goes back with its own `-wal`/`-shm` (never another file's), anything it had moved in
-goes to `.failed-restore-<time>`, and the service is started. If
-the database cannot be read at all (locked, say), that is not proof of a migration: the
-tool restores nothing, restarts the old release and names the backup for you to decide.
-It ends by saying which release is live and whether the database was restored.
 
-`/healthz` answers `{"status": "ok", "version": "<commit>"}` without a login and shows
-nothing else; it answers 503 if the database does not open at the migration the code
-expects. The commit comes from `git archive` (`export-subst` on
-`src/finaethrex/api/health.py`). Releases from before it (7a94638) answer with a
-redirect to `/login`; for them the tool checks that `/login` answers instead.
+If the check in step 5 fails, the tool reads the database's migration:
+
+- if the old release knows it (no migration ran, or none the old code lacks), it
+  switches `app` back, restarts, checks again and says whether the old release is live;
+- otherwise (the new code migrated the database, or it cannot be read), it **leaves the
+  new release linked and restores nothing**: the old code would refuse a database at a
+  migration it does not know, so switching back could not bring the site up either. It
+  prints the backup's path and migration and the manual steps: put the backup back as
+  in section 4, "Putting the previous database back", then `rollback`.
 
 **Once, to start using release folders** (`convert`): the server deployed before this
 tool has a plain `/opt/finaethrex/app` folder, at commit `7a94638`. This turns it into the
@@ -124,53 +119,119 @@ python scripts/deploy.py --host <server-ip> --key <key>.pem convert --commit 7a9
 ```
 
 It checks every file of `7a94638` against the live folder by md5 (and stops if one
-differs), copies the folder to `releases/<full sha>` with `cp -a`, checks it with the
-copy's own interpreter, backs up
-the database, then makes `app` a link to the copy and keeps the folder as
-`/opt/finaethrex/app.pre-release-<time>`. A folder cannot be renamed over by a link, so
-there are two renames a moment apart; the running service is not affected, as its files
-are already open. It then restarts and checks `/login`; if that fails it puts the folder
-back (also if the second rename or the restart fails), and starts the service. Delete
-`app.pre-release-<time>` by hand once the next code deploy has worked. (The
-copied venv's scripts start `/opt/finaethrex/app/.venv/bin/python`, which is that
-release's own while `app` points at it, as it does whenever it is live.)
+differs), copies the folder to `releases/<full sha>` with `cp -a`, writes its `VERSION`,
+checks it with the copy's own interpreter, backs up the database, then makes `app` a
+link to the copy and keeps the folder as `/opt/finaethrex/app.pre-release-<time>`. A
+folder cannot be renamed over by a link, so there are two renames a moment apart; the
+running service is not affected, as its files are already open. It then restarts and
+checks as in step 5; if that, the second rename or the restart fails, it puts the folder
+back and restarts. Delete `app.pre-release-<time>` by hand once the next code deploy has
+worked. (The copied venv's scripts start `/opt/finaethrex/app/.venv/bin/python`, which
+is that release's own while `app` points at it, as it does whenever it is live.)
 
 A new server has no `app` yet: install it once by hand as in this section at commit
 7a94638 (`git show 7a94638:docs/deploy-demo.md`), finish sections 4 to 8, then `convert`.
 
 ## 4. Data
 
+The database and `market_data` are replaced by hand, never by the deploy tool. Follow
+these steps exactly. Two rules come from the 8 Dec 2026 deploys, when an older copy left
+in `/tmp` (at migration 10) was uploaded instead of the new one, migration 0011 failed
+and the service did not start: build each copy in a new dated folder of your own, never
+`/tmp`; and compare checksums at both ends before anything on the server is stopped.
+
+On your machine (`T` is the time, so every run gets a new folder):
+
 ```bash
-python scripts/deploy.py --host <server-ip> --key <key>.pem data \
-  --db finaethrex-real.db --market-data market_data
+T=$(date -u +%Y%m%dT%H%M%SZ); W=deploy-work/data-$T; mkdir -p "$W"   # gitignored
+python - "$W/finaethrex.db" <<'PY'
+import sqlite3, sys
+src = sqlite3.connect("file:finaethrex-real.db?mode=ro", uri=True)
+dst = sqlite3.connect(sys.argv[1])
+src.backup(dst)                      # includes changes still in the write-ahead log
+dst.execute("pragma journal_mode=delete")
+for name, c in (("source", src), ("copy", dst)):
+    print(name, c.execute("pragma integrity_check").fetchone()[0],
+          "migration", c.execute("select max(version) from schema_migrations").fetchone()[0],
+          "runs", c.execute("select count(*) from runs").fetchone()[0])
+PY
+tar -czf "$W/market_data.tgz" market_data
+md5sum "$W/finaethrex.db" "$W/market_data.tgz"
 ```
 
-Either option can be given alone. On your machine the database is copied with SQLite's
-backup (it includes changes still in the write-ahead log; a plain `cp` of a database in
-use can miss them), opened read-only, into a new folder under `deploy-work/` (or
-`--work`, never under `/tmp`: on 8 Dec 2026 an older copy left in `/tmp`, at migration
-10, was uploaded instead of the new one, migration 0011 failed and the service did not
-start). The copy must pass `integrity_check` and match the source's migration and run
-count, and its migration must equal the newest migration of the live release (otherwise
-nothing is uploaded; `--expect-migration` overrides). Your own database is not touched.
-
-On the server, in order: the upload's md5 must equal the local one (checked again after
-it is copied beside the live database, and its migration and run count read there), all
-before the service is stopped. Then: stop; back up the live database
-(`finaethrex-backup`); checkpoint it and leave WAL mode, then remove its `-wal`/`-shm`;
-keep it as `finaethrex.db.prev-<time>`; rename the new one into place and read its
-migration and run count again; the same for `market_data` (the old folder is kept as
-`market_data.prev-<time>`); start; check. If the check fails, the new files are set aside
-as `.failed-<time>`, the previous ones are put back and the service started again; what
-to move is read from the files on the server (so a step that failed half-way, or a lost
-connection, is handled), each step is tried even if one before it fails, and the tool
-lists any that did. The
-newest `--keep` `.prev-` files are kept.
+Both lines must say `ok`, with the same migration and run count; the migration must be
+the newest one in the live release (`ls /opt/finaethrex/app/src/finaethrex/store/migrations`
+on the server, or `scripts/deploy.py ... status`). Your own database is opened read-only
+and not touched.
 
 `market_data` must come from an importer that writes each symbol's market (US market
 data, PR #24 on): an older folder is refused by the loader with "is missing market".
 Import again first: `python -m finaethrex.data.importer --universe ftse100 --universe us
 --out market_data --replace`.
+
+Upload to temporary names and compare the checksums on the server with the ones printed
+above. **They must match before you go on; if not, stop: nothing has changed yet.**
+
+```bash
+scp -i <key>.pem "$W/finaethrex.db" ubuntu@<server-ip>:finaethrex-$T.db
+scp -i <key>.pem "$W/market_data.tgz" ubuntu@<server-ip>:market_data-$T.tgz
+ssh -i <key>.pem ubuntu@<server-ip> "md5sum finaethrex-$T.db market_data-$T.tgz"
+```
+
+Then on the server (`ssh -i <key>.pem ubuntu@<server-ip>`, and set `T` to the same value):
+
+```bash
+D=/opt/finaethrex/data
+# 1. Back up with the installed command; it must print "backup ok".
+sudo -u finaethrex /opt/finaethrex/app/.venv/bin/finaethrex-backup \
+  --db $D/finaethrex.db --dest /opt/finaethrex/backups
+# 2. Stop, and keep the previous database (with its -wal/-shm, together) and market data.
+sudo systemctl stop finaethrex
+for s in '' -wal -shm; do if sudo test -e $D/finaethrex.db$s; then
+  sudo mv -T $D/finaethrex.db$s $D/finaethrex.db.prev-$T$s; fi; done
+sudo mv -T $D/market_data $D/market_data.prev-$T
+# 3. Install; nothing may be left at finaethrex.db-wal/-shm (step 2 moved them).
+sudo install -o finaethrex -g finaethrex -m 640 ~/finaethrex-$T.db $D/finaethrex.db
+sudo install -d -o finaethrex -g finaethrex -m 750 $D/market_data
+sudo tar -C $D/market_data --strip-components=1 --no-same-owner -xzf ~/market_data-$T.tgz
+sudo chown -R finaethrex:finaethrex $D/market_data
+# 4. Check the installed copy: the migration and run count printed on your machine.
+sudo md5sum $D/finaethrex.db
+sudo -u finaethrex python3 -c 'import sqlite3; c = sqlite3.connect("file:/opt/finaethrex/data/finaethrex.db?mode=ro", uri=True); print(c.execute("select max(version) from schema_migrations").fetchone()[0], c.execute("select count(*) from runs").fetchone()[0])'
+# 5. Start, and check as in section 8.
+sudo systemctl start finaethrex
+systemctl is-active finaethrex && curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/login
+rm ~/finaethrex-$T.db ~/market_data-$T.tgz
+```
+
+If step 4 does not print the same migration and run count, or step 5 does not answer
+`active` and 200, put the previous files back:
+
+**Putting the previous database back** (also after a code deploy whose new release
+migrated the database; then the file is the backup the deploy printed, and you finish
+with `scripts/deploy.py ... rollback`):
+
+```bash
+sudo systemctl stop finaethrex
+# Set the current one aside with its -wal/-shm, together.
+F=$(date -u +%Y%m%dT%H%M%SZ)
+for s in '' -wal -shm; do if sudo test -e $D/finaethrex.db$s; then
+  sudo mv -T $D/finaethrex.db$s $D/finaethrex.db.failed-$F$s; fi; done
+# Either the kept previous file and its own -wal/-shm, moved back together:
+for s in '' -wal -shm; do if sudo test -e $D/finaethrex.db.prev-$T$s; then
+  sudo mv -T $D/finaethrex.db.prev-$T$s $D/finaethrex.db$s; fi; done
+# or a backup from /opt/finaethrex/backups (a whole file, no -wal), copied in:
+#   sudo install -o finaethrex -g finaethrex -m 640 /opt/finaethrex/backups/<file>.db $D/finaethrex.db
+# Market data, if it was replaced:
+sudo mv -T $D/market_data $D/market_data.failed-$F && sudo mv -T $D/market_data.prev-$T $D/market_data
+# Check the migration as in step 4, then start and check.
+sudo systemctl start finaethrex
+```
+
+Never put a database file next to a `-wal` or `-shm` that belongs to another file: move
+each file with its own side files, and nothing else. Delete the `.prev-`/`.failed-`
+files once the new data has run for a while. Restoring from the dated backups is also
+in [backup-and-restore.md](backup-and-restore.md).
 
 ## 5. Account
 
@@ -271,16 +332,15 @@ proposal shows Approve or Reject.
 
 ## 9. Updating
 
-Use `scripts/deploy.py` (section 3); don't type the steps by hand. In the 8 Dec 2026
-deploys the site went down twice: a hand-typed `cd /opt/finaethrex/app` ran as `ubuntu`,
-failed, and skipped the install after the old code had been deleted; and a stale
-database copy was uploaded. The tool installs beside the live release, checks the upload
-by md5, and switches back on a failed check.
+Code: use `scripts/deploy.py` (section 3); don't type the steps by hand. Data: follow
+section 4 exactly, as written. In the 8 Dec 2026 deploys the site went down twice: a
+hand-typed `cd /opt/finaethrex/app` ran as `ubuntu`, failed, and skipped the install
+after the old code had been deleted; and a stale database copy from `/tmp` was uploaded.
 
 1. `--dry-run` first, and read what it will run.
 2. Code: `python scripts/deploy.py --host <server-ip> --key <key>.pem code --commit
    origin/main`. It backs up the database itself and must end with `DONE`.
-3. Data: `... data --db finaethrex-real.db --market-data market_data`.
+3. Data, if needed: section 4.
 4. The checks in section 8.
 
 Going back to the previous release, by hand:
@@ -289,19 +349,12 @@ Going back to the previous release, by hand:
 python scripts/deploy.py --host <server-ip> --key <key>.pem rollback
 ```
 
-It refuses if the database is at a migration the previous release does not know (or
-cannot be read); then give the backup made just before the current release went live
-(its path is in `/opt/finaethrex/releases/<sha>/.deploy.json`, and the deploy printed
-it): `rollback --restore-db /opt/finaethrex/backups/<file>.db`. Only a `.db` file in
-`backups/` or a kept `data/finaethrex.db.prev-<time>` / `.replaced-<time>` is accepted,
-never the live database, nor a link (checked on the server). Everything is checked
-before the switch (the file exists, it is copied in beside the live one with its `-wal`
-and checkpointed, and its migration is one the previous release knows); the live
-database is not read, since it may be why you restore. If anything fails after the
-switch, including the health check, the tool puts the database that was live back and
-switches back. `status` shows the links, the
-releases and the database's migration, and changes nothing. Restoring by hand is in
-[backup-and-restore.md](backup-and-restore.md).
+It refuses if the database is at a migration the previous release does not know, or
+cannot be read; then put back the backup made just before the current release went live
+(its path is in `/opt/finaethrex/releases/<sha>/.deploy.json`, and the deploy printed it)
+as in section 4, "Putting the previous database back", and run `rollback` again. If the
+previous release does not come up, the tool switches back. `status` shows the links, the
+releases and the database's migration, and changes nothing.
 
 ## 10. Teardown
 

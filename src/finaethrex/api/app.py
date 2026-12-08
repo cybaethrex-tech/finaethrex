@@ -7,7 +7,6 @@ There is no route that changes the trading mode; the banner only shows it.
 
 from __future__ import annotations
 
-import asyncio
 import ipaddress
 import json
 import logging
@@ -24,15 +23,14 @@ from urllib.parse import urlencode, urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
-from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from finaethrex.account import AccountProvider
-from finaethrex.api import decisions, health, holdings, pages, queries, workspace
+from finaethrex.api import decisions, holdings, pages, queries, workspace
 from finaethrex.api import format as fmt
 from finaethrex.api.clock import Clock
 from finaethrex.api.decisions import BadText, Result, clean_text
@@ -364,8 +362,7 @@ def create_app(
         session = deps.sessions.get(request.cookies.get(SESSION_COOKIE))
         request.state.session = session
         path = request.url.path
-        # /healthz: the deploy check; it shows only "ok" or not and the version, no data.
-        public = path in ("/login", "/favicon.ico", "/healthz") or path.startswith("/static/")
+        public = path in ("/login", "/favicon.ico") or path.startswith("/static/")
         if request.method not in ("GET", "HEAD"):
             if not deps.sessions.enabled:
                 return page_error(
@@ -462,23 +459,6 @@ def create_app(
     async def favicon():
         # Browsers ask for it on every page; answer here rather than redirect to /login.
         return _secure(Response(status_code=204))
-
-    @app.get("/healthz")
-    async def healthz():
-        """For the deploy tool, without a login: only "ok" (200) or not (503) and the
-        version. The reason for a failure is not shown. The probe runs off the event
-        loop, with its own read-only connection (not the store's lock) and a timeout."""
-        try:
-            ok = await asyncio.wait_for(
-                run_in_threadpool(health.database_ok, deps.db_path, deps.store.conn, lock),
-                timeout=health.TIMEOUT,
-            )
-        except TimeoutError:
-            ok = False
-        if not ok:
-            health.warn_failure()
-            return JSONResponse({"status": "unavailable"}, status_code=503)
-        return JSONResponse({"status": "ok", "version": health.version()})
 
     @app.post("/login")
     async def login(request: Request):
