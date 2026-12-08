@@ -934,8 +934,10 @@ class Store:
                 f"order symbol {values['symbol']!r} does not match the analysis "
                 f"symbol {analysis['symbol']!r}"
             )
-        held, market = self.holding_market(values["symbol"])
-        if values["intent"] == "exit" and held and market != candidate["market"]:
+        held, market = (
+            self.holding_market(values["symbol"]) if values["intent"] == "exit" else (False, None)
+        )
+        if held and market != candidate["market"]:
             # The review candidate takes the holding's market (held_candidate), so this
             # means it was built from somewhere else: refuse rather than pick one.
             where = "with no market" if market is None else f"in the {market} market"
@@ -1058,7 +1060,7 @@ class Store:
         The same snapshot and the same reading as the 0012 trigger."""
         row = _row(
             self.conn,
-            "SELECT positions_json FROM account_snapshots ORDER BY taken_at DESC, id DESC",
+            "SELECT positions_json FROM account_snapshots ORDER BY taken_at DESC, id DESC LIMIT 1",
         )
         for p in [] if row is None else decode_json(row["positions_json"]):
             if p["symbol"] == symbol:
@@ -1319,7 +1321,8 @@ class Store:
             raise StoreError("a market correction needs who made it")
         row = _row(
             self.conn,
-            "SELECT positions_json FROM account_snapshots ORDER BY taken_at DESC, id DESC",
+            "SELECT taken_at, positions_json FROM account_snapshots"
+            " ORDER BY taken_at DESC, id DESC LIMIT 1",
         )
         held = [] if row is None else decode_json(row["positions_json"])
         holding = next((p for p in held if p["symbol"] == symbol), None)
@@ -1329,12 +1332,19 @@ class Store:
             check_listing(symbol, market, holding["currency"], f"correction of {symbol}")
         except MarketError as exc:
             raise StoreError(str(exc)) from exc
+        # The market in force: a correction newer than the snapshot, else the snapshot's.
+        newer = _row(
+            self.conn,
+            "SELECT new_market FROM holding_market_corrections"
+            " WHERE symbol = ? AND corrected_at > ? ORDER BY corrected_at DESC, id DESC LIMIT 1",
+            (symbol, row["taken_at"]),
+        )
         row_id = self._insert(
             "holding_market_corrections",
             {
                 "symbol": symbol,
                 "currency": holding["currency"],
-                "old_market": holding.get("market"),
+                "old_market": holding.get("market") if newer is None else newer["new_market"],
                 "new_market": market,
                 "reason": reason.strip(),
                 "who": who.strip(),

@@ -82,3 +82,11 @@ def test_a_manual_exit_of_a_holding_with_no_market_is_still_proposed(store, tmp_
     assert t.proposal.market is None
     assert t.proposal.order.qty == 5
     assert store.latest_snapshot().without_market() == ("OLDCO",)
+
+
+def test_the_skip_text_covers_a_recorded_and_a_missing_market():
+    from finaethrex.api.reasons import SKIP
+
+    assert (
+        "the holding's recorded market does not match its review" in SKIP["holding_market_mismatch"]
+    )

@@ -23,7 +23,7 @@ from typing import Any
 
 from finaethrex.analyst.analyst import held_candidate
 from finaethrex.analyst.models import EvidencePack, Mode, PriceSummary, Subject
-from finaethrex.data.provider import DataError, DataProvider
+from finaethrex.data.provider import DataError, DataProvider, UnknownSymbol
 from finaethrex.markets import MarketError, check_listing
 from finaethrex.risk import Position
 from finaethrex.screener.calendar import TradingCalendar
@@ -135,28 +135,42 @@ def holding_markets(
     stored: Mapping[str, str | None],
     *,
     corrections: Mapping[str, str] | None = None,
-) -> dict[str, str | None]:
-    """Each holding's market, stamped once: the latest correction for it if there is one
-    (``corrections``, made by hand with finaethrex-correct-market), else the market the
-    previous snapshot stored (``stored``), else the data source's listing. A symbol the
-    data source does not list keeps that market, or None.
+) -> tuple[dict[str, str | None], tuple[str, ...]]:
+    """Each holding's market, and run notes. The market is stamped once:
 
-    Raises DataError, naming the correction command, if the data source lists a holding
-    in another market than that, or if the market does not fit the symbol and currency
-    (``markets.check_listing``): here, in the packs step, before any analyst call."""
+    * a correction (``corrections``, the latest per symbol, made by hand with
+      finaethrex-correct-market) is authoritative: it is used even when the data source
+      lists the symbol elsewhere, and that disagreement becomes a note;
+    * otherwise the market the previous snapshot stored (``stored``), which the data
+      source must agree with: if it lists the holding in another market this raises
+      DataError naming the correction command;
+    * otherwise the data source's listing. A symbol it does not list (UnknownSymbol)
+      keeps the stored market, or None. Any other DataError from it propagates.
+
+    Every market is checked against the symbol and currency (``markets.check_listing``)
+    here, in the packs step, before any analyst call."""
     corrections = corrections or {}
     out: dict[str, str | None] = {}
+    notes: list[str] = []
     for p in positions:
-        kept = corrections.get(p.symbol) or stored.get(p.symbol)
+        corrected = corrections.get(p.symbol)
+        kept = corrected or stored.get(p.symbol)
         try:
             listed = provider.market(p.symbol)
-        except DataError:  # not listed by the data source
+        except UnknownSymbol:  # not listed by the data source; any other error fails
             listed = None
         if kept is not None and listed is not None and listed != kept:
-            raise DataError(
-                f"{p.symbol} is held in the {kept} market but the data source lists it in "
-                f"{listed}. If the data source is right, record a correction: "
-                + CORRECT.format(symbol=p.symbol, market=listed)
+            if corrected is None:
+                raise DataError(
+                    f"{p.symbol} is held in the {kept} market but the data source lists it "
+                    f"in {listed}. Record a correction to the right market: if the data "
+                    f"source is right, --market {listed}; if the data source is wrong, "
+                    f"--market {kept}. A correction takes precedence over the data source: "
+                    + CORRECT.format(symbol=p.symbol, market="MARKET")
+                )
+            notes.append(
+                f"{p.symbol}: the recorded correction to {corrected} is used, but the data "
+                f"source lists it in {listed}"
             )
         market = kept or listed
         if market is not None:
@@ -168,7 +182,7 @@ def holding_markets(
                     + CORRECT.format(symbol=p.symbol, market="MARKET")
                 ) from exc
         out[p.symbol] = market
-    return out
+    return out, tuple(notes)
 
 
 def _unpriced(p: Position) -> Position:

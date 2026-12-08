@@ -40,6 +40,17 @@ def main(argv: Sequence[str] | None = None, *, clock: Callable[[], datetime] | N
     parser.add_argument("--who", default=None, help="who is correcting it (default: you)")
     args = parser.parse_args(argv)
     now = (clock or (lambda: datetime.now(UTC)))()
+    who = args.who
+    if who is None:
+        try:
+            who = getpass.getuser()
+        except (OSError, KeyError) as exc:
+            print(
+                f"refused: no user name to record as who made the correction ({exc}); "
+                "pass --who NAME. Nothing was written.",
+                file=sys.stderr,
+            )
+            return REFUSED
     if not args.db.is_file():
         print(f"refused: {args.db} does not exist", file=sys.stderr)
         return REFUSED
@@ -57,7 +68,7 @@ def main(argv: Sequence[str] | None = None, *, clock: Callable[[], datetime] | N
                     args.symbol,
                     args.market,
                     reason=args.reason,
-                    who=args.who or getpass.getuser(),
+                    who=who,
                     corrected_at=now,
                 )
         except StoreError as exc:

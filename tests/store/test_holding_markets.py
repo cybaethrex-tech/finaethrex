@@ -401,3 +401,36 @@ def test_corrections_are_append_only(store, sql):
     insert(store.conn, "holding_market_corrections", correction_row())
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         store.conn.execute(sql)
+
+
+def test_a_snapshot_still_hashes(store):
+    a = snapshot(store, (AAPL, XYZ), {"AAPL.US": "US", "XYZ": "LSE"})
+    assert hash(a) == hash(store.latest_snapshot())
+    assert a == store.latest_snapshot()
+
+
+def test_a_second_correction_before_the_next_run_records_the_first_as_the_old_market(store):
+    bad_snapshot(store, "XYZ", "GBP", "US")
+    store.add_market_correction("XYZ", "LSE", reason="a", who="w", corrected_at=at(5))
+    second = store.add_market_correction("XYZ", "LSE", reason="b", who="w", corrected_at=at(6))
+    assert second.old_market == "LSE"  # the correction in force, newer than the snapshot
+
+
+def test_a_correction_older_than_the_snapshot_is_not_the_old_market(store):
+    snapshot(store, (XYZ,), {"XYZ": None})
+    store.add_market_correction("XYZ", "LSE", reason="a", who="w", corrected_at=at(1))
+    snapshot(store, (XYZ,), {"XYZ": None}, 2)  # e.g. a later snapshot that stored none
+    c = store.add_market_correction("XYZ", "LSE", reason="b", who="w", corrected_at=at(3))
+    assert c.old_market is None
+
+
+def test_an_entry_does_not_read_the_holdings(store, monkeypatch):
+    def refuse(symbol):
+        raise AssertionError("an entry must not read the holdings")
+
+    monkeypatch.setattr(store, "holding_market", refuse)
+    run = store.start_run(at(1))
+    c = store.add_candidate(run.id, "XYZ", "GBP", {}, at(2), market="LSE")
+    assert (
+        store.add_proposal(add_analysis(store, c.id).id, fixture_order(), at(180)).market == "LSE"
+    )

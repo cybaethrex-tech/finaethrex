@@ -12,6 +12,7 @@ from decimal import Decimal
 import pytest
 
 from finaethrex.data import DataError, FileDataProvider
+from finaethrex.data.provider import UnknownSymbol
 from finaethrex.pipeline import StepFailed
 from finaethrex.risk import Position
 from finaethrex.store import RunStatus
@@ -114,7 +115,7 @@ def test_a_wrong_stored_market_is_put_right_by_a_correction_not_by_editing_the_d
         run(store, starting_cash=None)
     assert info.value.step == "packs"
     assert "finaethrex-correct-market" in info.value.error  # the way out is named
-    assert "--symbol WNDL --market LSE" in info.value.error
+    assert "--symbol WNDL" in info.value.error and "--market LSE" in info.value.error
 
     store.add_market_correction(
         "WNDL", "LSE", reason="London line", who="owner", corrected_at=T0 - timedelta(minutes=1)
@@ -142,7 +143,7 @@ class Unlisted(Relisted):
 
     def market(self, symbol: str) -> str:
         if symbol in self.markets:
-            raise DataError(f"{symbol}: no market")
+            raise UnknownSymbol(f"{symbol} is not in the market listing")
         return self.provider.market(symbol)
 
 
@@ -157,3 +158,51 @@ def test_a_priced_holding_with_no_market_is_not_reviewed_but_the_run_goes_on():
     )
     assert any("WNDL" in n and "no recorded market" in n for n in result.notes)
     assert store.latest_snapshot().without_market() == ("WNDL",)
+
+
+class Broken(Relisted):
+    """The market lookup fails for a reason other than an unknown symbol."""
+
+    def market(self, symbol: str) -> str:
+        if symbol in self.markets:
+            raise DataError("manifest.json could not be read")
+        return self.provider.market(symbol)
+
+
+def test_a_data_failure_on_a_holdings_market_fails_the_run():
+    store = holding((WNDL,), {"WNDL": "LSE"})
+    with pytest.raises(StepFailed) as info:
+        run(store, starting_cash=None, provider=Broken({"WNDL": "?"}))
+    assert info.value.step == "packs"
+    assert "could not be read" in info.value.error
+
+
+def test_a_correction_overrides_a_data_source_that_is_wrong():
+    """Stored LSE is right; the data source wrongly lists WNDL in US. Without a
+    correction the run fails; with one, the correction is used and the disagreement is
+    noted on the run."""
+    store = holding((WNDL,), {"WNDL": "LSE"})
+    wrong = Relisted({"WNDL": "US"})
+    with pytest.raises(StepFailed) as info:
+        run(store, starting_cash=None, provider=wrong)
+    assert info.value.step == "packs"
+    assert "if the data source is wrong" in info.value.error
+
+    store.add_market_correction(
+        "WNDL", "LSE", reason="Yahoo lists it as US", who="owner", corrected_at=T0
+    )
+    result = run(store, starting_cash=None, provider=wrong)
+    assert result.run.status is RunStatus.SUCCEEDED
+    assert store.latest_snapshot().markets == {"WNDL": "LSE"}
+    assert any(
+        "WNDL" in n and "LSE" in n and "data source lists it in US" in n for n in result.notes
+    )
+
+
+def test_every_holding_left_without_a_market_is_noted_stale_ones_too():
+    """GONE is unlisted, so unpriced and stale; it has no market. The run notes it, as
+    Home will list it from the snapshot."""
+    store = holding((GONE,), {"GONE": None})
+    result = run(store, starting_cash=None)
+    assert result.run.status is RunStatus.SUCCEEDED
+    assert any("GONE" in n and "no recorded market" in n for n in result.notes)

@@ -294,7 +294,8 @@ class AccountSnapshot:
     # for a holding in a snapshot written before 0012, or one whose market was never
     # stamped because the data source does not list it. Position has no market field,
     # so the gate and the account hash do not see it.
-    markets: dict[str, str | None] = field(default_factory=dict)
+    # Not hashed (a dict is not hashable), still compared: hash() works as before.
+    markets: dict[str, str | None] = field(default_factory=dict, hash=False)
 
     def without_market(self) -> tuple[str, ...]:
         """The held symbols with no recorded market, for Home's Action needed."""

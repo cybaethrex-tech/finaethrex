@@ -145,12 +145,15 @@ A second run for an as_of that already succeeded needs `--rerun`. If a step fail
 run is recorded as failed with the step and error, and nothing from it can be approved.
 Each holding carries its market in the account snapshot. A run keeps the stored market
 and fails at the packs step, before any analyst call, if the data source lists the
-holding in another market or the stored market does not fit the symbol. Snapshots are
+holding in another market or the stored market does not fit the symbol. A failure of the
+data source itself (not just "symbol not listed") also fails the run. Snapshots are
 append-only, so the way out is `finaethrex-correct-market` (also `python -m
 finaethrex.store.correct_market`): it records one correction with the old and new market,
 the reason and who made it (`--who`, default the current user), and refuses a market
-that does not fit the symbol or the holding's currency. The next run applies the latest
-correction and stamps the new snapshot with it. Corrections are never edited or deleted.
+that does not fit the symbol or the holding's currency. Correct to the right market
+whichever side is wrong: a correction takes precedence over the data source. The next
+run uses the latest correction, stamps the new snapshot with it, and, if the data source
+still disagrees, says so in a run note. Corrections are never edited or deleted.
 A holding with no recorded market (an old one the data source does not list) is not
 reviewed by the analyst, the run notes it, and it can still be exited by hand.
 `sample_data/` is invented (`python scripts/make_sample_data.py` regenerates it).

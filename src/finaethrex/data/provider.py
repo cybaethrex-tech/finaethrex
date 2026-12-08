@@ -25,6 +25,11 @@ class DataError(ValueError):
     """The data source is invalid: nothing is returned from it."""
 
 
+class UnknownSymbol(DataError):
+    """The data source does not list the symbol. Any other DataError is a failure of
+    the source itself, never a sign that a symbol is simply not listed."""
+
+
 class DataProvider(Protocol):
     def universe(
         self, as_of: date, *, market_dates: Mapping[str, date] | None = None
@@ -34,17 +39,18 @@ class DataProvider(Protocol):
         ...
 
     def name(self, symbol: str) -> str:
-        """The company's name, for display. Raises DataError if unknown."""
+        """The company's name, for display. Raises UnknownSymbol if unknown."""
         ...
 
     def currency(self, symbol: str) -> str:
-        """The ISO currency the source prices ``symbol`` in. Raises DataError if unknown."""
+        """The ISO currency the source prices ``symbol`` in. Raises UnknownSymbol if
+        unknown."""
         ...
 
     def market(self, symbol: str) -> str:
-        """The market the source lists ``symbol`` in ("LSE" or "US"). Raises DataError if
-        unknown. This is the only way code outside the data layer learns a symbol's
-        market: nothing works it out from the symbol."""
+        """The market the source lists ``symbol`` in ("LSE" or "US"). Raises UnknownSymbol
+        if unknown, and DataError for any other failure. This is the only way code outside
+        the data layer learns a symbol's market: nothing works it out from the symbol."""
         ...
 
     def bars(self, symbols: Iterable[str], as_of: date) -> Mapping[str, tuple[Bar, ...]]:

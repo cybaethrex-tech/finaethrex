@@ -72,3 +72,14 @@ def test_the_command_does_not_create_a_database(tmp_path, capsys):
     missing = tmp_path / "none.db"
     code = main(["--db", str(missing), "--symbol", "X", "--market", "LSE", "--reason", "r"])
     assert code != 0 and not missing.exists()
+
+
+def test_without_a_user_name_the_command_asks_for_who(db, capsys, monkeypatch):
+    def no_user():
+        raise OSError("no user name")
+
+    monkeypatch.setattr("getpass.getuser", no_user)
+    code = main(["--db", str(db), "--symbol", "WNDL", "--market", "LSE", "--reason", "r"])
+    assert code == 2
+    assert "--who" in capsys.readouterr().err
+    assert rows(db) == ()

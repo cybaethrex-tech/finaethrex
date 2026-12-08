@@ -49,7 +49,7 @@ SKIP = {
     "size_zero": "Sized to the loss limit, the order came to zero shares.",
     "account_not_funded": "The account has no money to size an entry against.",
     "not_held": "The analyst said sell, but it is not held.",
-    "holding_market_mismatch": "The analyst said sell, but the holding has no recorded market to match, so no exit was proposed. It can still be exited by hand.",
+    "holding_market_mismatch": "The analyst said sell, but the holding's recorded market does not match its review, so no exit was proposed. It can still be exited by hand.",
 }
 
 EXCLUSION = {

@@ -322,11 +322,18 @@ class WeeklyRun:
         # previous snapshot stored (the one the account was read from); a holding
         # without either is stamped from the data source.
         previous = self.store.latest_snapshot()
-        self.result.markets = holding_markets(
+        self.result.markets, notes = holding_markets(
             state.positions,
             self.provider,
             {} if previous is None else previous.markets,
             corrections=self.store.market_corrections(),
+        )
+        # Every holding left without a market, stale ones too, as Home lists them.
+        unmarked = sorted({p.symbol for p in held if self.result.markets[p.symbol] is None})
+        self.result.notes += notes + tuple(
+            f"{symbol} has no recorded market, so it is not reviewed; it can still be "
+            "exited by hand"
+            for symbol in unmarked
         )
         self.result.held = held
         self.result.rates = mark_rates(
@@ -346,14 +353,6 @@ class WeeklyRun:
             [p for p in held if not p.stale],
             markets=self.result.markets,
             clock=self.clock,
-        )
-        unmarked = sorted(
-            p.symbol for p in held if not p.stale and self.result.markets[p.symbol] is None
-        )
-        self.result.notes += tuple(
-            f"{symbol} has no recorded market, so it was not reviewed; it can still be "
-            "exited by hand"
-            for symbol in unmarked
         )
 
     def analyst(self) -> None:

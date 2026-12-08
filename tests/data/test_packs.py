@@ -15,6 +15,7 @@ from finaethrex.data import (
     mark_to_market,
     price_summary,
 )
+from finaethrex.data.provider import UnknownSymbol
 from finaethrex.risk import Position
 from finaethrex.screener import Bar, TradingCalendar
 from finaethrex.store import Store, connect, migrate
@@ -209,27 +210,68 @@ def test_a_held_position_without_a_market_is_not_reviewed(store, provider):
 )
 def test_holding_markets_keeps_the_stored_market_else_the_listing(provider, stored, expected):
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
-    assert holding_markets(held, provider, stored) == {"BBB": expected}
+    assert holding_markets(held, provider, stored) == ({"BBB": expected}, ())
 
 
 def test_holding_markets_keeps_the_stored_market_of_a_symbol_not_listed(provider):
     held = [Position("GONE", 1, Decimal("1"), "GBP"), Position("LOST", 1, Decimal("1"), "GBP")]
-    assert holding_markets(held, provider, {"GONE": "LSE"}) == {"GONE": "LSE", "LOST": None}
+    markets, _ = holding_markets(held, provider, {"GONE": "LSE"})
+    assert markets == {"GONE": "LSE", "LOST": None}
+
+
+class Failing:
+    """A data source whose market lookup fails for a reason other than an unknown symbol."""
+
+    def __init__(self, provider) -> None:
+        self.provider = provider
+
+    def __getattr__(self, name):
+        return getattr(self.provider, name)
+
+    def market(self, symbol: str) -> str:
+        raise DataError("manifest.json could not be read")
+
+
+def test_holding_markets_lets_a_real_data_failure_through(provider):
+    """Only "not in the data source" means not listed; any other failure fails the run
+    rather than leaving the holding unreviewed without a market."""
+    held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
+    with pytest.raises(DataError, match="could not be read"):
+        holding_markets(held, Failing(provider), {"BBB": "LSE"})
+
+
+def test_an_unknown_symbol_is_its_own_data_error(provider):
+    with pytest.raises(UnknownSymbol, match="ZZZ is not in"):
+        provider.market("ZZZ")
+    assert issubclass(UnknownSymbol, DataError)  # callers that catch DataError still do
 
 
 def test_holding_markets_refuses_a_listing_in_another_market(provider):
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
     with pytest.raises(DataError) as info:
         holding_markets(held, provider, {"BBB": "US"})
-    assert "BBB is held in the US market but the data source lists it in LSE" in str(info.value)
-    assert "finaethrex-correct-market --db DB --symbol BBB --market LSE" in str(info.value)
+    text = str(info.value)
+    assert "BBB is held in the US market but the data source lists it in LSE" in text
+    assert "finaethrex-correct-market --db DB --symbol BBB --market" in text
+    assert "if the data source is wrong" in text and "takes precedence" in text
+
+
+def test_a_correction_is_used_even_when_the_data_source_disagrees(provider):
+    """Stored market right, data source wrong: the correction is authoritative, and the
+    disagreement is kept visible as a run note."""
+    held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
+    markets, notes = holding_markets(
+        held, MarketSpy(provider), {"BBB": "LSE"}, corrections={"BBB": "LSE"}
+    )
+    assert markets == {"BBB": "LSE"}
+    (note,) = notes
+    assert "BBB" in note and "LSE" in note and "data source lists it in US" in note
 
 
 def test_holding_markets_applies_the_latest_correction_before_comparing(provider):
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
-    assert holding_markets(held, provider, {"BBB": "US"}, corrections={"BBB": "LSE"}) == {
-        "BBB": "LSE"
-    }
+    markets, notes = holding_markets(held, provider, {"BBB": "US"}, corrections={"BBB": "LSE"})
+    assert (markets, notes) == ({"BBB": "LSE"}, ())  # the source agrees: no note
 
 
 def test_holding_markets_refuses_a_kept_market_that_does_not_fit(provider):
