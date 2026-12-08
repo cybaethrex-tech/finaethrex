@@ -11,10 +11,11 @@ from decimal import Decimal
 
 import pytest
 
-from finaethrex.data import FileDataProvider
+from finaethrex.data import DataError, FileDataProvider
 from finaethrex.pipeline import StepFailed
 from finaethrex.risk import Position
 from finaethrex.store import RunStatus
+from finaethrex.store.codec import encode_json
 from tests.pipeline.helpers import CASH, SAMPLE, T0, new_store, run
 
 QXDL = Position("QXDL.US", 10, Decimal("21.00"), "USD")  # listed as US, priced in USD
@@ -84,3 +85,75 @@ def test_a_held_review_is_written_in_the_holdings_market():
     run(store, starting_cash=None)
     held = [c for c in store.get_candidates(1) if c.symbol == "QXDL.US"]
     assert [c.market for c in held] == ["US"]
+
+
+# a stored market that disagrees, and its correction ------------------------------------
+
+
+def stored_as(symbol: str, currency: str, market: str):
+    """A snapshot whose stored market is wrong (a bad row written past the store's checks):
+    without a correction no later run could get past it."""
+    store = new_store()
+    item = {"symbol": symbol, "qty": 100, "last_price": Decimal("5.00"), "currency": currency}
+    store.conn.execute(
+        "INSERT INTO account_snapshots (taken_at, currency, cash, equity, positions_json)"
+        " VALUES (?, 'GBP', ?, ?, ?)",
+        (
+            (T0 - timedelta(hours=1)).isoformat(timespec="microseconds"),
+            str(CASH),
+            str(CASH),
+            encode_json([item | {"market": market}], "positions"),
+        ),
+    )
+    return store
+
+
+def test_a_wrong_stored_market_is_put_right_by_a_correction_not_by_editing_the_database():
+    store = stored_as("WNDL", "GBP", "US")
+    with pytest.raises(StepFailed) as info:
+        run(store, starting_cash=None)
+    assert info.value.step == "packs"
+    assert "finaethrex-correct-market" in info.value.error  # the way out is named
+    assert "--symbol WNDL --market LSE" in info.value.error
+
+    store.add_market_correction(
+        "WNDL", "LSE", reason="London line", who="owner", corrected_at=T0 - timedelta(minutes=1)
+    )
+    result = run(store, starting_cash=None)
+    assert result.run.status is RunStatus.SUCCEEDED
+    assert result.snapshot.markets == {"WNDL": "LSE"}
+    assert store.latest_snapshot().markets == {"WNDL": "LSE"}
+
+
+def test_a_stored_market_that_does_not_fit_fails_before_the_analyst():
+    """GONE is not listed, so its stored market is kept; it does not fit the symbol, so
+    the run stops at packs, before any (paid) analyst call."""
+    store = stored_as("GONE", "GBP", "US")
+    with pytest.raises(StepFailed) as info:
+        run(store, starting_cash=None)
+    assert info.value.step == "packs"
+    assert "must end in .US" in info.value.error
+    assert "finaethrex-correct-market" in info.value.error
+    assert store.conn.execute("SELECT count(*) FROM analyses").fetchone() == (0,)
+
+
+class Unlisted(Relisted):
+    """Prices a symbol but cannot say its market."""
+
+    def market(self, symbol: str) -> str:
+        if symbol in self.markets:
+            raise DataError(f"{symbol}: no market")
+        return self.provider.market(symbol)
+
+
+def test_a_priced_holding_with_no_market_is_not_reviewed_but_the_run_goes_on():
+    store = holding((WNDL,), {"WNDL": None})
+    result = run(store, starting_cash=None, provider=Unlisted({"WNDL": "?"}))
+    assert result.run.status is RunStatus.SUCCEEDED
+    assert "WNDL" not in {s.pack.symbol for s in result.subjects}
+    assert (
+        store.find_candidate(1, "WNDL") is None
+        or store.find_candidate(1, "WNDL").origin == "screener"
+    )
+    assert any("WNDL" in n and "no recorded market" in n for n in result.notes)
+    assert store.latest_snapshot().without_market() == ("WNDL",)

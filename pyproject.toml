@@ -20,6 +20,7 @@ dependencies = [
 [project.scripts]
 finaethrex-dashboard = "finaethrex.api.main:main"
 finaethrex-backup = "finaethrex.store.backup:main"
+finaethrex-correct-market = "finaethrex.store.correct_market:main"
 
 [project.optional-dependencies]
 dev = [

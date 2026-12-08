@@ -188,11 +188,16 @@ def test_a_held_candidate_takes_its_market_from_the_holding(store, provider):
     assert store.get_candidate(subjects[1].candidate_id).market == "LSE"
 
 
-def test_a_held_position_without_a_market_cannot_be_reviewed(store, provider):
+def test_a_held_position_without_a_market_is_not_reviewed(store, provider):
+    """It cannot be dated on its market's calendar: no review, no candidate row. The run
+    goes on; the snapshot lists it (AccountSnapshot.without_market) and it can be exited."""
     run = screened(store, ("AAA",))
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
-    with pytest.raises(DataError, match="BBB has no recorded market"):
-        build_subjects(store, run.id, provider, AS_OF, held, markets={"BBB": None}, clock=clock)
+    subjects = build_subjects(
+        store, run.id, provider, AS_OF, held, markets={"BBB": None}, clock=clock
+    )
+    assert [s.pack.symbol for s in subjects] == ["AAA"]
+    assert store.find_candidate(run.id, "BBB") is None
 
 
 # a holding's market --------------------------------------------------------------------
@@ -214,10 +219,24 @@ def test_holding_markets_keeps_the_stored_market_of_a_symbol_not_listed(provider
 
 def test_holding_markets_refuses_a_listing_in_another_market(provider):
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
-    with pytest.raises(
-        DataError, match="BBB is held in the US market but the data source lists it in LSE"
-    ):
+    with pytest.raises(DataError) as info:
         holding_markets(held, provider, {"BBB": "US"})
+    assert "BBB is held in the US market but the data source lists it in LSE" in str(info.value)
+    assert "finaethrex-correct-market --db DB --symbol BBB --market LSE" in str(info.value)
+
+
+def test_holding_markets_applies_the_latest_correction_before_comparing(provider):
+    held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
+    assert holding_markets(held, provider, {"BBB": "US"}, corrections={"BBB": "LSE"}) == {
+        "BBB": "LSE"
+    }
+
+
+def test_holding_markets_refuses_a_kept_market_that_does_not_fit(provider):
+    """Checked here, in the packs step, before any analyst call, not at the snapshot."""
+    held = [Position("GONE", 1, Decimal("1"), "GBP")]
+    with pytest.raises(DataError, match=r"GONE.*must end in \.US.*finaethrex-correct-market"):
+        holding_markets(held, provider, {"GONE": "US"})
 
 
 def test_held_symbol_the_screener_selected_is_reviewed_once_under_its_row(store, provider):

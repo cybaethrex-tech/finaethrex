@@ -286,3 +286,118 @@ def test_the_new_triggers_name_no_market():
     ).read_text()
     body = "\n".join(line for line in sql.splitlines() if not line.startswith("--"))
     assert "'LSE'" not in body and "'US'" not in body
+
+
+# corrections: the auditable way to change a stored holding market ----------------------
+
+
+def bad_snapshot(store: Store, symbol: str, currency: str, market: str, seconds: float = 0):
+    """A stored market that disagrees with the data source, written past the store's
+    checks (a bad row from elsewhere): the case a correction exists for."""
+    insert(
+        store.conn,
+        "account_snapshots",
+        snapshot_row([item(symbol, currency, market=market)], seconds),
+    )
+
+
+def test_a_correction_is_recorded_with_the_old_market_and_who(store):
+    bad_snapshot(store, "XYZ", "GBP", "US")
+    c = store.add_market_correction(
+        "XYZ", "LSE", reason="London line, stored as US by mistake", who="owner", corrected_at=at(5)
+    )
+    assert (c.symbol, c.currency, c.old_market, c.new_market) == ("XYZ", "GBP", "US", "LSE")
+    assert (c.reason, c.who, c.corrected_at) == (
+        "London line, stored as US by mistake",
+        "owner",
+        at(5),
+    )
+    assert store.market_corrections() == {"XYZ": "LSE"}
+
+
+def test_the_latest_correction_for_a_symbol_wins(store):
+    snapshot(store, (XYZ,), {"XYZ": None})
+    store.add_market_correction("XYZ", "LSE", reason="a", who="w", corrected_at=at(5))
+    snapshot(store, (XYZ,), {"XYZ": "LSE"}, 6)
+    store.add_market_correction("XYZ", "LSE", reason="b", who="w", corrected_at=at(7))
+    assert store.market_corrections() == {"XYZ": "LSE"}
+    assert [c.reason for c in store.get_market_corrections("XYZ")] == ["a", "b"]
+
+
+@pytest.mark.parametrize(
+    ("symbol", "market", "reason", "who", "message"),
+    [
+        ("XYZ", "US", "r", "w", r"must end in \.US"),  # does not fit the symbol
+        ("AAPL.US", "LSE", "r", "w", r"ends in \.US, so its market must be US"),
+        ("XYZ", "NYSE", "r", "w", "must be one of LSE, US"),
+        ("XYZ", "LSE", "  ", "w", "needs a reason"),
+        ("XYZ", "LSE", "r", "", "needs who"),
+        ("NOPE", "LSE", "r", "w", "NOPE is not held in the latest snapshot"),
+    ],
+)
+def test_the_store_refuses_a_correction_that_does_not_fit(
+    store, symbol, market, reason, who, message
+):
+    snapshot(store, (AAPL, XYZ), {"AAPL.US": "US", "XYZ": "LSE"})
+    with pytest.raises(StoreError, match=message):
+        store.add_market_correction(symbol, market, reason=reason, who=who, corrected_at=at(5))
+    assert store.market_corrections() == {}
+
+
+def test_a_us_correction_needs_a_holding_in_dollars(store):
+    bad_snapshot(store, "AAPL.US", "GBP", "LSE")  # held in GBP: no market fits it
+    with pytest.raises(StoreError, match="US shares are priced in USD"):
+        store.add_market_correction("AAPL.US", "US", reason="r", who="w", corrected_at=at(5))
+
+
+def correction_row(**changes) -> dict:
+    row = {
+        "symbol": "XYZ",
+        "currency": "GBP",
+        "old_market": "US",
+        "new_market": "LSE",
+        "reason": "r",
+        "corrected_at": at(5).isoformat(timespec="microseconds"),
+        "who": "w",
+    }
+    return row | changes
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"new_market": "US"}, "does not fit the symbol or its currency"),
+        ({"symbol": "AAPL.US", "currency": "USD", "new_market": "LSE"}, "does not fit"),
+        ({"symbol": "AAPL.US", "currency": "GBP", "new_market": "US"}, "does not fit"),
+        ({"new_market": "NYSE"}, "not in the markets table"),
+        ({"new_market": None}, "NOT NULL"),
+        ({"reason": " "}, "CHECK"),
+        ({"who": ""}, "CHECK"),
+    ],
+)
+def test_the_database_refuses_a_correction_that_does_not_fit(store, changes, message):
+    with pytest.raises(sqlite3.IntegrityError, match=message):
+        insert(store.conn, "holding_market_corrections", correction_row(**changes))
+
+
+def test_the_database_accepts_a_fitting_correction(store):
+    insert(store.conn, "holding_market_corrections", correction_row())
+    insert(
+        store.conn,
+        "holding_market_corrections",
+        correction_row(symbol="AAPL.US", currency="USD", new_market="US", old_market=None),
+    )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE holding_market_corrections SET new_market = 'US'",
+        "UPDATE holding_market_corrections SET reason = 'other'",
+        "DELETE FROM holding_market_corrections",
+    ],
+)
+def test_corrections_are_append_only(store, sql):
+    insert(store.conn, "holding_market_corrections", correction_row())
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        store.conn.execute(sql)

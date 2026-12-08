@@ -24,6 +24,7 @@ from typing import Any
 from finaethrex.analyst.analyst import held_candidate
 from finaethrex.analyst.models import EvidencePack, Mode, PriceSummary, Subject
 from finaethrex.data.provider import DataError, DataProvider
+from finaethrex.markets import MarketError, check_listing
 from finaethrex.risk import Position
 from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.screener.models import Bar
@@ -106,7 +107,9 @@ def build_subjects(
     """Screened candidates (mode new) first, in rank order, then held positions (mode
     review) by symbol. Writes a candidate row for each held symbol the screener did not
     select, in the holding's own market (``markets``, from :func:`holding_markets`), so
-    the review, its analysis and any exit carry the holding's market (decision 8)."""
+    the review, its analysis and any exit carry the holding's market (decision 8). A
+    holding with no market is not reviewed: the snapshot lists it (``without_market``)
+    and it can still be exited by hand."""
     positions = sorted(held, key=lambda p: p.symbol)
     held_symbols = {p.symbol for p in positions}
     subjects = [
@@ -116,35 +119,55 @@ def build_subjects(
     ]
     for p in positions:
         market = markets.get(p.symbol)
-        if market is None:
-            raise DataError(f"{p.symbol} has no recorded market, so it cannot be reviewed")
+        if market is None:  # cannot be dated on its market's calendar: not reviewed
+            continue
         candidate = held_candidate(store, run_id, p.symbol, p.currency, clock(), market=market)
         subjects.append(Subject(candidate.id, Mode.REVIEW, build_pack(candidate, provider, as_of)))
     return tuple(subjects)
 
 
-def holding_markets(
-    positions: Iterable[Position], provider: DataProvider, stored: Mapping[str, str | None]
-) -> dict[str, str | None]:
-    """Each holding's market, stamped once: the market the previous snapshot stored for
-    it (``stored``), else the data source's listing. A symbol the data source does not
-    list keeps its stored market, or None.
+CORRECT = "finaethrex-correct-market --db DB --symbol {symbol} --market {market} --reason '...'"
 
-    Raises DataError if the data source lists a holding in another market than the one
-    stored for it, as :func:`mark_to_market` does for a currency."""
+
+def holding_markets(
+    positions: Iterable[Position],
+    provider: DataProvider,
+    stored: Mapping[str, str | None],
+    *,
+    corrections: Mapping[str, str] | None = None,
+) -> dict[str, str | None]:
+    """Each holding's market, stamped once: the latest correction for it if there is one
+    (``corrections``, made by hand with finaethrex-correct-market), else the market the
+    previous snapshot stored (``stored``), else the data source's listing. A symbol the
+    data source does not list keeps that market, or None.
+
+    Raises DataError, naming the correction command, if the data source lists a holding
+    in another market than that, or if the market does not fit the symbol and currency
+    (``markets.check_listing``): here, in the packs step, before any analyst call."""
+    corrections = corrections or {}
     out: dict[str, str | None] = {}
     for p in positions:
-        kept = stored.get(p.symbol)
+        kept = corrections.get(p.symbol) or stored.get(p.symbol)
         try:
             listed = provider.market(p.symbol)
         except DataError:  # not listed by the data source
-            out[p.symbol] = kept
-            continue
-        if kept is not None and listed != kept:
+            listed = None
+        if kept is not None and listed is not None and listed != kept:
             raise DataError(
-                f"{p.symbol} is held in the {kept} market but the data source lists it in {listed}"
+                f"{p.symbol} is held in the {kept} market but the data source lists it in "
+                f"{listed}. If the data source is right, record a correction: "
+                + CORRECT.format(symbol=p.symbol, market=listed)
             )
-        out[p.symbol] = kept or listed
+        market = kept or listed
+        if market is not None:
+            try:
+                check_listing(p.symbol, market, p.currency, "holding")
+            except MarketError as exc:
+                raise DataError(
+                    f"{exc}. Record the right market with: "
+                    + CORRECT.format(symbol=p.symbol, market="MARKET")
+                ) from exc
+        out[p.symbol] = market
     return out
 
 

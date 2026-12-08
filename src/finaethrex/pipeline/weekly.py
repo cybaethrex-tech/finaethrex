@@ -10,22 +10,22 @@ Steps, in order (``STEPS``):
    and record how it was started (as_of, live or stub analyst, data directory, rerun).
 2. **universe**: load every instrument from the data provider, cut at as_of.
 3. **screen**: screen it and record the result and the selected candidates.
-4. **packs**: stamp each held position with its market (the one the previous snapshot
-   stored, else the data source's; a disagreement fails the run) and mark it at its
-   last close on or before as_of, flagging it stale when that close is older than the
-   screener's staleness limit. Mark the exchange rate for each currency other than the
-   base that the universe or a holding uses, flagging it stale when it is older than
+4. **packs**: stamp each held position with its market (its latest correction, else
+   the one the previous snapshot stored, else the data source's; a disagreement or a
+   market that does not fit fails the run) and mark it at its last close on or before
+   as_of, flagging it stale when that close is older than the screener's staleness
+   limit. Mark the exchange rate for each currency other than the base that the
+   universe or a holding uses, flagging it stale when it is older than
    ``max_rate_age_weekdays`` (a risk limit: the gate ages the same rate again at each
    later check). Build an evidence pack for each selected candidate and each held
-   position that is not stale.
+   position that is not stale and has a market.
 5. **analyst**: run the analyst over them (two agreeing calls per symbol).
 6. **snapshot**: record the account for this run: cash, and the positions as marked and
    stamped in the packs step. Its equity is the equity used for risk: a stale or
    unpriced holding keeps its last known price, for display, but counts as zero, and a
    holding in another currency is recorded but left out (it cannot be valued without
-   FX). Taken
-   before the proposer so it sizes against current prices, and so nothing that can
-   fail runs after proposals are written except finish.
+   FX). Taken before the proposer so it sizes against current prices, and so nothing
+   that can fail runs after proposals are written except finish.
 7. **proposer**: size, price, gate and log the proposals.
 8. **finish**: mark the run succeeded.
 
@@ -311,18 +311,22 @@ class WeeklyRun:
 
     def packs(self) -> None:
         state = self.account.account_state(self.clock())
-        # Each holding keeps the market the previous snapshot stored for it (the one the
-        # account was read from); a holding without one is stamped from the data source.
-        previous = self.store.latest_snapshot()
-        self.result.markets = holding_markets(
-            state.positions, self.provider, {} if previous is None else previous.markets
-        )
-        held = mark_to_market(
+        held = mark_to_market(  # first: a currency mismatch is the plainer error
             state.positions,
             self.provider,
             self.as_of,
             self.configs.calendar,
             max_stale=self.configs.screener.eligibility.max_stale_trading_days,
+        )
+        # Each holding keeps the market of its latest correction, else the one the
+        # previous snapshot stored (the one the account was read from); a holding
+        # without either is stamped from the data source.
+        previous = self.store.latest_snapshot()
+        self.result.markets = holding_markets(
+            state.positions,
+            self.provider,
+            {} if previous is None else previous.markets,
+            corrections=self.store.market_corrections(),
         )
         self.result.held = held
         self.result.rates = mark_rates(
@@ -342,6 +346,14 @@ class WeeklyRun:
             [p for p in held if not p.stale],
             markets=self.result.markets,
             clock=self.clock,
+        )
+        unmarked = sorted(
+            p.symbol for p in held if not p.stale and self.result.markets[p.symbol] is None
+        )
+        self.result.notes += tuple(
+            f"{symbol} has no recorded market, so it was not reviewed; it can still be "
+            "exited by hand"
+            for symbol in unmarked
         )
 
     def analyst(self) -> None:

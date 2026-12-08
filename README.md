@@ -123,6 +123,8 @@ python -m finaethrex.pipeline weekly --analyst stub --data sample_data \
 python -m finaethrex.pipeline weekly --analyst live --data DIR --db finaethrex.db
 # close a run left open by a crash (refuses a run that has finished)
 python -m finaethrex.pipeline abandon --run ID --db finaethrex.db
+# put a holding's stored market right, with a reason (append-only, see below)
+finaethrex-correct-market --db finaethrex.db --symbol SYMBOL --market LSE --reason "..."
 ```
 
 `--analyst` has no default. `--as-of` defaults to the last trading day strictly
@@ -141,6 +143,16 @@ the same stored rate but ages it to the moment of the click: once it is too old 
 entry is blocked until a fresh run or a data refresh. Exits never need a rate.
 A second run for an as_of that already succeeded needs `--rerun`. If a step fails, the
 run is recorded as failed with the step and error, and nothing from it can be approved.
+Each holding carries its market in the account snapshot. A run keeps the stored market
+and fails at the packs step, before any analyst call, if the data source lists the
+holding in another market or the stored market does not fit the symbol. Snapshots are
+append-only, so the way out is `finaethrex-correct-market` (also `python -m
+finaethrex.store.correct_market`): it records one correction with the old and new market,
+the reason and who made it (`--who`, default the current user), and refuses a market
+that does not fit the symbol or the holding's currency. The next run applies the latest
+correction and stamps the new snapshot with it. Corrections are never edited or deleted.
+A holding with no recorded market (an old one the data source does not list) is not
+reviewed by the analyst, the run notes it, and it can still be exited by hand.
 `sample_data/` is invented (`python scripts/make_sample_data.py` regenerates it).
 
 ## Dashboard

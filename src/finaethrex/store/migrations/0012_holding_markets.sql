@@ -30,3 +30,45 @@ WHEN NEW.intent = 'exit' AND EXISTS (
       AND (json_extract(j.value, '$.market') IS NOT NEW.market
            OR json_extract(j.value, '$.currency') IS NOT NEW.currency))
 BEGIN SELECT RAISE(ABORT, 'proposals: an exit takes its market and currency from the holding'); END;
+
+-- Corrections. A stored holding market is kept from run to run, and a data source that
+-- lists the holding in another market fails the run. Snapshots are append-only, so the
+-- way to put a wrong stored market right is a correction: one row per change, with the
+-- old and new market, the reason and who made it (finaethrex-correct-market). The next
+-- run applies the latest correction for a symbol before it compares with the data
+-- source, and stamps the new snapshot with it. The new market must be in the markets
+-- table and fit the symbol and the holding's currency, by the same rule as 0011.
+
+CREATE TABLE holding_market_corrections (
+    id            INTEGER PRIMARY KEY,
+    symbol        TEXT NOT NULL CHECK (typeof(symbol) = 'text' AND length(symbol) > 0),
+    currency      TEXT NOT NULL CHECK (typeof(currency) = 'text' AND currency GLOB '[A-Z][A-Z][A-Z]'),
+    old_market    TEXT CHECK (old_market IS NULL OR typeof(old_market) = 'text'),
+    new_market    TEXT NOT NULL CHECK (typeof(new_market) = 'text'),
+    reason        TEXT NOT NULL CHECK (typeof(reason) = 'text' AND length(trim(reason)) > 0),
+    who           TEXT NOT NULL CHECK (typeof(who) = 'text' AND length(trim(who)) > 0),
+    corrected_at  TEXT NOT NULL CHECK (typeof(corrected_at) = 'text' AND corrected_at GLOB
+                  '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]+00:00')
+);
+
+CREATE INDEX holding_market_corrections_symbol ON holding_market_corrections (symbol, corrected_at);
+
+CREATE TRIGGER holding_market_corrections_market_known BEFORE INSERT ON holding_market_corrections
+WHEN NEW.new_market IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM markets m WHERE m.code = NEW.new_market)
+BEGIN SELECT RAISE(ABORT, 'holding_market_corrections: the market is not in the markets table'); END;
+
+CREATE TRIGGER holding_market_corrections_market_fits BEFORE INSERT ON holding_market_corrections
+WHEN EXISTS (SELECT 1 FROM markets m WHERE m.code = NEW.new_market AND NOT (
+        (m.suffix = '' OR substr(NEW.symbol, -length(m.suffix)) = m.suffix)
+        AND (m.required_currency = '' OR NEW.currency = m.required_currency)))
+  OR (EXISTS (SELECT 1 FROM markets m WHERE m.code = NEW.new_market)
+      AND EXISTS (SELECT 1 FROM markets o WHERE o.code <> NEW.new_market AND o.suffix <> ''
+                  AND substr(NEW.symbol, -length(o.suffix)) = o.suffix))
+BEGIN SELECT RAISE(ABORT, 'holding_market_corrections: the market does not fit the symbol or its currency'); END;
+
+CREATE TRIGGER holding_market_corrections_no_update BEFORE UPDATE ON holding_market_corrections
+BEGIN SELECT RAISE(ABORT, 'holding_market_corrections: append-only, UPDATE is not allowed'); END;
+
+CREATE TRIGGER holding_market_corrections_no_delete BEFORE DELETE ON holding_market_corrections
+BEGIN SELECT RAISE(ABORT, 'holding_market_corrections: append-only, DELETE is not allowed'); END;

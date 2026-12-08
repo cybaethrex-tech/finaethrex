@@ -302,6 +302,20 @@ class AccountSnapshot:
 
 
 @dataclass(frozen=True)
+class MarketCorrection:
+    """A change to a holding's stored market, made by hand with a reason (0012)."""
+
+    id: int
+    symbol: str
+    currency: str  # the holding's, which the new market must fit
+    old_market: str | None  # as the latest snapshot stored it when corrected
+    new_market: str
+    reason: str
+    who: str
+    corrected_at: datetime
+
+
+@dataclass(frozen=True)
 class Trace:
     """The full decision chain behind one proposal.
 

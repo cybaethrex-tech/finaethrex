@@ -53,6 +53,7 @@ from finaethrex.store.models import (
     Fill,
     FillLeg,
     FillSide,
+    MarketCorrection,
     OrderEvent,
     OrderMode,
     OrderRecord,
@@ -372,6 +373,19 @@ def _snapshot_record(r: sqlite3.Row) -> AccountSnapshot:
             for x in decode_json(r["fx_rates_json"])
         ),
         {p["symbol"]: p.get("market") for p in items},
+    )
+
+
+def _correction(r: sqlite3.Row) -> MarketCorrection:
+    return MarketCorrection(
+        r["id"],
+        r["symbol"],
+        r["currency"],
+        r["old_market"],
+        r["new_market"],
+        r["reason"],
+        r["who"],
+        decode_ts(r["corrected_at"]),
     )
 
 
@@ -920,7 +934,7 @@ class Store:
                 f"order symbol {values['symbol']!r} does not match the analysis "
                 f"symbol {analysis['symbol']!r}"
             )
-        held, market = self._holding_market(values["symbol"])
+        held, market = self.holding_market(values["symbol"])
         if values["intent"] == "exit" and held and market != candidate["market"]:
             # The review candidate takes the holding's market (held_candidate), so this
             # means it was built from somewhere else: refuse rather than pick one.
@@ -1034,12 +1048,12 @@ class Store:
             analysis_id=None,
             source=source.value,
             reason=reason,
-            market=self._holding_market(values["symbol"])[1],
+            market=self.holding_market(values["symbol"])[1],
         )
         row_id = self._insert("proposals", values)
         return _proposal(self._get("proposals", row_id))
 
-    def _holding_market(self, symbol: str) -> tuple[bool, str | None]:
+    def holding_market(self, symbol: str) -> tuple[bool, str | None]:
         """Whether the latest snapshot holds ``symbol``, and the market stored with it.
         The same snapshot and the same reading as the 0012 trigger."""
         row = _row(
@@ -1292,6 +1306,58 @@ class Store:
             },
         )
         return _snapshot_record(self._get("account_snapshots", row_id))
+
+    def add_market_correction(
+        self, symbol: str, market: str, *, reason: str, who: str, corrected_at: datetime
+    ) -> MarketCorrection:
+        """Correct a holding's stored market by hand (0012): the next run applies it
+        before comparing with the data source. The symbol must be held in the latest
+        snapshot; the new market must fit the symbol and the holding's currency."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise StoreError("a market correction needs a reason")
+        if not isinstance(who, str) or not who.strip():
+            raise StoreError("a market correction needs who made it")
+        row = _row(
+            self.conn,
+            "SELECT positions_json FROM account_snapshots ORDER BY taken_at DESC, id DESC",
+        )
+        held = [] if row is None else decode_json(row["positions_json"])
+        holding = next((p for p in held if p["symbol"] == symbol), None)
+        if holding is None:
+            raise StoreError(f"{symbol} is not held in the latest snapshot: nothing to correct")
+        try:
+            check_listing(symbol, market, holding["currency"], f"correction of {symbol}")
+        except MarketError as exc:
+            raise StoreError(str(exc)) from exc
+        row_id = self._insert(
+            "holding_market_corrections",
+            {
+                "symbol": symbol,
+                "currency": holding["currency"],
+                "old_market": holding.get("market"),
+                "new_market": market,
+                "reason": reason.strip(),
+                "who": who.strip(),
+                "corrected_at": self._encode(encode_ts, corrected_at, "corrected_at"),
+            },
+        )
+        return _correction(self._get("holding_market_corrections", row_id))
+
+    def get_market_corrections(self, symbol: str) -> tuple[MarketCorrection, ...]:
+        """A symbol's corrections, oldest first."""
+        rows = _rows(
+            self.conn,
+            "SELECT * FROM holding_market_corrections WHERE symbol = ? ORDER BY corrected_at, id",
+            (symbol,),
+        )
+        return tuple(_correction(r) for r in rows)
+
+    def market_corrections(self) -> dict[str, str]:
+        """The latest correction's market for each corrected symbol."""
+        rows = _rows(
+            self.conn, "SELECT * FROM holding_market_corrections ORDER BY corrected_at, id"
+        )
+        return {r["symbol"]: r["new_market"] for r in rows}
 
     def orders_sent_between(self, start: datetime, end: datetime) -> tuple[Order, ...]:
         """The orders sent at or after ``start`` and before ``end``, oldest first, as the

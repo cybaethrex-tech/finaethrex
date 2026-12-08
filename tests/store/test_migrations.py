@@ -22,6 +22,7 @@ TABLES = {
     "pipeline_runs",
     "run_failures",
     "markets",
+    "holding_market_corrections",
     "schema_migrations",
 }
 

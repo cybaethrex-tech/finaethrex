@@ -6,6 +6,11 @@ screener's stored scores and the provider's data. Typical use::
 
     provider = FileDataProvider("sample_data")
     universe = provider.universe(as_of)
+    previous = store.latest_snapshot()  # the snapshot the positions come from
+    markets = holding_markets(
+        positions, provider, previous.markets if previous else {},
+        corrections=store.market_corrections(),
+    )
     subjects = build_subjects(
         store, run.id, provider, as_of, positions, markets=markets, clock=now
     )
