@@ -14,10 +14,11 @@ from finaethrex.data import (
     DataError,
     FileDataProvider,
     analysis_order,
+    build_pack,
     build_subjects,
     mark_to_market,
 )
-from finaethrex.data.packs import market_day, marking_notes, subject_pack
+from finaethrex.data.packs import eligible_by_market, market_day, marking_notes, subject_pack
 from finaethrex.risk import Position
 from finaethrex.screener import TradingCalendar
 from finaethrex.store import Candidate, Store, connect, migrate
@@ -212,9 +213,10 @@ def test_a_london_bank_holiday_is_not_a_gap_for_a_us_holding(tmp_path):
 
 def test_a_priced_holding_without_a_market_does_not_fail_the_run(tmp_path):
     """ "One bad holding must not fail the run" (the owner, PR #13). With no market to
-    date it by, it is marked as before markets had their own dates: at the run's date on
-    London's calendar, so it keeps its value. The packs step skips its review and notes
-    it, and Home lists it under Action needed (#54)."""
+    date it by, it is marked at the earliest market date of the run, so no market is
+    read past its own date: AAPL.US's 30 Nov part-day bar (after the US date, 27 Nov)
+    is not used. The packs step skips its review and notes it, and Home lists it under
+    Action needed (#54)."""
     provider = us_provider(tmp_path)
     (marked,) = mark_to_market(
         [held_us()],
@@ -225,7 +227,8 @@ def test_a_priced_holding_without_a_market_does_not_fail_the_run(tmp_path):
         market_dates={"US": US_DAY},
         max_stale=5,
     )
-    assert (marked.price_date, marked.price_age, marked.stale) == (LONDON, 0, False)
+    assert (marked.price_date, marked.last_price) == (US_DAY, Decimal("11.00"))
+    assert (marked.price_age, marked.stale) == (0, False)
 
 
 def test_a_holding_the_source_does_not_list_stays_unpriced_and_stale(tmp_path):
@@ -414,10 +417,22 @@ def test_a_ranked_candidate_needs_its_markets_eligible_count(store, tmp_path):
     provider = us_provider(tmp_path)
     run = store.start_run(clock())
     screen_rows(store, run.id, [("AAPL.US", "US", 1)], {"LSE": 3})
+    dropped = []
+    subjects = build_subjects(
+        store,
+        run.id,
+        provider,
+        LONDON,
+        [],
+        markets={},
+        market_dates={},
+        clock=clock,
+        on_drop=lambda symbol, why: dropped.append(why),
+    )
+    assert subjects == ()
+    assert ["eligible in the US market is unknown" in why for why in dropped] == [True]
     with pytest.raises(DataError, match="eligible in the US market is unknown"):
-        build_subjects(
-            store, run.id, provider, LONDON, [], markets={}, market_dates={}, clock=clock
-        )
+        build_pack(store.get_candidates(run.id)[0], provider, LONDON)
 
 
 def test_a_budget_stop_falls_on_both_markets_in_proportion(store, tmp_path):
@@ -473,3 +488,108 @@ def test_a_data_failure_while_marking_leaves_that_holding_unpriced(tmp_path):
         max_stale=5,
     )
     assert marked == Position("AAPL.US", 10, Decimal("1.00"), "USD", stale=True)
+
+
+# one bad candidate never fails the run -----------------------------------------------------
+
+
+def test_a_candidate_that_cannot_be_packed_is_skipped_and_reviews_go_on(store, tmp_path):
+    """BBB's market has no eligible count, so its pack cannot be built: it is skipped
+    with a note, and the held review (AAA) and the other candidate still go ahead."""
+    symbols = {"AAA": ("GBP", "LSE"), "AAPL.US": ("USD", "US"), "BBB": ("GBP", "LSE")}
+    manifest = {
+        "symbols": {s: {"name": s, "currency": c, "market": m} for s, (c, m) in symbols.items()}
+    }
+    provider = FileDataProvider(write_dir(tmp_path / "e", manifest=manifest, fundamentals={}))
+    run = store.start_run(clock())
+    screen_rows(store, run.id, [("AAPL.US", "US", 1)], {"US": 5})
+    store.add_candidate(run.id, "AAA", "GBP", {"rank": 2}, clock(), market="LSE")
+    store.add_candidate(run.id, "BBB", "GBP", {"rank": 3, "market_rank": 2}, clock(), market="LSE")
+    skipped = []
+    day = date(2026, 11, 27)
+    subjects = build_subjects(
+        store,
+        run.id,
+        provider,
+        day,
+        [Position("AAA", 5, Decimal("1.00"), "GBP")],
+        markets={"AAA": "LSE"},
+        market_dates={"US": day},
+        clock=clock,
+        on_drop=lambda symbol, why: skipped.append((symbol, why)),
+    )
+    assert [(s.pack.symbol, s.mode) for s in subjects] == [
+        ("AAA", Mode.REVIEW),
+        ("AAPL.US", Mode.NEW),
+    ]
+    assert [symbol for symbol, _ in skipped] == ["BBB"]
+    assert "eligible in the LSE market is unknown" in skipped[0][1]
+
+
+def test_a_candidate_without_a_market_rank_is_skipped_not_fatal(store, tmp_path):
+    provider = us_provider(tmp_path)
+    run = store.start_run(clock())
+    screen_rows(store, run.id, [("AAPL.US", "US", 1)], {"US": 5, "LSE": 9})
+    store.add_candidate(run.id, "AAA", "GBP", {"rank": 2}, clock(), market="LSE")
+    skipped = []
+    subjects = build_subjects(
+        store,
+        run.id,
+        provider,
+        LONDON,
+        [],
+        markets={},
+        market_dates={"US": US_DAY},
+        clock=clock,
+        on_drop=lambda symbol, why: skipped.append((symbol, why)),
+    )
+    assert [s.pack.symbol for s in subjects] == ["AAPL.US"]
+    assert skipped and skipped[0][0] == "AAA" and "no market rank" in skipped[0][1]
+
+
+def test_a_held_review_does_not_need_the_eligible_count(store, tmp_path):
+    """A held share the screener also picked: its review is built even when the count
+    of eligible shares in its market is unknown, without the rank text."""
+    provider = us_provider(tmp_path)
+    run = store.start_run(clock())
+    screen_rows(store, run.id, [("AAA", "LSE", 1)], {"US": 3})
+    (subject,) = build_subjects(
+        store,
+        run.id,
+        provider,
+        LONDON,
+        [Position("AAA", 5, Decimal("1.00"), "GBP")],
+        markets={"AAA": "LSE"},
+        market_dates={"US": US_DAY},
+        clock=clock,
+    )
+    assert subject.mode is Mode.REVIEW
+    assert (subject.pack.market_rank, subject.pack.market_eligible) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "markets",
+    [
+        {"LSE": {"eligible": 9}, "US": "bad", "XX": {"eligible": "7"}, "YY": {}},
+        {"LSE": {"eligible": 9}, "US": {"eligible": True}, "ZZ": None},
+    ],
+)
+def test_eligible_counts_skip_malformed_markets(store, markets):
+    run = store.start_run(clock())
+    store.add_screen_run(
+        run.id,
+        as_of=LONDON,
+        config_hash="ab" * 32,
+        result={"markets": markets},
+        created_at=clock(),
+    )
+    assert eligible_by_market(store, run.id) == {"LSE": 9}
+    run2 = store.start_run(clock())
+    store.add_screen_run(
+        run2.id,
+        as_of=LONDON,
+        config_hash="ab" * 32,
+        result={"markets": ["LSE"]},
+        created_at=clock(),
+    )
+    assert eligible_by_market(store, run2.id) == {}
