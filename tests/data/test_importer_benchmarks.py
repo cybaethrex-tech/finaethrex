@@ -13,9 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from finaethrex.data.benchmarks import BENCHMARKS_DIR, SONIA_ATTRIBUTION, load_benchmarks
+from finaethrex.data.benchmarks import BENCHMARKS_DIR, load_benchmarks
 from finaethrex.data.importer import benchmarks as cli
-from finaethrex.data.importer.boe import BoeSource, parse_series, series_url
+from finaethrex.data.importer.boe import SONIA_NOTICE, BoeSource, parse_series, series_url
+from finaethrex.data.importer.nyfed import SOFR_NOTICE, NyFedSource, parse_rates, rates_url
 from finaethrex.data.importer.sources import (
     CASH_SOURCES,
     SOURCES,
@@ -30,11 +31,16 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "benchmarks"
 FETCHED = date(2026, 12, 2)
 SONIA = UniverseEntry("SONIA", "SONIA", "LSE", {"boe": "IUDSOIA"})
 VUKG = UniverseEntry("VUKG", "FTSE 100 tracker", "LSE", {"yfinance": "VUKG.L"})
+SOFR = UniverseEntry("SOFR.US", "SOFR", "US", {"nyfed": "sofr"})
 IVV = UniverseEntry("IVV.US", "S&P 500 tracker", "US", {"yfinance": "IVV"})
 
 
 def boe_text() -> str:
     return (FIXTURES / "boe_iudsoia.csv").read_bytes().decode("utf-8")
+
+
+def sofr_text() -> str:
+    return (FIXTURES / "nyfed_sofr.csv").read_text()
 
 
 def raw(name: str) -> dict:
@@ -86,6 +92,50 @@ def test_the_boe_source_needs_its_series_code():
         BoeSource(today=FETCHED).fetch_cash(UniverseEntry("X", "x", "LSE", {}), FETCHED, FETCHED)
 
 
+# the New York Fed --------------------------------------------------------------------
+
+
+def test_the_nyfed_csv_becomes_weekday_rates_in_percent_oldest_first():
+    d = parse_rates(SOFR, sofr_text(), date(2026, 12, 1))
+    assert d.rows[0]["date"] == "2026-10-01"
+    assert d.rows[-1] == {"date": "2026-11-30", "rate": "4.03"}
+    assert d.dropped == 1  # 1 Dec, the fetch day
+    assert d.currency == "USD" and d.symbol == "SOFR.US"
+
+
+def test_nyfed_rows_of_another_rate_or_unusable_are_dropped():
+    head = sofr_text().splitlines()[0]
+    text = "\n".join(
+        [
+            head,
+            "11/30/2026,SOFR,4.03" + "," * 16,
+            "11/27/2026,EFFR,3.88" + "," * 16,
+            "11/26/2026,SOFR," + "," * 16,
+            "bad,SOFR,4.0" + "," * 16,
+        ]
+    )
+    d = parse_rates(SOFR, text, FETCHED)
+    assert d.rows == [{"date": "2026-11-30", "rate": "4.03"}]
+    assert d.dropped == 3
+
+
+def test_a_nyfed_error_page_is_refused():
+    with pytest.raises(SourceError, match="sofr"):
+        parse_rates(SOFR, "<html>error</html>", FETCHED)
+
+
+def test_the_nyfed_request_is_for_the_dates_asked_for():
+    url = rates_url("sofr", date(2024, 12, 2), date(2026, 12, 2))
+    assert url == (
+        "https://markets.newyorkfed.org/api/rates/secured/sofr/search.csv"
+        "?startDate=2024-12-02&endDate=2026-12-01"
+    )
+    with pytest.raises(SourceError, match="no nyfed"):
+        NyFedSource(today=FETCHED).fetch_cash(
+            UniverseEntry("X.US", "x", "US", {}), FETCHED, FETCHED
+        )
+
+
 # the trackers, through the screened importer's own Yahoo conversion -------------------
 
 
@@ -102,14 +152,23 @@ def test_the_recorded_trackers_convert_in_their_own_currencies():
 
 
 def test_the_committed_benchmarks_file_names_the_chosen_tickers():
-    entries = {e.symbol: (e, role) for e, role in cli.load_benchmark_universe(cli.UNIVERSE)}
+    rows = cli.load_benchmark_universe(cli.UNIVERSE)
+    entries = {r.entry.symbol: (r.entry, r.role) for r in rows}
+    assert {r.entry.symbol: r.currency for r in rows} == {
+        "VUKG": "GBP",
+        "IVV.US": "USD",
+        "SONIA": "GBP",
+        "SOFR.US": "USD",
+    }
     assert entries["VUKG"][0].tickers == {"yfinance": "VUKG.L"}
     assert entries["IVV.US"][0].tickers == {"yfinance": "IVV"}
     assert entries["SONIA"][0].tickers == {"boe": "IUDSOIA"}
+    assert entries["SOFR.US"][0].tickers == {"nyfed": "sofr"}
     assert {s: r for s, (_, r) in entries.items()} == {
         "VUKG": "index",
         "IVV.US": "index",
         "SONIA": "cash",
+        "SOFR.US": "cash",
     }
 
 
@@ -117,9 +176,14 @@ def test_the_committed_benchmarks_file_names_the_chosen_tickers():
     ("text", "message"),
     [
         ("symbol,name,market,yfinance\nX,x,LSE,X.L\n", "role"),
-        ("symbol,name,market,role,yfinance\nX,x,LSE,screened,X.L\n", "index or cash"),
-        ("symbol,name,market,role,yfinance\nX,x,US,index,X\n", ".US"),
-        ("symbol,name,market,role,yfinance\nX,x,LSE,index,X.L\nX,x,LSE,index,X.L\n", "twice"),
+        ("symbol,name,market,role,currency,yfinance\nX,x,LSE,screened,GBP,X.L\n", "index or cash"),
+        ("symbol,name,market,role,currency,yfinance\nX,x,US,index,USD,X\n", ".US"),
+        (
+            "symbol,name,market,role,currency,yfinance\nX,x,LSE,index,GBP,X.L\nX,x,LSE,index,GBP,X.L\n",
+            "twice",
+        ),
+        ("symbol,name,market,role,currency,yfinance\nX,x,LSE,cash,GBP,X.L\n", "no cash source"),
+        ("symbol,name,market,role,currency,yfinance\nX,x,LSE,index,GBX,X.L\n", "currency"),
     ],
 )
 def test_a_bad_benchmarks_file_is_refused(tmp_path, text, message):
@@ -161,9 +225,17 @@ class FakeBoe:
         return parse_series(entry, boe_text(), FETCHED)
 
 
+class FakeNyFed:
+    name = "nyfed"
+
+    def fetch_cash(self, entry, start, end):
+        return parse_rates(entry, sofr_text(), FETCHED)
+
+
 def run(monkeypatch, tmp_path, yahoo=None, boe=None):
     monkeypatch.setitem(SOURCES, "yfinance", (lambda env, cal: yahoo or FakeYahoo(), ()))
     monkeypatch.setitem(CASH_SOURCES, "boe", (lambda env, cal: boe or FakeBoe(), ()))
+    monkeypatch.setitem(CASH_SOURCES, "nyfed", (lambda env, cal: FakeNyFed(), ()))
     data = tmp_path / "market_data"
     data.mkdir(exist_ok=True)
     out, err = io.StringIO(), io.StringIO()
@@ -175,11 +247,27 @@ def test_the_command_writes_the_reference_set_the_reader_loads(monkeypatch, tmp_
     code, out, _, root = run(monkeypatch, tmp_path)
     assert code == 0
     bench = load_benchmarks(root)
-    assert sorted(bench) == ["IVV.US", "SONIA", "VUKG"]
+    assert sorted(bench) == ["IVV.US", "SOFR.US", "SONIA", "VUKG"]
     assert bench["IVV.US"].currency == "USD" and bench["IVV.US"].role == "index"
     assert bench["SONIA"].rates[-1].date == date(2026, 12, 1)
-    assert "wrote 3 benchmarks" in out
-    assert SONIA_ATTRIBUTION in out
+    assert bench["SOFR.US"].currency == "USD"
+    assert "wrote 4 benchmarks" in out
+    # each cash rate's required notice is stored with its series, for the pages to show
+    assert bench["SONIA"].notice == SONIA_NOTICE and bench["SOFR.US"].notice == SOFR_NOTICE
+    assert bench["VUKG"].notice is None
+    assert "newyorkfed.org" in SOFR_NOTICE and "DTCC Solutions" in SOFR_NOTICE
+    assert "Open Government Licence v3.0" in SONIA_NOTICE
+
+
+def test_a_source_in_another_currency_than_the_file_says_is_refused(monkeypatch, tmp_path):
+    class Pence(FakeYahoo):
+        def fetch(self, entry, start, end):
+            from dataclasses import replace
+
+            return replace(super().fetch(entry, start, end), currency="EUR")
+
+    code, _, err, _ = run(monkeypatch, tmp_path, yahoo=Pence())
+    assert code == cli.REFUSED and "EUR, not GBP" in err
 
 
 @pytest.mark.parametrize("failure", ["yahoo", "boe"])
@@ -202,4 +290,4 @@ def test_a_missing_data_directory_is_refused(tmp_path):
 def test_replacing_the_screened_data_keeps_the_benchmarks(monkeypatch, tmp_path):
     _, _, _, root = run(monkeypatch, tmp_path)
     write_directory(downloads(), tmp_path / "market_data", replace=True)
-    assert sorted(load_benchmarks(root)) == ["IVV.US", "SONIA", "VUKG"]
+    assert sorted(load_benchmarks(root)) == ["IVV.US", "SOFR.US", "SONIA", "VUKG"]

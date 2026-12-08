@@ -6,10 +6,14 @@
 #   in GBP (Vanguard: Reuters VUKG.L; Yahoo's name for VUKG.L: "Vanguard FTSE 100 UCITS
 #   ETF GBP Accumulation", currency GBP). Accumulating, so its price is total return.
 # IVV = iShares Core S&P 500 ETF (NYSE Arca, USD); its adjusted close is total return.
-# SONIA = Bank of England series IUDSOIA, percent a year, under the Open Government
-#   Licence v3.0 with the Bank's attribution statement (see data/benchmarks.py).
+# SONIA = Bank of England series IUDSOIA (ACT/365), under the Open Government Licence
+#   v3.0 with the Bank's attribution statement.
+# SOFR = New York Fed Markets Data API, secured rate "sofr" (ACT/360), under the New
+#   York Fed's Terms of Use with their required notice. Each cash rate's notice is
+#   stored with its series.
 # market: the trades an index is compared with; for cash, the calendar it is set on.
-symbol,name,market,role,yfinance,boe
-VUKG,Vanguard FTSE 100 UCITS ETF (GBP) Accumulating,LSE,index,VUKG.L,
-IVV.US,iShares Core S&P 500 ETF,US,index,IVV,
-SONIA,Sterling Overnight Index Average (SONIA),LSE,cash,,IUDSOIA
+symbol,name,market,role,currency,yfinance,boe,nyfed
+VUKG,Vanguard FTSE 100 UCITS ETF (GBP) Accumulating,LSE,index,GBP,VUKG.L,,
+IVV.US,iShares Core S&P 500 ETF,US,index,USD,IVV,,
+SONIA,Sterling Overnight Index Average (SONIA),LSE,cash,GBP,,IUDSOIA,
+SOFR.US,Secured Overnight Financing Rate (SOFR),US,cash,USD,,,sofr

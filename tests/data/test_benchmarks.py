@@ -6,6 +6,7 @@ Offline: every directory here is written by the test.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -36,6 +37,13 @@ MANIFEST = {
         "VUKG": {"name": "FTSE 100 tracker", "currency": "GBP", "market": "LSE", "role": "index"},
         "IVV.US": {"name": "S&P 500 tracker", "currency": "USD", "market": "US", "role": "index"},
         "SONIA": {"name": "SONIA", "currency": "GBP", "market": "LSE", "role": "cash"},
+        "SOFR.US": {
+            "name": "SOFR",
+            "currency": "USD",
+            "market": "US",
+            "role": "cash",
+            "notice": "SOFR is subject to the Terms of Use posted at newyorkfed.org.",
+        },
     }
 }
 
@@ -58,6 +66,7 @@ VUKG_BARS = HEADER + (
 # percent a year, one per UK business day
 SONIA = "date,rate\n2026-11-02,3.65\n2026-11-03,3.65\n2026-11-04,3.65\n2026-11-05,3.65\n"
 SONIA += "2026-11-06,3.65\n"
+SOFR = "date,rate\n2026-11-04,3.60\n2026-11-05,3.60\n2026-11-06,3.60\n2026-11-09,3.60\n"
 
 
 def write_benchmarks(
@@ -73,7 +82,7 @@ def write_benchmarks(
     for symbol, text in (bars or {"VUKG": VUKG_BARS, "IVV.US": IVV_BARS}).items():
         (root / "bars" / f"{symbol}.csv").write_text(text)
     (root / "cash").mkdir(exist_ok=True)
-    for symbol, text in (cash or {"SONIA": SONIA}).items():
+    for symbol, text in (cash or {"SONIA": SONIA, "SOFR.US": SOFR}).items():
         (root / "cash" / f"{symbol}.csv").write_text(text)
     return root
 
@@ -87,10 +96,13 @@ def bench(tmp_path):
 
 
 def test_the_reader_loads_trackers_and_the_cash_rate(bench):
-    assert sorted(bench) == ["IVV.US", "SONIA", "VUKG"]
+    assert sorted(bench) == ["IVV.US", "SOFR.US", "SONIA", "VUKG"]
     assert index_for(bench, "LSE").symbol == "VUKG"
     assert index_for(bench, "US").symbol == "IVV.US"
-    assert cash_for(bench).symbol == "SONIA"
+    assert cash_for(bench, "GBP").symbol == "SONIA"
+    assert cash_for(bench, "USD").symbol == "SOFR.US"
+    assert bench["SOFR.US"].notice.startswith("SOFR is subject")
+    assert bench["SONIA"].notice is None
     assert bench["IVV.US"].bars[0].adj_close == Decimal("550")
     assert bench["SONIA"].rates[0] == RateRow(date(2026, 11, 2), Decimal("3.65"))
 
@@ -109,6 +121,17 @@ def test_the_reader_loads_trackers_and_the_cash_rate(bench):
             ),
             "more than one index",
         ),
+        (
+            lambda m: m["benchmarks"].update(
+                SONIB={"name": "x", "currency": "GBP", "market": "LSE", "role": "cash"}
+            ),
+            "more than one GBP cash",
+        ),
+        (
+            lambda m: m["benchmarks"]["SONIA"].update(currency="EUR"),
+            "day count",
+        ),
+        (lambda m: m["benchmarks"]["SOFR.US"].update(notice=""), "notice"),
     ],
 )
 def test_the_reader_is_strict_about_the_manifest(tmp_path, change, message):
@@ -116,7 +139,9 @@ def test_the_reader_is_strict_about_the_manifest(tmp_path, change, message):
     change(manifest)
     bars = {"VUKG": VUKG_BARS, "IVV.US": IVV_BARS, "IVVX": VUKG_BARS}
     bars = {s: t for s, t in bars.items() if s in manifest["benchmarks"]}
-    root = write_benchmarks(tmp_path / "b", manifest=manifest, bars=bars)
+    cash = {"SONIA": SONIA, "SOFR.US": SOFR, "SONIB": SONIA}
+    cash = {s: t for s, t in cash.items() if s in manifest["benchmarks"]}
+    root = write_benchmarks(tmp_path / "b", manifest=manifest, bars=bars, cash=cash)
     with pytest.raises(Exception, match=message):
         load_benchmarks(root)
 
@@ -134,7 +159,7 @@ def test_bad_bars_and_rates_are_refused_with_the_file_named(tmp_path):
     with pytest.raises(Exception, match="VUKG.csv line 3"):
         load_benchmarks(root)
     weekend = SONIA + "2026-11-07,3.65\n"
-    root = write_benchmarks(tmp_path / "b", cash={"SONIA": weekend})
+    root = write_benchmarks(tmp_path / "b", cash={"SONIA": weekend, "SOFR.US": SOFR})
     with pytest.raises(Exception, match="SONIA.csv line 7.*Saturday"):
         load_benchmarks(root)
 
@@ -148,8 +173,8 @@ def test_a_market_with_no_tracker_is_a_clear_error(bench):
     only_cash = {"SONIA": bench["SONIA"]}
     with pytest.raises(Exception, match="no index benchmark for market US"):
         index_for(only_cash, "US")
-    with pytest.raises(Exception, match="no cash benchmark"):
-        cash_for({"VUKG": bench["VUKG"]})
+    with pytest.raises(Exception, match="no USD cash benchmark"):
+        cash_for({"SONIA": bench["SONIA"]}, "USD")
 
 
 # never screened -----------------------------------------------------------------------
@@ -162,7 +187,7 @@ def test_benchmarks_are_never_in_the_screened_universe(tmp_path):
     screened = {i.symbol for i in provider.universe(date(2026, 11, 27))}
     assert screened == {"AAA", "BBB"}
     assert set(provider.symbols()) == {"AAA", "BBB"}
-    assert load_benchmarks(data / BENCHMARKS_DIR).keys() == {"VUKG", "IVV.US", "SONIA"}
+    assert load_benchmarks(data / BENCHMARKS_DIR).keys() == {"VUKG", "IVV.US", "SONIA", "SOFR.US"}
 
 
 def test_the_screened_importer_refuses_the_benchmarks_universe():
@@ -173,11 +198,11 @@ def test_the_screened_importer_refuses_the_benchmarks_universe():
 def test_no_benchmark_is_also_a_screened_symbol():
     from finaethrex.data.importer.benchmarks import load_benchmark_universe
 
-    benchmarks = {e.symbol for e, _ in load_benchmark_universe(UNIVERSES / "benchmarks.csv")}
+    benchmarks = {r.entry.symbol for r in load_benchmark_universe(UNIVERSES / "benchmarks.csv")}
     screened = {
         e.symbol for name in ("ftse100", "us") for e in load_universe(UNIVERSES / f"{name}.csv")
     }
-    assert benchmarks == {"VUKG", "IVV.US", "SONIA"}
+    assert benchmarks == {"VUKG", "IVV.US", "SONIA", "SOFR.US"}
     assert benchmarks.isdisjoint(screened)
 
 
@@ -214,10 +239,10 @@ def test_appending_future_rows_changes_nothing(tmp_path):
         write_benchmarks(
             tmp_path / "b",
             bars={"VUKG": more_vukg, "IVV.US": more_bars},
-            cash={"SONIA": more_cash},
+            cash={"SONIA": more_cash, "SOFR.US": SOFR + "2026-11-10,99.0\n"},
         )
     )
-    for symbol in ("VUKG", "IVV.US", "SONIA"):
+    for symbol in ("VUKG", "IVV.US", "SONIA", "SOFR.US"):
         assert series(a[symbol], as_of, max_age=MAX_AGE) == series(
             b[symbol], as_of, max_age=MAX_AGE
         )
@@ -253,21 +278,47 @@ def test_stale_data_is_reported_not_hidden(bench):
 # cash ---------------------------------------------------------------------------------
 
 
-def test_sonia_accrues_daily_act_365_from_the_days_before(bench):
+def test_sonia_compounds_act_365_on_publication_days_only(bench):
     s = series(bench["SONIA"], date(2026, 11, 9), max_age=MAX_AGE)
     daily = 1 + Decimal("3.65") / 100 / 365  # 1.0001
+    assert [lv.date for lv in s.levels] == [date(2026, 11, d) for d in (2, 3, 4, 5, 6)]
     assert s.at(date(2026, 11, 2)).close == 1
     assert s.at(date(2026, 11, 3)).close == daily
-    # Friday's rate runs three nights to Monday; the weekend is accrued too
-    assert s.at(date(2026, 11, 7)).close == daily**4 * daily
-    assert s.at(date(2026, 11, 9)).close == daily**4 * (1 + 3 * Decimal("3.65") / 100 / 365)
-    assert s.at(date(2026, 11, 9)).open == s.at(date(2026, 11, 9)).close
+    assert s.at(date(2026, 11, 6)).close == daily**4
+    assert s.at(date(2026, 11, 6)).open == s.at(date(2026, 11, 6)).close
+    # no level is made up between publications: a weekend day is a gap
+    assert isinstance(s.at(date(2026, 11, 7)), Gap)
     assert s.change(date(2026, 11, 3), date(2026, 11, 5)) == daily**3 / daily - 1
 
 
-def test_cash_past_its_last_rate_by_more_than_the_limit_is_a_gap(bench):
+def test_sofr_compounds_act_360_and_a_friday_rate_earns_three_days(bench):
+    s = series(bench["SOFR.US"], date(2026, 11, 9), max_age=MAX_AGE)
+    assert s.currency == "USD"
+    assert s.notice == bench["SOFR.US"].notice  # the pages show it beside the figures
+    day = 1 + Decimal("3.60") / 100 / 360  # 1.0001
+    assert s.at(date(2026, 11, 6)).close == day**2
+    assert s.at(date(2026, 11, 9)).close == day**2 * (1 + 3 * Decimal("3.60") / 100 / 360)
+
+
+def test_a_cash_level_is_made_only_from_earlier_rates(bench):
+    s = series(bench["SONIA"], date(2026, 11, 6), max_age=MAX_AGE)
+    # the rate dated 6 Nov is published on 9 Nov: it moves nothing up to 6 Nov
+    assert s.at(date(2026, 11, 6)).close == (1 + Decimal("3.65") / 100 / 365) ** 4
+
+
+def test_a_hole_in_the_cash_rates_ends_the_levels_there(tmp_path):
+    holey = "date,rate\n2026-11-02,3.65\n2026-11-03,3.65\n2026-11-10,3.65\n"
+    bench = load_benchmarks(
+        write_benchmarks(tmp_path / "b", cash={"SONIA": holey, "SOFR.US": SOFR})
+    )
+    s = series(bench["SONIA"], date(2026, 11, 10), max_age=MAX_AGE)
+    assert [lv.date for lv in s.levels] == [date(2026, 11, 2), date(2026, 11, 3)]
+    gap = s.at(date(2026, 11, 10))
+    assert isinstance(gap, Gap) and "2026-11-03" in gap.reason
+
+
+def test_stale_cash_is_reported(bench):
     s = series(bench["SONIA"], date(2026, 11, 13), max_age=MAX_AGE)
-    assert s.at(date(2026, 11, 11)).close > 1  # 3 weekdays after Friday's rate
     gap = s.at(date(2026, 11, 12))
     assert isinstance(gap, Gap)
     assert "SONIA" in gap.reason and "2026-11-06" in gap.reason
@@ -341,10 +392,19 @@ def test_a_series_needs_a_date_not_a_datetime(bench):
         series(bench["VUKG"], datetime(2026, 11, 6), max_age=MAX_AGE)  # type: ignore[arg-type]
 
 
-def test_closes_is_the_plain_cut_series_the_ledger_engine_takes(bench):
+def test_points_are_the_plain_cut_series_the_ledger_engine_takes(bench):
+    @dataclass(frozen=True)
+    class BenchmarkPoint:  # the shape of L1's finaethrex.ledger.models.BenchmarkPoint
+        date: date
+        level: Decimal
+
     s = series(bench["IVV.US"], date(2026, 11, 4), max_age=MAX_AGE)
-    assert s.closes() == (
-        (date(2026, 11, 2), Decimal("550")),
-        (date(2026, 11, 3), Decimal("561")),
-        (date(2026, 11, 4), Decimal("566.5")),
+    assert s.points(BenchmarkPoint) == (
+        BenchmarkPoint(date(2026, 11, 2), Decimal("550")),
+        BenchmarkPoint(date(2026, 11, 3), Decimal("561")),
+        BenchmarkPoint(date(2026, 11, 4), Decimal("566.5")),
     )
+    assert s.points() == tuple((p.date, p.level) for p in s.points(BenchmarkPoint))
+    gbp = converted(s, "GBP", [RateRow(date(2026, 11, 3), Decimal("1.1"))], max_age=MAX_AGE)
+    # a day without a rate is left out, never filled
+    assert [d for d, _ in gbp.points()] == [date(2026, 11, 3), date(2026, 11, 4)]

@@ -2,7 +2,7 @@
 
 Free, no key. Reproduction is under the UK Open Government Licence v3.0, with the
 Bank's attribution statement shown beside the figures
-(:data:`finaethrex.data.benchmarks.SONIA_ATTRIBUTION`); see
+(:data:`SONIA_NOTICE`, stored with the series); see
 https://www.bankofengland.co.uk/legal ("Bank of England Database").
 
 Two halves, as for Yahoo: :func:`fetch_text` is the only network code (one request per
@@ -10,26 +10,34 @@ series, a generic User-Agent, nothing about the user); :func:`parse_series` is p
 is what the offline tests run on a saved response (``tests/fixtures/benchmarks/``).
 
 The CSV (``CSVF=TN``) is ``DATE,<code>`` then ``01 Oct 2026,3.7331``: percent a year,
-one row per London business day. A value dated on or after the fetch day, on a weekend,
-repeated, or not plain positive decimal text is dropped and counted.
+one row per London business day. Unusable values are dropped and counted
+(:func:`~finaethrex.data.importer.sources.cash_download`).
 """
 
 from __future__ import annotations
 
 import csv
 import io
-import re
 import urllib.request
 from datetime import UTC, date, datetime, timedelta
 from urllib.parse import urlencode
 
-from finaethrex.data.importer.sources import CashDownload, SourceError, UniverseEntry
+from finaethrex.data.importer.sources import (
+    CashDownload,
+    SourceError,
+    UniverseEntry,
+    cash_download,
+)
 
 PROVIDER = "boe"
 BASE_URL = "https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp"
 USER_AGENT = "Mozilla/5.0 (compatible; research-data-client)"
-PLAIN_RATE = re.compile(r"(0|[1-9][0-9]*)(\.[0-9]+)?")
 TIMEOUT = 30
+# The Bank's attribution statement for SONIA, required wherever SONIA data is reproduced.
+SONIA_NOTICE = (
+    "SONIA and/or SONIA Compounded Index data licensed under the Open Government Licence "
+    "v3.0 and copyright the Governor and Company of the Bank of England."
+)
 
 
 def series_url(code: str, start: date, end: date) -> str:
@@ -66,24 +74,14 @@ def parse_series(entry: UniverseEntry, text: str, fetched_on: date) -> CashDownl
     rows = list(csv.reader(io.StringIO(text)))
     if not rows or [c.strip() for c in rows[0]] != ["DATE", code]:
         raise SourceError(f"{code}: the Bank of England sent something other than its CSV")
-    out: dict[date, dict[str, str]] = {}
-    dropped = 0
-    for row in rows[1:]:
-        try:
-            day = datetime.strptime(row[0].strip(), "%d %b %Y").date()
-            value = row[1].strip()
-        except (IndexError, ValueError):
-            dropped += 1
-            continue
-        usable = PLAIN_RATE.fullmatch(value) and value.strip("0.") != ""
-        if not usable or day >= fetched_on or day.weekday() >= 5 or day in out:
-            dropped += 1
-            continue
-        out[day] = {"date": day.isoformat(), "rate": value}
-    if not out:
-        raise SourceError(f"{code}: no usable daily values")
-    rows_out = [out[d] for d in sorted(out)]
-    return CashDownload(entry.symbol, entry.name, entry.market, "GBP", rows_out, dropped)
+    return cash_download(entry, (_row(r) for r in rows[1:]), fetched_on, "GBP", code, SONIA_NOTICE)
+
+
+def _row(row: list[str]) -> tuple[date | None, str]:
+    try:
+        return datetime.strptime(row[0].strip(), "%d %b %Y").date(), row[1].strip()
+    except (IndexError, ValueError):
+        return None, ""
 
 
 class BoeSource:

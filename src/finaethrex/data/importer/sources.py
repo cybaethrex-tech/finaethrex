@@ -12,7 +12,8 @@ environment variables it reads its API key from) and ``fetch``, and one line in
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Protocol
@@ -72,6 +73,36 @@ class CashDownload:
     currency: str
     rows: list[dict[str, str]]  # date, rate (percent a year) as text; weekdays, in order
     dropped: int = 0  # values the source returned that could not be used
+    notice: str | None = None  # what the source's terms require beside its figures
+
+
+PLAIN_RATE = re.compile(r"(0|[1-9][0-9]*)(\.[0-9]+)?")
+
+
+def cash_download(
+    entry: UniverseEntry,
+    values: Iterable[tuple[date | None, str]],
+    fetched_on: date,
+    currency: str,
+    what: str,
+    notice: str | None = None,
+) -> CashDownload:
+    """A CashDownload from (day, rate text) pairs; a day of None is an unreadable row.
+    A value dated on or after the fetch day (not yet final), on a weekend, repeated,
+    or not plain positive decimal text is dropped and counted. Raises SourceError
+    naming ``what`` when nothing is usable."""
+    rows: dict[date, dict[str, str]] = {}
+    dropped = 0
+    for day, value in values:
+        usable = PLAIN_RATE.fullmatch(value) and value.strip("0.") != ""
+        if day is None or not usable or day >= fetched_on or day.weekday() >= 5 or day in rows:
+            dropped += 1
+            continue
+        rows[day] = {"date": day.isoformat(), "rate": value}
+    if not rows:
+        raise SourceError(f"{what}: no usable daily values")
+    out = [rows[d] for d in sorted(rows)]
+    return CashDownload(entry.symbol, entry.name, entry.market, currency, out, dropped, notice)
 
 
 class Source(Protocol):
@@ -121,9 +152,16 @@ def _boe(environ: Mapping[str, str], calendars: Any) -> CashSource:
     return BoeSource()
 
 
+def _nyfed(environ: Mapping[str, str], calendars: Any) -> CashSource:
+    from finaethrex.data.importer.nyfed import NyFedSource
+
+    return NyFedSource()
+
+
 # Cash-rate sources for the benchmarks, in the same pattern.
 CASH_SOURCES: dict[str, tuple[SourceFactory, tuple[str, ...]]] = {
     "boe": (_boe, ()),
+    "nyfed": (_nyfed, ()),
 }
 
 
