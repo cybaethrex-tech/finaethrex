@@ -56,10 +56,14 @@ data; nothing else goes to the network for it, and the tests use saved responses
   of its `as_of`, and the US as of its last session on or before that day that has also
   finished in New York (kept with the run, and reused by `--rerun`). At least
   `min_as_of_coverage_pct` of each market's shares must have a price on its own date.
-  US shares are loaded but not screened yet: they are not priced in `base_currency`.
+  Each market is screened only in the price currencies its `[markets.<MARKET>.<CURRENCY>]`
+  table in `config/screener.toml` lists, with its own minimum price and median traded
+  value in that currency: London in pounds (10p, £500,000 a day), the US in dollars
+  ($5, $1,000,000 a day).
 - **Pence.** London prices quoted in pence are converted to pounds. Lines quoted in other
   currencies (on the FTSE 100: Compass and IHG in USD, Metlen in EUR) keep their
-  currency, and the screener leaves them out because they are not in `base_currency`.
+  currency, and the screener leaves them out: London is screened only in GBP. Adding a
+  `[markets.LSE.USD]` table would screen the dollar lines, with no code change.
 - **Two price series.** Each bar has the prices that traded (adjusted for splits only)
   and `adj_close`, the close adjusted for dividends too. Entries, stops, targets, ATR,
   position values, traded value, charts and the screener's trend use the traded prices;

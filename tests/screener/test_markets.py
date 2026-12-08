@@ -1,8 +1,7 @@
 """Each instrument is checked against its own market's calendar and data date.
 
-In this PR US shares are loaded but not screened (they are not priced in the base
-currency); these tests make sure they are measured correctly when PR 4 lets them in, and
-that they never count as bad data or break a London run meanwhile."""
+US shares in dollars are screened (PR 4.6); these tests make sure they are measured on
+their own calendar and date, and never count as bad data or break a London run."""
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -52,24 +51,24 @@ def test_a_us_share_trading_on_a_uk_bank_holiday_is_not_bad_data():
     inst = us_instrument()
     assert date(2026, 8, 31) in {b.date for b in inst.bars}
     result = screen((*universe(), inst), AS_OF, config())
-    (ex,) = [e for e in result.excluded if e.symbol == "BOE.US"]
-    assert ex.code is ExclusionCode.CURRENCY  # loaded, not screened until PR 4
+    assert "BOE.US" in {s.symbol for s in result.scored}
+    assert "BOE.US" not in {e.symbol for e in result.excluded}
 
 
 def test_a_us_share_is_measured_on_its_own_calendar_and_date():
-    # With USD as the base, the US share is screened: its last bar is the US date
+    # The US share is screened: its last bar is the US date
     # (Wednesday, before Thanksgiving), a day before the run's date, and that is not stale
     # or a gap, though London traded on Thanksgiving.
     us_date = date(2026, 11, 25)
     inst = us_instrument(end=us_date)
-    usd = config(base_currency="USD", eligibility__max_stale_trading_days=0)
+    usd = config(eligibility__max_stale_trading_days=0)
     result = screen((*universe(), inst), date(2026, 11, 26), usd, market_dates={"US": us_date})
     assert "BOE.US" in {s.symbol for s in result.scored}
 
 
 def test_without_its_market_date_a_us_share_is_read_at_the_run_date():
     inst = us_instrument(end=date(2026, 11, 25))
-    usd = config(base_currency="USD", eligibility__max_stale_trading_days=0)
+    usd = config(eligibility__max_stale_trading_days=0)
     result = screen((*universe(), inst), date(2026, 11, 27), usd)
     (ex,) = [e for e in result.excluded if e.symbol == "BOE.US"]
     assert ex.code is ExclusionCode.STALE  # Wed to Fri, Thanksgiving not counted: 1 day
@@ -99,19 +98,21 @@ def test_us_holidays_must_cover_the_window_when_a_us_share_is_in_the_universe():
 
 
 def test_every_exclusion_and_score_carries_its_instruments_market():
-    result = screen((*universe(), us_instrument()), AS_OF, config())
+    in_pounds = replace(us_instrument(symbol="GBP.US"), currency="GBP")
+    result = screen((*universe(), us_instrument(), in_pounds), AS_OF, config())
     markets = {e.symbol: e.market for e in result.excluded}
-    assert markets.pop("BOE.US") == "US"  # excluded for its currency until PR 4.6
+    assert markets.pop("GBP.US") == "US"  # a US line in pounds is excluded for currency
     assert set(markets.values()) == {"LSE"}
-    assert {s.market for s in result.scored} == {"LSE"}
+    assert {s.symbol: s.market for s in result.scored}["BOE.US"] == "US"
+    assert {s.market for s in result.scored} == {"LSE", "US"}
     data = result.to_dict()
-    assert {e["symbol"]: e["market"] for e in data["excluded"]}["BOE.US"] == "US"
-    assert {s["market"] for s in data["scored"]} == {"LSE"}
+    assert {e["symbol"]: e["market"] for e in data["excluded"]}["GBP.US"] == "US"
+    assert {s["symbol"]: s["market"] for s in data["scored"]}["BOE.US"] == "US"
 
 
 def test_a_scored_us_share_carries_its_market_to_its_candidate_row():
     us_date = date(2026, 11, 25)
-    usd = config(base_currency="USD", eligibility__max_stale_trading_days=0)
+    usd = config(eligibility__max_stale_trading_days=0)
     result = screen(
         (
             *universe(),

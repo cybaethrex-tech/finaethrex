@@ -1,7 +1,6 @@
 # Screener config for the tests: the production thresholds, with a smaller top_n so
 # that selection actually cuts the eligible list.
 
-base_currency = "GBP"
 top_n = 5
 min_per_market = 2           # at most top_n // 2: there are two markets
 min_eligible_per_market = 10 # the floor in code
@@ -13,9 +12,15 @@ min_history_bars = 252
 max_stale_trading_days = 5
 max_gap_trading_days = 5
 gap_lookback_trading_days = 252
-min_price = 0.10
 liquidity_window = 60
+
+[markets.LSE.GBP]
+min_price = 0.10
 min_median_traded_value = 500000
+
+[markets.US.USD]
+min_price = 5.00
+min_median_traded_value = 1000000
 
 [scoring]
 momentum_lookback = 252

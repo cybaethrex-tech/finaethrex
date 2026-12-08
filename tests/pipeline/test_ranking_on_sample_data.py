@@ -1,5 +1,6 @@
-"""Ranking per market (PR 4.4) on the sample data: while US shares are still excluded by
-the currency filter, the run selects exactly the candidates it selected before. A thin
+"""Ranking per market (PR 4.4) on the sample data: its one US share is screened in
+dollars (PR 4.6) but is alone in a thin market, so the run selects exactly the London
+candidates it selected before. A thin
 market (too few eligible shares) gets no new candidates, but a position held in it is
 still reviewed."""
 
@@ -38,10 +39,10 @@ def test_the_sample_data_gives_the_same_candidates_with_the_new_fields():
         weekly = run(store)
         r = weekly.run
         assert [c.symbol for c in store.get_candidates(r.id)] == BEFORE
-        # London is not thin; every US share is excluded for its currency until 4.6, so
-        # the US is, and the note says so with its counts.
+        # London is not thin; the US, with its one eligible share, is, and the note says
+        # so with its counts.
         assert weekly.notes == (
-            "US: 0 of 1 shares eligible, fewer than the 20 needed to rank the market, so "
+            "US: 1 of 1 shares eligible, fewer than the 20 needed to rank the market, so "
             "no new US candidates this run; held US positions are still reviewed",
         )
         result = store.get_screen_run(r.id).result
@@ -60,14 +61,19 @@ def test_the_sample_data_gives_the_same_candidates_with_the_new_fields():
             "US": {
                 "as_of": AS_OF.isoformat(),
                 "universe": 1,
-                "eligible": 0,
+                "eligible": 1,
                 "selected": 0,
                 "by_minimum": 0,
                 "displaced": 0,
-                "thin": True,  # 0 eligible: every US share is excluded for its currency
+                "thin": True,  # 1 eligible, below min_eligible_per_market (20)
             },
         }
+        (us_row,) = [row for row in result["scored"] if row["market"] == "US"]
+        assert (us_row["symbol"], us_row["rank"], us_row["selected"]) == ("QXDL.US", None, False)
+        assert us_row["not_ranked_reason"] == "thin_market"
         for row in result["scored"]:
+            if row["market"] == "US":
+                continue
             assert (row["market_rank"], row["selected_by"], row["displaced"]) == (
                 row["rank"],
                 "score",

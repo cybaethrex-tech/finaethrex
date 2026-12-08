@@ -5,9 +5,8 @@ owner's thin-market rule of 2026-12-08: a market with fewer than
 ``min_eligible_per_market`` eligible shares (10 in the test config, 20 in production)
 is not ranked and gets no places for new candidates that run.
 
-Until PR 4.6 the currency filter excludes every US share priced in dollars, so the
-screen-level tests here give their US instruments a GBP price currency. That is only a
-way to get US instruments past today's filter; the screener does not check it.
+The US instruments here are London fixture instruments moved onto US trading days and
+priced in dollars, the one currency the US is screened in (PR 4.6).
 """
 
 import itertools
@@ -56,7 +55,8 @@ def us_clone(symbol: str, as_symbol: str | None = None) -> Instrument:
     inst = by_symbol(symbol)
     days = us_days(AS_OF, len(inst.bars))
     bars = tuple(replace(b, date=d) for b, d in zip(inst.bars, days, strict=True))
-    return replace(inst, symbol=as_symbol or f"{symbol}.US", bars=bars, market="US")
+    symbol = as_symbol or f"{symbol}.US"
+    return replace(inst, symbol=symbol, currency="USD", bars=bars, market="US")
 
 
 def summary(as_of, universe, eligible, selected, by_minimum=0, displaced=0, thin=False):
@@ -114,8 +114,8 @@ def test_quality_is_neutral_in_a_market_with_fewer_than_two_to_rank():
 
 
 def test_with_only_london_eligible_the_selection_is_the_plain_top_n():
-    usd = replace(us_clone("MOMO"), currency="USD")  # excluded for its currency until 4.6
-    result = screen((*universe(), usd), AS_OF, config())
+    pounds = replace(us_clone("MOMO"), currency="GBP")  # a US line in pounds: excluded
+    result = screen((*universe(), pounds), AS_OF, config())
     assert [s.symbol for s in result.selected] == ["MOMO", "EDGEHIST", "CALM", "NEGEQ", "NOFUN"]
     for s in result.scored:
         assert s.selected == (s.rank <= 5)
@@ -131,7 +131,7 @@ def test_with_only_london_eligible_the_selection_is_the_plain_top_n():
 
 def test_a_market_summary_carries_its_markets_date():
     us_date = date(2026, 11, 25)
-    usd = replace(us_clone("MOMO"), currency="USD")
+    usd = us_clone("MOMO")
     result = screen((*universe(), usd), date(2026, 11, 26), config(), market_dates={"US": us_date})
     assert result.markets["US"].as_of == us_date
     assert result.markets["LSE"].as_of == date(2026, 11, 26)

@@ -6,6 +6,7 @@ from decimal import Decimal
 import pytest
 
 from finaethrex.screener import ScreenerConfig, ScreenerConfigError, load_config
+from finaethrex.screener.config import MarketRules, Thresholds
 from tests.screener.build_universe import CONFIG
 from tests.screener.helpers import config
 
@@ -17,14 +18,35 @@ def raw() -> dict:
         return tomllib.load(fh, parse_float=Decimal)
 
 
+def rules(**markets: dict[str, tuple[str, str]]) -> dict[str, MarketRules]:
+    """``rules(LSE={"GBP": ("0.10", "500000")}, ...)``: price and traded value per currency."""
+    return {
+        market: MarketRules(
+            {cur: Thresholds(Decimal(p), Decimal(v)) for cur, (p, v) in table.items()}
+        )
+        for market, table in markets.items()
+    }
+
+
+LONDON = {"GBP": ("0.10", "500000")}
+US = {"USD": ("5.00", "1000000")}
+
+
 def test_repo_config_loads():
     c = load_config(REPO_CONFIG)
-    assert c.base_currency == "GBP"
+    assert not hasattr(c, "base_currency")  # the account's base currency is the gate's
     assert c.top_n == 40
     assert c.min_per_market == 10
     assert c.min_eligible_per_market == 20
-    assert c.eligibility.min_price == Decimal("0.10")
-    assert c.eligibility.min_median_traded_value == Decimal(500000)
+    assert not hasattr(c.eligibility, "min_price")
+    assert not hasattr(c.eligibility, "min_median_traded_value")
+    # London's thresholds are today's; the US's are decision 2's, in dollars.
+    assert c.markets == rules(LSE=LONDON, US=US)
+    assert c.thresholds("LSE", "GBP") == Thresholds(Decimal("0.10"), Decimal(500000))
+    assert c.thresholds("US", "USD") == Thresholds(Decimal("5.00"), Decimal(1000000))
+    # Decision 1: London lines priced in dollars or euros stay unscreened.
+    assert c.thresholds("LSE", "USD") is None and c.thresholds("LSE", "EUR") is None
+    assert c.thresholds("US", "GBP") is None
     assert c.lse_holidays == tuple(sorted(c.lse_holidays))
     assert all(type(d) is date for d in c.lse_holidays)
 
@@ -63,7 +85,20 @@ def test_invalid_toml(tmp_path):
             "config: missing keys: min_eligible_per_market",
         ),
         (lambda d: d.update(extra=1), "config: unknown keys: extra"),
-        (lambda d: d["eligibility"].pop("min_price"), "eligibility: missing keys: min_price"),
+        (lambda d: d["eligibility"].update(min_price=1), "eligibility: unknown keys: min_price"),
+        (lambda d: d.update(base_currency="GBP"), "config: unknown keys: base_currency"),
+        (lambda d: d.pop("markets"), "config: missing keys: markets"),
+        (lambda d: d.update(markets=3), "markets must be a table"),
+        (lambda d: d["markets"].update(US=3), "markets.US must be a table"),
+        (lambda d: d["markets"]["US"].update(USD=3), "markets.US.USD must be a table"),
+        (
+            lambda d: d["markets"]["LSE"]["GBP"].pop("min_price"),
+            "markets.LSE.GBP: missing keys: min_price",
+        ),
+        (
+            lambda d: d["markets"]["US"]["USD"].update(max_price=1),
+            "markets.US.USD: unknown keys: max_price",
+        ),
         (lambda d: d["weights"].update(value=1), "weights: unknown keys: value"),
         (lambda d: d["calendar"].update(lse_holidays="2026-12-25"), "list of dates"),
         (lambda d: d.update(eligibility=3), "eligibility must be a table"),
@@ -78,17 +113,15 @@ def test_structure_errors(mutate, message):
 
 def test_integer_money_values_become_decimal():
     data = raw()
-    data["eligibility"]["min_price"] = 2
+    data["markets"]["US"]["USD"]["min_price"] = 2
     c = ScreenerConfig.from_mapping(data)
-    assert c.eligibility.min_price == Decimal(2)
-    assert isinstance(c.eligibility.min_price, Decimal)
+    assert c.thresholds("US", "USD").min_price == Decimal(2)
+    assert isinstance(c.thresholds("US", "USD").min_price, Decimal)
 
 
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"base_currency": "GBX"}, "cannot be GBX"),
-        ({"base_currency": "gbp"}, "3-letter code"),
         ({"top_n": 0}, "top_n must be >= 1"),
         ({"top_n": True}, "top_n must be an integer"),
         ({"min_per_market": -1}, "min_per_market must be >= 0"),
@@ -104,8 +137,6 @@ def test_integer_money_values_become_decimal():
         ({"score_precision": 13}, "score_precision must be in 0..12"),
         ({"max_bad_data_pct": Decimal(101)}, "max_bad_data_pct must be in 0..100"),
         ({"max_bad_data_pct": 5.0}, "max_bad_data_pct must be a finite Decimal"),
-        ({"eligibility__min_price": Decimal(-1)}, "min_price must be >= 0"),
-        ({"eligibility__min_price": 1.5}, "min_price must be a finite Decimal"),
         ({"eligibility__max_stale_trading_days": -1}, "max_stale_trading_days must be >= 0"),
         ({"weights__trend": Decimal(-1)}, "trend must be >= 0"),
         ({"weights__momentum": Decimal("NaN")}, "momentum must be a finite Decimal"),
@@ -149,8 +180,8 @@ def test_min_eligible_below_min_per_market_is_reported_alongside_a_bad_top_n():
 
 def test_the_minimum_per_market_is_reported_alongside_unrelated_errors():
     with pytest.raises(ScreenerConfigError) as info:
-        config(base_currency="gbp", min_per_market=3)
-    assert "3-letter code" in str(info.value)
+        config(score_precision=-1, min_per_market=3)
+    assert "score_precision must be in 0..12" in str(info.value)
     assert "min_per_market 3 for each of 2 markets is more than top_n 5" in str(info.value)
 
 
@@ -162,7 +193,10 @@ def test_config_hash_is_stable_and_sensitive():
         config(top_n=6),
         config(min_per_market=1),
         config(min_eligible_per_market=11),
-        config(eligibility__min_price=Decimal("0.1")),  # same value, different digits
+        # the same value, with different digits
+        config(markets=rules(LSE={"GBP": ("0.1", "500000")}, US=US)),
+        config(markets=rules(LSE=LONDON, US={"USD": ("5", "1000000")})),
+        config(markets=rules(LSE={**LONDON, "USD": ("0.10", "500000")}, US=US)),
         config(weights__trend=Decimal("0.26")),
         config(lse_holidays=c.lse_holidays[:-1]),
     ]
@@ -174,3 +208,68 @@ def test_config_is_frozen():
     with pytest.raises(AttributeError):
         config().top_n = 3  # type: ignore[misc]
     assert replace(config(), top_n=4).top_n == 4
+
+
+# currency rules per market (PR 4.6) -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("markets", "message"),
+    [
+        (rules(LSE=LONDON), "markets: no table for US"),
+        (rules(US=US), "markets: no table for LSE"),
+        (rules(LSE=LONDON, US=US, XETRA={"EUR": ("1", "1")}), "markets.XETRA: unknown market"),
+        (rules(LSE=LONDON, US={}), "markets.US lists no currency"),
+        (rules(LSE=LONDON, US={"GBP": ("5", "1")}), "US shares are priced only in USD"),
+        (
+            rules(LSE=LONDON, US={**US, "GBP": ("5", "1")}),
+            "US shares are priced only in USD",
+        ),
+        (
+            rules(LSE={"GBX": ("10", "1")}, US=US),
+            "markets.LSE.GBX: GBX \\(pence\\) is not screened",
+        ),
+        (rules(LSE={"gbp": ("0.10", "1")}, US=US), "markets.LSE: 'gbp' is not a 3-letter"),
+        (rules(LSE=LONDON, US={"USD": ("-1", "1")}), "markets.US.USD.min_price must be >= 0"),
+        (
+            rules(LSE=LONDON, US={"USD": ("5", "-1")}),
+            "markets.US.USD.min_median_traded_value must be >= 0",
+        ),
+        (
+            rules(LSE=LONDON, US={"USD": ("Infinity", "1")}),
+            "markets.US.USD.min_price must be a finite Decimal",
+        ),
+    ],
+)
+def test_market_rules_errors(markets, message):
+    with pytest.raises(ScreenerConfigError, match=message):
+        config(markets=markets)
+
+
+def test_a_float_threshold_is_refused():
+    bad = {"LSE": rules(LSE=LONDON)["LSE"], "US": MarketRules({"USD": Thresholds(5.0, 1)})}
+    with pytest.raises(ScreenerConfigError, match="markets.US.USD.min_price must be a finite"):
+        config(markets=bad)
+
+
+def test_markets_must_be_rules_tables():
+    with pytest.raises(ScreenerConfigError, match="markets.US must be a table of currencies"):
+        config(markets={"LSE": rules(LSE=LONDON)["LSE"], "US": {"USD": 1}})
+
+
+def test_a_london_line_in_dollars_can_be_screened_by_config_alone():
+    """Decision 1 keeps them out; adding [markets.LSE.USD] lets them in, no code change."""
+    data = raw()
+    data["markets"]["LSE"]["USD"] = {"min_price": Decimal("0.10"), "min_median_traded_value": 1}
+    c = ScreenerConfig.from_mapping(data)
+    assert c.thresholds("LSE", "USD") == Thresholds(Decimal("0.10"), Decimal(1))
+
+
+def test_the_market_rules_are_logged_in_the_canonical_config():
+    logged = config().canonical()["fields"]["markets"]["fields"]
+    assert set(logged) == {"LSE", "US"}
+    usd = logged["US"]["fields"]["thresholds"]["fields"]["USD"]["fields"]
+    assert usd == {
+        "min_price": {"decimal": "5.00"},
+        "min_median_traded_value": {"decimal": "1000000"},
+    }

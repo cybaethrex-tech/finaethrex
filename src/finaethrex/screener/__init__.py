@@ -13,9 +13,11 @@ method.
 from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.screener.config import (
     Eligibility,
+    MarketRules,
     Scoring,
     ScreenerConfig,
     ScreenerConfigError,
+    Thresholds,
     Weights,
     load_config,
 )
@@ -39,6 +41,8 @@ from finaethrex.screener.screen import screen, thin_market_notes
 from finaethrex.screener.validate import ScreenerInputError
 
 __all__ = [
+    "MarketRules",
+    "Thresholds",
     "COMPONENTS",
     "Bar",
     "Eligibility",

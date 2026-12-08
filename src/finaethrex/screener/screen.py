@@ -298,7 +298,9 @@ def screen(
             )
         else:
             failure = first_failure(
-                FilterInput(instrument.currency, data.bars, view.as_of, config, view.calendar)
+                FilterInput(
+                    instrument.currency, data.bars, view.as_of, config, view.calendar, market
+                )
             )
         if failure is not None:
             code, detail, value = failure

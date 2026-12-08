@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from finaethrex.screener.calendar import TradingCalendar
-from finaethrex.screener.config import PENCE_CURRENCY, ScreenerConfig
+from finaethrex.screener.config import PENCE_CURRENCY, ScreenerConfig, Thresholds
 from finaethrex.screener.metrics import median_traded_value
 from finaethrex.screener.models import Bar, ExclusionCode
 
@@ -26,16 +26,30 @@ class FilterInput:
     as_of: date
     config: ScreenerConfig
     calendar: TradingCalendar
+    market: str  # "LSE" or "US": whose currency rules and thresholds apply
+
+    @property
+    def thresholds(self) -> Thresholds:
+        """The thresholds in the line's own currency. Only read after ``currency`` has
+        passed, so the market screens that currency."""
+        found = self.config.thresholds(self.market, self.currency)
+        assert found is not None, "currency() runs before price and liquidity"
+        return found
 
 
 def currency(x: FilterInput) -> Failure | None:
-    base = x.config.base_currency
-    if x.currency == base:
-        return None
+    """A line is screened only in a currency its market's config table lists
+    (``[markets.<MARKET>.<CURRENCY>]``); a London line in USD or EUR is not, by default."""
     if x.currency == PENCE_CURRENCY:
-        detail = f"currency GBX (pence) is not {base}; prices must be in pounds"
+        detail = "GBX (pence) is not screened: prices must be in pounds"
+    elif x.config.thresholds(x.market, x.currency) is None:
+        listed = ", ".join(x.config.markets[x.market].thresholds)
+        detail = (
+            f"a {x.market} line priced in {x.currency}: {x.market} lines are screened "
+            f"only in {listed}"
+        )
     else:
-        detail = f"currency {x.currency} is not the base currency {base}"
+        return None
     return ExclusionCode.CURRENCY, detail, x.currency
 
 
@@ -84,22 +98,21 @@ def gaps(x: FilterInput) -> Failure | None:
 
 
 def price(x: FilterInput) -> Failure | None:
-    minimum = x.config.eligibility.min_price
+    minimum = x.thresholds.min_price
     last = x.bars[-1].close
     if last >= minimum:
         return None
-    return ExclusionCode.PRICE, f"last close {last} is below the minimum {minimum}", last
+    detail = f"last close {last} is below the minimum {minimum} {x.currency}"
+    return ExclusionCode.PRICE, detail, last
 
 
 def liquidity(x: FilterInput) -> Failure | None:
-    e = x.config.eligibility
-    value = median_traded_value(x.bars, e.liquidity_window)
-    if value >= e.min_median_traded_value:
+    window = x.config.eligibility.liquidity_window
+    minimum = x.thresholds.min_median_traded_value
+    value = median_traded_value(x.bars, window)
+    if value >= minimum:
         return None
-    detail = (
-        f"median {e.liquidity_window}-bar traded value {value} is below the minimum "
-        f"{e.min_median_traded_value}"
-    )
+    detail = f"median {window}-bar traded value {value} is below the minimum {minimum} {x.currency}"
     return ExclusionCode.LIQUIDITY, detail, value
 
 

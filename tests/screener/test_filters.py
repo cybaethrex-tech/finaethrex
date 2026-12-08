@@ -30,8 +30,13 @@ def result():
 @pytest.mark.parametrize(
     ("symbol", "code", "value", "detail"),
     [
-        ("USDCO", ExclusionCode.CURRENCY, "USD", "currency USD is not the base currency GBP"),
-        ("PENCE", ExclusionCode.CURRENCY, "GBX", "GBX (pence)"),
+        (
+            "USDCO",
+            ExclusionCode.CURRENCY,
+            "USD",
+            "a LSE line priced in USD: LSE lines are screened only in GBP",
+        ),
+        ("PENCE", ExclusionCode.CURRENCY, "GBX", "GBX (pence) is not screened"),
         ("YOUNG", ExclusionCode.HISTORY, 200, "200 bars on or before as_of, need 252"),
         ("STALE", ExclusionCode.STALE, 6, "last bar 2026-11-19 is 6 trading days"),
         ("GAPPY", ExclusionCode.GAP, 6, "6 missing trading days between 2026-07-09"),
