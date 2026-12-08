@@ -211,3 +211,8 @@ Rated below important. One line each.
 - A `--dest` written with `..` through the repo folder is refused though it resolves outside; test only the resolved path.
 - Two runs in the same UTC second: the second fails; add a counter or treat it as success.
 - A leftover sidecar without its copy is overwritten silently; check it too.
+
+## From the review of PR #50 (deploy doc)
+
+- `set -e` in section 3 doesn't stop on a failure on the left of `&&` (`rm -rf`, `chown`); put each command on its own line.
+- backup-and-restore.md's restore steps are for a laptop; add the server restore (`/opt/finaethrex/backups`, `/opt/finaethrex/data/finaethrex.db`, the `finaethrex` user, `systemctl stop finaethrex`, `chown`).

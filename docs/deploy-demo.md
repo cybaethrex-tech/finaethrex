@@ -208,13 +208,13 @@ down for about a minute.
    It must print `backup ok: ...`. If it prints anything else, stop: don't install.
    Restoring is in [backup-and-restore.md](backup-and-restore.md). Using the installed
    (old) code means the copy is checked against the schema it was made with.
-2. **Code:** repeat step 3 exactly (it runs the install as the service user, inside its
-   own shell, and stops at the first failing line). Its last line must print the
+2. **Code:** repeat section 3 (Code) exactly (it runs the install as the service user,
+   inside its own shell). Its last line must print the
    `--read-only` option; if it doesn't, the install failed and the old code is already
    gone, so fix the install before restarting.
 3. `sudo systemctl restart finaethrex`, then the checks in step 8.
 
-Step 3 deletes the running code before installing the new code, so a failed install
+Section 3 deletes the running code before installing the new code, so a failed install
 leaves the service with nothing to run. Release folders with a switch and rollback are a
 follow-up (High priority in [followups.md](followups.md)).
 
