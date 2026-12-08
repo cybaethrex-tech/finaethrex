@@ -20,6 +20,7 @@ paper/live mode), so they did not block the merge. Fix these before other follow
 - A genuine one-day move over the limit excludes a symbol for the whole lookback. Add a reviewed-moves list in config (symbol, date, note) that the guard accepts, so a verified real move doesn't keep a company out for two years. (Found on the first US import, 2026-12-07: MRNA.US, +177% on 2026-08-19.)
 - From the review of PR #56: a held position with no bars in the year before its market's date still fails the whole run, from its review pack (`data/packs.py` `build_subjects`). Catch DataError around the review pack, skip that review with `on_skip`, and record a holding issue.
 - From the review of PR #56: the dropped-candidate path catches only DataError, but `_scores` can raise TypeError or ValueError on malformed stored components, so one bad candidate could still fail the run (`data/packs.py`). Make `_scores` raise DataError, or catch those too.
+- Owner, 8 Dec 2026 (for the broker work, design PR #39 §7.5): an exit whose order the broker reports as lost, or that has had no broker event for longer than a configured time (`exit_silence_limit_seconds`, required, no default), must stop counting as "on its way" (`_ON_ITS_WAY` in `api/queries.py`, from PR #60), so the manual-exit form shows again under Action needed with the reason. The broker PR that adds order events must include a test for both cases.
 
 ## Other follow-ups
 
