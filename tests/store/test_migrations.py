@@ -21,6 +21,7 @@ TABLES = {
     "proposer_runs",
     "pipeline_runs",
     "run_failures",
+    "markets",
     "schema_migrations",
 }
 

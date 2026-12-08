@@ -1,11 +1,11 @@
 """Migration 0011: the market of each candidate and proposal, and its triggers.
 
 The market is set once by the data layer and copied; the store never works it out from
-the symbol. The triggers only check that it agrees with the symbol's ``.US`` suffix and,
-for a US share, the currency.
+the symbol. The markets table lists each market's suffix and required currency; the
+triggers look a row's market up there and only check that the symbol and currency agree.
+Adding a market is one INSERT into that table.
 """
 
-import re
 import shutil
 import sqlite3
 from decimal import Decimal
@@ -71,12 +71,97 @@ def test_the_migration_is_number_11_and_follows_market_dates():
     assert names[PREVIOUS - 1 :] == [(10, "market_dates"), (11, "markets")]
 
 
-def test_the_sql_market_lists_equal_markets():
-    """Adding a market to markets.MARKETS fails here until the migration lists it."""
-    lists = re.findall(r"market IN \(([^)]*)\)", migration_sql())
-    assert len(lists) == 2  # one CHECK per table
-    for found in lists:
-        assert [s.strip().strip("'") for s in found.split(",")] == list(MARKETS)
+def test_the_markets_table_equals_the_python_markets(conn):
+    """markets.MARKETS (the store's own check) and the table (the triggers') must not
+    drift: adding a market to one fails here until the other has it too."""
+    rows = conn.execute(
+        "SELECT code, suffix, required_currency, name FROM markets ORDER BY code"
+    ).fetchall()
+    assert [r[:3] for r in rows] == [
+        (m.code, m.suffix, m.currency if m.currency_required else "")
+        for m in sorted(MARKETS.values(), key=lambda m: m.code)
+    ]
+    assert all(r[3] for r in rows)  # every market has a name
+
+
+def test_the_new_columns_have_no_hard_coded_market_list():
+    assert "IN ('LSE'" not in migration_sql()
+
+
+# the markets table -------------------------------------------------------------------
+
+XETRA = {"code": "XETRA", "suffix": ".DE", "required_currency": "EUR", "name": "Xetra"}
+
+
+def test_a_market_name_may_change(conn):
+    conn.execute("UPDATE markets SET name = 'London' WHERE code = 'LSE'")
+    assert conn.execute("SELECT name FROM markets WHERE code = 'LSE'").fetchone() == ("London",)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "UPDATE markets SET code = 'LON' WHERE code = 'LSE'",
+        "UPDATE markets SET suffix = '.L' WHERE code = 'LSE'",
+        "UPDATE markets SET required_currency = 'GBP' WHERE code = 'LSE'",
+        "UPDATE markets SET suffix = '' WHERE code = 'US'",
+        "DELETE FROM markets WHERE code = 'US'",
+        "INSERT OR REPLACE INTO markets VALUES ('US', '.US', '', 'US')",
+    ],
+)
+def test_a_markets_code_suffix_and_currency_are_append_only(conn, sql):
+    with pytest.raises(sqlite3.IntegrityError, match="markets: "):
+        conn.execute(sql)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"code": "LSE"},  # the primary key
+        {"code": ""},
+        {"code": "xetra"},
+        {"code": None},
+        {"suffix": ".US"},  # another market's suffix
+        {"suffix": "DE"},
+        {"suffix": "."},
+        {"suffix": ".de"},
+        {"suffix": None},
+        {"required_currency": "eur"},
+        {"required_currency": "EURO"},
+        {"name": ""},
+    ],
+)
+def test_a_bad_market_row_is_refused(conn, changes):
+    with pytest.raises(sqlite3.IntegrityError):
+        insert(conn, "markets", XETRA | changes)
+
+
+def test_a_second_market_without_a_suffix_is_allowed(conn):
+    insert(conn, "markets", XETRA | {"suffix": "", "required_currency": ""})
+
+
+def test_a_new_market_row_is_accepted_with_no_other_schema_change(store):
+    insert(store.conn, "markets", XETRA)
+    run, analysis = analysis_chain(store)
+    insert(store.conn, "candidates", candidate_row(run.id, "SAP.DE", "EUR", "XETRA"))
+    exit_row = proposal_row(
+        store, exit_order("SAP.DE", 10, "EUR"), source="manual", reason="x", market="XETRA"
+    )
+    insert(store.conn, "proposals", exit_row)
+    # a proposal from its analysis takes XETRA from the candidate, through the store
+    (sap,) = [c for c in store.get_candidates(run.id) if c.symbol == "SAP.DE"]
+    sap_analysis = add_analysis(store, sap.id)
+    order = fixture_order(symbol="SAP.DE", currency="EUR")
+    assert store.add_proposal(sap_analysis.id, order, at(180)).market == "XETRA"
+    # its rules hold: a .DE symbol is not London's, and Xetra needs EUR and its suffix
+    for symbol, currency, market in [
+        ("SAP.DE", "EUR", "LSE"),
+        ("SAP", "EUR", "XETRA"),
+        ("BMW.DE", "GBP", "XETRA"),
+        ("BMW.US", "USD", "XETRA"),
+    ]:
+        with pytest.raises(sqlite3.IntegrityError, match="does not fit"):
+            insert(store.conn, "candidates", candidate_row(run.id, symbol, currency, market))
 
 
 def test_the_migration_applies_to_a_copy_of_a_database_at_the_previous_number(tmp_path):
@@ -149,17 +234,26 @@ def test_a_candidate_that_fits_its_market_is_written(store, symbol, currency, ma
         ("BA.US", "USD", "LSE", "candidates: the market does not fit"),
         ("AAPL", "USD", "US", "candidates: the market does not fit"),
         ("AAPL.US", "GBP", "US", "candidates: the market does not fit"),
-        ("XYZ", "GBP", "NYSE", "CHECK constraint failed"),
-        ("XYZ", "GBP", "lse", "CHECK constraint failed"),
+        ("XYZ", "GBP", "NYSE", "candidates: the market is not in the markets table"),
+        ("XYZ", "GBP", "lse", "candidates: the market is not in the markets table"),
+        ("XYZ", "GBP", "", "candidates: the market is not in the markets table"),
+        ("X.US.L", "GBP", "LSE", None),  # ends in neither: London, as Python agrees
+        ("x.us", "USD", "LSE", None),  # suffixes are compared exactly, not like LIKE
+        ("XUS", "USD", "LSE", None),  # "US" without the dot is not the suffix
     ],
 )
 def test_the_database_refuses_a_candidate_that_does_not_fit(
     store, symbol, currency, market, message
 ):
-    """Written straight to the database, past the store's own checks."""
+    """Written straight to the database, past the store's own checks. A None message
+    means the row fits and is written."""
     run = store.start_run(T0)
+    row = candidate_row(run.id, symbol, currency, market)
+    if message is None:
+        insert(store.conn, "candidates", row)
+        return
     with pytest.raises(sqlite3.IntegrityError, match=message):
-        insert(store.conn, "candidates", candidate_row(run.id, symbol, currency, market))
+        insert(store.conn, "candidates", row)
 
 
 @pytest.mark.parametrize(
@@ -251,6 +345,13 @@ def test_the_database_refuses_an_exit_whose_market_does_not_fit(store, symbol, c
         market=market,
     )
     with pytest.raises(sqlite3.IntegrityError, match="proposals: the market does not fit"):
+        insert(store.conn, "proposals", row)
+
+
+@pytest.mark.parametrize("market", ["NYSE", "lse", ""])
+def test_the_database_refuses_a_proposal_in_a_market_not_in_the_table(store, market):
+    row = proposal_row(store, exit_order("AAPL", 10), source="manual", reason="x", market=market)
+    with pytest.raises(sqlite3.IntegrityError, match="proposals: the market is not in the markets"):
         insert(store.conn, "proposals", row)
 
 
