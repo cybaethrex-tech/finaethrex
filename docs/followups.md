@@ -254,3 +254,10 @@ Rated below important. One line each.
 - `price_entry`'s `market` defaults to London: make it keyword-only with no default, so a US calendar passed without `market="US"` cannot mislabel the warning.
 - "Already proposed today" uses London's day for US entries; key it on each market's date if wanted.
 - `tests/proposer/test_markets.py` uses `pytest.raises(Exception, ...)` for London's calendar on US bars; catch the specific bad-bars skip.
+
+## From the last review of PR #56
+- `market_day` falls back to London's date without a word when a non-London market has no date. When the run recorded market dates, raise or add a note instead.
+- `check_held_currencies` still fails the run when a holding's currency does not match the data source. This was already so before #56, and the owner has asked about it.
+- A held position that is not stale but has no bars in the last year still fails the run. This was already so before #56; skip it with a note instead.
+- `check_pack` runs `check_listing` before the GBX check, so a GBX pack gets the listing error rather than the clearer GBX one.
+- An unpriced holding whose market has no calendar gets two notes (the no-calendar note and the stale/no-price listing); keep one.

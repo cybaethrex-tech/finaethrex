@@ -417,6 +417,7 @@ class WeeklyRun:
             market_dates=self.market_dates,
             clock=self.clock,
             on_skip=skip,
+            on_drop=lambda symbol, why: skipped.append(why),  # a note; never fails the run
         )
         self.result.notes += tuple(skipped)
         now = self.clock()

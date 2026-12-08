@@ -93,15 +93,29 @@ def market_day(market: str | None, as_of: date, market_dates: Mapping[str, date]
 
 
 def build_pack(
-    candidate: Candidate, provider: DataProvider, as_of: date, *, eligible: int | None = None
+    candidate: Candidate,
+    provider: DataProvider,
+    as_of: date,
+    *,
+    eligible: int | None = None,
+    review: bool = False,
 ) -> EvidencePack:
     """The pack for ``candidate`` as knowable on ``as_of``, its market's date: bars,
     the 52-week range, fundamentals and evidence are all cut there. A candidate the
-    screener ranked carries its market rank, of ``eligible`` in its market."""
+    screener ranked carries its market rank, of ``eligible`` in its market. A review
+    (``review``) goes ahead without the rank when either is unknown: a missed review
+    could leave a sell unmade."""
     symbol = candidate.symbol
     if candidate.market is None:
         raise DataError(f"{symbol} has no market, so its pack cannot be dated")
-    market_rank = _market_rank(candidate, required=False)
+    try:
+        market_rank = _market_rank(candidate, required=False)
+    except DataError:
+        if not review:
+            raise
+        market_rank = None
+    if market_rank is not None and eligible is None and review:
+        market_rank = None
     if market_rank is not None and eligible is None:
         raise DataError(
             f"{symbol}: the number eligible in the {candidate.market} market is unknown"
@@ -133,13 +147,17 @@ def subject_pack(
     as_of: date,
     market_dates: Mapping[str, date],
     eligible: Mapping[str, int],
+    *,
+    review: bool = False,
 ) -> EvidencePack:
     """``candidate``'s pack at its market's date in a run for ``as_of``, with its market
     rank of ``eligible[market]``."""
     if candidate.market is None:
         raise DataError(f"{candidate.symbol} has no market, so its pack cannot be dated")
     day = market_day(candidate.market, as_of, market_dates)
-    return build_pack(candidate, provider, day, eligible=eligible.get(candidate.market))
+    return build_pack(
+        candidate, provider, day, eligible=eligible.get(candidate.market), review=review
+    )
 
 
 def _market_rank(candidate: Candidate, *, required: bool = True) -> int | None:
@@ -167,8 +185,15 @@ def eligible_by_market(store: Store, run_id: int) -> dict[str, int]:
         result = store.get_screen_run(run_id).result
     except StoreError:
         return {}
-    markets = result.get("markets", {}) if isinstance(result, Mapping) else {}
-    return {m: summary["eligible"] for m, summary in markets.items()}
+    markets = result.get("markets") if isinstance(result, Mapping) else None
+    if not isinstance(markets, Mapping):
+        return {}
+    out = {}
+    for market, summary in markets.items():
+        count = summary.get("eligible") if isinstance(summary, Mapping) else None
+        if isinstance(count, int) and not isinstance(count, bool):
+            out[market] = count  # a malformed entry is left out: no rank text for it
+    return out
 
 
 def analysis_order(candidates: Iterable[Candidate]) -> tuple[Candidate, ...]:
@@ -206,6 +231,7 @@ def build_subjects(
     market_dates: Mapping[str, date],
     clock: Callable[[], datetime],
     on_skip: Callable[[str, str], None] | None = None,
+    on_drop: Callable[[str, str], None] | None = None,
 ) -> tuple[Subject, ...]:
     """Held positions (mode review) first, by symbol, then the screened candidates
     (mode new) in :func:`analysis_order`. Each pack is cut at its market's date
@@ -217,15 +243,21 @@ def build_subjects(
     (``AccountSnapshot.without_market``), and it can still be exited by hand. A holding
     the screener picked in another market than its own (the run moves held symbols to
     their own market first, so this should not happen) is not reviewed either:
-    ``on_skip(symbol, why)`` is told, and nothing fails.
+    ``on_skip(symbol, why)`` is told, and nothing fails. One bad screened candidate
+    never fails the run either: one that cannot be ordered or packed is left out and
+    ``on_drop(symbol, why)`` is told.
 
     Reviews come first so that a budget stop never falls on one while a screened share
     is still waiting: a missed review could leave a sell unmade."""
 
     eligible = eligible_by_market(store, run_id)
 
-    def pack(candidate: Candidate) -> EvidencePack:
-        return subject_pack(candidate, provider, as_of, market_dates, eligible)
+    def pack(candidate: Candidate, *, review: bool = False) -> EvidencePack:
+        return subject_pack(candidate, provider, as_of, market_dates, eligible, review=review)
+
+    def drop(candidate: Candidate, exc: DataError) -> None:
+        if on_drop is not None:
+            on_drop(candidate.symbol, f"{candidate.symbol} was not analysed this run: {exc}")
 
     positions = sorted(held, key=lambda p: p.symbol)
     held_symbols = {p.symbol for p in positions}
@@ -247,13 +279,22 @@ def build_subjects(
                 )
             continue
         candidate = held_candidate(store, run_id, p.symbol, p.currency, clock(), market=market)
-        subjects.append(Subject(candidate.id, Mode.REVIEW, pack(candidate)))
-    screened = [
-        c
-        for c in store.get_candidates(run_id)
-        if c.origin == "screener" and c.symbol not in held_symbols
-    ]
-    subjects += [Subject(c.id, Mode.NEW, pack(c)) for c in analysis_order(screened)]
+        subjects.append(Subject(candidate.id, Mode.REVIEW, pack(candidate, review=True)))
+    orderable = []
+    for c in store.get_candidates(run_id):
+        if c.origin != "screener" or c.symbol in held_symbols:
+            continue
+        try:
+            analysis_order([c])  # its market, rank and market rank
+        except DataError as exc:
+            drop(c, exc)
+            continue
+        orderable.append(c)
+    for c in analysis_order(orderable):
+        try:
+            subjects.append(Subject(c.id, Mode.NEW, pack(c)))
+        except DataError as exc:
+            drop(c, exc)
     return tuple(subjects)
 
 
@@ -447,8 +488,8 @@ def mark_to_market(
     Raises DataError if the data source prices a position in another currency than
     the position is held in: its close would be stored as a price it is not. Otherwise
     one bad holding must not fail the run (the owner, PR #13): a position with no
-    market is marked at the run's date on London's calendar, as before markets had
-    their own dates, and one whose market has no calendar in ``calendars`` is left
+    market is marked at the run's earliest market date (no market is read past its
+    own) on London's calendar, and one whose market has no calendar in ``calendars`` is left
     unpriced (:func:`marking_notes` says why)."""
     out = []
     for p in positions:
@@ -458,10 +499,10 @@ def mark_to_market(
             continue
         if market is None:
             # No market to date it by. One bad holding must not fail the run (the
-            # owner, PR #13): it is marked as before markets had their own dates, at
-            # the run's date on London's calendar, so it keeps its value. Its review is
-            # skipped with a run note and Home lists it under Action needed (#54).
-            market, day = BASE_MARKET, as_of
+            # owner, PR #13): it is marked at the run's earliest market date, so no
+            # market is read past its own date, and aged on London's calendar. Its
+            # review is skipped with a run note and Home lists it under Action needed.
+            market, day = BASE_MARKET, min([as_of, *market_dates.values()])
         else:
             day = market_day(market, as_of, market_dates)
         calendar = calendars.get(market)
