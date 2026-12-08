@@ -156,13 +156,17 @@ class Recommendations:
 
 
 def recommendations(
-    store: Store, provider: DataProvider | None, tab: str, run: Run | None = None
+    store: Store,
+    provider: DataProvider | None,
+    tab: str,
+    run: Run | None = None,
+    limits: RiskLimits | None = None,
 ) -> Recommendations:
     if tab not in dict(TABS):
         tab = "awaiting"
     sql = "SELECT id FROM proposals" + (" WHERE run_id = ?" if run else "") + " ORDER BY id DESC"
     ids = [r[0] for r in store.conn.execute(sql, (run.id,) if run else ()).fetchall()]
-    views = [queries.proposal_view(store, pid) for pid in ids]
+    views = [queries.proposal_view(store, pid, limits) for pid in ids]
     counts = {key: 0 for key, _ in TABS}
     chosen = []
     for v in views:

@@ -6,14 +6,16 @@ the store's connection. ``decisions`` is the only dashboard module that writes.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
 from finaethrex.analyst.stub import STUB_MODEL
 from finaethrex.api.equity import EquityNote, equity_note, has_rate
 from finaethrex.api.evidence import EvidenceView, cited_evidence
-from finaethrex.risk import Decision, Order, Position
+from finaethrex.risk import Code, Decision, Order, Position, RiskLimits, limits_hash
+from finaethrex.risk.fx import Conversion, risk_per_share
 from finaethrex.store import (
     AccountSnapshot,
     Analysis,
@@ -203,6 +205,75 @@ def run_summary(store: Store, run: Run) -> RunSummary:
 
 
 @dataclass(frozen=True)
+class Pounds:
+    """An entry in another currency in the account's currency, at the rate its latest
+    verdict was valued at. The gate's figures use the gate's own arithmetic (risk.fx)
+    with the rate margin and conversion cost; the plain ones divide by the rate."""
+
+    pair: str
+    rate: Decimal
+    date: date
+    cost_plain: Decimal
+    loss_plain: Decimal | None
+    # True when the limits now in use are not the ones the verdict was bound to: the
+    # gate's figures below are then left None, never worked out with other margins.
+    limits_changed: bool = False
+    margin_pct: Decimal | None = None
+    cost_pct: Decimal | None = None
+    cost_gate: Decimal | None = None  # the most it could cost (cash check)
+    loss_gate: Decimal | None = None  # what the loss-per-trade limit checked
+    loss_gate_pct: Decimal | None = None  # of the run's equity used for risk
+
+
+def _pounds(
+    o: Order,
+    latest: RiskVerdictRecord | None,
+    limits: RiskLimits | None,
+    equity: Decimal | None,
+    equity_currency: str | None,
+) -> tuple[Pounds | None, str | None]:
+    """(the pounds figures, or why there are none) for an entry priced in a currency
+    other than the account's. (None, None) for anything else."""
+    if limits is None or o.intent != "entry" or not isinstance(o.entry_price, Decimal):
+        return None, None
+    base = limits.base_currency
+    if o.currency == base:
+        return None, None
+    pair = f"{base}{o.currency}"
+    if latest is None:
+        return None, f"it has no risk verdict, so no {pair} rate was used for it."
+    rate = latest.fx_rate
+    if rate is None or rate.pair != pair:
+        why = next((r.detail for r in latest.reasons if r.code is Code.FX_RATE_MISSING), None)
+        return None, f"the risk gate had no usable {pair} rate: {why or 'none was recorded'}."
+    entry, stop, qty = o.entry_price, o.stop, o.qty
+    has_stop = isinstance(stop, Decimal) and stop < entry
+    plain = Pounds(
+        pair,
+        rate.rate,
+        rate.date,
+        cost_plain=entry * qty / rate.rate,
+        loss_plain=(entry - stop) * qty / rate.rate if has_stop else None,
+    )
+    if limits_hash(limits) != latest.limits_hash:
+        return replace(plain, limits_changed=True), None
+    conv = Conversion.at(rate, limits)
+    loss = risk_per_share(conv, entry, stop) * qty if has_stop else None
+    pct = (
+        loss / equity * HUNDRED if loss is not None and equity and equity_currency == base else None
+    )
+    gate = replace(
+        plain,
+        margin_pct=limits.fx_rate_margin_pct,
+        cost_pct=limits.fx_conversion_cost_pct,
+        cost_gate=conv.paid_max(entry) * qty,
+        loss_gate=loss,
+        loss_gate_pct=pct,
+    )
+    return gate, None
+
+
+@dataclass(frozen=True)
 class ProposalView:
     proposal: Proposal
     analysis: Analysis | None
@@ -223,6 +294,9 @@ class ProposalView:
     # The currency of ``equity`` (the run snapshot's), when known. The loss at the stop
     # is shown as a share of it only when the order is in the same currency.
     equity_currency: str | None = None
+    # An entry in another currency: its figures in the account's currency, or why none.
+    pounds: Pounds | None = None
+    no_rate: str | None = None
 
     @property
     def expired(self) -> bool:
@@ -282,8 +356,9 @@ class ProposalView:
         return self.approval is None and self.latest is not None
 
 
-def proposal_view(store: Store, proposal_id: int) -> ProposalView:
-    """Raises StoreError if there is no such proposal."""
+def proposal_view(store: Store, proposal_id: int, limits: RiskLimits | None = None) -> ProposalView:
+    """Raises StoreError if there is no such proposal. With ``limits``, an entry in
+    another currency also gets its pounds figures (``Pounds``)."""
     t: Trace = store.trace(proposal_id)
     p = t.proposal
     o = p.order
@@ -317,6 +392,8 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
     evidence = []
     if t.analysis is not None:
         evidence = cited_evidence(t.analysis.prompt, t.analysis.evidence_ids)
+    latest_v = t.risk_verdicts[-1] if t.risk_verdicts else None
+    pounds, no_rate = _pounds(o, latest_v, limits, equity, equity_currency)
     return ProposalView(
         proposal=p,
         analysis=t.analysis,
@@ -333,6 +410,8 @@ def proposal_view(store: Store, proposal_id: int) -> ProposalView:
         other_exits=other_live_exits(store, o.symbol, p.id) if live else (),
         note=note,
         equity_currency=equity_currency,
+        pounds=pounds,
+        no_rate=no_rate,
     )
 
 
