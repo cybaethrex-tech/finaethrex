@@ -536,3 +536,69 @@ def test_bars_that_end_before_the_evaluation_date_stop_with_the_missing_day():
 def test_an_evaluation_date_on_a_weekend_needs_no_weekend_bar():
     bars = series(*[(103, 104, 101, 102)] * 4, (101, 102, 99, 100))
     assert run(then_quiet(bars, 0), evaluate_to=date(2026, 12, 13)).ended is Ended.OPEN
+
+
+# --- only the bars used are checked -------------------------------------------------------
+
+
+def test_malformed_rows_after_the_evaluation_date_change_nothing():
+    """Appending anything after E never changes the result at E."""
+    bars = then_quiet(series((96, 104, 95, 103)))
+    expected = run(bars)
+    later = date(2026, 12, 31)
+    junk = [replace(bars[0], date=None), replace(bars[0], date=datetime(2027, 1, 4, 9)),
+            replace(bars[0], date=later, low=Decimal(0)), object(), None]  # fmt: skip
+    assert run(bars + junk, evaluate_to=expected.last_date) == expected
+
+
+def test_malformed_rows_before_the_reference_date_change_nothing():
+    bars = then_quiet(series((96, 104, 95, 103)))
+    early = bar(date(2026, 11, 30), 101, 102, 99, 100)
+    junk = [replace(early, date=None), replace(early, low=Decimal(-5)), object()]
+    end = bars[-1].date
+    assert run(junk + [reference()] + bars, ref=False, evaluate_to=end) == run(bars)
+
+
+def test_a_malformed_row_inside_the_window_shows_as_a_missing_day():
+    bars = then_quiet(series((103, 104, 101, 102), (96, 104, 95, 103)))
+    bars[1] = replace(bars[1], date=None)
+    result = run(bars, evaluate_to=bars[-1].date)
+    assert result.ended is Ended.NOT_SIMULATED
+    assert "no bar on 2026-12-08" in result.reason
+
+
+def test_dates_at_the_end_of_time_are_not_simulated_rather_than_raising():
+    terms = replace(TERMS, reference_date=date(9999, 12, 30), as_of=date(9999, 12, 30),
+                    earliest_fill=date.max)  # fmt: skip
+    bars = [bar(date(9999, 12, 30), 101, 102, 99, 100.5), bar(date.max, 96, 104, 95, 103)]
+    result = simulate(terms, bars, CALENDAR, RULES, NO_COSTS, date.max)
+    assert result.ended is Ended.NOT_SIMULATED
+
+
+def test_wrong_inputs_are_not_simulated_rather_than_raising():
+    bars = [reference()] + series((96, 104, 95, 103))
+    end = bars[-1].date
+    for args in ((TERMS, None, CALENDAR, RULES, NO_COSTS, end),
+                 (TERMS, 5, CALENDAR, RULES, NO_COSTS, end),
+                 (None, bars, CALENDAR, RULES, NO_COSTS, end),
+                 (TERMS, bars, CALENDAR, None, NO_COSTS, end),
+                 (TERMS, bars, CALENDAR, RULES, "free", end)):  # fmt: skip
+        assert simulate(*args).ended is Ended.NOT_SIMULATED
+
+
+def test_the_pending_check_uses_the_first_trading_day_from_the_earliest_fill():
+    """earliest_fill on a Saturday: nothing can fill before Monday, so a Sunday
+    evaluation is pending, with no other check made."""
+    terms = replace(TERMS, earliest_fill=date(2026, 12, 5))
+    assert run([], terms=terms, ref=False, evaluate_to=date(2026, 12, 6)).ended is Ended.PENDING
+    monday = run([], terms=terms, ref=False, evaluate_to=date(2026, 12, 7))
+    assert monday.ended is Ended.NOT_SIMULATED  # no reference bar, and Monday is missing
+
+
+def test_prices_with_too_many_significant_digits_are_refused():
+    with pytest.raises(ValueError):
+        replace(TERMS, limit=Decimal("100.0000000000000001"))
+    first = series((96, 104, 95, 103))[0]
+    noisy = replace(first, close=Decimal("103.00000000000000001"))
+    assert run(then_quiet([noisy])).ended is Ended.NOT_SIMULATED
+    assert run(then_quiet([replace(first, close=Decimal("103.000"))])).fill_day == 1

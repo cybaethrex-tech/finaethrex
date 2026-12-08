@@ -58,3 +58,13 @@ def test_an_unreadable_file_is_a_config_error(tmp_path):
     binary.write_bytes(b"entry_window_sessions = 5\n\xff\xfe")
     with pytest.raises(LedgerConfigError):
         load_rules(binary)
+
+
+def test_the_hash_does_not_depend_on_the_callers_decimal_context():
+    import decimal
+
+    rules = Rules(5, 63, Decimal("1.25"))
+    expected = rules_hash(rules)
+    with decimal.localcontext() as ctx:
+        ctx.prec = 1
+        assert rules_hash(rules) == expected

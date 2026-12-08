@@ -17,6 +17,7 @@ from finaethrex.ledger.models import (
     Rules,
     Terms,
     TradeResult,
+    Unavailable,
 )
 from finaethrex.ledger.sim import benchmark_window, simulate
 
@@ -32,6 +33,7 @@ __all__ = [
     "Rules",
     "Terms",
     "TradeResult",
+    "Unavailable",
     "benchmark_window",
     "load_rules",
     "rules_hash",

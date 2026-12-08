@@ -21,18 +21,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from datetime import date, timedelta
-from decimal import (
-    ROUND_HALF_EVEN,
-    Context,
-    Decimal,
-    DecimalException,
-    DivisionByZero,
-    InvalidOperation,
-    Overflow,
-    localcontext,
-)
+from decimal import Decimal, DecimalException, localcontext
 
 from finaethrex.ledger.models import (
+    CONTEXT,
     BarLike,
     BenchmarkPoint,
     BenchmarkWindow,
@@ -43,6 +35,7 @@ from finaethrex.ledger.models import (
     Rules,
     Terms,
     TradeResult,
+    Unavailable,
     in_range,
 )
 
@@ -50,13 +43,6 @@ ONE = Decimal(1)
 HUNDRED = Decimal(100)
 ONE_DAY = timedelta(days=1)
 MAX_CLOSED_DAYS = 31  # no trading day within this many days: the calendar is broken
-CONTEXT = Context(
-    prec=28,
-    rounding=ROUND_HALF_EVEN,
-    Emin=-999999,
-    Emax=999999,
-    traps=[InvalidOperation, DivisionByZero, Overflow],
-)
 
 
 class _Stop(Exception):
@@ -66,10 +52,15 @@ class _Stop(Exception):
 def _session(calendar: CalendarLike, day: date, step: timedelta) -> date:
     """The next trading day after ``day`` (``step`` one day) or before it (minus one)."""
     start = day
-    for _ in range(MAX_CLOSED_DAYS):
-        day += step
-        if calendar.is_trading_day(day):
-            return day
+    try:
+        for _ in range(MAX_CLOSED_DAYS):
+            day += step
+            if calendar.is_trading_day(day):
+                return day
+    except OverflowError:
+        raise _Stop(
+            f"no trading day can follow or precede {start}: the end of the calendar"
+        ) from None
     raise _Stop(f"the calendar has no trading day within {MAX_CLOSED_DAYS} days of {start}")
 
 
@@ -169,17 +160,23 @@ def _exit_on(bar: BarLike, terms: Terms, *, gaps: bool, target: bool):
 
 
 def _known_bars(bars: Iterable[BarLike], evaluate_to: object) -> list[BarLike]:
-    """The bars on or before ``evaluate_to``, after checking every date. Raises _Stop."""
+    """The bars dated with a plain date on or before ``evaluate_to``. A row without a
+    plain date can't be placed in time, so it is left out: if it stood for a day the
+    simulation needs, that day shows as missing. Only the bars used are checked, so
+    nothing appended after ``evaluate_to`` can change the result. Raises _Stop."""
     if type(evaluate_to) is not date:
         raise _Stop(f"evaluate_to must be a date, got {evaluate_to!r}")
-    known = []
-    for n, bar in enumerate(bars):
-        day = getattr(bar, "date", None)
-        if type(day) is not date:
-            raise _Stop(f"bar {n} is not dated with a plain date: {day!r}")
-        if day <= evaluate_to:
-            known.append(bar)
-    return known
+    try:
+        rows = list(bars)
+    except TypeError:
+        raise _Stop(f"bars must be a list of bars, got {type(bars).__name__}") from None
+    return [b for b in rows if type(getattr(b, "date", None)) is date and b.date <= evaluate_to]
+
+
+def _check_inputs(terms: object, rules: object, costs: object) -> None:
+    for value, kind in ((terms, Terms), (rules, Rules), (costs, Costs)):
+        if not isinstance(value, kind):
+            raise _Stop(f"expected {kind.__name__}, got {type(value).__name__}")
 
 
 def simulate(
@@ -192,7 +189,7 @@ def simulate(
 ) -> TradeResult:
     """What a limit buy on ``terms`` would have done, judged on ``bars`` up to
     ``evaluate_to`` (the last date the data runs to) in the market's own ``calendar``.
-    Never raises for bad bars or dates: they give "not simulated" with the reason."""
+    Never raises for bad inputs: they give "not simulated" with the reason."""
     read: list[BarLike] = []  # the sessions read so far, for the last date seen
     with localcontext(CONTEXT):
         try:
@@ -201,14 +198,17 @@ def simulate(
             reason = str(stop)
         except DecimalException as exc:
             reason = f"a price is out of range for exact arithmetic ({type(exc).__name__})"
+        except OverflowError:
+            reason = "a date is at the end of the calendar"
     return TradeResult(
         Ended.NOT_SIMULATED, reason=reason, last_date=read[-1].date if read else None
     )
 
 
 def _simulate(terms, bars, calendar, rules, costs, evaluate_to, read) -> TradeResult:
+    _check_inputs(terms, rules, costs)
     known = _known_bars(bars, evaluate_to)
-    if evaluate_to <= terms.start:
+    if evaluate_to < _session(calendar, terms.start, ONE_DAY):
         return TradeResult(Ended.PENDING)  # no session that could fill has happened yet
     _check_reference(terms, known, rules)
     sessions = _Sessions(terms, known, calendar, evaluate_to)
@@ -286,33 +286,40 @@ def _simulate(terms, bars, calendar, rules, costs, evaluate_to, read) -> TradeRe
 
 def benchmark_window(
     series: Sequence[BenchmarkPoint], calendar: CalendarLike, result: TradeResult
-) -> BenchmarkWindow | None:
+) -> BenchmarkWindow | Unavailable:
     """A benchmark over a filled trade's days, in the trade's market ``calendar``: from
     its level at the close of the session before the entry day, to its level at the
     close of the exit day. An exit at the open ends at the close of the session before
     the exit day; an open trade ends at its mark date.
 
-    None unless both points exist on exactly those dates, with positive Decimal levels:
-    never a nearby day or an estimate. ``series`` is the benchmark's own total-return
-    levels, already cut at the evaluation date by whoever supplies them."""
+    Unavailable, with the reason, unless both points exist on exactly those dates with
+    positive Decimal levels: never a nearby day or an estimate. ``series`` is the
+    benchmark's own total-return levels, already cut at the evaluation date by whoever
+    supplies them."""
     if result.entry_date is None:
-        return None
+        return Unavailable("the trade was not filled")
     end = result.exit_date or result.mark_date
     if end is None:
-        return None
+        return Unavailable("the trade has no exit or mark date")
     try:
         start = _session(calendar, result.entry_date, -ONE_DAY)
         if result.exit_at_open:
             end = _session(calendar, end, -ONE_DAY)
-    except _Stop:
-        return None
+    except _Stop as stop:
+        return Unavailable(str(stop))
     if end < start:
-        return None
-    first = [p for p in series if p.date == start]
-    last = [p for p in series if p.date == end]
-    if len(first) != 1 or len(last) != 1:
-        return None
-    levels = (first[0].level, last[0].level)
-    if not all(in_range(v) and v > 0 for v in levels):
-        return None
-    return BenchmarkWindow(start, levels[0], end, levels[1])
+        return Unavailable(f"the window ends ({end}) before it starts ({start})")
+    levels = []
+    for day in (start, end):
+        found = [p for p in series if getattr(p, "date", None) == day]
+        if len(found) != 1:
+            return Unavailable(
+                f"the benchmark has no level on {day}"
+                if not found
+                else f"the benchmark has more than one level on {day}"
+            )
+        level = getattr(found[0], "level", None)
+        if not (in_range(level) and level > 0):
+            return Unavailable(f"the benchmark's level on {day} is not a positive Decimal")
+        levels.append(level)
+    return BenchmarkWindow.between(start, levels[0], end, levels[1])

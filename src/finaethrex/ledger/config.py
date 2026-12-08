@@ -11,11 +11,11 @@ import hashlib
 import json
 import tomllib
 from dataclasses import fields
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any
 
-from finaethrex.ledger.models import Rules
+from finaethrex.ledger.models import CONTEXT, Rules
 
 
 class LedgerConfigError(ValueError):
@@ -63,7 +63,8 @@ def load_rules(path: str | Path) -> Rules:
 def _text(value: Any) -> str:
     """A value as text, with a Decimal normalised: 1, 1.0 and 1.00 are the same rule."""
     if isinstance(value, Decimal):
-        return format(value.normalize(), "f")
+        with localcontext(CONTEXT):  # normalize() rounds to the context's precision
+            return format(value.normalize(), "f")
     return str(value)
 
 

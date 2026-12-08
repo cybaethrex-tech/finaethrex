@@ -10,14 +10,32 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import (
+    ROUND_HALF_EVEN,
+    Context,
+    Decimal,
+    DivisionByZero,
+    InvalidOperation,
+    Overflow,
+    localcontext,
+)
 from enum import StrEnum
 from typing import Protocol
 
 MAX_COST_PCT = Decimal(10)  # a leg costing more than 10% is a typo, not a cost
-# A non-zero number's decimal exponent must be within this, so that every sum, product
-# and quotient the engine makes stays far inside exact Decimal arithmetic.
+# A non-zero number's decimal exponent must be within this, and it may carry at most this
+# many significant digits, so every sum, product and quotient the engine makes stays far
+# inside exact Decimal arithmetic.
 MAX_EXPONENT = 12
+MAX_DIGITS = 15
+# The engine's own Decimal context: results never depend on the caller's.
+CONTEXT = Context(
+    prec=28,
+    rounding=ROUND_HALF_EVEN,
+    Emin=-999999,
+    Emax=999999,
+    traps=[InvalidOperation, DivisionByZero, Overflow],
+)
 
 
 class BarLike(Protocol):
@@ -35,12 +53,23 @@ class CalendarLike(Protocol):
     def is_trading_day(self, day: date) -> bool: ...
 
 
+def _significant_digits(value: Decimal) -> int:
+    digits = value.as_tuple().digits
+    while len(digits) > 1 and digits[-1] == 0:
+        digits = digits[:-1]
+    return len(digits)
+
+
 def in_range(value: object) -> bool:
-    """A finite Decimal of a sane size: zero, or between 1e-12 and 1e13 in size."""
+    """A finite Decimal of a sane size: zero, or between 1e-12 and 1e13 in size, with at
+    most 15 significant digits. Needs no Decimal context."""
     return (
         isinstance(value, Decimal)
         and value.is_finite()
-        and (value.is_zero() or abs(value.adjusted()) <= MAX_EXPONENT)
+        and (
+            value.is_zero()
+            or (abs(value.adjusted()) <= MAX_EXPONENT and _significant_digits(value) <= MAX_DIGITS)
+        )
     )
 
 
@@ -192,13 +221,24 @@ class BenchmarkPoint:
 
 @dataclass(frozen=True)
 class BenchmarkWindow:
-    """A benchmark's return between two of its points, with the points it used."""
+    """A benchmark's return between two of its points, with the points it used.
+    ``change`` is worked out once, in the engine's own Decimal context."""
 
     start_date: date
     start_level: Decimal
     end_date: date
     end_level: Decimal
+    change: Decimal
 
-    @property
-    def change(self) -> Decimal:
-        return self.end_level / self.start_level - 1
+    @classmethod
+    def between(cls, start: date, start_level: Decimal, end: date, end_level: Decimal):
+        with localcontext(CONTEXT):
+            change = end_level / start_level - 1
+        return cls(start, start_level, end, end_level, change)
+
+
+@dataclass(frozen=True)
+class Unavailable:
+    """No benchmark figure for a trade, and why: never an estimate."""
+
+    reason: str
