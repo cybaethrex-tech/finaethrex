@@ -58,6 +58,7 @@ From your machine, the merged `main`, with no GitHub credentials on the server:
 git archive --format=tar.gz --prefix=app/ origin/main > /tmp/finaethrex-app.tgz
 scp -i <key>.pem /tmp/finaethrex-app.tgz ubuntu@<server-ip>:/tmp/
 ssh -i <key>.pem ubuntu@<server-ip> '
+  set -e
   sudo rm -rf /opt/finaethrex/app && sudo tar -C /opt/finaethrex -xzf /tmp/finaethrex-app.tgz
   sudo chown -R finaethrex:finaethrex /opt/finaethrex/app && rm /tmp/finaethrex-app.tgz
   sudo -u finaethrex bash -c "cd /opt/finaethrex/app && python3.12 -m venv .venv && .venv/bin/pip install -q ."
@@ -195,25 +196,20 @@ deploy, a hand-typed `cd /opt/finaethrex/app` ran as `ubuntu`, failed (the folde
 750), and skipped the install after the old code had already been deleted, so the site was
 down for about a minute.
 
-1. **Back up the database first**, with the new code's backup command, before anything is
-   replaced. It uses only the standard library, so it runs from the unpacked archive
-   before the install:
+1. **Back up the database first**, with the backup command already installed on the
+   server (it has been there since the 8 Dec 2026 deploy), before anything is replaced:
 
    ```bash
-   scp -i <key>.pem /tmp/finaethrex-app.tgz ubuntu@<server-ip>:/tmp/
    ssh -i <key>.pem ubuntu@<server-ip> '
-     set -e
-     rm -rf /tmp/finaethrex-new && mkdir /tmp/finaethrex-new
-     tar -C /tmp/finaethrex-new -xzf /tmp/finaethrex-app.tgz && chmod -R a+rX /tmp/finaethrex-new
-     sudo -u finaethrex python3.12 -I /tmp/finaethrex-new/app/src/finaethrex/store/backup.py \
-       --db /opt/finaethrex/data/finaethrex.db --dest /opt/finaethrex/backups
-     rm -rf /tmp/finaethrex-new'
+     sudo -u finaethrex /opt/finaethrex/app/.venv/bin/finaethrex-backup \
+       --db /opt/finaethrex/data/finaethrex.db --dest /opt/finaethrex/backups'
    ```
 
-   It must print `backup ok: ...`. If it prints `backup FAILED`, stop: don't install.
-   Restoring is in [backup-and-restore.md](backup-and-restore.md).
+   It must print `backup ok: ...`. If it prints anything else, stop: don't install.
+   Restoring is in [backup-and-restore.md](backup-and-restore.md). Using the installed
+   (old) code means the copy is checked against the schema it was made with.
 2. **Code:** repeat step 3 exactly (it runs the install as the service user, inside its
-   own shell, with `set -e` semantics through `&&`). Its last line must print the
+   own shell, and stops at the first failing line). Its last line must print the
    `--read-only` option; if it doesn't, the install failed and the old code is already
    gone, so fix the install before restarting.
 3. `sudo systemctl restart finaethrex`, then the checks in step 8.
@@ -222,8 +218,8 @@ Step 3 deletes the running code before installing the new code, so a failed inst
 leaves the service with nothing to run. Release folders with a switch and rollback are a
 follow-up (High priority in [followups.md](followups.md)).
 
-Data: repeat step 4 with the service stopped (`sudo systemctl stop finaethrex` first,
-`start` after), after a backup as in 1.
+Data: back up as in 1, then repeat step 4 with the service stopped
+(`sudo systemctl stop finaethrex` first, `start` after).
 
 ## 10. Teardown
 
