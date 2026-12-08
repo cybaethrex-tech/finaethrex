@@ -253,8 +253,11 @@ def screen(
     for instrument in instruments:
         symbol = instrument.symbol
         currency = instrument.currency if isinstance(instrument.currency, str) else ""
-        market = instrument.market if isinstance(instrument.market, str) else ""
-        view = views.get(market)
+        # A market that is not a string is kept as its repr, as the detail shows it.
+        market = (
+            instrument.market if isinstance(instrument.market, str) else repr(instrument.market)
+        )
+        view = views.get(market) if isinstance(instrument.market, str) else None
         if view is None:
             bad += 1
             detail = f"market {instrument.market!r} is not LSE or US"

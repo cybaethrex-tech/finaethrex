@@ -17,6 +17,7 @@ from pathlib import Path
 
 from finaethrex.analyst.models import EvidenceItem, FundamentalsSnapshot
 from finaethrex.data.files import BARS_DIR, EVIDENCE_DIR, FUNDAMENTALS, MANIFEST, FileDataProvider
+from finaethrex.data.fx import RateRow
 from finaethrex.data.provider import DataError
 from finaethrex.data.quality import QUALITY, QualityReport, read_quality, summary_line
 from finaethrex.screener.models import Bar, Instrument
@@ -94,6 +95,12 @@ class DashboardDataSource:
 
     def currency(self, symbol: str) -> str:
         return self.current.currency(symbol)
+
+    def market(self, symbol: str) -> str:
+        return self.current.market(symbol)
+
+    def fx_rates(self, pair: str, as_of: date) -> tuple[RateRow, ...]:
+        return self.current.fx_rates(pair, as_of)
 
     def bars(self, symbols: Iterable[str], as_of: date) -> dict[str, tuple[Bar, ...]]:
         return self.current.bars(symbols, as_of)

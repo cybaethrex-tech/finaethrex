@@ -242,6 +242,30 @@ def test_no_account_fails_the_run_at_the_packs_step(store):
     assert "no starting cash" in info.value.error
 
 
+def test_a_holding_in_another_currency_than_its_listing_fails_the_run_before_any_candidate(
+    store,
+):
+    """QXDL.US is listed in USD. Held in GBP, marking refuses it (the rule of
+    mark_to_market), so it never reaches add_candidate's market check; the run fails at
+    the packs step with the reason recorded, and no held candidate is written."""
+    clock = Ticker()
+    store.add_snapshot(
+        taken_at=clock(),
+        currency="GBP",
+        cash=Decimal("90000"),
+        equity=Decimal("91000"),
+        positions=[Position("QXDL.US", 10, Decimal("10.00"), "GBP")],
+    )
+    with pytest.raises(StepFailed) as info:
+        run(store, clock=clock, starting_cash=None)
+    assert info.value.step == "packs"
+    reason = "QXDL.US is held in GBP but the data source prices it in USD"
+    assert reason in info.value.error
+    failure = store.get_run_failure(info.value.run.id)
+    assert failure.step == "packs" and reason in failure.error
+    assert store.find_candidate(info.value.run.id, "QXDL.US") is None
+
+
 def test_after_a_failed_run_the_same_as_of_can_run_again(store, monkeypatch):
     with monkeypatch.context() as m:
         m.setattr(WeeklyRun, "analyst", boom)

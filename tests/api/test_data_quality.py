@@ -79,3 +79,26 @@ def test_a_new_report_is_picked_up_without_a_restart(store, data_dir):
         data["universe"] = 5
         (data_dir / QUALITY).write_text(json.dumps(data))
         assert "2 of 5 symbols" in c.get("/").text
+
+
+def test_the_dashboard_data_source_has_every_data_provider_method(tmp_path):
+    """It forwards to a FileDataProvider; a method added to the protocol (such as
+    market) must be forwarded too."""
+    from finaethrex.data import DataProvider
+
+    protocol = {
+        n
+        for n in vars(DataProvider)
+        if not n.startswith("_") and callable(getattr(DataProvider, n))
+    }
+    assert {"market", "currency", "bars"} <= protocol
+    source = DashboardDataSource(tmp_path)
+    missing = sorted(n for n in protocol if not callable(getattr(source, n, None)))
+    assert missing == []
+
+
+def test_the_dashboard_data_source_forwards_market(tmp_path):
+    from tests.data.test_markets import mixed
+
+    source = DashboardDataSource(mixed(tmp_path))
+    assert (source.market("AAA"), source.market("BOE.US")) == ("LSE", "US")
