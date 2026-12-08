@@ -62,3 +62,5 @@ screenshots/
 
 # The importers' lock beside the data directory (data/importer/writer.py)
 .*.import-lock
+# The deploy tool's local work folder (scripts/deploy.py): database copies, archives
+deploy-work/

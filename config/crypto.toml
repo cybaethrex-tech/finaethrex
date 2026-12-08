@@ -1,0 +1,22 @@
+# The dashboard's read-only Crypto section (research only; nothing here can trade).
+# Loaded by finaethrex.data.crypto.load_crypto_config, which refuses a bad file.
+# The dashboard shows the section only when started with --crypto, which is for the
+# local dashboard alone: Coinbase's Market Data Terms forbid showing its data to anyone
+# outside your organisation without its written consent. Off by default, so the
+# public demo server never shows it.
+
+# Where the prices come from: an adapter in finaethrex.data.crypto_importer.SOURCES.
+# "coinbase": Coinbase Exchange's free public market data (no account, no key).
+source = "coinbase"
+
+# GBP-quoted pairs only (e.g. BTC-GBP). The crypto design (docs/design/crypto.md)
+# recommends BTC-GBP and ETH-GBP and lists SOL-GBP as an option.
+pairs = ["BTC-GBP", "ETH-GBP", "SOL-GBP"]
+
+# Shown in the Crypto section but never screened or given to the analyst.
+view_only = ["SOL-GBP"]
+
+# The fetcher (python -m finaethrex.data.crypto_importer --out market_data) runs once a
+# day. A coin whose last good fetch is older than this shows as stale: a day plus 12
+# hours, so a run that is a little late is not flagged but a missed run is. 1 to 720.
+stale_after_hours = 36

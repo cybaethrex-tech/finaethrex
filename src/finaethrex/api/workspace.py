@@ -468,6 +468,11 @@ def _plural(n: int, word: str, plural: str | None = None) -> str:
     return f"{n} {word if n == 1 else plural or word + 's'}"
 
 
+def exit_form(symbol: str) -> str:
+    """The link to ``symbol``'s manual exit form on Needs attention."""
+    return f"/attention#{queries.exit_anchor(symbol)}"
+
+
 def actions(
     store: Store,
     sh: Shell,
@@ -490,14 +495,30 @@ def actions(
             )
         )
     held = set() if snapshot is None else {p.symbol for p in snapshot.positions}
+    # A held sell with no exit that passed the gate: one item each, linking to its manual
+    # exit form, or to the exit already on its way.
+    sells = queries.skipped_sells(store)
+    for sell in sells:
+        href = exit_form(sell.symbol) if sell.exit_id is None else f"/proposals/{sell.exit_id}"
+        out.append(Action("attention", sell.title, sell.detail, href))
+    skipped = {sell.symbol for sell in sells}
+    issues = {
+        s: d
+        for s, d in store.latest_holding_market_issues().items()
+        if s in held and s not in skipped
+    }
     mismatched = {
-        s: d for s, d in store.latest_holding_market_issues(kind="currency").items() if s in held
+        s: d
+        for s, d in store.latest_holding_market_issues(kind="currency").items()
+        if s in held and s not in skipped
     }
     if sh.latest is not None:
-        # A currency mismatch has its own item below (the attention page still lists it,
-        # with the exit form): not named twice.
+        # Skipped sells, market issues and currency mismatches have their own items
+        # below (the attention page still lists each, with the exit form): not named twice.
         items = [
-            i for i in queries.needs_attention(store, sh.latest.id) if i.symbol not in mismatched
+            i
+            for i in queries.needs_attention(store, sh.latest.id, sells)
+            if i.symbol not in skipped and i.symbol not in issues and i.symbol not in mismatched
         ]
         if items:
             named = ", ".join(
@@ -513,14 +534,19 @@ def actions(
                     "/attention",
                 )
             )
-    issues = {s: d for s, d in store.latest_holding_market_issues().items() if s in held}
-    if issues:
+    for symbol, detail in sorted(issues.items()):
+        pending = queries.pending_exit(store, symbol)
         out.append(
             Action(
                 "attention",
-                f"{_plural(len(issues), 'holding')} whose market needs checking",
-                " ".join(f"{detail.rstrip('.')}." for _, detail in sorted(issues.items())),
-                "/attention",
+                f"{symbol}: its market needs checking",
+                f"{detail.rstrip('.')}. "
+                + (
+                    "Exit it by hand from Needs attention if it should be closed."
+                    if pending is None
+                    else f"Exit proposal #{pending} is already on its way."
+                ),
+                exit_form(symbol) if pending is None else f"/proposals/{pending}",
             )
         )
     if mismatched:
@@ -536,7 +562,7 @@ def actions(
     unmarked = tuple(
         s
         for s in (() if snapshot is None else snapshot.without_market())
-        if s not in issues and s not in mismatched
+        if s not in issues and s not in skipped and s not in mismatched
     )
     if unmarked:
         out.append(

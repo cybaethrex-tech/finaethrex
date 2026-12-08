@@ -1,0 +1,18 @@
+# Outcome ledger rules (src/finaethrex/ledger; docs/design/outcome-ledger.md, section 2).
+# Every key is required; the loader rejects missing or unknown keys. The ledger only
+# measures: nothing here sizes, places, approves or blocks an order.
+
+# The simulated limit order lives this many trading days from the session after the
+# proposal's data date (decision B). The fill day is recorded, so results can also be
+# shown for "filled on day 1 only", as the broker's day orders would be.
+entry_window_sessions = 5
+
+# A filled trade still open at the close of this many trading days after its entry is
+# closed at that close (decision D, 13 weeks).
+max_holding_sessions = 63
+
+# The stored close on the proposal's reference date must still equal its reference
+# price within this percentage. The importer re-adjusts the whole history for a split,
+# so a larger difference means the prices were revised (likely a split), and the
+# simulation stops with that reason. The levels are never scaled to fit.
+price_revision_pct = 1

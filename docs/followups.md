@@ -9,7 +9,9 @@ Rated important by review, but outside the lines of the final fix round and outs
 guarded areas (approve, reject, manual exit, login and sessions, the risk gate, sizing,
 paper/live mode), so they did not block the merge. Fix these before other follow-ups.
 
-- From the 8 Dec 2026 deploy: a deploy must never delete the running code before the new code is installed. `docs/deploy-demo.md` step 3 runs `rm -rf /opt/finaethrex/app` first, so a failed install leaves nothing to run (the site was down about a minute that day). Use release folders (`/opt/finaethrex/releases/<sha>`), install there, check it, switch a symlink, restart, check `/healthz`, and keep the previous release for a one-command rollback.
+- [x] Done in the release-folder deploy (`scripts/deploy.py`, docs/deploy-demo.md §3 and §9; code only, the check is over SSH: `systemctl is-active`, `/login` 200, the release's VERSION): From the 8 Dec 2026 deploy: a deploy must never delete the running code before the new code is installed. `docs/deploy-demo.md` step 3 ran `rm -rf /opt/finaethrex/app` first, so a failed install left nothing to run (the site was down about a minute that day). Use release folders (`/opt/finaethrex/releases/<sha>`), install there, check it, switch a symlink, restart, check `/healthz`, and keep the previous release for a one-command rollback.
+- If database steps are added back to the deploy tool (the owner cut them from PR #62; data is replaced by hand, docs/deploy-demo.md §4), three findings from the last review of #62 must be handled first: (1) the undo of a database swap could pair a database with another file's -wal (a set-aside file moved back beside a -wal/-shm left at the live name), which SQLite would apply to the wrong file; (2) recovery renamed database files even when `systemctl stop` had failed, so files were moved under a running service; (3) a backup's -wal that is a symlink was followed when copying it in, so a link could pull in another file as the -wal.
+- News history deeper than the latest 10 headlines: the free source gives only each company's 10 latest headlines, so on 8 Dec 2026 five large US companies (AAPL, LLY, JNJ, COST, PANW) had no news on or before the run date (7 Dec) and got no analysis. Keep news across imports or use the paid provider's history.
 - From the last review of PR #42: Portfolio's "loss at the stops" adds up the snapshot's positions but divides by the equity measured from the live account. Take both from the same state (`api/pages.py`).
 - From the last review of PR #42: in the snapshot fallback, `snapshot_state` treats the snapshot's cash and equity as the limits' base currency, ignoring `snapshot.currency`. Refuse to measure (and say why) when they differ (`api/holdings.py`).
 - From the review of PR #43: when the Largest position meter leaves holdings out (no fresh rate), its bar and over-limit flag count only the valued ones, so it can look green while an unvalued holding is far over the limit; only a muted note says otherwise. Mark the figure as partial at a glance (a warning badge or "valued holdings only" in the meter head) (`api/workspace.py` `meters`).
@@ -20,6 +22,9 @@ paper/live mode), so they did not block the merge. Fix these before other follow
 - A genuine one-day move over the limit excludes a symbol for the whole lookback. Add a reviewed-moves list in config (symbol, date, note) that the guard accepts, so a verified real move doesn't keep a company out for two years. (Found on the first US import, 2026-12-07: MRNA.US, +177% on 2026-08-19.)
 - From the review of PR #56: a held position with no bars in the year before its market's date still fails the whole run, from its review pack (`data/packs.py` `build_subjects`). Catch DataError around the review pack, skip that review with `on_skip`, and record a holding issue.
 - From the review of PR #56: the dropped-candidate path catches only DataError, but `_scores` can raise TypeError or ValueError on malformed stored components, so one bad candidate could still fail the run (`data/packs.py`). Make `_scores` raise DataError, or catch those too.
+- Owner, 8 Dec 2026 (for the broker work, design PR #39 §7.5): an exit whose order the broker reports as lost, or that has had no broker event for longer than a configured time (`exit_silence_limit_seconds`, required, no default), must stop counting as "on its way" (`_ON_ITS_WAY` in `api/queries.py`, from PR #60), so the manual-exit form shows again under Action needed with the reason. The broker PR that adds order events must include a test for both cases.
+- From the last review of PR #63 (outcome ledger design; fix in the design and in L3 before the baseline comparison is shown): the baseline's revised-price check compares only closes, so a bar backfilled after the run that becomes the new last bar before the data date passes the 1% check and is used to price an avoid or disagreed candidate, data the run never saw. Record or derive the screener's last-bar date and treat a different last-bar date as a revision too; test with a backfilled bar.
+- From the last review of PR #65 (crypto pages): nothing enforces "local dashboard only". `--crypto` is accepted together with `--public-url`, `--read-only` or a non-loopback `--host`, so adding the flag to the server's start command would show Coinbase data publicly, which the terms forbid without written consent. Make `build()` refuse `crypto` with `public_url` (and with `read_only` or a non-loopback host), with a test.
 
 ## Other follow-ups
 
@@ -267,6 +272,7 @@ Rated below important. One line each.
 - A dropped candidate gets only a run note and no outcome row. CLAUDE.md says every decision is logged with its inputs, reasoning and outcome; record an outcome for it.
 - `eligible_by_market` accepts 0 or a negative count; require a positive one.
 - Dropped candidates give one note each; give one note per market instead, plus an Action needed item when a whole market is dropped.
+- Skipped or blocked AI sells (PR #60) are listed only for holdings in the latest snapshot, the account of record. The reviewer noted that a newer snapshot that wrongly lacks a holding would drop its item. Consider a check that compares the snapshot with the broker before an item is dropped.
 
 ## From the review of PR #61 (currency mismatch)
 - Home's generic needs-attention item leaves out every item for a symbol with a currency issue, which can hide a proposer reason from another run. Filter by outcome ("currency mismatch") instead (`actions` in `api/workspace.py`).
@@ -274,3 +280,30 @@ Rated below important. One line each.
 - `on_unfit` always blames the held currency. Pass the MarketError text and keep the correction hint for an unfit market that is not about currency (`holding_markets`, `pipeline/weekly.py`).
 - `build_subjects(unreviewed=...)` covers every stale holding, and its drop note says "see its note" even when the holding has no note of its own.
 - `mark_to_market` indexes `currencies[p.symbol]` with no default, so a `currencies` mapping that is missing a holding raises KeyError. Treat a missing entry as unknown (unpriced).
+
+## From the last review of PR #63 (outcome ledger design)
+
+- A candidate row with no `scores_json.raw.last_close` needs its own reason, "not simulated: the screener's last close is not recorded", with a test (L3).
+- Decision K's row in section 11 still states the narrower twin rule; reword it to match section 1 (pairs dropped for any reason, either direction; every revised-price candidate dropped).
+- When the reference dates match, drop or flag a pair whose recomputed limit, stop or target differs from the stored terms beyond the price precision, with a test (L3).
+- The status line says "after two review rounds" while listing three rounds, numbered 1, 2 and 4: fix both the count and the numbering; and two edited lines (section 2 Start, section 5) are not re-wrapped.
+
+## From the last review of PR #66 (ledger engine, L1)
+
+- `simulate` says it never raises on bad input, but a calendar without `is_trading_day`, or a bars iterable that raises partway, still raises: check the calendar and catch errors while reading bars, or narrow the docstring.
+- `benchmark_window` raises on a series that is not iterable or a result that is not a TradeResult; return `Unavailable` instead.
+- Bars must be in date order: an out-of-order but valid row the outcome never needed still gives NOT_SIMULATED. Sort the known bars (duplicates still caught) or document the requirement.
+- `_significant_digits` is quadratic in trailing zeros (copies the digits tuple per zero); count them once.
+- `BenchmarkWindow` accepts a `change` that does not match its levels when built directly; compute it in `__post_init__` or mark the constructor internal; annotate `between()`.
+- A fill on `date.max` with `evaluate_to = date.max` is NOT_SIMULATED rather than OPEN (only the reason's wording).
+
+## From the last review of PR #64 (crypto price fetcher)
+
+- `trading_disabled` missing from Coinbase's product record is treated as disabled, so a pair could go stale for good; fail only on a definite `True` or a known bad status.
+- A good fetch silently replaces an unreadable (perhaps newer-format) coin file; keep a copy such as `<PAIR>.json.unreadable`, or document it.
+- The refresh-level test fakes the read failure by patching `read_coin`; also write real corrupt bytes and assert `CoinKeptError` and unchanged bytes.
+
+## From the last review of PR #65 (crypto pages)
+
+- A local clock a few minutes slow marks every coin "in the future" because the exchange's trade time is held to the local clock with 5 minutes' slack; apply the future check to the local fetch time only, or widen the tolerance for trade time.
+- Unexpected config-loading errors become a page message with only a WARNING log; log at ERROR, or catch only OSError and ValueError.
