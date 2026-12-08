@@ -31,7 +31,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from finaethrex.account import AccountProvider
 from finaethrex.api import crypto as crypto_view
-from finaethrex.api import decisions, holdings, pages, queries, workspace
+from finaethrex.api import crypto_trading, decisions, holdings, pages, queries, workspace
 from finaethrex.api import format as fmt
 from finaethrex.api.clock import Clock
 from finaethrex.api.decisions import BadText, Result, clean_text
@@ -696,6 +696,17 @@ def create_app(
         async def crypto_page(request: Request):
             view = crypto_view.page(crypto, deps.clock.now())
             return render(request, "crypto.html", title="Crypto", crypto=view)
+
+        @app.get("/crypto/trading")  # before /crypto/{pair}, which would take it
+        async def crypto_trading_page(request: Request):
+            view = crypto_trading.trading(crypto, deps.limits, deps.clock.now())
+            return render(
+                request,
+                "crypto_trading.html",
+                title="Crypto trading",
+                t=view,
+                not_set=crypto_trading.NOT_SET,
+            )
 
         @app.get("/crypto/{pair}")
         async def crypto_coin(request: Request, pair: str):

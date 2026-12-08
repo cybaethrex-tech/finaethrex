@@ -1,0 +1,163 @@
+"""The Crypto section's Trading page: how crypto trading would work here and how far it
+has got. Display only: it reads config (crypto.toml, the risk limits, the trading mode)
+and the coin files, and never goes to the network or the store.
+
+A step is shown as working only where its state can be read (the coin files); a step
+that is not built says "planned" or "waiting", never more. Every limit shown is the
+loaded config's own value; a crypto limit that config does not define says so.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, fields
+from datetime import datetime
+
+from finaethrex.api.crypto import CryptoPage, CryptoSection, page
+from finaethrex.risk.config import RiskLimits
+
+# The risk limits that apply to every order today, with what each means, in order.
+# Currency limits are left out: every pair is quoted in pounds, so no rate is involved.
+ACCOUNT_LIMITS = (
+    ("max_loss_per_trade_pct", "Most loss at the stop, per trade", "% of equity"),
+    ("max_position_pct", "Largest single position", "% of equity"),
+    ("max_open_positions", "Most positions open at once", ""),
+    ("min_cash_buffer_pct", "Cash kept after an entry", "% of equity, at least"),
+    ("max_new_trades_per_week", "Most new trades a week", ""),
+    ("max_daily_loss_pct", "Most loss in a day", "% of start-of-day equity"),
+    ("min_reward_risk", "Least reward for the risk", "times the loss at the stop"),
+    ("allow_short", "Short selling", ""),
+    ("allow_margin", "Borrowing (margin)", ""),
+    ("verdict_max_age_seconds", "Gate verdict usable for", "seconds"),
+    ("base_currency", "Account currency", ""),
+)
+
+# Crypto's own limits, as the crypto design names them. None is defined yet; each is
+# read from the loaded limits, so one that is added later shows its value.
+CRYPTO_LIMITS = (
+    ("max_crypto_exposure_pct", "All crypto held, with a new entry"),
+    ("crypto_max_loss_per_trade_pct", "Most loss at the stop, per crypto trade"),
+    ("crypto_max_position_pct", "Largest single crypto position"),
+    ("crypto_max_open_positions", "Most crypto positions open at once"),
+    ("crypto_max_new_trades_per_week", "Most new crypto trades a week"),
+    ("crypto_stop_slippage_pct", "How far past the stop a stop is assumed to fill"),
+    ("crypto_max_quote_age_seconds", "Oldest exchange price an approval may use"),
+    ("crypto_max_price_band_pct", "Furthest the price may move before approval"),
+    ("crypto_allowed_pairs", "Pairs that may be entered"),
+)
+NOT_SET = "Not set for crypto yet"
+
+
+@dataclass(frozen=True)
+class Step:
+    name: str
+    status: str  # "working", "needs attention", "not set up", "planned" or "waiting"
+    summary: str
+
+
+@dataclass(frozen=True)
+class Limit:
+    key: str
+    label: str
+    value: str
+
+
+@dataclass(frozen=True)
+class TradingPage:
+    steps: tuple[Step, ...]
+    account_limits: tuple[Limit, ...]
+    crypto_limits: tuple[Limit, ...]
+    prices: CryptoPage
+    screen_pairs: tuple[str, ...]
+    view_only: tuple[str, ...]
+
+
+def _value(value: object, unit: str = "") -> str:
+    if isinstance(value, bool):
+        return "Allowed" if value else "Not allowed"
+    if isinstance(value, list | tuple):
+        return ", ".join(str(v) for v in value)
+    if unit.startswith("%"):
+        return f"{value}{unit}"
+    return f"{value} {unit}".strip()
+
+
+def limits_shown(limits: RiskLimits) -> tuple[tuple[Limit, ...], tuple[Limit, ...]]:
+    account = tuple(
+        Limit(key, label, _value(getattr(limits, key), unit)) for key, label, unit in ACCOUNT_LIMITS
+    )
+    defined = {f.name for f in fields(limits)}
+    crypto = tuple(
+        Limit(key, label, _value(getattr(limits, key)) if key in defined else NOT_SET)
+        for key, label in CRYPTO_LIMITS
+    )
+    return account, crypto
+
+
+def _prices_step(section: CryptoSection | None, prices: CryptoPage) -> Step:
+    name = "Daily prices"
+    if section is None or section.config is None or prices.problem is not None:
+        return Step(name, "not set up", prices.problem or "Crypto is not set up here.")
+    states = [c.state for c in prices.coins]
+    fresh = states.count("fresh")
+    summary = (
+        f"Fetched once a day from the exchange's free public daily candles "
+        f"({section.config.source}). {fresh} of {len(states)} coins up to date."
+    )
+    others = [
+        f"{states.count(state)} {word}"
+        for state, word in (
+            ("stale", "stale"),
+            ("none", "with no data"),
+            ("unreadable", "unreadable"),
+        )
+        if state in states
+    ]
+    if others:
+        summary += " " + ", ".join(others) + "."
+        return Step(name, "needs attention", summary)
+    return Step(name, "working", summary)
+
+
+def trading(section: CryptoSection | None, limits: RiskLimits, now: datetime) -> TradingPage:
+    prices = page(section, now)
+    config = section.config if section is not None else None
+    screen = config.screen_pairs if config is not None else ()
+    view_only = config.view_only if config is not None else ()
+    screened = ", ".join(screen) if screen else "no pair"
+    account, crypto = limits_shown(limits)
+    set_count = sum(1 for c in crypto if c.value != NOT_SET)
+    steps = (
+        _prices_step(section, prices),
+        Step(
+            "Weekly screen",
+            "planned",
+            f"Not built. Would rank {screened} once a week"
+            + (f"; {', '.join(view_only)} is view only and never screened." if view_only else "."),
+        ),
+        Step(
+            "AI analyst",
+            "waiting",
+            "Not built, and waiting: Coinbase's terms bar using its data to operate AI, so "
+            "no coin goes to the analyst. The analyst never sets size, stops or limits.",
+        ),
+        Step(
+            "Risk gate",
+            "planned",
+            "The risk module sizes every order and checks its stop; the AI never does. It "
+            "checks share orders today; crypto needs fractional quantities and its own "
+            f"limits first ({set_count} of {len(crypto)} crypto limits set).",
+        ),
+        Step(
+            "Owner approval",
+            "planned",
+            "Every share order already waits for the owner. Not built for crypto: there "
+            "are no crypto orders to look at.",
+        ),
+        Step(
+            "Paper order",
+            "planned",
+            "Not built: nothing can send a crypto order. Broker work is guarded and "
+            "checked independently before it is merged.",
+        ),
+    )
+    return TradingPage(steps, account, crypto, prices, screen, view_only)
