@@ -2,7 +2,7 @@
 {% from "_ui.html" import card, empty, pnl %}
 {% from "_crypto.html" import research_only, state_badge %}
 {% block heading %}Crypto{% endblock %}
-{% block subtitle %}<p class="subtitle">Prices of the coins in <code>config/crypto.toml</code>, in pounds, from the exchange's free public market data. Each price shows when it was fetched and where from; a coin is stale once its last good fetch is {{ crypto.stale_after_hours or "too many" }} hours old or its last fetch failed.</p>{% endblock %}
+{% block subtitle %}<p class="subtitle">Prices of the coins in <code>config/crypto.toml</code>, in pounds, from the exchange's free public market data. Each price shows when it was fetched and where from{% if crypto.stale_after_hours %}; a coin is stale once its last good fetch or its last trade is over {{ crypto.stale_after_hours }} hours old, or its last fetch failed{% endif %}.</p>{% endblock %}
 {% block content %}
 {{ research_only() }}
 {% if crypto.problem %}

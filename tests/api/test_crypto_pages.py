@@ -201,3 +201,101 @@ def test_the_nav_has_a_crypto_entry_marked_current_on_crypto_pages(store, tmp_pa
         home, coin = c.get("/").text, c.get("/crypto/BTC-GBP").text
     assert re.search(r'<a href="/crypto">.*?<span>Crypto</span></a>', home, flags=re.S)
     assert re.search(r'<a href="/crypto" aria-current=page>', coin)
+
+
+# Review fixes ---------------------------------------------------------------------------
+
+
+def edit_snapshot(folder: Path, pair: str, **changes) -> None:
+    import json
+
+    path = folder / f"{pair}.json"
+    body = json.loads(path.read_text())
+    for key, value in changes.items():
+        if key in ("fetched_at", "last_error", "snapshot"):
+            body[key] = value
+        else:
+            body["snapshot"][key] = value
+    path.write_text(json.dumps(body))
+
+
+def test_a_zero_24h_open_is_an_unreadable_file_not_a_500(store, tmp_path, folder):
+    edit_snapshot(folder, "BTC-GBP", open_24h="0")
+    with client_for(store, section(tmp_path, folder)) as c:
+        overview, coin = c.get("/crypto"), c.get("/crypto/BTC-GBP")
+    assert overview.status_code == coin.status_code == 200
+    assert "could not be read" in overview.text and "could not be read" in coin.text
+
+
+def test_a_crypto_toml_that_is_not_utf8_only_disables_the_section(store, tmp_path, folder):
+    bad = tmp_path / "bad.toml"
+    bad.write_bytes(b'source = "\xff"\n')
+    with client_for(store, CryptoSection.load(bad, folder, SOURCES)) as c:
+        page = c.get("/crypto")
+    assert page.status_code == 200 and "config/crypto.toml could not be used" in page.text
+
+
+def test_the_dashboard_starts_with_a_broken_crypto_toml(tmp_path):
+    import shutil
+
+    from finaethrex.api.main import build
+
+    config = tmp_path / "config"
+    shutil.copytree(Path(__file__).resolve().parents[2] / "config", config)
+    (config / "crypto.toml").write_bytes(b"\xff\xfe not toml")
+    app = build(
+        db=str(tmp_path / "x.db"),
+        host="127.0.0.1",
+        config_dir=config,
+        environ={},
+        clock=FixedClock(NOW),
+        data_dir=tmp_path / "market_data",
+    )
+    app.state.deps.store.conn.close()
+
+
+def test_a_last_trade_older_than_the_limit_is_stale_with_its_age(store, tmp_path, folder):
+    """A thin pair: fetched an hour ago, but its last trade was three days before."""
+    old = (NOW - timedelta(days=3)).isoformat()
+    edit_snapshot(folder, "BTC-GBP", price_time=old)
+    with client_for(store, section(tmp_path, folder)) as c:
+        overview, coin = c.get("/crypto").text, c.get("/crypto/BTC-GBP").text
+    for text in (overview, coin):
+        assert "Stale" in text and "last trade 3 days ago" in text
+
+
+def test_a_fetch_time_in_the_future_is_stale_with_the_reason(store, tmp_path, folder):
+    edit_snapshot(folder, "BTC-GBP", fetched_at=(NOW + timedelta(days=2)).isoformat())
+    with client_for(store, section(tmp_path, folder)) as c:
+        text = c.get("/crypto/BTC-GBP").text
+    assert "Stale" in text and "in the future" in text
+
+
+def test_a_coin_with_no_figures_and_no_error_says_no_reason_was_recorded(store, tmp_path, folder):
+    edit_snapshot(folder, "BTC-GBP", snapshot=None, fetched_at=None, last_error=None)
+    with client_for(store, section(tmp_path, folder)) as c:
+        text = c.get("/crypto/BTC-GBP").text
+    assert "no reason recorded" in text and "None" not in main_part(text)
+
+
+def test_a_coin_page_is_not_found_when_crypto_is_not_set_up(store):
+    with client_for(store, None) as c:
+        assert c.get("/crypto/BTC-GBP").status_code == 404
+
+
+def test_the_stale_sentence_is_left_out_without_a_config(store, tmp_path):
+    with client_for(store, None) as c:
+        text = c.get("/crypto").text
+    assert "hours old" not in text and "too many" not in text
+
+
+def test_the_chart_is_dated_by_its_latest_day(store, tmp_path, folder):
+    import json
+
+    path = folder / "BTC-GBP.json"
+    body = json.loads(path.read_text())
+    body["snapshot"]["candles"].reverse()  # written newest first by something else
+    path.write_text(json.dumps(body))
+    with client_for(store, section(tmp_path, folder)) as c:
+        text = c.get("/crypto/BTC-GBP").text
+    assert "daily prices for the year to 7 Dec 2026" in text

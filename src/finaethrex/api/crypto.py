@@ -33,6 +33,8 @@ FETCH_COMMAND = "python -m finaethrex.data.crypto_importer --out market_data"
 # Bar.volume is a whole number; a coin's volume is fractional. The chart only draws
 # volume relative to the largest day, so it is scaled to whole hundred-millionths.
 VOLUME_SCALE = 10**8
+# A time this far ahead of the clock is wrong, not early: its age cannot be known.
+FUTURE_SLACK = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -47,8 +49,11 @@ class CryptoSection:
         try:
             return cls(folder, load_crypto_config(path, sources))
         except CryptoConfigError as exc:
-            logger.warning("crypto section: %s", exc)
-            return cls(folder, None, f"config/crypto.toml could not be used: {exc}")
+            reason = str(exc)
+        except Exception as exc:  # display only: whatever went wrong, start without it
+            reason = type(exc).__name__
+        logger.warning("crypto section: %s", reason)
+        return cls(folder, None, f"config/crypto.toml could not be used: {reason}")
 
 
 @dataclass(frozen=True)
@@ -94,20 +99,35 @@ def coin_view(section: CryptoSection, pair: str, now: datetime, chart: bool = Fa
     if coin.snapshot is None or coin.fetched_at is None:
         text = (
             f"No price yet: every fetch so far failed. Last attempt "
-            f"{fmt.stamp(coin.last_attempt_at)}: {coin.last_error}"
+            f"{fmt.stamp(coin.last_attempt_at)}: {coin.last_error or 'no reason recorded'}"
         )
         return CoinView(pair, base, view_only, coin, "none", text)
-    age = ago(now - coin.fetched_at)
-    when = f"last updated {age} ({fmt.stamp(coin.fetched_at)})"
-    if coin.last_error is not None:
+    fetched, traded = coin.fetched_at, coin.snapshot.price_time
+    limit = timedelta(hours=config.stale_after_hours)
+    age = ago(now - fetched)
+    when = f"last updated {age} ({fmt.stamp(fetched)})"
+    future = max(fetched, traded)
+    if future > now + FUTURE_SLACK:
+        state = "stale"
+        text = (
+            f"Stale: its fetch or last trade is dated {fmt.stamp(future)}, in the future, "
+            "so how old the figures are is unknown."
+        )
+    elif coin.last_error is not None:
         state = "stale"
         text = (
             f"Stale: last updated {age}: the last fetch failed: {coin.last_error} "
             f"(tried {fmt.stamp(coin.last_attempt_at)}; figures from {fmt.stamp(coin.fetched_at)})."
         )
-    elif now - coin.fetched_at > timedelta(hours=config.stale_after_hours):
+    elif now - fetched > limit:
         state = "stale"
         text = f"Stale: {when}, older than {config.stale_after_hours} hours."
+    elif now - traded > limit:  # a thin pair: fetched recently, but nothing has traded
+        state = "stale"
+        text = (
+            f"Stale: last trade {ago(now - traded)} ({fmt.stamp(traded)}), older than "
+            f"{config.stale_after_hours} hours, though {when}."
+        )
     else:
         state = "fresh"
         text = f"Updated {age} ({fmt.stamp(coin.fetched_at)})."
@@ -116,7 +136,7 @@ def coin_view(section: CryptoSection, pair: str, now: datetime, chart: bool = Fa
 
 
 def _chart(coin: CoinData) -> charts.Frame | None:
-    candles = coin.snapshot.candles if coin.snapshot else ()
+    candles = sorted(coin.snapshot.candles if coin.snapshot else (), key=lambda c: c.day)
     if not candles:
         return None
     bars = [
@@ -139,10 +159,10 @@ def page(section: CryptoSection | None, now: datetime) -> CryptoPage:
 
 
 def detail(section: CryptoSection | None, pair: str, now: datetime) -> CryptoPage | None:
-    """One coin's page, or None if the pair is not configured."""
-    if not PAIR_RE.fullmatch(pair):
+    """One coin's page, or None if the pair is not configured (or nothing is)."""
+    if not PAIR_RE.fullmatch(pair) or section is None or section.config is None:
         return None
-    if section is not None and section.config is not None and pair not in section.config.pairs:
+    if pair not in section.config.pairs:
         return None
     whole = page(section, now)
     if whole.problem is not None:
