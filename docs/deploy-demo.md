@@ -116,8 +116,13 @@ migration:
 
 Every failure after the switch prints the backup's path and migration and the exact
 command that puts it back (one `sudo bash -c` script: it checks the backup, moves
-nothing unless the service is stopped, sets the database aside with its `-wal`/`-shm`,
-and leaves the service stopped), then `rollback`.
+nothing unless the service is stopped, disables it so a reboot cannot start the failing
+release on the restored file, sets the database aside with its `-wal`/`-shm`, and leaves
+the service stopped), then `rollback`, then `sudo systemctl enable finaethrex`. If the
+switch itself failed, the old release is still linked and running: nothing is stopped.
+Values the tool reads back from the server (the backup path, the home folder, release
+names) are checked against strict patterns before they go into any command, and
+quoted as well.
 
 **Once, to start using release folders** (`convert`): the server deployed before this
 tool has a plain `/opt/finaethrex/app` folder, at commit `7a94638`. This turns it into the
@@ -213,11 +218,11 @@ NEWEST=$(ls /opt/finaethrex/app/src/finaethrex/store/migrations | sed -n 's/^\([
 [ "$(md5sum < "$MD" | cut -d' ' -f1)" = "$MD_MD5" ] || { echo "$MD: checksum differs: nothing changed"; exit 1; }
 [ ! -e "$NEW-wal" ] && [ "$(info "$NEW" immutable=1 || true)" = "ok $MIGRATION $RUNS" ] || { echo "$NEW is not ok at migration $MIGRATION with $RUNS runs: nothing changed"; exit 1; }
 [ "$MIGRATION" = "$((10#$NEWEST))" ] || { echo "the live release's newest migration is $NEWEST, not $MIGRATION: nothing changed"; exit 1; }
-trap 'echo "FAILED at line $LINENO: the previous files are $D/*.prev-$T; put them back with the next block (same T)"' ERR
 # 2. Back up with the installed command; it must print "backup ok".
 runuser -u finaethrex -- /opt/finaethrex/app/.venv/bin/finaethrex-backup --db $D/finaethrex.db --dest /opt/finaethrex/backups/manual
 # 3. Stop. Nothing below runs unless the service is stopped.
 systemctl stop finaethrex && ! systemctl is-active -q finaethrex || { echo "stop failed: nothing moved"; exit 1; }
+trap 'echo "FAILED at line $LINENO; the service is stopped. Moved aside so far:"; ls -d $D/*.prev-$T* 2>/dev/null || echo "  nothing"; echo "Put them back with the next block (same T)."' ERR
 # 4. Keep the previous database with its -wal/-shm, as a set, and the market data.
 for s in '' -wal -shm; do if [ -e $D/finaethrex.db$s ]; then mv -T $D/finaethrex.db$s $D/finaethrex.db.prev-$T$s; fi; done
 for s in '' -wal -shm; do if [ -e $D/finaethrex.db$s ]; then echo "$D/finaethrex.db$s is still there: not installing"; exit 1; fi; done
@@ -243,9 +248,11 @@ files of a replace, or set `BACKUP` to a whole backup file instead: one in
 `/opt/finaethrex/backups/`, or the one a failed code deploy printed (it also prints
 these steps, filled in). The replacement is checked before anything is moved; the live
 files are kept as `.failed-<time>`. The service is started only if the database is at
-the newest migration the live release knows; otherwise it stays stopped (after a failed
-deploy, finish with `scripts/deploy.py ... rollback`, which starts the release that
-matches).
+the newest migration the live release knows; otherwise it stays stopped. If the file is
+the backup from before the live release was deployed (its `.deploy.json` says so), the
+service is also disabled, so a reboot cannot start that release on it: finish with
+`scripts/deploy.py ... rollback`, then `sudo systemctl enable finaethrex`. Any other older
+file: starting the live release migrates it, which the block tells you how to do.
 
 <!-- server-block: put-back -->
 ```bash
@@ -254,18 +261,24 @@ set -euo pipefail
 T=              # the T of the replace to undo, or leave empty and set BACKUP
 BACKUP=         # or a whole backup file, e.g. /opt/finaethrex/backups/deploy/<file>.db
 D=/opt/finaethrex/data; F=$(date -u +%Y%m%dT%H%M%SZ)
-info() { python3 -c 'import sqlite3, sys; c = sqlite3.connect("file:" + sys.argv[1] + "?" + sys.argv[2], uri=True); ok = c.execute("pragma integrity_check").fetchone()[0]; print(ok if ok == "ok" else "damaged", c.execute("select max(version) from schema_migrations").fetchone()[0], c.execute("select count(*) from runs").fetchone()[0]); sys.exit(ok != "ok")' "$@"; }
-NEWEST=$((10#$(ls /opt/finaethrex/app/src/finaethrex/store/migrations | sed -n 's/^\([0-9]\{4\}\)_.*\.sql$/\1/p' | sort -n | tail -1)))
+PY='import sqlite3, sys; c = sqlite3.connect("file:" + sys.argv[1] + "?" + sys.argv[2], uri=True); ok = c.execute("pragma integrity_check").fetchone()[0]; print(ok if ok == "ok" else "damaged", c.execute("select max(version) from schema_migrations").fetchone()[0], c.execute("select count(*) from runs").fetchone()[0]); sys.exit(ok != "ok")'
+whole() { python3 -c "$PY" "$1" immutable=1; }                     # a file with no -wal: makes no side files
+with_wal() { runuser -u finaethrex -- python3 -c "$PY" "$1" mode=ro; } # reads its own -wal; any -shm is finaethrex's
+num() { case "${1:-}" in ''|*[!0-9]*) return 1;; esac; }
+N=$(ls /opt/finaethrex/app/src/finaethrex/store/migrations | sed -n 's/^\([0-9]\{4\}\)_.*\.sql$/\1/p' | sort -n | tail -1)
+num "$N" || { echo "cannot read the live release's migrations: nothing moved"; exit 1; }
+NEWEST=$((10#$N))
 # 1. Check the replacement; nothing has changed yet.
 if [ -n "$BACKUP" ]; then
   [ -f "$BACKUP" ] && [ ! -L "$BACKUP" ] && [ ! -e "$BACKUP-wal" ] || { echo "$BACKUP is not a whole backup file: nothing moved"; exit 1; }
-  out=$(info "$BACKUP" immutable=1) || { echo "$BACKUP is damaged or unreadable: nothing moved"; exit 1; }
+  out=$(whole "$BACKUP") || { echo "$BACKUP is damaged or unreadable: nothing moved"; exit 1; }
 elif [ -n "$T" ] && [ -f $D/finaethrex.db.prev-$T ] && [ ! -L $D/finaethrex.db.prev-$T ]; then
-  out=$(info $D/finaethrex.db.prev-$T mode=ro) || { echo "$D/finaethrex.db.prev-$T is damaged or unreadable: nothing moved"; exit 1; }
+  out=$(with_wal $D/finaethrex.db.prev-$T) || { echo "$D/finaethrex.db.prev-$T is damaged or unreadable: nothing moved"; exit 1; }
 else
   echo "no $D/finaethrex.db.prev-$T and no BACKUP: nothing moved"; exit 1
 fi
 set -- $out
+num "${2:-}" || { echo "no migration number in the replacement ($out): nothing moved"; exit 1; }
 [ "$2" -le "$NEWEST" ] || { echo "the replacement is at migration $2, newer than the live release's $NEWEST: nothing moved"; exit 1; }
 # 2. Stop. Nothing below runs unless the service is stopped.
 systemctl stop finaethrex && ! systemctl is-active -q finaethrex || { echo "stop failed: nothing moved"; exit 1; }
@@ -283,13 +296,20 @@ else
   fi
 fi
 # 5. Start only if the database is whole and at the live release's newest migration.
-[ -f $D/finaethrex.db ] && out=$(info $D/finaethrex.db mode=ro) || { echo "$D/finaethrex.db is missing or damaged: not starting"; exit 1; }
+[ -f $D/finaethrex.db ] && out=$(with_wal $D/finaethrex.db) || { echo "$D/finaethrex.db is missing or damaged: not starting"; exit 1; }
 set -- $out
+num "${2:-}" || { echo "no migration number in $D/finaethrex.db ($out): not starting"; exit 1; }
+REC=$(readlink -f /opt/finaethrex/app)/.deploy.json
 if [ "$2" = "$NEWEST" ]; then
   systemctl start finaethrex
   echo "put back (migration $2, $3 runs) and started; the replaced files are $D/*.failed-$F*"
+elif [ -f "$REC" ] && grep -q "\"migration\": $2}" "$REC"; then
+  # the backup from before the live release was deployed: its code would migrate it again
+  systemctl disable -q finaethrex
+  echo "put back (migration $2), the backup from before the live release (which knows $NEWEST) was deployed."
+  echo "The service is stopped and disabled: run scripts/deploy.py ... rollback, then (as root) systemctl enable finaethrex"
 else
-  echo "put back (migration $2); the live release knows $NEWEST, so the service stays stopped: run scripts/deploy.py ... rollback"
+  echo "put back (migration $2); the service is stopped. Starting the live release migrates this database to $NEWEST: (as root) systemctl start finaethrex"
 fi
 EOF
 ```
@@ -420,7 +440,10 @@ cannot be read; then put back the backup made just before the current release we
 (its path is in `/opt/finaethrex/releases/<sha>/.deploy.json`, and the deploy printed it)
 with the command the deploy printed (or section 4, "Putting the previous database back",
 with `BACKUP=` that file), and run `rollback` again. If the
-previous release does not come up, the tool switches back. `status` shows the links, the
+previous release does not come up, the tool stops the service and leaves it stopped, with
+`app` on the previous release: it does not start the other release again, as the
+database may now be older than that release expects. If the switch itself fails, nothing
+is stopped. `status` shows the links, the
 releases, the live release's newest migration and the database's, and changes nothing.
 
 ## 10. Teardown

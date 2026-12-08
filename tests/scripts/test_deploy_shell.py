@@ -381,7 +381,8 @@ def test_the_printed_restore_steps_put_the_backup_in_place_and_keep_the_set(shel
     (failed,) = [p.name for p in data.glob("finaethrex.db.failed-*") if p.name[-4:] != "-wal"]
     assert _sums(shell, failed) == live  # the old file and its -wal moved as a set
     assert not (data / "finaethrex.db-wal").exists()
-    assert "stopped" in done.out and shell.last_systemctl().startswith("is-active")
+    assert "stopped and disabled" in done.out
+    assert shell.last_systemctl() == "disable -q finaethrex"
 
 
 def test_the_printed_steps_move_nothing_if_the_stop_fails(shell, tmp_path):
@@ -550,3 +551,62 @@ def test_the_documented_put_back_moves_nothing_unless_it_can_finish(server, tmp_
     done = _run(server, _filled(server, "put-back", T=STAMP, BACKUP=backup))
     assert done.code != 0 and "nothing moved" in done.out
     assert _sums(server) == live and not list((server.base / "data").glob("*.failed-*"))
+
+
+# review of #62 (8cdf56a) ----------------------------------------------------------------
+
+
+def test_the_put_back_checks_a_file_with_a_wal_only_as_the_service_user():
+    for name in ("put-back", "replace"):
+        for line in _doc_block(name).splitlines():
+            if "mode=ro" in line:
+                assert line.lstrip().startswith("with_wal()") and "runuser -u finaethrex" in line
+
+
+def _older_backup(shell) -> str:
+    return _backup_file(shell, count=MIGRATIONS - 1)
+
+
+def test_the_put_back_of_an_older_backup_says_starting_will_migrate_it(server, tmp_path):
+    done = _run(server, _filled(server, "put-back", T="", BACKUP=_older_backup(server)))
+    assert done.code == 0, done.out + done.err
+    assert "migrates this database" in done.out and "rollback" not in done.out
+    assert server.last_systemctl().startswith("is-active")  # stopped, not started
+
+
+def test_the_put_back_after_a_failed_deploy_disables_and_says_rollback(server, tmp_path):
+    release = Path(os.readlink(server.base / "app"))
+    record = {"sha": "x", "previous": "y", "backup": "b", "migration": MIGRATIONS - 1}
+    (release / ".deploy.json").write_text(json.dumps(record) + "\n")
+    done = _run(server, _filled(server, "put-back", T="", BACKUP=_older_backup(server)))
+    assert done.code == 0, done.out + done.err
+    assert "rollback" in done.out and server.last_systemctl() == "disable -q finaethrex"
+
+
+def test_the_put_back_refuses_a_replacement_with_no_migration_number(server, tmp_path):
+    live = _sums(server)
+    folder = server.base / "backups/deploy"
+    folder.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(folder / "empty.db") as conn:
+        conn.execute("create table schema_migrations (version integer)")
+        conn.execute("create table runs (id integer)")
+    done = _run(
+        server, _filled(server, "put-back", T="", BACKUP="/opt/finaethrex/backups/deploy/empty.db")
+    )
+    assert done.code != 0 and "no migration number" in done.out and "nothing moved" in done.out
+    assert _sums(server) == live
+
+
+def test_a_replace_that_fails_after_the_stop_says_what_was_moved(server, tmp_path):
+    values = _uploads(server, tmp_path, STAMP)
+    server.fail_mv("market_data ")
+    done = _run(server, _filled(server, "replace", T=STAMP, **values))
+    assert done.code != 0 and "Moved aside so far:" in done.out
+    assert f"finaethrex.db.prev-{STAMP}" in done.out
+
+
+def test_a_replace_that_fails_before_the_stop_has_no_trap_message(server, tmp_path):
+    values = _uploads(server, tmp_path, STAMP)
+    server.fail_systemctl("stop")
+    done = _run(server, _filled(server, "replace", T=STAMP, **values))
+    assert "Moved aside" not in done.out and "stop failed: nothing moved" in done.out

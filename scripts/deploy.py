@@ -52,6 +52,10 @@ BACKUPS = f"{BASE}/backups"
 # The deploy's own backups: a folder of their own, so the scheduled backups' rotation
 # (--keep in backups/) never deletes the one a failed deploy points to.
 DEPLOY_BACKUPS = f"{BACKUPS}/deploy"
+# Values read back from the server go into commands run as root or printed for a person
+# to paste: each is checked against a strict pattern first, and quoted as well.
+BACKUP_RE = re.compile(r"/opt/finaethrex/backups/deploy/[A-Za-z0-9._-]+\.db")
+HOME_RE = re.compile(r"/[A-Za-z0-9._/-]+")
 SERVICE = "finaethrex"
 SERVICE_USER = "finaethrex"
 PORT = 8000
@@ -167,6 +171,16 @@ def stamp_now() -> str:
     return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
+def safe_backup(path: str) -> str:
+    """A backup path from the server's output, accepted only if it is plainly a file in
+    backups/deploy/ (it is put into a root script and printed for a person to run)."""
+    if not BACKUP_RE.fullmatch(path):
+        raise DeployError(
+            f"refusing the backup path {path!r}: not a file name in {DEPLOY_BACKUPS}/"
+        )
+    return path
+
+
 def restore_script(backup: str, before: int) -> str:
     """A script, run as root on the server, that puts ``backup`` in place of the database:
     absolute paths (no cd), stops at the first failure, checks the backup before anything
@@ -175,21 +189,24 @@ def restore_script(backup: str, before: int) -> str:
     result. It leaves the service stopped: ``rollback`` starts the previous release."""
     check = f"python3 -c {q(CHECK)}"
     each = 'for s in "" -wal -shm; do if [ -e "$DB$s" ]; then'
+    safe_backup(backup)
     lines = [
         "set -euo pipefail",
-        f"DB={DB}; B={backup}; F=$(date -u +%Y%m%dT%H%M%SZ)",
+        f"DB={DB}; B={q(backup)}; F=$(date -u +%Y%m%dT%H%M%SZ)",
         'test -f "$B" && test ! -L "$B" && test ! -e "$B-wal"'
         ' || { echo "$B is not a plain backup file: nothing moved"; exit 1; }',
         f'out=$({check} "$B") || {{ echo "$B is damaged or unreadable: nothing moved"; exit 1; }}',
-        f'set -- $out; [ "$2" = {before} ]'
-        f' || {{ echo "$B is at migration $2, not {before}: nothing moved"; exit 1; }}',
+        f'set -- $out; [ "$2" = {int(before)} ]'
+        f' || {{ echo "$B is at migration $2, not {int(before)}: nothing moved"; exit 1; }}',
         STOP,
+        # so a reboot cannot start the failing release on the restored backup
+        f"systemctl disable -q {SERVICE}",
         f'{each} mv -T "$DB$s" "$DB.failed-$F$s"; fi; done',
         f'{each} echo "$DB$s is still there: not installing"; exit 1; fi; done',
         f'install -o {SERVICE_USER} -g {SERVICE_USER} -m 640 "$B" "$DB"',
         f'out=$({check} "$DB"); set -- $out; [ "$2" = {before} ]',
         f'echo "restored $B (migration {before}); the replaced files are $DB.failed-$F*;'
-        ' the service is stopped"',
+        ' the service is stopped and disabled: enable it again after rollback"',
     ]
     return "\n".join(lines) + "\n"
 
@@ -199,7 +216,8 @@ def manual_restore(backup: str, before: int) -> str:
     return (
         "To put the database back (docs/deploy-demo.md §4), run on the server:\n"
         f"  sudo bash -c {q(restore_script(backup, before))}\n"
-        "then from this machine: python scripts/deploy.py ... rollback"
+        "then from this machine: python scripts/deploy.py ... rollback\n"
+        f"and then on the server: sudo systemctl enable {SERVICE}"
     )
 
 
@@ -316,7 +334,10 @@ class Deployer:
 
     def home(self) -> str:
         if self._home is None:
-            self._home = self.run("cd && pwd", dry_output="/home/<user>").out.strip()
+            home = self.run("cd && pwd", dry_output="/home/user").out.strip()
+            if not HOME_RE.fullmatch(home):
+                raise DeployError(f"refusing the home folder {home!r} the server reported")
+            self._home = home
         return self._home
 
     def db_migration(self) -> int | None:
@@ -370,13 +391,14 @@ class Deployer:
         (it only reads the database); (path, migration)."""
         out = self.run(
             as_service(f"{APP}/.venv/bin/finaethrex-backup --db {DB} --dest {DEPLOY_BACKUPS}"),
-            dry_output=f"backup ok: {DEPLOY_BACKUPS}/<backup>.db size=0 migration=0 runs=0",
+            dry_output=f"backup ok: {DEPLOY_BACKUPS}/dry-run.db size=0 migration=0 runs=0",
         ).out
         match = re.search(r"^backup ok: (\S+) .*\bmigration=(\d+)", out, re.M)
         if match is None:
             raise DeployError(f"the backup did not print 'backup ok': {out.strip()}")
-        self.run(root(f"test -f {q(match.group(1))}"))
-        return match.group(1), int(match.group(2))
+        path = safe_backup(match.group(1))
+        self.run(root(f"test -f {q(path)}"))
+        return path, int(match.group(2))
 
     def check_release(self, release: str) -> None:
         """With the release's own interpreter (a copied venv's scripts start
@@ -509,6 +531,12 @@ class Deployer:
         self.say(f"5. switch {APP} -> {release}, restart, check")
         try:
             self.switch(sha, current)
+        except DeployError as exc:
+            raise DeployError(
+                f"deploy failed: the switch did not happen ({exc}); {current} is still linked and"
+                f" running, nothing was stopped. Check `status`. The backup is {backup}."
+            ) from exc
+        try:
             self.run(root(f"systemctl restart {SERVICE}"))
             if not self.healthy(sha):
                 raise DeployError(f"the service is not healthy on {sha}")
@@ -590,21 +618,27 @@ class Deployer:
         self.say(f"switch {APP} -> {previous} (previous becomes {current})")
         try:
             self.switch(previous, current)
+        except DeployError as exc:
+            raise DeployError(
+                f"rollback failed: the switch did not happen ({exc}); {current} is still linked"
+                " and nothing was stopped. Check `status`."
+            ) from exc
+        try:
             self.run(root(f"systemctl restart {SERVICE}"))
             if not self.healthy(previous):
                 raise DeployError(f"{previous} is not healthy")
         except DeployError as exc:
-            errors: list[str] = []
-            try:
-                self.switch(current, previous)
-            except DeployError as err:
-                errors.append(str(err))
-            if self.run(root(f"systemctl restart {SERVICE}"), check=False).code:
-                errors.append("systemctl restart failed")
-            back = not errors and self.healthy(current)
+            # Not back to `current`: the database may be older than it expects (a backup was
+            # put back for this rollback), and starting it would migrate that copy again.
+            stopped = not self.run(root(STOP), check=False).code
             raise DeployError(
-                f"rollback failed: {exc}\nswitched back to {current}"
-                + (" (healthy)" if back else f" (NOT healthy or errors: {'; '.join(errors)})")
+                f"rollback failed: {exc}\n{APP} -> {previous}; "
+                + (
+                    "the service is stopped and left stopped. See journalctl -u finaethrex and "
+                    "`status` before starting anything."
+                    if stopped
+                    else "THE SERVICE COULD NOT BE STOPPED. See journalctl -u finaethrex."
+                )
             ) from exc
         self.say(f"DONE: {previous} is live; {current} is kept as the previous release")
 

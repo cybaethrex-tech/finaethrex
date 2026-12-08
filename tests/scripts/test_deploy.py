@@ -20,7 +20,7 @@ spec.loader.exec_module(deploy)
 
 A, B, NEW, OLD1, OLD2 = (c * 40 for c in "abcde")
 REL = deploy.RELEASES
-BACKUP = "/opt/finaethrex/backups/finaethrex-0-2026.db"
+BACKUP = "/opt/finaethrex/backups/deploy/finaethrex-0-2026.db"
 
 
 class FakeServer:
@@ -35,6 +35,7 @@ class FakeServer:
         self.fail = []  # substrings of commands that fail
         self.md5 = {}  # server path -> md5 answered (default: what was uploaded)
         self.stopped = False
+        self.backup_path = BACKUP
         self.commands: list[str] = []
         self.puts: list[tuple[Path, str]] = []
 
@@ -77,7 +78,8 @@ class FakeServer:
                 return ok(1, "", "database is locked")
             return ok(0, f"{self.migration} 5\n")
         if "finaethrex-backup" in c and "--dest" in c:
-            return ok(0, f"backup ok: {BACKUP} size=1 migration={self.migration} runs=5\n")
+            path = self.backup_path
+            return ok(0, f"backup ok: {path} size=1 migration={self.migration} runs=5\n")
         if "sort -n | tail -1" in c:
             release = re.search(rf"{REL}/(\w+)/src", c).group(1)
             return ok(0, f"{self.migrations.get(release, 12):04d}\n")
@@ -363,19 +365,24 @@ def test_rollback_refuses_a_database_that_cannot_be_read():
     assert not server.has("app.new")
 
 
-def test_an_unhealthy_rollback_switches_back():
+def test_an_unhealthy_rollback_stops_and_leaves_the_service_stopped():
     server = FakeServer()
     server.health[B] = ("failed", "000")
-    with pytest.raises(deploy.DeployError, match=f"switched back to {A} \\(healthy\\)"):
+    with pytest.raises(deploy.DeployError, match="left stopped"):
         deployer(server).rollback()
-    assert server.links == {deploy.APP: A, deploy.PREVIOUS: B}
+    # not back to A: the database may be a backup older than A expects
+    assert server.links == {deploy.APP: B, deploy.PREVIOUS: A}
+    stop = server.index("systemctl stop")
+    assert "! systemctl is-active -q" in server.commands[stop]
+    assert not any("restart" in c or "start" in c.split() for c in server.commands[stop + 1 :])
 
 
-def test_a_rollback_whose_switch_fails_switches_back_and_says_so():
+def test_a_rollback_whose_switch_fails_stops_nothing():
     server = FakeServer()
     server.fail = ["mv -T /opt/finaethrex/app.new /opt/finaethrex/app"]
-    with pytest.raises(deploy.DeployError, match=f"switched back to {A} \\(NOT healthy"):
+    with pytest.raises(deploy.DeployError, match="nothing was stopped"):
         deployer(server).rollback()
+    assert not server.has("systemctl stop") and not server.has("systemctl restart")
 
 
 def test_the_tool_has_no_database_or_data_commands():
@@ -649,3 +656,70 @@ def test_merged_is_checked_against_a_fresh_origin_main(monkeypatch):
     )
     assert deploy.is_merged(NEW)
     assert calls == [("fetch", "-q", "origin", "main")]
+
+
+# review of #62 (8cdf56a) ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/opt/finaethrex/backups/deploy/x;touch${IFS}/p.db",
+        "/opt/finaethrex/backups/deploy/$(reboot).db",
+        "/opt/finaethrex/backups/deploy/`id`.db",
+        "/opt/finaethrex/backups/deploy/../../data/finaethrex.db",
+        "/opt/finaethrex/backups/finaethrex-0-2026.db",
+    ],
+)
+def test_a_backup_path_that_is_not_a_plain_name_is_refused_before_the_switch(path):
+    server = FakeServer()
+    server.backup_path = path
+    with pytest.raises(deploy.DeployError, match="refusing the backup path"):
+        code(server)
+    assert not server.has("app.new") and not server.has(".deploy.json")
+    assert not any(path in c for c in server.commands if "finaethrex-backup" not in c)
+    with pytest.raises(deploy.DeployError, match="refusing"):
+        deploy.manual_restore(path, 12)
+
+
+def test_the_backup_path_is_quoted_in_the_printed_script(monkeypatch):
+    monkeypatch.setattr(deploy, "q", lambda value: f"<{value}>")
+    assert f"B=<{BACKUP}>;" in deploy.restore_script(BACKUP, 12)
+
+
+def test_a_home_folder_with_shell_characters_is_refused():
+    server = FakeServer()
+    original = server.answer
+    server.answer = lambda c: (
+        deploy.Result(0, "/home/x;rm -rf /\n") if c == "cd && pwd" else original(c)
+    )
+    with pytest.raises(deploy.DeployError, match="refusing the home folder"):
+        code(server)
+    assert not any("rm -rf /" in c for c in server.commands)
+
+
+def test_a_failed_switch_does_not_stop_the_old_release():
+    server = FakeServer()
+    server.fail = ["mv -T /opt/finaethrex/app.new /opt/finaethrex/app"]
+    with pytest.raises(deploy.DeployError, match="nothing was stopped"):
+        code(server)
+    assert server.links[deploy.APP] == A
+    assert not server.has("systemctl stop") and not server.has("systemctl restart")
+
+
+def test_a_successful_switch_back_does_not_send_anyone_to_restore():
+    server = FakeServer()
+    server.health[NEW] = ("failed", "000")
+    with pytest.raises(deploy.DeployError) as raised:
+        code(server)
+    message = str(raised.value)
+    assert "live again; database untouched" in message
+    assert "sudo bash -c" not in message and "rollback" not in message
+
+
+def test_the_printed_steps_disable_the_service_and_say_to_enable_it_after_rollback():
+    printed = deploy.manual_restore(BACKUP, 11)
+    script = deploy.restore_script(BACKUP, 11)
+    assert script.index("is-active") < script.index("systemctl disable -q finaethrex")
+    assert script.index("systemctl disable") < script.index("mv -T")
+    assert printed.index("rollback") < printed.index("sudo systemctl enable finaethrex")
