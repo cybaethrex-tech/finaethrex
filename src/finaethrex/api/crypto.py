@@ -50,9 +50,10 @@ class CryptoSection:
             return cls(folder, load_crypto_config(path, sources))
         except CryptoConfigError as exc:
             reason = str(exc)
+            logger.warning("crypto section: %s", reason)
         except Exception as exc:  # display only: whatever went wrong, start without it
             reason = type(exc).__name__
-        logger.warning("crypto section: %s", reason)
+            logger.warning("crypto section: %s", reason, exc_info=True)
         return cls(folder, None, f"config/crypto.toml could not be used: {reason}")
 
 
@@ -115,9 +116,15 @@ def coin_view(section: CryptoSection, pair: str, now: datetime, chart: bool = Fa
         )
     elif coin.last_error is not None:
         state = "stale"
+        thin = (
+            f" The last trade was {ago(now - traded)} ({fmt.stamp(traded)}), older than "
+            f"{config.stale_after_hours} hours."
+            if now - traded > limit
+            else ""
+        )
         text = (
             f"Stale: last updated {age}: the last fetch failed: {coin.last_error} "
-            f"(tried {fmt.stamp(coin.last_attempt_at)}; figures from {fmt.stamp(coin.fetched_at)})."
+            f"(tried {fmt.stamp(coin.last_attempt_at)}; figures from {fmt.stamp(fetched)}).{thin}"
         )
     elif now - fetched > limit:
         state = "stale"
@@ -159,9 +166,12 @@ def page(section: CryptoSection | None, now: datetime) -> CryptoPage:
 
 
 def detail(section: CryptoSection | None, pair: str, now: datetime) -> CryptoPage | None:
-    """One coin's page, or None if the pair is not configured (or nothing is)."""
-    if not PAIR_RE.fullmatch(pair) or section is None or section.config is None:
+    """One coin's page, or None if the pair is not configured or crypto is not set up.
+    With a config that could not be used, the page says why instead."""
+    if not PAIR_RE.fullmatch(pair) or section is None:
         return None
+    if section.config is None:
+        return page(section, now)
     if pair not in section.config.pairs:
         return None
     whole = page(section, now)

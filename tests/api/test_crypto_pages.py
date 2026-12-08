@@ -299,3 +299,55 @@ def test_the_chart_is_dated_by_its_latest_day(store, tmp_path, folder):
     with client_for(store, section(tmp_path, folder)) as c:
         text = c.get("/crypto/BTC-GBP").text
     assert "daily prices for the year to 7 Dec 2026" in text
+
+
+# Round 2 ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"fetched_at": "9999-12-31T23:59:59-05:00"},
+        {"price_time": "0001-01-01T00:00:00+05:00"},
+    ],
+)
+def test_a_time_at_the_edge_of_the_calendar_is_unreadable_not_a_500(
+    store, tmp_path, folder, changes
+):
+    edit_snapshot(folder, "BTC-GBP", **changes)
+    with client_for(store, section(tmp_path, folder)) as c:
+        overview, coin = c.get("/crypto"), c.get("/crypto/BTC-GBP")
+    assert overview.status_code == coin.status_code == 200
+    assert "could not be read" in overview.text and "could not be read" in coin.text
+
+
+def test_with_a_broken_config_a_coin_page_shows_the_problem(store, tmp_path, folder):
+    bad = tmp_path / "bad.toml"
+    bad.write_text("pairs = [")
+    with client_for(store, CryptoSection.load(bad, folder, SOURCES)) as c:
+        page = c.get("/crypto/BTC-GBP")
+    assert page.status_code == 200
+    assert "config/crypto.toml could not be used" in page.text
+
+
+def test_a_failed_fetch_also_says_when_the_last_trade_is_too_old(store, tmp_path, folder):
+    later = NOW + timedelta(hours=2)
+    edit_snapshot(folder, "BTC-GBP", price_time=(NOW - timedelta(days=3)).isoformat())
+    refresh(source(fail="HTTP 503 from the exchange"), folder, "BTC-GBP", later)
+    with client_for(store, section(tmp_path, folder), at=later) as c:
+        text = c.get("/crypto/BTC-GBP").text
+    assert "the last fetch failed: HTTP 503 from the exchange" in text
+    assert "The last trade was 3 days ago" in text
+
+
+def test_an_unexpected_config_error_is_logged_with_its_traceback(tmp_path, caplog, monkeypatch):
+    from finaethrex.api import crypto as crypto_view
+
+    def explode(path, sources):
+        raise RuntimeError("surprise")
+
+    monkeypatch.setattr(crypto_view, "load_crypto_config", explode)
+    with caplog.at_level("WARNING"):
+        got = CryptoSection.load(tmp_path / "x.toml", None, SOURCES)
+    assert got.config is None and "RuntimeError" in got.problem
+    assert any(r.exc_info for r in caplog.records)
