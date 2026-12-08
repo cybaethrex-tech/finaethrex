@@ -163,3 +163,11 @@ Rated below important. One line each.
 - The legend sentence screen readers hear says "at each figure printed under the scale", but the figures are aria-hidden; put the edges in the sentence as text.
 - The focus and hover rings are partly covered by later tiles on the right and bottom; inset the ring or paint the focused tile last.
 - The detail card's period wording ("the last 5 trading days") is typed in `_layout` instead of coming from `BARS_BACK`.
+
+## From the last review of PR #32 (charts)
+
+- With exactly 50 or 200 daily prices the matching average isn't drawn (one point in the window) and no note says why; base the note on the same "2 or more points" test the drawing uses (`api/charts.py`).
+- A benchmark with fewer than 2 points inside the equity period isn't drawn, yet still stretches the y-axis, with no note; only include it in the scale when drawn, and say why it's missing.
+- The moving averages use Catmull-Rom curves, which can bulge past the real values (even into the volume band) on a sharp turn; use a monotone cubic or straight segments.
+- The level labels' right margin is measured as monospace, but they're drawn in the sans font, so a wide "Target US$…" label can be clipped at 390; draw them in mono or measure for sans.
+- With more than 5 holdings the donut slice colours repeat; add colours or fold the smallest into "Other".
