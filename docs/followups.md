@@ -220,3 +220,14 @@ Rated below important. One line each.
 ## From the review of PR #51 (market columns)
 
 - `DashboardDataSource.universe` drops the protocol's `market_dates` keyword (pre-existing); pass it through and make the conformance test compare signatures.
+
+## From the review of PR #57 (proposal card pounds lines, funnel per market)
+
+- Funnel "Analysed" counts `invalid_pack` (and `failed`/`disagreed`) outcomes; skip `invalid_pack`, decide on the others.
+- The plain pounds line says "At the run's rate" but uses the latest verdict's rate (a re-check's); relabel "At the verdict's rate" and take the percentage from the same verdict.
+- Pounds figures are labelled with the snapshot's currency, not `f.pair[:3]`; "No figure in pounds" is hard-coded.
+- A GBX entry shows "no usable GBPGBX rate"; return no pounds figure for pence.
+- Screen summary can print "None" for a per-market figure; keep ints only (`funnel._int`).
+- Funnel rows missing from the screen figures all get the "written before markets" reason; only true for `unknown`.
+- The Analyst step's "N analysed" and the funnel's Analysed column count differently; align or label.
+- Any limits change hides the gate's pounds figure (hash of all limits) and still shows the check icon; compare only the FX limits, drop the icon when withheld.
