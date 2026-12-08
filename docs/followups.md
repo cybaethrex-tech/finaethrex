@@ -9,6 +9,7 @@ Rated important by review, but outside the lines of the final fix round and outs
 guarded areas (approve, reject, manual exit, login and sessions, the risk gate, sizing,
 paper/live mode), so they did not block the merge. Fix these before other follow-ups.
 
+- From the 8 Dec 2026 deploy: a deploy must never delete the running code before the new code is installed. `docs/deploy-demo.md` step 3 runs `rm -rf /opt/finaethrex/app` first, so a failed install leaves nothing to run (the site was down about a minute that day). Use release folders (`/opt/finaethrex/releases/<sha>`), install there, check it, switch a symlink, restart, check `/healthz`, and keep the previous release for a one-command rollback.
 - From the last review of PR #42: Portfolio's "loss at the stops" adds up the snapshot's positions but divides by the equity measured from the live account. Take both from the same state (`api/pages.py`).
 - From the last review of PR #42: in the snapshot fallback, `snapshot_state` treats the snapshot's cash and equity as the limits' base currency, ignoring `snapshot.currency`. Refuse to measure (and say why) when they differ (`api/holdings.py`).
 - From the review of PR #43: when the Largest position meter leaves holdings out (no fresh rate), its bar and over-limit flag count only the valued ones, so it can look green while an unvalued holding is far over the limit; only a muted note says otherwise. Mark the figure as partial at a glance (a warning badge or "valued holdings only" in the meter head) (`api/workspace.py` `meters`).
@@ -210,3 +211,8 @@ Rated below important. One line each.
 - A `--dest` written with `..` through the repo folder is refused though it resolves outside; test only the resolved path.
 - Two runs in the same UTC second: the second fails; add a counter or treat it as success.
 - A leftover sidecar without its copy is overwritten silently; check it too.
+
+## From the review of PR #50 (deploy doc)
+
+- `set -e` in section 3 doesn't stop on a failure on the left of `&&` (`rm -rf`, `chown`); put each command on its own line.
+- backup-and-restore.md's restore steps are for a laptop; add the server restore (`/opt/finaethrex/backups`, `/opt/finaethrex/data/finaethrex.db`, the `finaethrex` user, `systemctl stop finaethrex`, `chown`).
