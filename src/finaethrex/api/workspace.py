@@ -516,6 +516,19 @@ def actions(
                 "/attention",
             )
         )
+    mismatched = {
+        s: d for s, d in store.latest_holding_market_issues(kind="currency").items() if s in held
+    }
+    if mismatched:
+        out.append(
+            Action(
+                "attention",
+                f"{_plural(len(mismatched), 'holding')} whose currency does not match the "
+                "data source",
+                " ".join(f"{detail.rstrip('.')}." for _, detail in sorted(mismatched.items())),
+                "/attention",
+            )
+        )
     unmarked = tuple(
         s for s in (() if snapshot is None else snapshot.without_market()) if s not in issues
     )

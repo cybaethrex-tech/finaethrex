@@ -256,8 +256,9 @@ def test_the_migration_applies_to_a_copy_of_a_database_at_the_previous_number(tm
     copy_path = tmp_path / "copy.db"
     shutil.copy(old_path, copy_path)
     conn = connect(copy_path)
-    assert migrate(conn, T0) == (MIGRATION,)
-    assert migrate(conn, T0) == ()
+    upto = load_migrations()[:MIGRATION]  # later migrations have their own tests
+    assert migrate(conn, T0, upto) == (MIGRATION,)
+    assert migrate(conn, T0, upto) == ()
     (sha,) = conn.execute(
         "SELECT sha256 FROM schema_migrations WHERE version = ?", (MIGRATION,)
     ).fetchone()
@@ -490,3 +491,46 @@ def test_a_runs_holding_market_issues_are_kept_append_only(store):
         store.conn.execute("DELETE FROM holding_market_issues")
     with pytest.raises(StoreError):
         store.add_holding_market_issue(run.id, "XYZ", "  ", at(2))
+
+
+def test_0013_keeps_the_issues_noted_before_it_as_market_issues(tmp_path):
+    conn = connect(tmp_path / "old.db")
+    migrate(conn, T0, load_migrations()[:MIGRATION])
+    store = Store(conn)
+    run = store.start_run(at(0))
+    conn.execute(
+        "INSERT INTO holding_market_issues (run_id, symbol, detail, noted_at)"
+        " VALUES (?, 'XYZ', 'XYZ is held in A but listed in B',"
+        " '2026-11-23T09:00:00.000000+00:00')",
+        (run.id,),
+    )
+    assert migrate(conn, T0) == (13,)
+    assert store.holding_market_issues(run.id) == {"XYZ": "XYZ is held in A but listed in B"}
+    assert store.holding_market_issues(run.id, kind="currency") == {}
+    conn.close()
+
+
+def test_a_currency_issue_is_kept_apart_from_market_issues(store):
+    """0013: a holding the data source prices in another currency is a "currency"
+    issue; market issues, and rows written before 0013, are "market"."""
+    run = store.start_run(at(0))
+    store.add_holding_market_issue(run.id, "XYZ", "XYZ is held in A but listed in B", at(1))
+    store.add_holding_market_issue(
+        run.id,
+        "ABC",
+        "ABC is held in GBP but the data source prices it in USD",
+        at(2),
+        kind="currency",
+    )
+    assert store.holding_market_issues(run.id) == {"XYZ": "XYZ is held in A but listed in B"}
+    assert store.holding_market_issues(run.id, kind="currency") == {
+        "ABC": "ABC is held in GBP but the data source prices it in USD"
+    }
+    with pytest.raises(StoreError, match="kind"):
+        store.add_holding_market_issue(run.id, "XYZ", "x", at(3), kind="other")
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        store.conn.execute(
+            "INSERT INTO holding_market_issues (run_id, symbol, detail, noted_at, kind)"
+            " VALUES (?, 'XYZ', 'x', '2026-11-23T09:00:00.000000+00:00', 'other')",
+            (run.id,),
+        )

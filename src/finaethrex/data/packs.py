@@ -232,6 +232,7 @@ def build_subjects(
     clock: Callable[[], datetime],
     on_skip: Callable[[str, str], None] | None = None,
     on_drop: Callable[[str, str], None] | None = None,
+    unreviewed: Iterable[str] = (),
 ) -> tuple[Subject, ...]:
     """Held positions (mode review) first, by symbol, then the screened candidates
     (mode new) in :func:`analysis_order`. Each pack is cut at its market's date
@@ -245,7 +246,10 @@ def build_subjects(
     their own market first, so this should not happen) is not reviewed either:
     ``on_skip(symbol, why)`` is told, and nothing fails. One bad screened candidate
     never fails the run either: one that cannot be ordered or packed is left out and
-    ``on_drop(symbol, why)`` is told.
+    ``on_drop(symbol, why)`` is told. A held symbol left out of ``held`` because it is
+    not to be reviewed (``unreviewed``: stale, or unpriced, e.g. priced by the data
+    source in another currency than it is held in) is not analysed as a new candidate
+    either, even when the screener picks it.
 
     Reviews come first so that a budget stop never falls on one while a screened share
     is still waiting: a missed review could leave a sell unmade."""
@@ -260,7 +264,7 @@ def build_subjects(
             on_drop(candidate.symbol, f"{candidate.symbol} was not analysed this run: {exc}")
 
     positions = sorted(held, key=lambda p: p.symbol)
-    held_symbols = {p.symbol for p in positions}
+    held_symbols = {p.symbol for p in positions} | set(unreviewed)
     rows = {c.symbol: c for c in store.get_candidates(run_id) if c.origin == "screener"}
     subjects = []
     for p in positions:
@@ -424,24 +428,39 @@ def holding_markets(
 
 
 def _listed_in_its_currency(p: Position, provider: DataProvider) -> bool:
-    """False if the data source does not list ``p`` or fails on it (a run note keeps the
-    error); raises DataError if it prices it in another currency than it is held in."""
+    """False if the data source does not list ``p``, fails on it (a run note keeps the
+    error), or prices it in another currency than it is held in
+    (:func:`held_currency_mismatches` says so)."""
     try:
         priced_in = provider.currency(p.symbol)
     except DataError:  # not listed, or the source failed on it: unpriced, not fatal
         return False
-    if priced_in != p.currency:
-        raise DataError(
-            f"{p.symbol} is held in {p.currency} but the data source prices it in {priced_in}"
-        )
-    return True
+    return priced_in == p.currency
 
 
-def check_held_currencies(positions: Iterable[Position], provider: DataProvider) -> None:
-    """Raise DataError for a holding the data source prices in another currency: the
-    plainest error about it, so it is checked before its market."""
+def held_currency_mismatches(
+    positions: Iterable[Position], provider: DataProvider
+) -> dict[str, str]:
+    """Each holding the data source prices in another currency than it is held in, with
+    the reason, by symbol. Such a holding is not failed on (owner, 2026-12-08: the rule
+    of PR #13): :func:`mark_to_market` leaves it unpriced, so it counts as zero and is
+    not reviewed, and the run notes it and lists it under Action needed. A data-source
+    failure is not a mismatch (it leaves the holding unpriced too, with its own note)."""
+    out = {}
     for p in positions:
-        _listed_in_its_currency(p, provider)
+        try:
+            priced_in = provider.currency(p.symbol)
+        except DataError:
+            continue
+        if priced_in != p.currency:
+            out[p.symbol] = (
+                f"{p.symbol} is held in {p.currency} but the data source prices it in "
+                f"{priced_in}, so it is not priced (counted as zero in the equity used for "
+                f"risk) or reviewed this run. Check the holding's currency against the data "
+                f"source's listing and put right whichever is wrong; meanwhile it can still "
+                f"be exited by hand, in {p.currency}"
+            )
+    return out
 
 
 def _unpriced(p: Position) -> Position:
@@ -485,9 +504,10 @@ def mark_to_market(
     market's date, cannot be priced: it is flagged stale with no price date, keeps its
     last recorded price for display only, and so counts as zero like any stale holding.
 
-    Raises DataError if the data source prices a position in another currency than
-    the position is held in: its close would be stored as a price it is not. Otherwise
-    one bad holding must not fail the run (the owner, PR #13): a position with no
+    A position the data source prices in another currency than it is held in is left
+    unpriced the same way: its close would be stored as a price it is not, and one bad
+    holding must not fail the run (the owner, PR #13; :func:`held_currency_mismatches`
+    gives the reason). A position with no
     market is marked at the run's earliest market date (no market is read past its
     own) on London's calendar, and one whose market has no calendar in ``calendars`` is left
     unpriced (:func:`marking_notes` says why)."""

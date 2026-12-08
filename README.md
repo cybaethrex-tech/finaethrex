@@ -165,7 +165,12 @@ market whichever side is wrong: a correction takes precedence over the data sour
 next run uses the correction entered last, stamps the new snapshot with it, and, if the
 data source still disagrees, says so in a run note. Corrections are never edited or
 deleted. A holding with no recorded market is not reviewed by the analyst, the run notes
-it, Home lists it, and it can still be exited by hand.
+it, Home lists it, and it can still be exited by hand. A holding the data source prices
+in another currency than it is held in is treated like one the data source has no price
+for: it counts as zero in the equity used for risk and is not sent to the analyst; the
+run notes it with both currencies, Home lists it under Action needed with the reason,
+and it can still be exited by hand, in its own market and currency. Every other holding
+is still reviewed.
 `sample_data/` is invented (`python scripts/make_sample_data.py` regenerates it).
 
 ## Dashboard
