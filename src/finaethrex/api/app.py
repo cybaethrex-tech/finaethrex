@@ -23,14 +23,14 @@ from urllib.parse import urlencode, urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from finaethrex.account import AccountProvider
-from finaethrex.api import decisions, holdings, pages, queries, workspace
+from finaethrex.api import decisions, health, holdings, pages, queries, workspace
 from finaethrex.api import format as fmt
 from finaethrex.api.clock import Clock
 from finaethrex.api.decisions import BadText, Result, clean_text
@@ -362,7 +362,8 @@ def create_app(
         session = deps.sessions.get(request.cookies.get(SESSION_COOKIE))
         request.state.session = session
         path = request.url.path
-        public = path in ("/login", "/favicon.ico") or path.startswith("/static/")
+        # /healthz: the deploy check; it shows only "ok" or not and the version, no data.
+        public = path in ("/login", "/favicon.ico", "/healthz") or path.startswith("/static/")
         if request.method not in ("GET", "HEAD"):
             if not deps.sessions.enabled:
                 return page_error(
@@ -459,6 +460,19 @@ def create_app(
     async def favicon():
         # Browsers ask for it on every page; answer here rather than redirect to /login.
         return _secure(Response(status_code=204))
+
+    @app.get("/healthz")
+    async def healthz():
+        """For the deploy tool, without a login: only "ok" (200) or not (503) and the
+        version. The reason for a failure is not shown; it is logged by type only."""
+        with lock:
+            ok = health.database_ok(deps.db_path, deps.store.conn)
+        if not ok:
+            logger.error(
+                "healthz: the database is not at migration %d", health.expected_migration()
+            )
+            return JSONResponse({"status": "unavailable"}, status_code=503)
+        return JSONResponse({"status": "ok", "version": health.version()})
 
     @app.post("/login")
     async def login(request: Request):

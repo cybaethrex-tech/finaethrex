@@ -1,0 +1,253 @@
+"""scripts/deploy.py's real shell commands, run with bash against a temporary folder that
+stands in for /opt/finaethrex: the links, renames, tar, md5sum and SQLite steps really
+run. Only what needs root or the network is a stand-in on PATH: sudo (dropped), chown,
+install's owner flags, systemctl (logged), curl (answers for the linked release) and
+python3.12 (makes a fake venv). Any command that would still reach /opt fails the test."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from finaethrex.store import connect, load_migrations, migrate
+from tests.scripts.test_deploy import deploy
+
+pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="GNU ln -T and mv -T")
+
+NEW, NEWER = "1" * 40, "2" * 40
+LIVE = "7a94638" + "0" * 33
+MIGRATIONS = len(load_migrations())
+
+SHIMS = {
+    "systemctl": 'echo "$@" >> "$FAKE_LOG"',
+    "chown": "exit 0",
+    "install": (
+        'args=(); while [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2;; '
+        '*) args+=("$1"); shift;; esac; done; exec /usr/bin/install "${args[@]}"'
+    ),
+    "curl": (
+        'v=$(basename "$(readlink "$FAKE_BASE/app")")\n'
+        'case "$*" in *healthz*)\n'
+        '  if [ -e "$FAKE_BASE/unhealthy-$v" ]; then printf "\\n000"\n'
+        '  else printf \'{"status": "ok", "version": "%s"}\\n200\' "$v"; fi;;\n'
+        '*) printf "\\n200";; esac'
+    ),
+    "python3.12": 'mkdir -p .venv/bin && cp "$FAKE_VENV"/* .venv/bin/',
+}
+VENV = {
+    "pip": "exit 0",
+    "finaethrex-dashboard": 'echo "usage: finaethrex-dashboard [--read-only]"',
+    "finaethrex-backup": (
+        "exec python3 -c '\n"
+        "import os, sqlite3, sys\n"
+        "a = dict(zip(sys.argv[1::2], sys.argv[2::2]))\n"
+        'os.makedirs(a["--dest"], exist_ok=True)\n'
+        'd = os.path.join(a["--dest"], "b%d.db" % len(os.listdir(a["--dest"])))\n'
+        'c = sqlite3.connect(d); sqlite3.connect(a["--db"]).backup(c)\n'
+        'v = c.execute("select max(version) from schema_migrations").fetchone()[0]\n'
+        'print(f"backup ok: {d} size=1 migration={v} runs=0")\n'
+        '\' "$@"'
+    ),
+}
+
+
+def _scripts(folder: Path, scripts: dict[str, str]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, body in scripts.items():
+        path = folder / name
+        path.write_text(f"#!/bin/bash\n{body}\n")
+        path.chmod(0o755)
+
+
+class LocalShell:
+    def __init__(self, tmp: Path):
+        self.base = tmp / "server"
+        self.home = tmp / "home"
+        self.log = tmp / "systemctl.log"
+        for folder in (self.base / "data", self.home):
+            folder.mkdir(parents=True)
+        _scripts(tmp / "bin", SHIMS)
+        _scripts(tmp / "venv", VENV)
+        self.env = {
+            **os.environ,
+            "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}",
+            "HOME": str(self.home),
+            "FAKE_BASE": str(self.base),
+            "FAKE_LOG": str(self.log),
+            "FAKE_VENV": str(tmp / "venv"),
+        }
+
+    def local(self, text: str) -> str:
+        out = text.replace("/opt/finaethrex", str(self.base))
+        out = re.sub(r"^sudo (-H -u finaethrex )?", "", out)
+        assert "/opt/finaethrex" not in out and "sudo" not in out, out
+        return out
+
+    def run(self, command, *, check=True, dry_output=""):
+        done = subprocess.run(
+            ["bash", "-c", self.local(command)],
+            capture_output=True,
+            text=True,
+            env=self.env,
+            cwd=self.home,
+            timeout=60,
+        )
+        # Paths in answers read as the server's, as they would there.
+        out = done.stdout.replace(str(self.base), "/opt/finaethrex")
+        result = deploy.Result(done.returncode, out, done.stderr)
+        if check and result.code:
+            raise deploy.DeployError(f"failed: {command}\n{done.stderr}")
+        return result
+
+    def put(self, local, remote):
+        shutil.copy(local, self.local(remote))
+
+    def restarts(self) -> int:
+        return self.log.read_text().count("restart") if self.log.exists() else 0
+
+
+def _tree(folder: Path, marker: str) -> None:
+    migrations = folder / "src/finaethrex/store/migrations"
+    migrations.mkdir(parents=True)
+    for n in range(1, MIGRATIONS + 1):
+        (migrations / f"{n:04d}_m.sql").write_text("-- x\n")
+    (folder / "pyproject.toml").write_text(f"# {marker}\n")
+
+
+def _archive(tmp: Path, marker: str) -> tuple[Path, str]:
+    tree = tmp / f"tree-{marker}"
+    _tree(tree, marker)
+    archive = tmp / f"{marker}.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        for path in sorted(tree.rglob("*")):
+            tar.add(path, arcname=str(path.relative_to(tree)), recursive=False)
+    return archive, hashlib.md5(archive.read_bytes()).hexdigest()
+
+
+def _db(path: Path) -> Path:
+    conn = connect(path)
+    migrate(conn, datetime(2026, 12, 1, tzinfo=UTC))
+    conn.close()
+    return path
+
+
+def _deployer(shell, stamp):
+    return deploy.Deployer(shell, stamp=stamp, say=lambda _: None, sleep=lambda _: None)
+
+
+@pytest.fixture
+def shell(tmp_path):
+    shell = LocalShell(tmp_path)
+    # Today's server: a plain app folder with its venv, and a database.
+    app = shell.base / "app"
+    _tree(app, LIVE)
+    shutil.copytree(tmp_path / "venv", app / ".venv/bin")
+    _db(shell.base / "data/finaethrex.db")
+    return shell
+
+
+def _link(shell, name):
+    return os.readlink(shell.base / name).rsplit("/", 1)[-1]
+
+
+def test_convert_then_deploy_then_a_failed_deploy_then_rollback(shell, tmp_path):
+    live_archive, _ = _archive(tmp_path, LIVE)
+    listing = tmp_path / "manifest.md5"
+    listing.write_text(deploy.manifest(live_archive))
+    digest = hashlib.md5(listing.read_bytes()).hexdigest()
+    _deployer(shell, "20261208T200000Z").convert(LIVE, listing, digest)
+    assert _link(shell, "app") == LIVE
+    assert (shell.base / "app.pre-release-20261208T200000Z/pyproject.toml").exists()
+    assert (shell.base / f"releases/{LIVE}/.venv/bin/finaethrex-dashboard").exists()
+
+    archive, digest = _archive(tmp_path, NEW)
+    _deployer(shell, "20261208T200100Z").code(NEW, archive, digest)
+    assert (_link(shell, "app"), _link(shell, "previous")) == (NEW, LIVE)
+    record = json.loads((shell.base / f"releases/{NEW}/.deploy.json").read_text())
+    assert record["previous"] == LIVE and record["migration"] == MIGRATIONS
+    assert Path(record["backup"]).exists()
+    assert not (shell.home / "finaethrex-upload/20261208T200100Z").exists()
+
+    archive, digest = _archive(tmp_path, NEWER)
+    (shell.base / f"unhealthy-{NEWER}").touch()
+    restarts = shell.restarts()
+    with pytest.raises(deploy.DeployError, match=f"{NEW} is live again; database untouched"):
+        _deployer(shell, "20261208T200200Z").code(NEWER, archive, digest)
+    assert (_link(shell, "app"), _link(shell, "previous")) == (NEW, LIVE)
+    assert shell.restarts() == restarts + 2
+    assert (shell.base / f"releases/{LIVE}").is_dir()
+
+    _deployer(shell, "20261208T200300Z").rollback()
+    assert (_link(shell, "app"), _link(shell, "previous")) == (LIVE, NEW)
+
+
+def test_the_live_folder_must_be_the_commit_named(shell, tmp_path):
+    other, _ = _archive(tmp_path, "something-else")
+    listing = tmp_path / "manifest.md5"
+    listing.write_text(deploy.manifest(other))
+    digest = hashlib.md5(listing.read_bytes()).hexdigest()
+    with pytest.raises(deploy.DeployError):
+        _deployer(shell, "20261208T200000Z").convert(LIVE, listing, digest)
+    assert (shell.base / "app").is_dir() and not (shell.base / "app").is_symlink()
+    assert not (shell.base / "releases" / LIVE).exists()
+
+
+def _converted(shell, tmp_path):
+    live_archive, _ = _archive(tmp_path, LIVE)
+    listing = tmp_path / "manifest.md5"
+    listing.write_text(deploy.manifest(live_archive))
+    _deployer(shell, "20261208T190000Z").convert(
+        LIVE, listing, hashlib.md5(listing.read_bytes()).hexdigest()
+    )
+
+
+def _data_inputs(tmp_path):
+    copy, version, runs = deploy.build_db_copy(_db(tmp_path / "laptop.db"), tmp_path)
+    market = tmp_path / "market_data"
+    market.mkdir()
+    (market / "universe.json").write_text('{"new": true}')
+    tgz = deploy.build_market_archive(tmp_path, market)
+    db = (copy, hashlib.md5(copy.read_bytes()).hexdigest(), version, runs)
+    return db, (tgz, hashlib.md5(tgz.read_bytes()).hexdigest())
+
+
+def test_data_swaps_in_the_new_files_and_keeps_the_old(shell, tmp_path):
+    _converted(shell, tmp_path)
+    data = shell.base / "data"
+    (data / "market_data").mkdir()
+    (data / "market_data/universe.json").write_text('{"old": true}')
+    old_md5 = hashlib.md5((data / "finaethrex.db").read_bytes()).hexdigest()
+    db, market = _data_inputs(tmp_path)
+    _deployer(shell, "20261208T200000Z").data(db, market, None)
+    assert hashlib.md5((data / "finaethrex.db").read_bytes()).hexdigest() == db[1]
+    assert (data / "finaethrex.db.prev-20261208T200000Z").exists()
+    assert not (data / "finaethrex.db-wal").exists() and not (data / "finaethrex.db-shm").exists()
+    assert json.loads((data / "market_data/universe.json").read_text()) == {"new": True}
+    assert (data / "market_data.prev-20261208T200000Z/universe.json").exists()
+    prev = data / "finaethrex.db.prev-20261208T200000Z"
+    assert old_md5 != db[1] and prev.stat().st_size > 0
+
+
+def test_unhealthy_data_is_put_back(shell, tmp_path):
+    _converted(shell, tmp_path)
+    data = shell.base / "data"
+    (data / "market_data").mkdir()
+    (data / "market_data/universe.json").write_text('{"old": true}')
+    db, market = _data_inputs(tmp_path)
+    (shell.base / f"unhealthy-{LIVE}").touch()
+    with pytest.raises(deploy.DeployError, match="previous data back"):
+        _deployer(shell, "20261208T200000Z").data(db, market, None)
+    assert hashlib.md5((data / "finaethrex.db").read_bytes()).hexdigest() != db[1]
+    assert (data / "finaethrex.db.failed-20261208T200000Z").exists()
+    assert json.loads((data / "market_data/universe.json").read_text()) == {"old": True}
+    assert (data / "market_data.failed-20261208T200000Z").is_dir()
