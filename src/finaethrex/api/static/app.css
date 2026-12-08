@@ -401,6 +401,7 @@ pre {
 .action-run { border-left-color: var(--neg); }
 .action-budget { border-left-color: var(--gold); }
 .action-thin { border-left-color: var(--cyan); }
+.action-warning { border-left-color: var(--coral); }
 .action .muted { font-size: var(--fs-2); }
 
 /* data tables. Every scroll box is positioned, so the hidden labels (.sr-only, absolute)

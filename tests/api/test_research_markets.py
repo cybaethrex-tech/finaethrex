@@ -565,3 +565,52 @@ def test_the_calendar_not_covered_skip_has_plain_english():
     text = plain("skip", "calendar_not_covered")
     assert "no plain-English explanation" not in text
     assert "holiday calendar does not cover the dates needed" in text
+
+
+def test_the_fx_rate_missing_skip_has_plain_english():
+    from finaethrex.api.reasons import plain
+
+    text = plain("skip", "fx_rate_missing")
+    assert "no plain-English explanation" not in text and "exchange rate" in text
+
+
+def with_warnings(store: Store, warnings) -> Store:
+    """A second run, now the latest, whose proposer logged ``warnings``."""
+    run = store.start_run(RUN_AT + timedelta(minutes=1))
+    store.add_screen_run(
+        run.id, as_of=AS_OF, config_hash="c0" * 32, result=RESULT, created_at=RUN_AT
+    )
+    store.add_proposer_run(
+        run.id,
+        as_of=AS_OF,
+        config_hash="cd" * 32,
+        config={"entry_markets": ["LSE", "US"]},
+        result={"proposals": [], "skipped": [], "needs_attention": [], "warnings": warnings},
+        created_at=RUN_AT + timedelta(minutes=2),
+    )
+    store.finish_run(run.id, "succeeded", RUN_AT + timedelta(minutes=3))
+    return store
+
+
+def test_home_lists_each_proposer_warning_of_the_latest_run():
+    # Older runs (and main today) log no warnings key: nothing is shown.
+    assert "Proposer warning" not in page(mixed_store(entry_markets=["LSE", "US"]), "/")
+    warnings = [
+        "no US holidays are listed for 2027: <US entries may be mispriced>",
+        "no LSE holidays are listed for 2027",
+    ]
+    text = page(with_warnings(mixed_store(stopped_by=None), warnings), "/")
+    assert text.count('class="action action-warning"') == 2
+    assert text.count("Proposer warning in run #2") == 2
+    for w in warnings:
+        assert w in text  # page() unescapes; the template escaped the angle brackets
+
+
+@pytest.mark.parametrize(
+    "warnings, shown", [("not a list", []), ([1, None, "", "ok"], ["ok"]), ({}, [])]
+)
+def test_a_malformed_warnings_key_shows_only_its_text_items(warnings, shown):
+    from finaethrex.api.workspace import _proposer_warnings
+
+    store = with_warnings(mixed_store(stopped_by=None), warnings)
+    assert [a.detail for a in _proposer_warnings(store, 2)] == shown

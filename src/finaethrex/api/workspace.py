@@ -404,7 +404,8 @@ class Meter:
 
 @dataclass(frozen=True)
 class Action:
-    kind: str  # "decide", "attention", "run", "budget", "thin", "data", "stub", "account"
+    # "decide", "attention", "run", "budget", "thin", "warning", "data", "stub", "account"
+    kind: str
     title: str
     detail: str
     href: str
@@ -548,6 +549,7 @@ def actions(
     if sh.latest is not None:
         out.extend(_budget_stop(store, sh.latest.id))
         out.extend(_thin_markets(store, sh.latest.id))
+        out.extend(_proposer_warnings(store, sh.latest.id))
     if sh.stub and sh.latest is not None:
         out.append(
             Action(
@@ -568,6 +570,20 @@ def actions(
             )
         )
     return tuple(out)
+
+
+def _proposer_warnings(store: Store, run_id: int) -> list[Action]:
+    """One item per warning the proposer logged for the run (``warnings`` in its stored
+    result: absent on older runs, so nothing is shown; anything but text is skipped)."""
+    pr = queries.proposer_run(store, run_id)
+    found = pr.result.get("warnings") if pr is not None and isinstance(pr.result, dict) else None
+    if not isinstance(found, list):
+        return []
+    return [
+        Action("warning", f"Proposer warning in run #{run_id}", w, "/activity?type=run")
+        for w in found
+        if isinstance(w, str) and w
+    ]
 
 
 def _thin_markets(store: Store, run_id: int) -> list[Action]:

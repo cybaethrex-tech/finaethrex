@@ -50,6 +50,7 @@ SKIP = {
     "account_not_funded": "The account has no money to size an entry against.",
     "not_held": "The analyst said sell, but it is not held.",
     "market_not_traded": "Entries in its market are switched off, so no entry was proposed.",
+    "fx_rate_missing": "Not proposed: there is no fresh exchange rate for its currency, so it cannot be sized or valued in pounds.",
     "calendar_not_covered": "Not proposed: its market's holiday calendar does not cover the dates needed; update the calendar config.",
 }
 
