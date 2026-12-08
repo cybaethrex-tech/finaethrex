@@ -100,11 +100,13 @@ def build_subjects(
     as_of: date,
     held: Iterable[Position],
     *,
+    markets: Mapping[str, str | None],
     clock: Callable[[], datetime],
 ) -> tuple[Subject, ...]:
     """Screened candidates (mode new) first, in rank order, then held positions (mode
     review) by symbol. Writes a candidate row for each held symbol the screener did not
-    select, in the market the provider lists it in."""
+    select, in the holding's own market (``markets``, from :func:`holding_markets`), so
+    the review, its analysis and any exit carry the holding's market (decision 8)."""
     positions = sorted(held, key=lambda p: p.symbol)
     held_symbols = {p.symbol for p in positions}
     subjects = [
@@ -113,11 +115,37 @@ def build_subjects(
         if c.origin == "screener" and c.symbol not in held_symbols
     ]
     for p in positions:
-        candidate = held_candidate(
-            store, run_id, p.symbol, p.currency, clock(), market=provider.market(p.symbol)
-        )
+        market = markets.get(p.symbol)
+        if market is None:
+            raise DataError(f"{p.symbol} has no recorded market, so it cannot be reviewed")
+        candidate = held_candidate(store, run_id, p.symbol, p.currency, clock(), market=market)
         subjects.append(Subject(candidate.id, Mode.REVIEW, build_pack(candidate, provider, as_of)))
     return tuple(subjects)
+
+
+def holding_markets(
+    positions: Iterable[Position], provider: DataProvider, stored: Mapping[str, str | None]
+) -> dict[str, str | None]:
+    """Each holding's market, stamped once: the market the previous snapshot stored for
+    it (``stored``), else the data source's listing. A symbol the data source does not
+    list keeps its stored market, or None.
+
+    Raises DataError if the data source lists a holding in another market than the one
+    stored for it, as :func:`mark_to_market` does for a currency."""
+    out: dict[str, str | None] = {}
+    for p in positions:
+        kept = stored.get(p.symbol)
+        try:
+            listed = provider.market(p.symbol)
+        except DataError:  # not listed by the data source
+            out[p.symbol] = kept
+            continue
+        if kept is not None and listed != kept:
+            raise DataError(
+                f"{p.symbol} is held in the {kept} market but the data source lists it in {listed}"
+            )
+        out[p.symbol] = kept or listed
+    return out
 
 
 def _unpriced(p: Position) -> Position:

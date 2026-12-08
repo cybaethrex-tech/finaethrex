@@ -11,6 +11,7 @@ from finaethrex.data import (
     FileDataProvider,
     build_pack,
     build_subjects,
+    holding_markets,
     mark_to_market,
     price_summary,
 )
@@ -20,6 +21,7 @@ from finaethrex.store import Store, connect, migrate
 from tests.data.helpers import HEADER, write_dir
 
 CALENDAR = TradingCalendar(())
+MARKETS = {"AAA": "LSE", "BBB": "LSE", "ZZZ": "LSE"}  # the holdings' stamped markets
 
 AS_OF = date(2026, 11, 27)
 T0 = datetime(2026, 11, 28, 9, 0, tzinfo=UTC)
@@ -152,7 +154,7 @@ def test_pack_takes_scores_from_the_stored_candidate(store, provider):
 def test_subjects_new_for_screened_and_review_for_held(store, provider):
     run = screened(store, ("AAA",))
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
-    subjects = build_subjects(store, run.id, provider, AS_OF, held, clock=clock)
+    subjects = build_subjects(store, run.id, provider, AS_OF, held, markets=MARKETS, clock=clock)
     assert [(s.pack.symbol, s.mode) for s in subjects] == [("AAA", Mode.NEW), ("BBB", Mode.REVIEW)]
     bbb = store.get_candidate(subjects[1].candidate_id)
     assert (bbb.origin, bbb.scores) == ("held", {})
@@ -160,7 +162,8 @@ def test_subjects_new_for_screened_and_review_for_held(store, provider):
 
 
 class MarketSpy:
-    """A provider that records which symbols' markets were asked for."""
+    """A provider that records which symbols' markets were asked for, and lists every
+    symbol under the other market."""
 
     def __init__(self, provider: FileDataProvider) -> None:
         self.provider = provider
@@ -171,22 +174,56 @@ class MarketSpy:
 
     def market(self, symbol: str) -> str:
         self.asked.append(symbol)
-        return self.provider.market(symbol)
+        return "US" if self.provider.market(symbol) == "LSE" else "LSE"
 
 
-def test_a_held_candidate_takes_its_market_from_the_provider(store, provider):
+def test_a_held_candidate_takes_its_market_from_the_holding(store, provider):
+    """Decision 8: from the holding (the snapshot's stamped market), never from the
+    data source, which here lists BBB under the other market."""
     run = screened(store, ("AAA",))
     spy = MarketSpy(provider)
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
-    subjects = build_subjects(store, run.id, spy, AS_OF, held, clock=clock)
-    assert spy.asked == ["BBB"]
+    subjects = build_subjects(store, run.id, spy, AS_OF, held, markets={"BBB": "LSE"}, clock=clock)
+    assert spy.asked == []
     assert store.get_candidate(subjects[1].candidate_id).market == "LSE"
+
+
+def test_a_held_position_without_a_market_cannot_be_reviewed(store, provider):
+    run = screened(store, ("AAA",))
+    held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
+    with pytest.raises(DataError, match="BBB has no recorded market"):
+        build_subjects(store, run.id, provider, AS_OF, held, markets={"BBB": None}, clock=clock)
+
+
+# a holding's market --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [({}, "LSE"), ({"BBB": None}, "LSE"), ({"BBB": "LSE"}, "LSE")],
+)
+def test_holding_markets_keeps_the_stored_market_else_the_listing(provider, stored, expected):
+    held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
+    assert holding_markets(held, provider, stored) == {"BBB": expected}
+
+
+def test_holding_markets_keeps_the_stored_market_of_a_symbol_not_listed(provider):
+    held = [Position("GONE", 1, Decimal("1"), "GBP"), Position("LOST", 1, Decimal("1"), "GBP")]
+    assert holding_markets(held, provider, {"GONE": "LSE"}) == {"GONE": "LSE", "LOST": None}
+
+
+def test_holding_markets_refuses_a_listing_in_another_market(provider):
+    held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
+    with pytest.raises(
+        DataError, match="BBB is held in the US market but the data source lists it in LSE"
+    ):
+        holding_markets(held, provider, {"BBB": "US"})
 
 
 def test_held_symbol_the_screener_selected_is_reviewed_once_under_its_row(store, provider):
     run = screened(store, ("AAA", "BBB"))
     held = [Position("AAA", 100, Decimal("9.00"), "GBP")]
-    subjects = build_subjects(store, run.id, provider, AS_OF, held, clock=clock)
+    subjects = build_subjects(store, run.id, provider, AS_OF, held, markets=MARKETS, clock=clock)
     assert [(s.pack.symbol, s.mode) for s in subjects] == [("BBB", Mode.NEW), ("AAA", Mode.REVIEW)]
     aaa = store.get_candidate(subjects[1].candidate_id)
     assert aaa.origin == "screener"  # the screener's row, with its scores
@@ -198,7 +235,7 @@ def test_held_position_missing_from_the_data_fails(store, provider):
     run = screened(store)
     held = [Position("ZZZ", 10, Decimal("1.00"), "GBP")]
     with pytest.raises(DataError, match="ZZZ is not in"):
-        build_subjects(store, run.id, provider, AS_OF, held, clock=clock)
+        build_subjects(store, run.id, provider, AS_OF, held, markets=MARKETS, clock=clock)
 
 
 def test_pack_names_the_symbol_with_no_bars_in_the_last_year(store, tmp_path):

@@ -9,6 +9,7 @@ from decimal import Decimal
 from finaethrex.risk import Order, evaluate
 from finaethrex.store import ApprovalDecision
 from tests.api.helpers import LIMITS, NOW, post, proposal_id
+from tests.markets.helpers import markets_for
 
 
 def held_qty(store, symbol: str) -> int:
@@ -184,6 +185,7 @@ def test_stale_flags_come_from_the_newest_runs_snapshot_when_it_failed(client, s
         cash=latest.cash,
         equity=latest.equity,
         positions=positions,
+        markets=markets_for(positions),
         run_id=run.id,
     )
     store.fail_run(run.id, step="proposer", error="boom", at=NOW - timedelta(minutes=5))
@@ -212,6 +214,7 @@ def test_stale_flags_come_from_the_most_recent_snapshot_whichever_run_wrote_it(c
             else p
             for p in latest.positions
         ),
+        markets=latest.markets,
         run_id=run2.id,
     )
     store.fail_run(run2.id, step="proposer", error="boom", at=NOW - timedelta(minutes=15))

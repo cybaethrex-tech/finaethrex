@@ -344,7 +344,9 @@ def _fill(r: sqlite3.Row) -> Fill:
 
 def _snapshot_record(r: sqlite3.Row) -> AccountSnapshot:
     # Snapshots written before the stale flag existed have no stale, price_date or
-    # price_age keys: they read back as fresh, with the price's age unknown.
+    # price_age keys: they read back as fresh, with the price's age unknown. Those
+    # written before 0012 have no market key: their holdings read back with no market.
+    items = decode_json(r["positions_json"])
     positions = tuple(
         Position(
             p["symbol"],
@@ -355,7 +357,7 @@ def _snapshot_record(r: sqlite3.Row) -> AccountSnapshot:
             price_date=None if p.get("price_date") is None else decode_date(p["price_date"]),
             price_age=p.get("price_age"),
         )
-        for p in decode_json(r["positions_json"])
+        for p in items
     )
     return AccountSnapshot(
         r["id"],
@@ -369,6 +371,7 @@ def _snapshot_record(r: sqlite3.Row) -> AccountSnapshot:
             ExchangeRate(x["pair"], x["rate"], decode_date(x["date"]))
             for x in decode_json(r["fx_rates_json"])
         ),
+        {p["symbol"]: p.get("market") for p in items},
     )
 
 
@@ -902,7 +905,8 @@ class Store:
 
         The proposer passes the inputs behind its prices; the database checks that they
         fit the proposal (migration 0005). The market is not an argument: it is copied
-        from the analysis's candidate, so no caller can pass a wrong one (0011)."""
+        from the analysis's candidate, so no caller can pass a wrong one (0011). For an
+        exit of a holding it must also be the holding's, which the candidate has (0012)."""
         analysis = self._get("analyses", _int(analysis_id, "analysis_id"))
         candidate = self._get("candidates", analysis["candidate_id"])
         if candidate["market"] is None:
@@ -915,6 +919,15 @@ class Store:
             raise StoreError(
                 f"order symbol {values['symbol']!r} does not match the analysis "
                 f"symbol {analysis['symbol']!r}"
+            )
+        held, market = self._holding_market(values["symbol"])
+        if values["intent"] == "exit" and held and market != candidate["market"]:
+            # The review candidate takes the holding's market (held_candidate), so this
+            # means it was built from somewhere else: refuse rather than pick one.
+            where = "with no market" if market is None else f"in the {market} market"
+            raise StoreError(
+                f"{values['symbol']} is held {where}, but its candidate {candidate['id']} "
+                f"is in the {candidate['market']} market: an exit takes the holding's (0012)"
             )
         values.update(
             run_id=analysis["run_id"],
@@ -1000,6 +1013,11 @@ class Store:
         Only exits are allowed here; entries must always come from an analysis. ``reason``
         is required. ``run_id`` is optional, since a manual exit can happen outside a run.
         The risk gate still derives the real intent and blocks a disguised entry.
+
+        The market is not an argument: it is the holding's, in the latest snapshot (the
+        one the account provider reads), so no caller can leave it blank (0012). It is
+        None only for a holding with no recorded market, or a symbol not held (which
+        the gate blocks): exits are never refused for it.
         """
         source = _enum(ProposalSource, source, "source")
         if source is ProposalSource.ANALYSIS:
@@ -1016,9 +1034,22 @@ class Store:
             analysis_id=None,
             source=source.value,
             reason=reason,
+            market=self._holding_market(values["symbol"])[1],
         )
         row_id = self._insert("proposals", values)
         return _proposal(self._get("proposals", row_id))
+
+    def _holding_market(self, symbol: str) -> tuple[bool, str | None]:
+        """Whether the latest snapshot holds ``symbol``, and the market stored with it.
+        The same snapshot and the same reading as the 0012 trigger."""
+        row = _row(
+            self.conn,
+            "SELECT positions_json FROM account_snapshots ORDER BY taken_at DESC, id DESC",
+        )
+        for p in [] if row is None else decode_json(row["positions_json"]):
+            if p["symbol"] == symbol:
+                return True, p.get("market")
+        return False, None
 
     def _proposal_values(self, order: Order, created_at: datetime) -> dict[str, Any]:
         if not isinstance(order, Order):
@@ -1189,9 +1220,15 @@ class Store:
         cash: Decimal,
         equity: Decimal,
         positions: Iterable[Position],
+        markets: Mapping[str, str | None],
         run_id: int | None = None,
         fx_rates: Iterable[ExchangeRate] = (),
     ) -> AccountSnapshot:
+        """Record the account. ``markets`` gives each position's market, as the data
+        layer stamped it: an entry for every position, None only for a holding whose
+        market was never stamped and that the data source does not list (0012)."""
+        if not isinstance(markets, Mapping):
+            raise StoreError("markets must map each held symbol to its market")
         rates = []
         for i, r in enumerate(fx_rates):
             if not isinstance(r, ExchangeRate) or not isinstance(r.rate, Decimal):
@@ -1219,6 +1256,14 @@ class Store:
                 _int(p.price_age, f"positions[{i}].price_age")
                 if p.price_age < 0:
                     raise StoreError(f"positions[{i}].price_age must not be negative")
+            if p.symbol not in markets:
+                raise StoreError(f"markets has no entry for {p.symbol}")
+            market = markets[p.symbol]
+            if market is not None:
+                try:
+                    check_listing(p.symbol, market, p.currency, f"positions[{i}]")
+                except MarketError as exc:
+                    raise StoreError(str(exc)) from exc
             items.append(
                 {
                     "symbol": _text(p.symbol, f"positions[{i}].symbol"),
@@ -1228,8 +1273,12 @@ class Store:
                     "stale": p.stale,
                     "price_date": None if p.price_date is None else p.price_date.isoformat(),
                     "price_age": p.price_age,
+                    "market": market,
                 }
             )
+        extra = sorted(set(markets) - {item["symbol"] for item in items})
+        if extra:
+            raise StoreError(f"markets names {', '.join(extra)}, which is not a position")
         row_id = self._insert(
             "account_snapshots",
             {

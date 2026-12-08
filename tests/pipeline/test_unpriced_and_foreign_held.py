@@ -20,6 +20,7 @@ from finaethrex.api.equity import uncounted
 from finaethrex.risk import Code, Decision, Order, Position, evaluate
 from finaethrex.risk.fx import Conversion
 from finaethrex.store import RunStatus
+from tests.markets.helpers import markets_for
 from tests.pipeline.helpers import CASH, CONFIGS, SAMPLE, T0, new_store, run
 
 GONE = Position("GONE", 100, Decimal("5.00"), "GBP")  # not in the sample manifest
@@ -35,6 +36,7 @@ def holding(*positions: Position):
         cash=CASH,
         equity=CASH,
         positions=positions,
+        markets=markets_for(positions, us=("QXDL.US",)),
     )
     return store
 

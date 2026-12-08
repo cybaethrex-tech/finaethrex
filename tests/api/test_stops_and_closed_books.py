@@ -10,6 +10,7 @@ from finaethrex.risk import Position
 from finaethrex.store.models import Fill, FillLeg, FillSide
 from tests.api.helpers import NOW, login, make_client
 from tests.api.test_home import empty_store
+from tests.markets.helpers import markets_for
 
 BELOW = Position("HLDA", 300, Decimal("16.00"), "GBP")  # stop 17.00: already through it
 ABOVE = Position("BETA", 100, Decimal("20.00"), "GBP")  # stop 18.00: £200 to lose
@@ -27,6 +28,7 @@ def held(monkeypatch, positions, books):
         cash=Decimal(50000),
         equity=Decimal(50000) + sum(p.last_price * p.qty for p in positions),
         positions=positions,
+        markets=markets_for(positions),
     )
     monkeypatch.setattr(
         workspace, "cost_basis", lambda _store: workspace.CostBasis(True, books, ())

@@ -251,6 +251,7 @@ def seed_run(
         cash=Decimal(acct["cash"]),
         equity=equity,
         positions=positions,
+        markets={p.symbol: DEMO_MARKET for p in positions},
         run_id=run.id,
     )
     account = AccountState(

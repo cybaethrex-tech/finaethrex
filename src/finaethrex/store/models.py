@@ -290,6 +290,15 @@ class AccountSnapshot:
     equity: Decimal
     positions: tuple[Position, ...]
     fx_rates: tuple[ExchangeRate, ...] = ()  # the rates the run took, as of its as_of
+    # Each held symbol's market, stamped once by the data layer (migration 0012). None
+    # for a holding in a snapshot written before 0012, or one whose market was never
+    # stamped because the data source does not list it. Position has no market field,
+    # so the gate and the account hash do not see it.
+    markets: dict[str, str | None] = field(default_factory=dict)
+
+    def without_market(self) -> tuple[str, ...]:
+        """The held symbols with no recorded market, for Home's Action needed."""
+        return tuple(p.symbol for p in self.positions if self.markets.get(p.symbol) is None)
 
 
 @dataclass(frozen=True)

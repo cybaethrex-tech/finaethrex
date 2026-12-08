@@ -92,6 +92,7 @@ def test_snapshots_in_another_currency_stay_out_of_the_line():
         cash=Decimal("5"),
         equity=Decimal("5"),
         positions=(),
+        markets={},
     )
     add_snapshot(store, "1100", (), NOW + timedelta(hours=2))
     history = workspace.home_tiles_history(store)

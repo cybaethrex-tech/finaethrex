@@ -6,13 +6,21 @@ screener's stored scores and the provider's data. Typical use::
 
     provider = FileDataProvider("sample_data")
     universe = provider.universe(as_of)
-    subjects = build_subjects(store, run.id, provider, as_of, positions, clock=now)
+    subjects = build_subjects(
+        store, run.id, provider, as_of, positions, markets=markets, clock=now
+    )
 
 Positions and cash do not come from here: they come from the account.
 """
 
 from finaethrex.data.files import FileDataProvider, load_directory
-from finaethrex.data.packs import build_pack, build_subjects, mark_to_market, price_summary
+from finaethrex.data.packs import (
+    build_pack,
+    build_subjects,
+    holding_markets,
+    mark_to_market,
+    price_summary,
+)
 from finaethrex.data.provider import DataError, DataProvider
 
 __all__ = [
@@ -21,6 +29,7 @@ __all__ = [
     "FileDataProvider",
     "build_pack",
     "build_subjects",
+    "holding_markets",
     "load_directory",
     "mark_to_market",
     "price_summary",

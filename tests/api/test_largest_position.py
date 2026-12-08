@@ -17,6 +17,7 @@ from finaethrex.risk import ExchangeRate, Position
 from tests.api import helpers
 from tests.api.helpers import LIMITS, NOW, ZONE, login, make_client
 from tests.api.test_home import empty_store
+from tests.markets.helpers import markets_for
 
 LIMIT_20 = dataclasses.replace(LIMITS, max_position_pct=Decimal(20))
 EXPIRED = ExchangeRate("GBPUSD", Decimal("1.25"), NOW.date() - timedelta(days=30))
@@ -38,6 +39,7 @@ def store_with(positions, rates, cash=Decimal(35000)):
         cash=cash,
         equity=cash,
         positions=positions,
+        markets=markets_for(positions, us=("AAPL.US", "MSFT.US")),
         fx_rates=rates,
     )
     return store

@@ -10,17 +10,20 @@ Steps, in order (``STEPS``):
    and record how it was started (as_of, live or stub analyst, data directory, rerun).
 2. **universe**: load every instrument from the data provider, cut at as_of.
 3. **screen**: screen it and record the result and the selected candidates.
-4. **packs**: mark each held position at its last close on or before as_of, flagging
-   it stale when that close is older than the screener's staleness limit. Mark the
-   exchange rate for each currency other than the base that the universe or a holding
-   uses, flagging it stale when it is older than ``max_rate_age_weekdays`` (a risk
-   limit: the gate ages the same rate again at each later check). Build an
-   evidence pack for each selected candidate and each held position that is not stale.
+4. **packs**: stamp each held position with its market (the one the previous snapshot
+   stored, else the data source's; a disagreement fails the run) and mark it at its
+   last close on or before as_of, flagging it stale when that close is older than the
+   screener's staleness limit. Mark the exchange rate for each currency other than the
+   base that the universe or a holding uses, flagging it stale when it is older than
+   ``max_rate_age_weekdays`` (a risk limit: the gate ages the same rate again at each
+   later check). Build an evidence pack for each selected candidate and each held
+   position that is not stale.
 5. **analyst**: run the analyst over them (two agreeing calls per symbol).
-6. **snapshot**: record the account for this run: cash, and the positions as marked in
-   the packs step. Its equity is the equity used for risk: a stale or unpriced holding
-   keeps its last known price, for display, but counts as zero, and a holding in
-   another currency is recorded but left out (it cannot be valued without FX). Taken
+6. **snapshot**: record the account for this run: cash, and the positions as marked and
+   stamped in the packs step. Its equity is the equity used for risk: a stale or
+   unpriced holding keeps its last known price, for display, but counts as zero, and a
+   holding in another currency is recorded but left out (it cannot be valued without
+   FX). Taken
    before the proposer so it sizes against current prices, and so nothing that can
    fail runs after proposals are written except finish.
 7. **proposer**: size, price, gate and log the proposals.
@@ -49,7 +52,7 @@ from finaethrex.account import AccountProvider
 from finaethrex.analyst import AnalystConfig, LLMClient, RunSummary, Subject, run_analyst
 from finaethrex.analyst import load_config as load_analyst_config
 from finaethrex.analyst.stub import STUB_MODEL, StubClient, stub_config
-from finaethrex.data import DataProvider, build_subjects, mark_to_market
+from finaethrex.data import DataProvider, build_subjects, holding_markets, mark_to_market
 from finaethrex.data.fx import FxRate, MissingRate, mark_rates
 from finaethrex.markets import BASE_MARKET, MARKETS, market_date
 from finaethrex.pipeline.config import PipelineConfig, load_pipeline_config
@@ -137,6 +140,7 @@ class WeeklyResult:
     screen: ScreenResult | None = None
     subjects: tuple[Subject, ...] = ()
     held: tuple[Position, ...] = ()  # held positions marked at as_of, stale ones flagged
+    markets: dict[str, str | None] = field(default_factory=dict)  # each holding's market
     rates: dict[str, FxRate | MissingRate] = field(default_factory=dict)  # by currency
     analyst: RunSummary | None = None
     snapshot: AccountSnapshot | None = None
@@ -307,6 +311,12 @@ class WeeklyRun:
 
     def packs(self) -> None:
         state = self.account.account_state(self.clock())
+        # Each holding keeps the market the previous snapshot stored for it (the one the
+        # account was read from); a holding without one is stamped from the data source.
+        previous = self.store.latest_snapshot()
+        self.result.markets = holding_markets(
+            state.positions, self.provider, {} if previous is None else previous.markets
+        )
         held = mark_to_market(
             state.positions,
             self.provider,
@@ -330,6 +340,7 @@ class WeeklyRun:
             self.provider,
             self.as_of,
             [p for p in held if not p.stale],
+            markets=self.result.markets,
             clock=self.clock,
         )
 
@@ -371,6 +382,7 @@ class WeeklyRun:
             cash=state.cash,
             equity=equity,
             positions=positions,
+            markets=self.result.markets,
             run_id=self.run_id,
             fx_rates=rates,
         )

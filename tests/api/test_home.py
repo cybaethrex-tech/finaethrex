@@ -298,6 +298,7 @@ def test_home_does_not_say_the_latest_run_succeeded_when_the_only_run_failed():
         cash=Decimal("100000"),
         equity=Decimal("100000"),
         positions=(),
+        markets={},
         run_id=run.id,
     )
     store.fail_run(run.id, step="proposer", error="boom", at=NOW - timedelta(minutes=5))

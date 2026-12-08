@@ -23,6 +23,7 @@ def snapshot(store, rates=(RATE,), currency="GBP"):
         cash=Decimal(100000),
         equity=Decimal(100000),
         positions=(),
+        markets={},
         fx_rates=rates,
     )
 

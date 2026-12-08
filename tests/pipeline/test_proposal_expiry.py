@@ -21,6 +21,7 @@ from finaethrex.risk import Decision, Position
 from finaethrex.store import ApprovalDecision, StoreError
 from finaethrex.trading_mode import TradingMode
 from tests.api.helpers import BASE, TOKEN, login, post
+from tests.markets.helpers import markets_for
 from tests.pipeline.helpers import (
     AS_OF,
     CASH,
@@ -45,6 +46,7 @@ def store_holding(*positions):
             cash=CASH,
             equity=CASH + sum((p.last_price * p.qty for p in positions), Decimal(0)),
             positions=positions,
+            markets=markets_for(positions),
         )
     return store
 
