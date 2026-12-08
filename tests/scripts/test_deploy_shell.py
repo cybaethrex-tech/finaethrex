@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -29,7 +30,10 @@ LIVE = "7a94638" + "0" * 33
 MIGRATIONS = len(load_migrations())
 
 SHIMS = {
-    "systemctl": 'echo "$@" >> "$FAKE_LOG"',
+    "systemctl": (
+        'echo "$@" >> "$FAKE_LOG"; '
+        'if [ "$1" = restart ] && [ -e "$FAKE_BASE/fail-restart" ]; then exit 1; fi'
+    ),
     "chown": "exit 0",
     "install": (
         'args=(); while [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2;; '
@@ -46,6 +50,7 @@ SHIMS = {
 }
 VENV = {
     "pip": "exit 0",
+    "python": 'if [ "$1" = -m ]; then echo "usage: main [--read-only]"; fi',
     "finaethrex-dashboard": 'echo "usage: finaethrex-dashboard [--read-only]"',
     "finaethrex-backup": (
         "exec python3 -c '\n"
@@ -236,6 +241,7 @@ def test_data_swaps_in_the_new_files_and_keeps_the_old(shell, tmp_path):
     assert (data / "market_data.prev-20261208T200000Z/universe.json").exists()
     prev = data / "finaethrex.db.prev-20261208T200000Z"
     assert old_md5 != db[1] and prev.stat().st_size > 0
+    assert not list(data.glob("*.incoming-*"))
 
 
 def test_unhealthy_data_is_put_back(shell, tmp_path):
@@ -251,3 +257,52 @@ def test_unhealthy_data_is_put_back(shell, tmp_path):
     assert (data / "finaethrex.db.failed-20261208T200000Z").exists()
     assert json.loads((data / "market_data/universe.json").read_text()) == {"old": True}
     assert (data / "market_data.failed-20261208T200000Z").is_dir()
+
+
+def test_convert_puts_the_folder_back_when_the_restart_fails(shell, tmp_path):
+    live_archive, _ = _archive(tmp_path, LIVE)
+    listing = tmp_path / "manifest.md5"
+    listing.write_text(deploy.manifest(live_archive))
+    (shell.base / "fail-restart").touch()
+    with pytest.raises(deploy.DeployError, match="original folder"):
+        _deployer(shell, "20261208T200000Z").convert(
+            LIVE, listing, hashlib.md5(listing.read_bytes()).hexdigest()
+        )
+    app = shell.base / "app"
+    assert app.is_dir() and not app.is_symlink() and (app / "pyproject.toml").exists()
+    assert not (shell.base / "app.new").exists()
+
+
+def test_restore_db_stages_then_swaps_the_files(shell, tmp_path):
+    _converted(shell, tmp_path)
+    data = shell.base / "data"
+    backup = shell.base / "backups/kept.db"
+    backup.parent.mkdir(exist_ok=True)
+    _db(backup)
+    (data / "finaethrex.db-wal").write_bytes(b"junk")  # a side file travels with its database
+    live = hashlib.md5((data / "finaethrex.db").read_bytes()).hexdigest()
+    _deployer(shell, "20261208T200000Z").restore_db("/opt/finaethrex/backups/kept.db", MIGRATIONS)
+    stamp = "20261208T200000Z"
+    assert (
+        hashlib.md5((data / "finaethrex.db").read_bytes()).digest()
+        == hashlib.md5(backup.read_bytes()).digest()
+    )
+    assert hashlib.md5((data / f"finaethrex.db.replaced-{stamp}").read_bytes()).hexdigest() == live
+    assert (data / f"finaethrex.db.replaced-{stamp}-wal").read_bytes() == b"junk"
+    assert backup.exists() and not list(data.glob("*.incoming-*"))
+    with sqlite3.connect(data / "finaethrex.db") as check:
+        assert check.execute("pragma integrity_check").fetchone()[0] == "ok"
+
+
+def test_a_backup_at_the_wrong_migration_leaves_everything_running(shell, tmp_path):
+    _converted(shell, tmp_path)
+    backup = shell.base / "backups/old.db"
+    backup.parent.mkdir(exist_ok=True)
+    conn = connect(backup)
+    migrate(conn, datetime(2026, 12, 1, tzinfo=UTC), load_migrations()[:10])
+    conn.close()
+    stops = shell.log.read_text().count("stop")
+    with pytest.raises(deploy.DeployError, match="migration 10"):
+        _deployer(shell, "20261208T200000Z").restore_db("/opt/finaethrex/backups/old.db", 12)
+    assert shell.log.read_text().count("stop") == stops
+    assert not list((shell.base / "data").glob("*.incoming-*"))

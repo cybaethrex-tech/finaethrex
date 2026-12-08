@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import posixpath
 import re
 import shlex
 import sqlite3
@@ -55,6 +56,7 @@ DEFAULT_KEEP = 3
 REPO = Path(__file__).resolve().parents[1]
 DEFAULT_WORK = REPO / "deploy-work"  # gitignored
 SHA_RE = re.compile(r"[0-9a-f]{40}")
+KEPT_DB_RE = re.compile(re.escape(DB) + r"\.(prev|replaced)-\d{8}T\d{6}Z")
 q = shlex.quote
 
 # Run on the server as the service user with the system python: "<migration> <runs>".
@@ -142,6 +144,18 @@ def as_service(command: str) -> str:
     """The service user, in its own shell: /opt/finaethrex is mode 750, so a ``cd`` there
     as the SSH user fails, which once left the commands after it running elsewhere."""
     return f"sudo -H -u {SERVICE_USER} bash -o pipefail -ec {q(command)}"
+
+
+def restore_source(path: str) -> str:
+    """A database file ``--restore-db`` may copy in: a .db file directly in the backups
+    folder, or a kept ``finaethrex.db.prev-``/``.replaced-`` file. Never the live one."""
+    norm = posixpath.normpath(path)
+    if (posixpath.dirname(norm) == BACKUPS and norm.endswith(".db")) or KEPT_DB_RE.fullmatch(norm):
+        return norm
+    raise DeployError(
+        f"--restore-db {path}: give a .db file in {BACKUPS}/ or a kept "
+        f"{DB}.prev-<time> or .replaced-<time> file, not the live database"
+    )
 
 
 def md5(path: Path) -> str:
@@ -317,6 +331,20 @@ class Deployer:
         except ValueError:
             return (0, 0) if self.dry else None
 
+    def require_db(self, path: str = DB) -> tuple[int, int]:
+        """Like db_migration, but a database that does not answer stops the tool."""
+        info = self.db_migration(path)
+        if info is None:
+            raise DeployError(f"the database {path} could not be read; stopping here")
+        return info
+
+    def attempt(self, command: str, errors: list[str]) -> bool:
+        """For recovery: run, and on failure note it and carry on."""
+        result = self.run(command, check=False)
+        if result.code:
+            errors.append(f"{command} ({result.err.strip() or result.code})")
+        return result.code == 0
+
     def release_migrations(self, release: str) -> int:
         """The newest migration a release's code knows (they are numbered 1..n)."""
         folder = f"{RELEASES}/{release}/src/finaethrex/store/migrations"
@@ -361,11 +389,13 @@ class Deployer:
         return match.group(1), int(match.group(2))
 
     def check_release(self, release: str) -> None:
-        folder = f"{RELEASES}/{release}/.venv/bin"
+        """With the release's own interpreter: a copied venv's scripts start
+        /opt/finaethrex/app/.venv/bin/python, which may be another release's."""
+        python = f"{RELEASES}/{release}/.venv/bin/python"
         self.run(
             as_service(
-                f"{folder}/finaethrex-dashboard --help | grep -q -- --read-only"
-                f" && test -x {folder}/finaethrex-backup"
+                f"{python} -m finaethrex.api.main --help | grep -q -- --read-only"
+                f" && {python} -c 'import finaethrex.store.backup'"
             )
         )
 
@@ -415,32 +445,74 @@ class Deployer:
         body, _, code = out.rpartition("\n")
         return body, code.strip()
 
-    def set_aside(self, label: str) -> str:
+    def set_aside_command(self, label: str) -> tuple[str, str]:
         """Rename the database and its -wal/-shm together (so they stay a pair)."""
         name = f"{DB}.{label}-{self.stamp}"
-        self.run(
-            root(
-                f"for s in '' -wal -shm; do if [ -e {DB}$s ]; then mv -T {DB}$s {name}$s; fi; done"
-            )
-        )
+        loop = f"for s in '' -wal -shm; do if [ -e {DB}$s ]; then mv -T {DB}$s {name}$s; fi; done"
+        return root(loop), name
+
+    def set_aside(self, label: str) -> str:
+        command, name = self.set_aside_command(label)
+        self.run(command)
         return name
 
-    def restore_db(self, source: str, expected: int | None) -> None:
-        """Stop, set the current database aside, copy ``source`` into place, start."""
-        self.run(root(f"test -f {q(source)}"))
-        self.run(root(f"systemctl stop {SERVICE}"))
-        aside = self.set_aside("replaced")
+    def stage_restore(self, source: str) -> tuple[str, int]:
+        """Copy ``source`` in beside the live database (nothing is stopped yet) and read
+        its migration; (the copy's name, its migration)."""
         incoming = f"{DB}.incoming-{self.stamp}"
-        self.run(
-            root(
-                f"install -o {SERVICE_USER} -g {SERVICE_USER} -m 640 {q(source)} {incoming}"
-                f" && mv -T {incoming} {DB}"
+        self.run(root(f"test -f {q(source)}"))
+        self.run(root(f"install -o {SERVICE_USER} -g {SERVICE_USER} -m 640 {q(source)} {incoming}"))
+        info = self.db_migration(incoming)
+        if info is None:
+            self.drop_staged(incoming)
+            raise DeployError(f"{source} could not be read; nothing was stopped")
+        return incoming, info[0]
+
+    def drop_staged(self, incoming: str) -> None:
+        """Remove a staged copy and the -wal/-shm its read-only probe may have left."""
+        self.run(root(f"rm -f -- {incoming} {incoming}-wal {incoming}-shm"), check=False)
+
+    def restore_db(self, source: str, expected: int) -> None:
+        """Put ``source`` in place of the live database; it must be at ``expected``."""
+        incoming, version = self.stage_restore(source)
+        if not self.dry and version != expected:
+            self.drop_staged(incoming)
+            raise DeployError(
+                f"{source} is at migration {version}, expected {expected}; nothing was stopped"
             )
-        )
-        info = self.db_migration()
-        if expected is not None and not self.dry and (info is None or info[0] != expected):
-            raise DeployError(f"the restored database is at {info}, expected {expected}")
-        self.run(root(f"systemctl start {SERVICE}"))
+        self.swap_in(incoming, version, source)
+
+    def swap_in(self, incoming: str, version: int, source: str) -> None:
+        """Stop, set the live database aside, move the staged copy in, check, start. On a
+        failure the database that was live goes back and the service is started."""
+        self.run(root(f"systemctl stop {SERVICE}"))
+        aside = f"{DB}.replaced-{self.stamp}"
+        try:
+            self.set_aside("replaced")
+            self.run(root(f"rm -f {incoming}-wal {incoming}-shm && mv -T {incoming} {DB}"))
+            info = self.db_migration()
+            if not self.dry and (info is None or info[0] != version):
+                raise DeployError(f"the restored database reads {info}, expected {version}")
+            self.run(root(f"systemctl start {SERVICE}"))
+        except DeployError as exc:
+            errors: list[str] = []
+            self.attempt(self.set_aside_command("failed-restore")[0], errors)
+            self.attempt(
+                root(
+                    f"for s in '' -wal -shm; do if [ -e {aside}$s ]; then"
+                    f" mv -T {aside}$s {DB}$s; fi; done"
+                ),
+                errors,
+            )
+            self.attempt(root(f"systemctl start {SERVICE}"), errors)
+            raise DeployError(
+                f"restoring {source} failed: {exc}\n"
+                + (
+                    "the database that was live is put back and the service started"
+                    if not errors
+                    else "COULD NOT put the live database back: " + "; ".join(errors)
+                )
+            ) from exc
         self.say(f"  restored {source}; the replaced database is kept as {aside}")
 
     def prune(self) -> None:
@@ -490,9 +562,10 @@ class Deployer:
             self.say("3. check it offers --read-only")
             self.check_release(sha)
             known = self.release_migrations(sha)
-            info = self.db_migration()
-            if info is not None and info[0] > known:
+            info = self.require_db()
+            if info[0] > known:
                 raise DeployError(f"the database is at migration {info[0]}, {sha} knows {known}")
+            # As late as possible: the last step before the switch.
             self.say("4. back up the database")
             backup, before = self.backup()
             self.say(f"  {backup} (migration {before})")
@@ -520,10 +593,21 @@ class Deployer:
         try:
             self.switch(current, previous)
             after = self.db_migration()
-            # The backup was made at migration `before`; a different number now (or a
-            # file that does not open) means the new code migrated it, and the old code
-            # would refuse it ("database has migrations this code does not know").
-            restored = after is None or after[0] != before
+            if after is None and not self.dry:
+                # Locked, or the probe failed: that is not proof of a migration, and a
+                # restore could lose writes. Leave the file alone and say so.
+                self.run(root(f"systemctl restart {SERVICE}"))
+                back = self.healthy(None)
+                raise DeployError(
+                    f"deploy failed: {cause}\nswitched back to {current} "
+                    f"({'healthy' if back else 'NOT healthy: journalctl -u finaethrex'}); "
+                    "the database could not be read, so it was NOT restored; the backup "
+                    f"from just before the switch is {backup}"
+                )
+            # The backup was made at migration `before`; a different number now means the
+            # new code migrated it, and the old code would refuse it ("database has
+            # migrations this code does not know").
+            restored = after is not None and after[0] != before
             if restored:
                 self.say(f"  the database is at {after}, was {before}: restoring {backup}")
                 self.restore_db(backup, before)
@@ -531,6 +615,8 @@ class Deployer:
                 self.run(root(f"systemctl restart {SERVICE}"))
             back = self.healthy(None)
         except DeployError as exc:
+            if "NOT restored" in str(exc):
+                raise
             raise DeployError(
                 f"deploy failed: {cause}\nTHE ROLLBACK FAILED TOO: {exc}\nCheck `status`; "
                 f"the old release is {current}, the backup from before the switch {backup}"
@@ -542,29 +628,49 @@ class Deployer:
         )
 
     def rollback(self, restore: str | None = None) -> None:
+        """Switch to the previous release, and optionally put a database file in place.
+        Everything is checked before the switch; any failure after it switches back."""
         current, previous = self.current(), self.previous()
         if previous is None:
             raise DeployError(f"there is no previous release ({PREVIOUS} is missing)")
+        source = None if restore is None else restore_source(restore)
         self.check_release(previous)
         known = self.release_migrations(previous)
-        info = self.db_migration()
-        if restore is None and info is not None and info[0] > known:
+        info = self.require_db()
+        incoming = version = None
+        if source is not None:
+            incoming, version = self.stage_restore(source)
+            if not self.dry and version > known:
+                self.drop_staged(incoming)
+                raise DeployError(
+                    f"{source} is at migration {version} but {previous} knows {known}"
+                )
+        elif not self.dry and info[0] > known:
             raise DeployError(
                 f"the database is at migration {info[0]} but {previous} knows {known}: give "
                 f"--restore-db with the backup in {RELEASES}/{current}/.deploy.json"
             )
-        if restore is not None and not restore.startswith((f"{BACKUPS}/", f"{DATA}/")):
-            raise DeployError(f"--restore-db must be under {BACKUPS} or {DATA}")
         self.say(f"switch {APP} -> {previous} (previous becomes {current})")
         self.switch(previous, current)
-        if restore is not None:
-            self.restore_db(restore, None)
-        else:
-            self.run(root(f"systemctl restart {SERVICE}"))
-        if not self.healthy(None):
+        try:
+            if incoming is not None:
+                self.swap_in(incoming, version, source)
+            else:
+                self.run(root(f"systemctl restart {SERVICE}"))
+            if not self.healthy(None):
+                raise DeployError(f"{previous} is not healthy")
+        except DeployError as exc:
+            errors: list[str] = []
+            try:
+                self.switch(current, previous)
+            except DeployError as err:
+                errors.append(str(err))
+            self.attempt(root(f"systemctl restart {SERVICE}"), errors)
+            back = not errors and self.healthy(None)
             raise DeployError(
-                f"{previous} is switched in but not healthy: journalctl -u finaethrex"
-            )
+                f"rollback failed: {exc}\nswitched back to {current}"
+                + (" (healthy)" if back else f" (NOT healthy or errors: {'; '.join(errors)})")
+            ) from exc
         self.say(f"DONE: {previous} is live; {current} is kept as the previous release")
 
     def convert(self, sha: str, listing: Path, digest: str) -> None:
@@ -594,18 +700,35 @@ class Deployer:
         self.say(f"4. switch: {APP} -> {release}; the folder is kept as {old}")
         # A folder cannot be renamed over by a link, so there are two renames, a moment
         # apart; the running service is not affected (its files are already open).
-        self.run(
-            root(
-                f"ln -sfnT {release} {BASE}/app.new && mv -T {APP} {old}"
-                f" && mv -T {BASE}/app.new {APP}"
+        try:
+            self.run(
+                root(
+                    f"ln -sfnT {release} {BASE}/app.new && mv -T {APP} {old}"
+                    f" && mv -T {BASE}/app.new {APP}"
+                )
             )
-        )
-        self.run(root(f"systemctl restart {SERVICE}"))
-        if not self.healthy(None):
-            self.say("FAILED: not healthy; putting the folder back")
-            self.run(root(f"if [ -L {APP} ]; then rm {APP}; fi && mv -T {old} {APP}"))
             self.run(root(f"systemctl restart {SERVICE}"))
-            raise DeployError(f"convert failed; {APP} is the original folder again")
+            if not self.healthy(None):
+                raise DeployError("not healthy")
+        except DeployError as exc:
+            self.say(f"FAILED: {exc}; putting the folder back")
+            errors: list[str] = []
+            self.attempt(
+                root(
+                    f"rm -f {BASE}/app.new; if [ -L {APP} ]; then rm {APP}; fi;"
+                    f" if [ ! -e {APP} ]; then mv -T {old} {APP}; fi"
+                ),
+                errors,
+            )
+            self.attempt(root(f"systemctl restart {SERVICE}"), errors)
+            raise DeployError(
+                f"convert failed: {exc}\n"
+                + (
+                    f"{APP} is the original folder again"
+                    if not errors
+                    else f"putting the original folder back hit errors: {'; '.join(errors)}"
+                )
+            ) from exc
         self.clean_upload()
         self.say(f"DONE: {APP} -> {release}. Delete {old} once the next deploy has worked.")
 
@@ -652,7 +775,7 @@ class Deployer:
                     )
                 )
         except DeployError as exc:
-            self.run(root(f"rm -rf -- {incoming} {new_market}"))
+            self.run(root(f"rm -rf -- {incoming} {incoming}-wal {incoming}-shm {new_market}"))
             raise DeployError(f"{exc}\nNothing was changed; the service was not stopped.") from exc
         self.say("3. stop, keep the previous files, install, start")
         moved: list[str] = []
@@ -664,7 +787,7 @@ class Deployer:
                 self.run(as_service(f"python3 -c {q(CHECKPOINT)} {DB}"))
                 self.run(root(f"rm -f {DB}-wal {DB}-shm && mv -T {DB} {DB}.prev-{self.stamp}"))
                 moved.append("db")
-                self.run(root(f"mv -T {incoming} {DB}"))
+                self.run(root(f"rm -f {incoming}-wal {incoming}-shm && mv -T {incoming} {DB}"))
                 info = self.db_migration()
                 if not self.dry and info != (db[2], db[3]):
                     raise DeployError(f"the installed database reads {info}")
@@ -679,23 +802,29 @@ class Deployer:
                 raise DeployError("the service is not healthy with the new data")
         except DeployError as exc:
             self.say(f"FAILED: {exc}\nPutting the previous files back")
-            self.run(root(f"systemctl stop {SERVICE}"))
+            # Best effort: every step is tried, whatever failed before it.
+            errors: list[str] = []
+            self.attempt(root(f"systemctl stop {SERVICE}"), errors)
             if "db" in moved:
-                self.set_aside("failed")
-                self.run(root(f"mv -T {DB}.prev-{self.stamp} {DB}"))
+                self.attempt(self.set_aside_command("failed")[0], errors)
+                self.attempt(root(f"mv -T {DB}.prev-{self.stamp} {DB}"), errors)
             if "market" in moved:
-                self.run(
+                self.attempt(
                     root(
                         f"if [ -e {MARKET} ]; then mv -T {MARKET} {MARKET}.failed-{self.stamp}; fi"
                         f" && if [ -e {MARKET}.prev-{self.stamp} ]; then"
                         f" mv -T {MARKET}.prev-{self.stamp} {MARKET}; fi"
-                    )
+                    ),
+                    errors,
                 )
-            self.run(root(f"systemctl start {SERVICE}"))
+            self.attempt(root(f"systemctl start {SERVICE}"), errors)
             state = "is healthy" if self.healthy(None) else "IS NOT HEALTHY: journalctl"
-            raise DeployError(
-                f"data deploy failed: {exc}\nprevious data back; service {state}"
-            ) from exc
+            put_back = (
+                "previous data back"
+                if not errors
+                else "COULD NOT put everything back: " + "; ".join(errors)
+            )
+            raise DeployError(f"data deploy failed: {exc}\n{put_back}; service {state}") from exc
         self.say("4. tidy up")
         self.prune_dated()
         self.clean_upload()

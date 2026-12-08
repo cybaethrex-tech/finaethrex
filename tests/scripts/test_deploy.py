@@ -36,6 +36,8 @@ class FakeServer:
         self.migrations = {}  # release -> newest migration it knows (default 12)
         self.health = {}  # release -> (body, code); default ok with its version
         self.migrate_to = None  # the migration a restart of NEW leaves the database at
+        self.incoming = None  # migration of a file copied in as .incoming- (None: as live)
+        self.unreadable = False  # the live database does not answer the probe
         self.fail = []  # substrings of commands that fail
         self.md5 = {}  # server path -> md5 answered (default: what was uploaded)
         self.commands: list[str] = []
@@ -77,7 +79,14 @@ class FakeServer:
             digest = self.md5.get(path, "goodmd5")
             return ok(0, f"{digest}  {path}\n")
         if "schema_migrations" in c:
+            if ".incoming-" in c:
+                return ok(0, f"{self.incoming or self.migration} {self.runs}\n")
+            if self.unreadable:
+                return ok(1, "", "database is locked")
             return ok(0, f"{self.migration} {self.runs}\n")
+        if re.search(rf"mv -T {deploy.DB}\.incoming-\S+ {deploy.DB}\b", c):
+            if self.incoming is not None:
+                self.migration = self.incoming
         if "finaethrex-backup" in c and "--dest" in c:
             return ok(0, f"backup ok: {BACKUP} size=1 migration={self.migration} runs=5\n")
         if "grep -c" in c:
@@ -86,9 +95,6 @@ class FakeServer:
         if "systemctl restart" in c or "systemctl start" in c:
             if self.links[deploy.APP] == NEW and self.migrate_to is not None:
                 self.migration = self.migrate_to
-            return ok(0)
-        if "install -o finaethrex" in c and BACKUP in c:
-            self.migration = 11
             return ok(0)
         if "/healthz" in c:
             app = self.links[deploy.APP]
@@ -198,6 +204,7 @@ def test_the_wrong_version_answering_counts_as_a_failure():
 def test_when_migrations_ran_the_pre_deploy_backup_is_restored():
     server = FakeServer(migration=11)
     server.migrate_to = 12
+    server.incoming = 11
     server.health[NEW] = ("", "000")
     with pytest.raises(deploy.DeployError, match=f"database restored from {BACKUP}"):
         code(server)
@@ -205,9 +212,9 @@ def test_when_migrations_ran_the_pre_deploy_backup_is_restored():
     assert server.links[deploy.APP] == A and server.migration == 11
     # switched back first, then stop, set the migrated file aside with its -wal/-shm,
     # copy the backup in (the backup itself is kept), start
-    assert s("app.new") < s("systemctl stop") < s(".replaced-20261208T200000Z")
-    assert s(".replaced-") < s(f"install -o finaethrex -g finaethrex -m 640 {BACKUP}")
-    assert s(f"-m 640 {BACKUP}") < s("systemctl start")
+    # the backup is copied in beside the live file before anything is stopped
+    assert s("app.new") < s(f"-m 640 {BACKUP}") < s("systemctl stop")
+    assert s("systemctl stop") < s(".replaced-20261208T200000Z") < s("systemctl start")
 
 
 def test_a_database_newer_than_the_release_is_refused_before_switching():
@@ -272,13 +279,14 @@ def test_rollback_refuses_a_database_the_previous_code_does_not_know():
 def test_rollback_with_a_backup_restores_it():
     server = FakeServer()
     server.migrations[B] = 11
+    server.incoming = 11
     deployer(server).rollback(BACKUP)
     assert server.links[deploy.APP] == B and server.migration == 11
     assert server.index("app.new") < server.index("systemctl stop")
 
 
 def test_rollback_restores_only_from_the_server_backup_or_data_folders():
-    with pytest.raises(deploy.DeployError, match="must be under"):
+    with pytest.raises(deploy.DeployError, match="--restore-db /etc/passwd"):
         deployer(FakeServer()).rollback("/etc/passwd")
 
 
@@ -458,7 +466,172 @@ def test_dry_run_prints_every_remote_command_and_runs_none(monkeypatch, capsys, 
 def test_a_rollback_that_fails_says_so_and_names_the_backup():
     server = FakeServer(migration=11)
     server.migrate_to = 12
+    server.incoming = 11
     server.health[NEW] = ("", "000")
     server.fail = [f"-m 640 {BACKUP}"]
     with pytest.raises(deploy.DeployError, match=f"ROLLBACK FAILED TOO.*{BACKUP}"):
         code(server)
+
+
+# review of #62 ---------------------------------------------------------------------------
+
+
+def test_restore_copies_the_backup_in_before_stopping_so_a_failed_copy_stops_nothing():
+    server = FakeServer()
+    server.incoming = 11
+    server.fail = [f"-m 640 {BACKUP}"]
+    with pytest.raises(deploy.DeployError):
+        deployer(server).restore_db(BACKUP, 11)
+    assert not server.has("systemctl stop") and not server.has(".replaced-")
+
+
+def test_a_restore_that_fails_after_the_stop_puts_the_live_file_back_and_starts():
+    server = FakeServer()
+    server.incoming = 11
+    server.fail = [f"mv -T {deploy.DB}.incoming-"]
+    with pytest.raises(deploy.DeployError, match="put back"):
+        deployer(server).restore_db(BACKUP, 11)
+    s = server.index
+    back = s(f"mv -T {deploy.DB}.replaced-20261208T200000Z$s {deploy.DB}$s")
+    assert s("systemctl stop") < back < s("systemctl start")
+
+
+def test_a_backup_at_the_wrong_migration_is_refused_before_stopping():
+    server = FakeServer()
+    server.incoming = 10
+    with pytest.raises(deploy.DeployError, match="migration 10"):
+        deployer(server).restore_db(BACKUP, 11)
+    assert not server.has("systemctl stop")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        deploy.DB,
+        "/opt/finaethrex/backups/../data/finaethrex.db",
+        "/opt/finaethrex/data/finaethrex.db-wal",
+        "/opt/finaethrex/data/other.db",
+        "/etc/passwd",
+    ],
+)
+def test_restore_db_accepts_only_backups_and_kept_files(path):
+    server = FakeServer()
+    with pytest.raises(deploy.DeployError, match="--restore-db"):
+        deployer(server).rollback(path)
+    assert not server.has("app.new")
+
+
+def test_restore_db_accepts_a_kept_previous_file():
+    path = "/opt/finaethrex/data/finaethrex.db.prev-20261201T100000Z"
+    assert deploy.restore_source(path) == path
+    assert (
+        deploy.restore_source("/opt/finaethrex/backups/./x.db")
+        == BACKUP.rsplit("/", 1)[0] + "/x.db"
+    )
+
+
+def test_rollback_checks_the_backup_before_switching():
+    server = FakeServer()
+    server.migrations[B] = 11
+    server.incoming = 12  # the backup is newer than the previous code
+    with pytest.raises(deploy.DeployError, match="knows 11"):
+        deployer(server).rollback(BACKUP)
+    assert not server.has("app.new") and not server.has("systemctl stop")
+
+
+def test_rollback_with_a_missing_backup_switches_nothing():
+    server = FakeServer()
+    server.fail = [f"test -f {BACKUP}"]
+    with pytest.raises(deploy.DeployError):
+        deployer(server).rollback(BACKUP)
+    assert not server.has("app.new")
+
+
+def test_an_unhealthy_rollback_switches_back():
+    server = FakeServer()
+    server.health[B] = ("", "000")
+    with pytest.raises(deploy.DeployError, match=f"switched back to {A}"):
+        deployer(server).rollback()
+    assert server.links == {deploy.APP: A, deploy.PREVIOUS: B}
+
+
+def test_convert_puts_the_folder_back_when_the_switch_fails_half_way():
+    server = convert_server()
+    server.fail = ["mv -T /opt/finaethrex/app.new /opt/finaethrex/app"]
+    with pytest.raises(deploy.DeployError, match="original folder"):
+        deployer(server).convert(A, Path("manifest.md5"), "goodmd5")
+    back = server.index(
+        "mv -T /opt/finaethrex/app.pre-release-20261208T200000Z /opt/finaethrex/app"
+    )
+    assert back < server.index("systemctl restart")
+
+
+def test_convert_puts_the_folder_back_when_the_restart_fails():
+    server = convert_server()
+    server.fail = ["systemctl restart"]
+    with pytest.raises(deploy.DeployError, match="original folder"):
+        deployer(server).convert(A, Path("manifest.md5"), "goodmd5")
+    assert server.has("mv -T /opt/finaethrex/app.pre-release-20261208T200000Z /opt/finaethrex/app")
+
+
+def test_data_recovery_keeps_going_after_a_failed_step_and_reports_it():
+    server = FakeServer()
+    server.health[A] = ("", "000")
+    server.fail = [f"mv -T {deploy.DB}.prev-20261208T200000Z {deploy.DB}"]
+    with pytest.raises(deploy.DeployError, match="COULD NOT"):
+        deployer(server).data(COPY, (Path("m.tgz"), "goodmd5"), None)
+    s = server.index
+    assert s(f"mv -T {deploy.DB}.prev-") < s(
+        f"mv -T {deploy.MARKET}.prev-20261208T200000Z {deploy.MARKET}"
+    )
+    starts = [i for i, c in enumerate(server.commands) if "systemctl start" in c]
+    assert starts[-1] > s(f"mv -T {deploy.DB}.prev-")
+
+
+def test_an_unreadable_database_after_a_failed_deploy_is_not_overwritten():
+    server = FakeServer()
+    server.health[NEW] = ("", "000")
+    original = server.answer
+
+    def answer(c):
+        if "systemctl restart" in c and server.links[deploy.APP] == NEW:
+            server.unreadable = True
+        return original(c)
+
+    server.answer = answer
+    with pytest.raises(deploy.DeployError, match=f"could not be read.*NOT restored.*{BACKUP}"):
+        code(server)
+    assert not server.has(f"-m 640 {BACKUP}") and not server.has(".replaced-")
+    assert server.links[deploy.APP] == A
+
+
+def test_the_backup_is_the_last_step_before_the_switch():
+    server = FakeServer()
+    code(server)
+    s = server.index
+    between = server.commands[s("finaethrex-backup --db") + 1 : s("app.new")]
+    assert len(between) == 1 and ".deploy.json" in between[0]
+
+
+def test_a_database_that_cannot_be_read_stops_a_deploy_before_the_switch():
+    server = FakeServer()
+    server.unreadable = True
+    with pytest.raises(deploy.DeployError, match="could not be read"):
+        code(server)
+    assert not server.has("app.new")
+
+
+def test_a_database_that_cannot_be_read_stops_a_rollback():
+    server = FakeServer()
+    server.unreadable = True
+    with pytest.raises(deploy.DeployError, match="could not be read"):
+        deployer(server).rollback()
+    assert not server.has("app.new")
+
+
+def test_releases_are_checked_with_their_own_interpreter():
+    server = FakeServer()
+    deployer(server).check_release(B)
+    (command,) = server.commands
+    assert f"{REL}/{B}/.venv/bin/python -m finaethrex.api.main --help" in command
+    assert f"{REL}/{B}/.venv/bin/python -c" in command

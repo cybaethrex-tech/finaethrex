@@ -79,10 +79,12 @@ first. A real run, in order, stopping at the first failure:
    venv is installed there as the `finaethrex` user, in its own shell (`/opt/finaethrex`
    is mode 750: a `cd` there as `ubuntu` fails). Only the app: not `[dev]`, not
    `[yfinance]`.
-3. Checked: `finaethrex-dashboard --help` must offer `--read-only`, and the new code must
-   know the database's migration.
+3. Checked with the release's own interpreter: `python -m finaethrex.api.main --help`
+   must offer `--read-only`, the backup module must import, and the new code must know
+   the database's migration (a database that cannot be read stops the deploy here).
 4. The database is backed up with the installed `finaethrex-backup`, which must print
-   `backup ok`. The backup's path and migration are written to
+   `backup ok`. This is the last step before the switch, so the backup is as recent as
+   it can be. The backup's path and migration are written to
    `releases/<sha>/.deploy.json`.
 5. `previous` and then `app` are switched, each by renaming a new link over the old one
    (`ln -s` to a temporary name, `mv -T`), so `app` always points at a whole release.
@@ -92,11 +94,15 @@ first. A real run, in order, stopping at the first failure:
 
 If anything fails before step 5, nothing was switched and the old release still runs.
 If step 5 fails, the tool switches `app` back, and restarts the old release. If the
-database's migration is no longer the one the backup was made at, the new code migrated
-it (the old code would refuse it), so the tool stops the service, sets the migrated file
-aside (`finaethrex.db.replaced-<time>`, with its `-wal`/`-shm`), copies the backup in,
-and starts again. It ends by saying which release is live and whether the database was
-restored.
+database's migration is a number other than the one the backup was made at, the new code
+migrated it (the old code would refuse it), so the tool restores the backup: it first
+copies the backup in beside the live file and checks its migration (nothing is stopped
+yet), then stops the service, sets the migrated file aside
+(`finaethrex.db.replaced-<time>`, with its `-wal`/`-shm`), moves the copy in and starts
+again; if any of that fails, the set-aside file goes back and the service is started. If
+the database cannot be read at all (locked, say), that is not proof of a migration: the
+tool restores nothing, restarts the old release and names the backup for you to decide.
+It ends by saying which release is live and whether the database was restored.
 
 `/healthz` answers `{"status": "ok", "version": "<commit>"}` without a login and shows
 nothing else; it answers 503 if the database does not open at the migration the code
@@ -114,12 +120,14 @@ python scripts/deploy.py --host <server-ip> --key <key>.pem convert --commit 7a9
 ```
 
 It checks every file of `7a94638` against the live folder by md5 (and stops if one
-differs), copies the folder to `releases/<full sha>` with `cp -a`, checks it, backs up
+differs), copies the folder to `releases/<full sha>` with `cp -a`, checks it with the
+copy's own interpreter, backs up
 the database, then makes `app` a link to the copy and keeps the folder as
 `/opt/finaethrex/app.pre-release-<time>`. A folder cannot be renamed over by a link, so
 there are two renames a moment apart; the running service is not affected, as its files
 are already open. It then restarts and checks `/login`; if that fails it puts the folder
-back. Delete `app.pre-release-<time>` by hand once the next code deploy has worked. (The
+back (also if the second rename or the restart fails), and starts the service. Delete
+`app.pre-release-<time>` by hand once the next code deploy has worked. (The
 copied venv's scripts start `/opt/finaethrex/app/.venv/bin/python`, which is that
 release's own while `app` points at it, as it does whenever it is live.)
 
@@ -149,7 +157,8 @@ before the service is stopped. Then: stop; back up the live database
 keep it as `finaethrex.db.prev-<time>`; rename the new one into place and read its
 migration and run count again; the same for `market_data` (the old folder is kept as
 `market_data.prev-<time>`); start; check. If the check fails, the new files are set aside
-as `.failed-<time>`, the previous ones are put back and the service started again. The
+as `.failed-<time>`, the previous ones are put back and the service started again; each
+of those steps is tried even if one before it fails, and the tool lists any that did. The
 newest `--keep` `.prev-` files are kept.
 
 `market_data` must come from an importer that writes each symbol's market (US market
@@ -274,10 +283,14 @@ Going back to the previous release, by hand:
 python scripts/deploy.py --host <server-ip> --key <key>.pem rollback
 ```
 
-It refuses if the database is at a migration the previous release does not know; then
-give the backup made just before the current release went live (its path is in
-`/opt/finaethrex/releases/<sha>/.deploy.json`, and the deploy printed it):
-`rollback --restore-db /opt/finaethrex/backups/<file>.db`. `status` shows the links, the
+It refuses if the database is at a migration the previous release does not know (or
+cannot be read); then give the backup made just before the current release went live
+(its path is in `/opt/finaethrex/releases/<sha>/.deploy.json`, and the deploy printed
+it): `rollback --restore-db /opt/finaethrex/backups/<file>.db`. Only a `.db` file in
+`backups/` or a kept `data/finaethrex.db.prev-<time>` / `.replaced-<time>` is accepted,
+never the live database. Everything is checked before the switch (the file exists, it is
+copied in beside the live one and its migration is one the previous release knows); if
+anything fails after the switch, the tool switches back. `status` shows the links, the
 releases and the database's migration, and changes nothing. Restoring by hand is in
 [backup-and-restore.md](backup-and-restore.md).
 

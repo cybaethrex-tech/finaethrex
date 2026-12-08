@@ -97,3 +97,45 @@ def test_git_archive_writes_the_commit_into_the_revision():
     attributes = (ROOT / ".gitattributes").read_text().split("\n")
     assert "src/finaethrex/api/health.py export-subst" in attributes
     assert 'REVISION = "$Format:%H$"' in (ROOT / "src/finaethrex/api/health.py").read_text()
+
+
+def test_a_migration_error_is_a_failure_not_a_crash(anon, monkeypatch):
+    from finaethrex.store import MigrationError
+
+    def broken():
+        raise MigrationError("two migration files have number 0003")
+
+    monkeypatch.setattr(health, "load_migrations", broken)
+    assert anon.get("/healthz").status_code == 503
+
+
+def test_a_probe_that_hangs_fails_after_the_timeout(anon, monkeypatch):
+    import time
+
+    monkeypatch.setattr(health, "TIMEOUT", 0.05)
+    monkeypatch.setattr(health, "database_ok", lambda *a, **k: time.sleep(0.5) or True)
+    assert anon.get("/healthz").status_code == 503
+
+
+def test_a_file_database_is_probed_without_the_app_connection(tmp_path):
+    import threading
+
+    lock = threading.Lock()
+    lock.acquire()  # held: a probe that waited on it would hang
+    assert health.database_ok(str(_db_at(tmp_path / "f.db")), None, lock)
+
+
+def test_failures_are_logged_as_a_warning_at_most_once_a_minute(store, clock, tmp_path, caplog):
+    monkey_clock = iter([1000.0, 1010.0, 1070.0])
+    health._last_warning = None
+    health.monotonic = lambda: next(monkey_clock)
+    try:
+        with _client(store, clock, tmp_path / "missing.db") as client, caplog.at_level("INFO"):
+            for _ in range(3):
+                assert client.get("/healthz").status_code == 503
+    finally:
+        import time
+
+        health.monotonic = time.monotonic
+    records = [r for r in caplog.records if r.name == "finaethrex.api.health"]
+    assert [r.levelname for r in records] == ["WARNING", "WARNING"]

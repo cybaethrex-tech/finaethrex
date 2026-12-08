@@ -7,6 +7,7 @@ There is no route that changes the trading mode; the banner only shows it.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 import logging
@@ -26,6 +27,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -464,13 +466,17 @@ def create_app(
     @app.get("/healthz")
     async def healthz():
         """For the deploy tool, without a login: only "ok" (200) or not (503) and the
-        version. The reason for a failure is not shown; it is logged by type only."""
-        with lock:
-            ok = health.database_ok(deps.db_path, deps.store.conn)
-        if not ok:
-            logger.error(
-                "healthz: the database is not at migration %d", health.expected_migration()
+        version. The reason for a failure is not shown. The probe runs off the event
+        loop, with its own read-only connection (not the store's lock) and a timeout."""
+        try:
+            ok = await asyncio.wait_for(
+                run_in_threadpool(health.database_ok, deps.db_path, deps.store.conn, lock),
+                timeout=health.TIMEOUT,
             )
+        except TimeoutError:
+            ok = False
+        if not ok:
+            health.warn_failure()
             return JSONResponse({"status": "unavailable"}, status_code=503)
         return JSONResponse({"status": "ok", "version": health.version()})
 
