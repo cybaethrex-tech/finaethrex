@@ -21,22 +21,29 @@ What it does:
 - Writes the copy to a hidden temporary file in the destination, then checks it:
   `PRAGMA integrity_check` is `ok`, `PRAGMA foreign_key_check` finds nothing, and its
   highest migration equals the source's. Only then is it synced to disk and renamed to
-  `<stem>-<UTC yyyy-mm-ddTHHMMSSZ>.db`, e.g. `finaethrex-real-2026-12-08T134645Z.db`.
+  `<stem>-<source id>-<UTC yyyy-mm-ddTHHMMSSZ>.db`, e.g.
+  `finaethrex-real-f1e7cb32-2026-12-08T135647Z.db`. The source id is the first 8 hex
+  digits of the SHA-256 of the database's full path, so two databases with the same file
+  name can share a destination without touching each other's copies.
 - Writes a sidecar `<copy>.json` with the copy's size, migration version and the row counts
   of the main tables, and prints one line, e.g.
 
   ```
-  backup ok: /home/you/finaethrex-backups/finaethrex-real-2026-12-08T134645Z.db size=2084864 migration=8 runs=1 proposals=3 approvals=0 orders=0 fills=0 account_snapshots=1 kept_deleted=0
+  backup ok: /home/you/finaethrex-backups/finaethrex-real-f1e7cb32-2026-12-08T135647Z.db size=2084864 migration=8 runs=1 proposals=3 approvals=0 orders=0 fills=0 account_snapshots=1 kept_deleted=0
   ```
 
 - Keeps the newest `--keep` copies of that database (default 14) and deletes older ones
-  with their sidecars, only after the new copy has passed its checks. Files that don't
-  match the naming pattern (including copies of other databases) are never touched.
-- If a check fails it deletes the temporary file, leaves every older copy alone, prints
-  `backup FAILED: <reason>` and exits with status 1.
+  with their sidecars, only after the new copy has passed its checks. The copy just made
+  is always kept: if the system clock is behind the newest existing copy, the result line
+  ends with `WARNING: the clock is behind the newest backup ...`; fix the clock. Files
+  that don't match the naming pattern (including copies of other databases) are never
+  touched; leftover temporary files from a killed run of the same database are cleared.
+- If anything fails (a check, or writing the copy or its sidecar) it removes what it
+  wrote, leaves every older copy alone, prints `backup FAILED: <reason>` and exits with
+  status 1: a failed run adds nothing.
 
 The destination folder is created with mode 700 and every copy is mode 600. The command
-refuses a destination inside a git work tree, so a copy can never be committed by
+refuses a destination inside a git work tree (also when a symlink leads there), so a copy can never be committed by
 mistake: use a folder outside the repository such as `~/finaethrex-backups/`. Better still,
 also copy that folder to another disk or machine from time to time; copies on the same
 disk do not survive the disk.
@@ -103,9 +110,12 @@ run the timer as that user (or as a system timer with `User=` set to it).
    migration version. Copy the chosen one into place under the live name:
 
    ```bash
-   cp ~/finaethrex-backups/finaethrex-real-2026-12-08T134645Z.db finaethrex-real.db
+   cp ~/finaethrex-backups/finaethrex-real-f1e7cb32-2026-12-08T135647Z.db finaethrex-real.db
    chmod 600 finaethrex-real.db
    ```
+
+   On the server the database belongs to the service user, so also give it back:
+   `sudo chown finaethrex:finaethrex finaethrex-real.db`.
 
 4. **Check it**:
 
@@ -128,7 +138,7 @@ Do this now and then, so a restore is known to work before you need one:
 
 ```bash
 mkdir -p /tmp/restore-test
-cp ~/finaethrex-backups/finaethrex-real-<newest>.db /tmp/restore-test/finaethrex-real.db
+cp ~/finaethrex-backups/finaethrex-real-<source id>-<newest>.db /tmp/restore-test/finaethrex-real.db
 python -c "import sqlite3; c = sqlite3.connect('/tmp/restore-test/finaethrex-real.db'); print(c.execute('PRAGMA integrity_check').fetchone()[0]); print(c.execute('SELECT max(id), max(started_at) FROM runs').fetchone())"
 python -m finaethrex.api.main --db /tmp/restore-test/finaethrex-real.db --port 9177 --read-only
 ```

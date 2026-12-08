@@ -13,7 +13,7 @@ import pytest
 
 from finaethrex.store import Store, connect, migrate
 from finaethrex.store import backup as backup_module
-from finaethrex.store.backup import BackupError, backup_name_re, main, make_backup
+from finaethrex.store.backup import BackupError, backup_name_re, main, make_backup, source_id
 from tests.store.helpers import T0, build_proposal
 
 
@@ -50,8 +50,8 @@ def dump(path: Path) -> list[str]:
         conn.close()
 
 
-def copies(dest: Path, stem: str = "finaethrex-real") -> list[Path]:
-    pattern = backup_name_re(stem)
+def copies(dest: Path, source: Path) -> list[Path]:
+    pattern = backup_name_re(source.stem, source_id(source))
     return sorted(p for p in dest.iterdir() if pattern.fullmatch(p.name))
 
 
@@ -64,7 +64,7 @@ def test_the_copy_matches_the_source_and_records_what_is_in_it(source, tmp_path)
     result = make_backup(source, dest, now=clock())
 
     copy = Path(result.path)
-    assert copy.name == "finaethrex-real-2026-11-23T090000Z.db"
+    assert copy.name == f"finaethrex-real-{source_id(source)}-2026-11-23T090000Z.db"
     assert dump(copy) == dump(source)
     assert result.row_counts["runs"] == 2
     assert result.row_counts["proposals"] == 1
@@ -115,10 +115,10 @@ def test_keeps_exactly_the_newest_copies_and_nothing_else_is_touched(source, tmp
     for _ in range(16):
         result = make_backup(source, dest, now=now)
 
-    kept = copies(dest)
+    kept = copies(dest, source)
     assert len(kept) == 14
     assert kept[-1].name == Path(result.path).name
-    assert kept[0].name == "finaethrex-real-2026-11-25T090000Z.db"  # the two oldest went
+    assert kept[0].name.endswith("-2026-11-25T090000Z.db")  # the two oldest went
     assert all(Path(f"{p}.json").exists() for p in kept)
     assert len(list(dest.glob("*.json"))) == 14
     assert all(p.read_text() == "keep me" for p in unrelated)
@@ -130,10 +130,10 @@ def test_keep_is_configurable_from_the_command_line(source, tmp_path, capsys):
     now = clock()
     for _ in range(4):
         make_backup(source, dest, keep=2, now=now)
-    assert len(copies(dest)) == 2
+    assert len(copies(dest, source)) == 2
     assert main(["--db", str(source), "--dest", str(dest), "--keep", "2"]) == 0
     assert capsys.readouterr().out.startswith("backup ok: ")
-    assert len(copies(dest)) == 2
+    assert len(copies(dest, source)) == 2
 
 
 def test_a_failed_check_keeps_older_copies_and_exits_non_zero(
@@ -208,3 +208,92 @@ def test_a_missing_source_fails_clearly(tmp_path, capsys):
     assert main(["--db", str(tmp_path / "nope.db"), "--dest", str(tmp_path / "b")]) == 1
     assert "no database at" in capsys.readouterr().err
     assert not (tmp_path / "b").exists()
+
+
+# From the review of PR #48 ---------------------------------------------------------------
+
+
+def make_source(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = connect(path)
+    migrate(conn, T0)
+    Store(conn).start_run(T0)
+    conn.close()
+    return path
+
+
+def sources_of(dest: Path) -> list[str]:
+    return sorted(json.loads(p.read_text())["source"] for p in dest.glob("*.db.json"))
+
+
+def test_two_databases_with_the_same_name_keep_their_own_copies(tmp_path):
+    a = make_source(tmp_path / "a" / "finaethrex-real.db")
+    b = make_source(tmp_path / "b" / "finaethrex-real.db")
+    dest = tmp_path / "backups"
+    now = clock()
+    for _ in range(3):
+        make_backup(a, dest, keep=2, now=now)
+        make_backup(b, dest, keep=2, now=now)
+    assert len(list(dest.glob("*.db"))) == 4
+    assert sources_of(dest) == [str(a), str(a), str(b), str(b)]
+
+
+def test_a_clock_behind_the_newest_copy_never_prunes_the_new_copy(source, tmp_path):
+    dest = tmp_path / "backups"
+    later = clock(T0 + timedelta(days=30))
+    for _ in range(2):
+        make_backup(source, dest, keep=2, now=later)
+    result = make_backup(source, dest, keep=2, now=clock())  # T0: far behind both
+    assert Path(result.path).exists()
+    assert Path(f"{result.path}.json").exists()
+    assert result.clock_behind
+    assert "clock" in result.line()
+    assert len(list(dest.glob("*.db"))) == 2  # the new copy and the newest other one
+
+
+def test_refuses_a_symlink_that_leads_into_a_git_work_tree(source, tmp_path, capsys):
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / "data").mkdir()
+    link = tmp_path / "outside"
+    link.symlink_to(repo / "data")
+    for dest in (link, link / "backups"):  # an existing folder, and one not made yet
+        assert main(["--db", str(source), "--dest", str(dest)]) == 1
+        assert "inside the git work tree" in capsys.readouterr().err
+    assert list((repo / "data").iterdir()) == []
+
+
+def test_a_failed_sidecar_adds_nothing(source, tmp_path, monkeypatch, capsys):
+    dest = tmp_path / "backups"
+    make_backup(source, dest, now=clock())
+    before = sorted(p.name for p in dest.iterdir())
+
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(backup_module.json, "dump", broken)
+    assert main(["--db", str(source), "--dest", str(dest)]) == 1
+    assert "disk full" in capsys.readouterr().err
+    assert sorted(p.name for p in dest.iterdir()) == before
+
+
+def test_stale_temp_files_of_this_source_are_cleared(source, tmp_path):
+    dest = tmp_path / "backups"
+    first = Path(make_backup(source, dest, now=clock()).path)
+    stale = dest / f".{first.name.replace('2026-11-23', '2026-01-01')}.tmp"
+    stale.write_text("left by a killed run")
+    other = dest / ".someone-else.db.tmp"
+    other.write_text("not ours")
+    make_backup(source, dest, now=clock(T0 + timedelta(days=5)))
+    assert not stale.exists()
+    assert other.exists()
+
+
+def test_a_copy_without_a_main_table_fails(source, tmp_path):
+    result = make_backup(source, tmp_path / "backups", now=clock())
+    conn = sqlite3.connect(result.path)
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.execute("DROP TABLE account_snapshots")
+    conn.close()
+    with pytest.raises(BackupError, match="account_snapshots"):
+        backup_module.verify(Path(result.path), result.migration_version)
