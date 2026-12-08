@@ -90,7 +90,7 @@ The design keeps every one of these and adds to them. Nothing below is loosened.
 | Account | `src/finaethrex/account.py` `SnapshotAccountProvider` | Latest snapshot; `pnl_today` taken as 0. Replaced by `BrokerAccountProvider` once the broker is connected (broker §9.2). |
 | Trading mode | `src/finaethrex/trading_mode.py`, `config/trading.toml` | Live only if `live_trading = true` in the file AND `LIVE_TRADING_ENABLED=true` (exactly) in the environment. `Store(allow_live=...)` refuses live orders otherwise (`store.py` `add_order`). |
 | Login | `src/finaethrex/api/security.py`, `api/login_account.py` | Session, CSRF, same-origin check; username, scrypt password and TOTP code. |
-| Broker | `src/finaethrex/broker/__init__.py` | Empty today. Broker PRs B0–B6 (broker §17) add the worker and migration `0011_broker.sql` (`order_legs`, `leg_broker_ids`, `leg_events`, `reconciliations`, `broker_halts`, `broker_halt_clears`), and `0012_approval_lapses.sql` (broker decision 13). |
+| Broker | `src/finaethrex/broker/__init__.py` | Empty today. Broker PRs B0–B10 (broker §18) add the worker, migration `0011_broker.sql` (`order_legs`, `leg_broker_ids`, `leg_events`, `fills.leg_id`, `fill_costs`; PR B2) and `0012_broker_control.sql` (`reconciliations`, `broker_halts`, `broker_halt_clears`, `price_checks`, `approval_lapses`; PR B3). |
 
 Two facts shape the design:
 
@@ -289,8 +289,7 @@ is a smaller trade, never a larger one. The LLM never sees or sets size.
 
 ### 2.5 The database guarantee
 
-New migration, numbered after the broker's (`0013` if `0012_approval_lapses.sql` is
-built):
+New migration, numbered after the broker's `0012_broker_control.sql` (so `0013` or later):
 
 ```sql
 -- autopilot_decisions: every automatic decision, entry, exit or stop move, sent or not.
@@ -388,7 +387,9 @@ consistent by the worker as stops and target fill (broker §7.4). While the work
 Trading 212 are up, a newly filled share waits about 4 seconds for its stop (broker
 §7.3). A position can have several stop legs, one per fill, until autopilot
 consolidates them (3.3). If an entry fills at or below its stop, the worker's own rule
-applies (broker §6.5: the stop sells at once, `filled_through_stop`, broker halt).
+applies (broker §6.5 and decision 17: the stop sells at once, or a market sell if
+Trading 212 refuses a stop above the bid; `filled_through_stop`; broker halt; alert).
+Autopilot adds nothing to that and does not re-enter the symbol.
 
 **Unprotected rule** (a backstop to broker §7.3's 4-second bound, for when something
 goes wrong). For autopilot positions, measured from each entry fill's
@@ -504,7 +505,7 @@ those checks, it reacts to them (E2, trigger 3, trigger 5).
 | broker | clock skew | over 5 s (broker §10.6). Replaces the clock breaker in the first draft. |
 | broker | key refused | 401/403 (broker §10.5). |
 | broker | ambiguous unknown | two matches for an `unknown` leg (broker §10.1). |
-| broker | filled through stop | an entry filled at or below its stop (broker §6.5). |
+| broker | filled through stop | an entry filled at or below its stop (broker §6.5, decision 17). |
 | broker | too many stops | a position reaches `max_stops_per_position` (broker §7.3). |
 | autopilot | `DAILY_LOSS` | `SOD sleeve equity − sleeve equity ≥ SOD sleeve equity × max_loss_day_pct / 100`. |
 | autopilot | `WEEKLY_LOSS` | The same against the start of the market week and `max_loss_week_pct`. |
@@ -597,8 +598,11 @@ run: it never sends practice-intended orders into a live account.
 
 ### 6.2 Live autopilot needs all of
 
-1. The broker's live PR merged (broker decision 2), and the owner's written confirmation
-   that Trading 212's API terms allow automated trading (broker decision 12).
+1. The broker's live PR merged (broker decision 2): the owner's written confirmation
+   that Trading 212's API terms allow automated trading (`api_terms_confirmed`, broker
+   decision 12), a quote source licensed for trading (broker decision 16), and the
+   account-holder question settled (broker decision 21: Trading 212 accounts are
+   personal only).
 2. `live_trading = true` in `config/trading.toml` (existing key 1).
 3. `LIVE_TRADING_ENABLED=true` in the environment (existing key 2).
 4. `AUTOPILOT_LIVE_ENABLED=true` in the environment, exactly `true` like key 2 (new key 3).
@@ -646,7 +650,7 @@ mandate has the `MAX_LIVE_CAPITAL` ceiling.
 * `Ra` = `(sleeve equity at end − capital) / capital` over the period, after costs:
   * Recorded costs from each fill wherever the broker gives them: the fill's taxes
     (e.g. `STAMP_DUTY_RESERVE_TAX`) and `CURRENCY_CONVERSION_FEE`, summed into
-    `fills.fee` with the items kept in `fill_costs` (broker §3.1, §8). Which of these
+    `fills.fee` with the items kept in `fill_costs` (broker §3.1, §8.4). Which of these
     the demo records is not confirmed (broker §3.3 item 16).
   * Where a demo fill records no stamp duty, 0.5% is added on each UK share purchase —
     gov.uk: "You usually pay a tax or duty of 0.5% on the transaction"
@@ -720,7 +724,7 @@ The sender is an interface (`AlertSender`) with a fake for tests (decision 13).
   expiry times, days left.
 * Each limit with its used amount and bound.
 * Open halts from both sources, each with the clear form (reason required). The broker
-  design's halt view (PR B6) and this page share the same form.
+  design's halt view (PR B9) and this page share the same form.
 * "Stop autopilot" (5.1) and "Close all autopilot positions" (5.2).
 * Each autopilot position's stop legs, their prices and quantities, and whether every
   filled share is covered.
@@ -771,8 +775,8 @@ the send-time price check, halts) is in the broker design. These are the gaps. E
 1. **Halt source and code.** `broker_halts` gets `source` (`broker` | `autopilot`) and
    `code`. The worker refuses new entries on any open broker-source halt (as now) and
    refuses **autopilot** entries on any open halt of either source (trigger 5 enforces
-   this in the database too). Best added to `0011_broker.sql` before B2 is written;
-   otherwise an `ALTER TABLE ... ADD COLUMN source ... DEFAULT 'broker'` in autopilot's
+   this in the database too). Best added to `0012_broker_control.sql` before B3 is
+   written; otherwise an `ALTER TABLE ... ADD COLUMN source ... DEFAULT 'broker'` in autopilot's
    migration.
 2. **Stop changes.** A request record (`stop_changes`: `order_id`, new price,
    `autopilot_decision_id`, created_at) that the worker carries out as cancel-then-place
@@ -788,6 +792,9 @@ the send-time price check, halts) is in the broker design. These are the gaps. E
    mandate's `price_band_pct` when it is tighter than the broker's own.
 5. **Demo checks for B0**: whether cancels and GTC stop placements are accepted outside
    regular hours (3.3).
+
+These go in one autopilot-owned PR, **B-AP**, in the broker module (it does not
+collide with the broker's own B0–B10).
 
 ## Decisions needed from the owner
 
@@ -809,12 +816,18 @@ the send-time price check, halts) is in the broker design. These are the gaps. E
    exactly one of the two.
 8. Daily and weekly loss limits: halt automatic entries only (proposed), or also close
    everything.
-9. Several stops per position (owner's broker decision on partial fills): consolidate them
-   into one stop outside regular hours once the entry is finished, then move that one
-   (proposed); or keep each per-fill stop and move each separately (more requests, the
-   same window per stop). Both assume the demo accepts several pending stops on one
-   instrument (broker §3.3 item 14); if it does not, the broker's partial-fill decision
-   is reopened and this one with it.
+9. Several stops per position. Plainly: merging the per-fill stops into one, and moving a
+   stop, are both **cancel-and-replace**, which the owner's broker decision 5 forbids
+   for growing a stop ("Never cancel and replace a stop to grow it"). This is a
+   different case (consolidating and raising, done outside regular hours when no stop
+   can trigger, 3.3), but it is still cancel-and-replace and needs the owner's explicit
+   acceptance. Options: (a) consolidate once the entry is finished, then move the one
+   stop (proposed); (b) keep each per-fill stop and move each separately (more
+   requests, the same cancel-and-replace per stop); (c) no trailing stop: keep the
+   per-fill stops at `S0` and rely on the target, time stop and review sell. All assume
+   the demo accepts several pending stops on one instrument (broker §3.3 item 14); if it
+   does not, broker decision 18 stops all entries at Trading 212, autopilot's included,
+   until the owner chooses again.
 10. Keep the target where it is when the stop trails (proposed), or drop it to let
     winners run.
 11. On mandate expiry or revocation: let open positions run to their exits (proposed), or
@@ -848,7 +861,7 @@ check and is not merged by the agent.
 | A9 | `autopilot/kill.py`, `__main__.py` (`kill`, `clear-halt`), `api/app.py` routes, `api/templates/autopilot.html`, `tests/test_import_boundaries.py`, tests | Yes: controls that stop orders; dashboard POST routes |
 | A10 | `api/mandate.py` (sign, revoke, step-up), `api/login_account.py` (step-up helper), templates, tests | Yes: login/sessions |
 | A11 | `autopilot/alerts.py`, `autopilot/summary.py`, migration for `alerts`, tests | Yes: store (new tables only) |
-| B7 | Broker hooks (gaps 1–4): `broker/send.py`, `broker/protective.py`, a store migration for `stop_changes` and entry cancel requests, tests | Yes: broker order sending, store |
+| B-AP | Broker hooks for autopilot (gaps 1–4): `broker/send.py`, `broker/protective.py`, `broker/queue.py`, `risk/price_check.py` (per-order tolerance), a store migration for `stop_changes`, entry cancel requests and the halt columns if not in 0012, tests | Yes: broker order sending, risk, store |
 | A12 | `autopilot/engine.py` paper entries (approvals for the worker) | Yes: approve path |
 | A13 | `autopilot/exits.py` (unprotected rule, consolidation, trailing, time stop, review sells, close all) | Yes: exits and stop requests reach broker sending |
 | A14 | `autopilot/record.py`, `autopilot/stage.py` live checks, `trading_mode.py` (third key) | Yes: PAPER/LIVE mode |
@@ -912,24 +925,24 @@ and trips `ALERTS_DOWN` at 30 minutes; the summary lists every decision of the d
 
 Each PR under about 600 lines including tests, one at a time. "Stop" means stop at green
 CI for the independent check, no merge by the agent. Nothing here approves a paper order
-until broker PRs B0–B6 (broker §17) are merged.
+until broker PRs B0–B9 (broker §18) are merged.
 
 | # | PR | Depends on | Approx. lines | Stop |
 |---|---|---|---|---|
 | A1 | CLAUDE.md wording (only if decision 1 is yes) | owner | 10 | Owner merges |
-| A2 | Mandate and revocation tables, Store methods | B2 (`0011`), B4 (`0012`) | 400 | Stop |
+| A2 | Mandate and revocation tables, Store methods | B2 (`0011`), B3 (`0012`) | 400 | Stop |
 | A3 | Autopilot decisions, approval actor, order triggers, halt columns if needed | A2 | 500 | Stop |
 | A4 | `risk/mandate.py` bounds, validity, signature, `check_entry`; sizing caps | A2 | 550 | Stop |
 | A5 | `risk/exits.py` stop-move and time-stop rules | — | 300 | Stop |
 | A6 | Proposer passes mandate caps to sizing | A4 | 200 | Stop |
-| A7 | Autopilot config, stage resolution, breakers (pure) | A3, A4, B3 | 550 | Stop |
+| A7 | Autopilot config, stage resolution, breakers (pure) | A3, A4, B4 | 550 | Stop |
 | A8 | Shadow engine, tick and status commands, shadow ledger | A7 | 550 | No |
-| A9 | Kill switch, halt clearing, `/autopilot` page | A7, B6 | 500 | Stop |
+| A9 | Kill switch, halt clearing, `/autopilot` page | A7, B9 | 500 | Stop |
 | A10 | Mandate signing and revoke page with step-up | A4, A9 | 450 | Stop |
 | A11 | Alerts, daily summary, heartbeat | A8 | 500 | Stop (new tables) |
-| B7 | Broker hooks for autopilot (gaps 1–4), in the broker module | B5, A3 | 450 | Stop |
-| A12 | Paper entries: approvals the worker sends | A8–A11, B4–B6, B7 | 450 | Stop |
-| A13 | Exits: unprotected rule, consolidation, trailing, time stop, review sells, close all | A5, A12, B7 | 600 | Stop |
+| B-AP | Broker hooks for autopilot (gaps 1–4), in the broker module | B5, B8, A3 | 500 | Stop |
+| A12 | Paper entries: approvals the worker sends | A8–A11, B6–B9, B-AP | 450 | Stop |
+| A13 | Exits: unprotected rule, consolidation, trailing, time stop, review sells, close all | A5, A12, B-AP | 600 | Stop |
 | A14 | Paper record and live stage with the third key | A13, broker live PR | 500 | Stop |
 | A15 | Approve flow refuses a user's entry in an autopilot-held symbol | A3 | 150 | Stop |
 
