@@ -1,19 +1,18 @@
 """Holdings carry their market through a run (decision 8, migration 0012).
 
-The packs step stamps each holding with the market the previous snapshot stored for it,
-else the data source's listing; the snapshot step stores it. A data source that lists a
-holding in another market than the stored one fails the run, as a currency mismatch
-does. A holding the data source does not list keeps its stored market, or none.
+The packs step stamps each holding with its own market: a correction, else the market
+the previous snapshot stored for it, else the market of the proposal it was bought
+through; only a holding with none of these takes the data source's listing. The snapshot
+step stores it. One bad holding never fails the run (owner): a data source that lists a
+holding elsewhere is noted and listed under Action needed, and the holding keeps its own
+market, so its sell is still proposed.
 """
 
 from datetime import timedelta
 from decimal import Decimal
 
-import pytest
-
 from finaethrex.data import DataError, FileDataProvider
 from finaethrex.data.provider import UnknownSymbol
-from finaethrex.pipeline import StepFailed
 from finaethrex.risk import Position
 from finaethrex.store import RunStatus
 from finaethrex.store.codec import encode_json
@@ -69,16 +68,15 @@ def test_an_unlisted_holding_with_no_market_stays_without_one():
     assert snap.without_market() == ("GONE",)
 
 
-def test_a_stored_market_is_kept_and_the_data_source_must_agree():
-    store = holding((QXDL,), {"QXDL.US": "US"})
-    with pytest.raises(StepFailed) as info:
-        run(store, starting_cash=None, provider=Relisted({"QXDL.US": "LSE"}))
-    assert info.value.step == "packs"
-    assert "QXDL.US is held in the US market but the data source lists it in LSE" in (
-        info.value.error
-    )
-    assert store.get_run(1).status is RunStatus.FAILED
-    assert store.snapshot_for_run(1) is None  # nothing stamped with a disputed market
+def test_a_stored_market_the_data_source_disputes_is_kept_noted_and_listed():
+    store = holding((QXDL, WNDL), {"QXDL.US": "US", "WNDL": "LSE"})
+    result = run(store, starting_cash=None, provider=Relisted({"QXDL.US": "LSE"}))
+    assert result.run.status is RunStatus.SUCCEEDED
+    assert store.latest_snapshot().markets == {"QXDL.US": "US", "WNDL": "LSE"}
+    (note,) = [n for n in result.notes if "QXDL.US is held in the US market" in n]
+    assert "the data source lists it in LSE" in note and "finaethrex-correct-market" in note
+    assert set(store.holding_market_issues(1)) == {"QXDL.US"}
+    assert {s.pack.symbol for s in result.subjects} >= {"QXDL.US", "WNDL"}  # both reviewed
 
 
 def test_a_held_review_is_written_in_the_holdings_market():
@@ -111,31 +109,32 @@ def stored_as(symbol: str, currency: str, market: str):
 
 def test_a_wrong_stored_market_is_put_right_by_a_correction_not_by_editing_the_database():
     store = stored_as("WNDL", "GBP", "US")
-    with pytest.raises(StepFailed) as info:
-        run(store, starting_cash=None)
-    assert info.value.step == "packs"
-    assert "finaethrex-correct-market" in info.value.error  # the way out is named
-    assert "--symbol WNDL" in info.value.error and "--market LSE" in info.value.error
+    result = run(store, starting_cash=None)  # one bad holding: noted, the run goes on
+    assert result.run.status is RunStatus.SUCCEEDED
+    assert store.latest_snapshot().markets == {"WNDL": None}
+    issue = store.holding_market_issues(1)["WNDL"]
+    assert "finaethrex-correct-market" in issue  # the way out is named
+    assert "--symbol WNDL" in issue
 
     store.add_market_correction(
         "WNDL", "LSE", reason="London line", who="owner", corrected_at=T0 - timedelta(minutes=1)
     )
-    result = run(store, starting_cash=None)
+    result = run(store, starting_cash=None, rerun=True)
     assert result.run.status is RunStatus.SUCCEEDED
     assert result.snapshot.markets == {"WNDL": "LSE"}
     assert store.latest_snapshot().markets == {"WNDL": "LSE"}
+    assert store.holding_market_issues(result.run.id) == {}
 
 
-def test_a_stored_market_that_does_not_fit_fails_before_the_analyst():
-    """GONE is not listed, so its stored market is kept; it does not fit the symbol, so
-    the run stops at packs, before any (paid) analyst call."""
+def test_a_stored_market_that_does_not_fit_leaves_the_holding_without_one():
+    """GONE's stored market does not fit the symbol: it is treated as having no market
+    (not reviewed, noted, listed), and the run goes on."""
     store = stored_as("GONE", "GBP", "US")
-    with pytest.raises(StepFailed) as info:
-        run(store, starting_cash=None)
-    assert info.value.step == "packs"
-    assert "must end in .US" in info.value.error
-    assert "finaethrex-correct-market" in info.value.error
-    assert store.conn.execute("SELECT count(*) FROM analyses").fetchone() == (0,)
+    result = run(store, starting_cash=None)
+    assert result.run.status is RunStatus.SUCCEEDED
+    assert store.latest_snapshot().markets == {"GONE": None}
+    issue = store.holding_market_issues(1)["GONE"]
+    assert "must end in .US" in issue and "finaethrex-correct-market" in issue
 
 
 class Unlisted(Relisted):
@@ -169,12 +168,24 @@ class Broken(Relisted):
         return self.provider.market(symbol)
 
 
-def test_a_data_failure_on_a_holdings_market_fails_the_run():
+def test_a_data_failure_on_a_holdings_market_keeps_its_own_market():
     store = holding((WNDL,), {"WNDL": "LSE"})
-    with pytest.raises(StepFailed) as info:
-        run(store, starting_cash=None, provider=Broken({"WNDL": "?"}))
-    assert info.value.step == "packs"
-    assert "could not be read" in info.value.error
+    result = run(store, starting_cash=None, provider=Broken({"WNDL": "?"}))
+    assert result.run.status is RunStatus.SUCCEEDED
+    assert store.latest_snapshot().markets == {"WNDL": "LSE"}
+    assert any("WNDL" in n and "could not be read" in n for n in result.notes)
+
+
+def test_a_data_failure_on_a_holding_with_no_other_market_leaves_it_without_one():
+    """No correction, stored or bought market, and the lookup fails: that holding has no
+    market (not reviewed, the error noted, listed on Home); the others are reviewed."""
+    store = holding((WNDL, QXDL), {"WNDL": None, "QXDL.US": None})
+    result = run(store, starting_cash=None, provider=Broken({"WNDL": "?"}))
+    assert result.run.status is RunStatus.SUCCEEDED
+    assert store.latest_snapshot().markets == {"WNDL": None, "QXDL.US": "US"}
+    assert any("WNDL" in n and "could not be read" in n for n in result.notes)
+    assert "QXDL.US" in {s.pack.symbol for s in result.subjects}
+    assert store.latest_snapshot().without_market() == ("WNDL",)
 
 
 def test_a_correction_overrides_a_data_source_that_is_wrong():
@@ -183,17 +194,17 @@ def test_a_correction_overrides_a_data_source_that_is_wrong():
     noted on the run."""
     store = holding((WNDL,), {"WNDL": "LSE"})
     wrong = Relisted({"WNDL": "US"})
-    with pytest.raises(StepFailed) as info:
-        run(store, starting_cash=None, provider=wrong)
-    assert info.value.step == "packs"
-    assert "if the data source is wrong" in info.value.error
+    first = run(store, starting_cash=None, provider=wrong)
+    assert first.run.status is RunStatus.SUCCEEDED  # kept LSE, noted and listed
+    assert "if the data source is wrong" in store.holding_market_issues(1)["WNDL"]
 
     store.add_market_correction(
         "WNDL", "LSE", reason="Yahoo lists it as US", who="owner", corrected_at=T0
     )
-    result = run(store, starting_cash=None, provider=wrong)
+    result = run(store, starting_cash=None, provider=wrong, rerun=True)
     assert result.run.status is RunStatus.SUCCEEDED
     assert store.latest_snapshot().markets == {"WNDL": "LSE"}
+    assert store.holding_market_issues(result.run.id) == {}  # put right: only a note
     assert any(
         "WNDL" in n and "LSE" in n and "data source lists it in US" in n for n in result.notes
     )
@@ -287,3 +298,63 @@ def test_a_held_share_is_reviewed_and_sold_in_its_corrected_market(monkeypatch):
     assert (sell.order.intent, sell.market) == ("exit", other)
     assert "BLMX" not in {s.symbol for s in result.proposer.skipped}
     assert store.latest_snapshot().markets == {"BLMX": other}
+
+
+def test_a_correction_recorded_during_a_run_does_not_fail_it(monkeypatch):
+    """Corrections are read once, at the start of the run: one recorded after the screen
+    applies from the next run, and this run's sell is still proposed."""
+    from finaethrex.pipeline import weekly
+
+    store = holding((BLMX,), {"BLMX": "LSE"})
+    other = third_market(store, monkeypatch)
+    screen = weekly.WeeklyRun.screen
+
+    def screen_then_correct(self):
+        screen(self)
+        store.add_market_correction("BLMX", other, reason="r", who="owner", corrected_at=T0)
+
+    monkeypatch.setattr(weekly.WeeklyRun, "screen", screen_then_correct)
+    result = run(store, starting_cash=None)
+    assert result.run.status is RunStatus.SUCCEEDED
+    (sell,) = [p for p in store.get_proposals(1) if p.order.symbol == "BLMX"]
+    assert (sell.order.intent, sell.market) == ("exit", "LSE")
+
+
+def test_a_stored_market_the_data_source_disputes_still_gets_its_sell(monkeypatch):
+    """BLMX is stored in the third market; the data source lists it in LSE. It keeps its
+    own market: screened, reviewed and sold there. The disagreement is noted and listed;
+    WNDL is reviewed as usual."""
+    store = new_store()
+    other = third_market(store, monkeypatch)
+    store.add_snapshot(
+        taken_at=T0 - timedelta(hours=1),
+        currency="GBP",
+        cash=CASH,
+        equity=CASH,
+        positions=(BLMX, WNDL),
+        markets={"BLMX": other, "WNDL": "LSE"},
+    )
+    result = run(store, starting_cash=None)
+    assert result.run.status is RunStatus.SUCCEEDED
+    (sell,) = [p for p in store.get_proposals(1) if p.order.symbol == "BLMX"]
+    assert (sell.order.intent, sell.market) == ("exit", other)
+    assert "WNDL" in {s.pack.symbol for s in result.subjects}
+    assert set(store.holding_market_issues(1)) == {"BLMX"}
+    assert any("BLMX" in n and other in n and "lists it in LSE" in n for n in result.notes)
+
+
+def test_a_bought_market_the_data_source_disputes_still_gets_its_sell(monkeypatch):
+    """BLMX has no stored market; it was bought through a proposal in the third market,
+    which the data source disputes (LSE). It keeps the bought market and its sell."""
+    from tests.store.helpers import build_full, build_proposal
+
+    store = holding((BLMX, WNDL), {"BLMX": None, "WNDL": "LSE"})
+    other = third_market(store, monkeypatch)
+    build_full(store, chain=build_proposal(store, "BLMX", market=other))
+    result = run(store, starting_cash=None)
+    assert result.run.status is RunStatus.SUCCEEDED
+    run_id = result.run.id
+    assert store.latest_snapshot().markets == {"BLMX": other, "WNDL": "LSE"}
+    (sell,) = [p for p in store.get_proposals(run_id) if p.order.symbol == "BLMX"]
+    assert (sell.order.intent, sell.market) == ("exit", other)
+    assert set(store.holding_market_issues(run_id)) == {"BLMX"}

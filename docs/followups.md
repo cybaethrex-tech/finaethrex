@@ -239,3 +239,11 @@ Rated below important. One line each.
 - The thin-market texts print "only None shares were eligible" when `eligible` is missing; leave the count out instead.
 - `rec_card` reads the screen run twice (`_screen_entry` and `_min_per_market`); read it once.
 - Two tests check the implementation, not the behaviour: `inspect.getsource` for DISTINCT in `budget_skips`, and a manual patch of `queries.budget_skips` instead of `monkeypatch`.
+
+## From the round-4 review of PR #54
+- Corrections for symbols that are not held could fail the universe step. Round 5 applies only held symbols' own markets to the universe, and a market that does not fit is a note, not a failure; check it stays so.
+- `old_market` in a new correction should come from the last correction entered (by id) for the symbol, not only from one entered since the latest snapshot.
+- `_bought_since` (the correction tool's "held in the account" check) counts fills through proposals only, so it accepts a share sold outside the proposal flow.
+- Home's no-market item should say the holding "is not reviewed", and its link goes to /attention, which does not list it; link somewhere that does.
+- 0012 was edited in place across review rounds. No real database has run it (the real DB is at migration 8, the server at 10), but check that before release, and do not edit a migration in place once it has run anywhere.
+- The "screened in" notes were written for every corrected symbol; round 5 writes them only for held symbols moved to their own market. Consider whether a note per run per moved holding is wanted at all.

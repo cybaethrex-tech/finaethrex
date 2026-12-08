@@ -101,3 +101,21 @@ def test_home_lists_a_holding_with_no_recorded_market_under_action_needed(store,
         page = client.get("/").text
     assert "OLDCO has no recorded market" in page
     assert "It can still be exited." in page
+
+
+def test_home_lists_a_holding_whose_market_the_data_source_disputes(store):
+    """Recorded by the run that wrote the latest snapshot, for a symbol still held."""
+    from tests.api.helpers import NOW as now
+
+    hold(store, Position("DSPT", 5, Decimal("3.00"), "GBP"), markets={"DSPT": "LSE"})
+    (run_id,) = store.conn.execute(
+        "SELECT run_id FROM account_snapshots WHERE run_id IS NOT NULL"
+        " ORDER BY taken_at DESC, id DESC LIMIT 1"
+    ).fetchone()
+    store.add_holding_market_issue(
+        run_id, "DSPT", "DSPT is held in the LSE market but the data source lists it in US", now
+    )
+    with make_client(store, FixedClock(now)) as client:
+        login(client)
+        page = client.get("/").text
+    assert "DSPT is held in the LSE market but the data source lists it in US" in page

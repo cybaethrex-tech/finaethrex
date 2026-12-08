@@ -23,6 +23,7 @@ TABLES = {
     "run_failures",
     "markets",
     "holding_market_corrections",
+    "holding_market_issues",
     "schema_migrations",
 }
 

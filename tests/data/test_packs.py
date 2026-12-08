@@ -1,5 +1,6 @@
 """The pack builder: scores from the store, everything else from the provider."""
 
+import re
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -20,6 +21,7 @@ from finaethrex.risk import Position
 from finaethrex.screener import Bar, TradingCalendar
 from finaethrex.store import Store, connect, migrate
 from tests.data.helpers import HEADER, write_dir
+from tests.markets.helpers import add_third_market
 
 CALENDAR = TradingCalendar(())
 MARKETS = {"AAA": "LSE", "BBB": "LSE", "ZZZ": "LSE"}  # the holdings' stamped markets
@@ -210,12 +212,12 @@ def test_a_held_position_without_a_market_is_not_reviewed(store, provider):
 )
 def test_holding_markets_keeps_the_stored_market_else_the_listing(provider, stored, expected):
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
-    assert holding_markets(held, provider, stored) == ({"BBB": expected}, ())
+    assert holding_markets(held, provider, stored) == ({"BBB": expected}, (), {})
 
 
 def test_holding_markets_keeps_the_stored_market_of_a_symbol_not_listed(provider):
     held = [Position("GONE", 1, Decimal("1"), "GBP"), Position("LOST", 1, Decimal("1"), "GBP")]
-    markets, _ = holding_markets(held, provider, {"GONE": "LSE"})
+    markets, _, _ = holding_markets(held, provider, {"GONE": "LSE"})
     assert markets == {"GONE": "LSE", "LOST": None}
 
 
@@ -232,12 +234,16 @@ class Failing:
         raise DataError("manifest.json could not be read")
 
 
-def test_holding_markets_lets_a_real_data_failure_through(provider):
-    """Only "not in the data source" means not listed; any other failure fails the run
-    rather than leaving the holding unreviewed without a market."""
+def test_holding_markets_never_fails_on_a_data_failure(provider):
+    """One bad holding never fails the run (owner). A holding with its own market keeps
+    it; one with none is left without a market. Either way the error is noted."""
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
-    with pytest.raises(DataError, match="could not be read"):
-        holding_markets(held, Failing(provider), {"BBB": "LSE"})
+    markets, notes, issues = holding_markets(held, Failing(provider), {"BBB": "LSE"})
+    assert markets == {"BBB": "LSE"} and issues == {}
+    assert any("BBB" in n and "could not be read" in n for n in notes)
+    markets, notes, issues = holding_markets(held, Failing(provider), {})
+    assert markets == {"BBB": None}
+    assert any("BBB" in n and "could not be read" in n for n in notes)
 
 
 def test_an_unknown_symbol_is_its_own_data_error(provider):
@@ -246,39 +252,51 @@ def test_an_unknown_symbol_is_its_own_data_error(provider):
     assert issubclass(UnknownSymbol, DataError)  # callers that catch DataError still do
 
 
-def test_holding_markets_refuses_a_listing_in_another_market(provider):
+@pytest.mark.parametrize("source", ["stored", "bought"])
+def test_holding_markets_keeps_its_own_market_over_a_listing_elsewhere(
+    store, provider, monkeypatch, source
+):
+    """Stored, or bought through a proposal: the holding's own, checked market is kept;
+    the disagreement is a note and an Action needed issue naming the correction command."""
+    other = add_third_market(store.conn, monkeypatch)
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
-    with pytest.raises(DataError) as info:
-        holding_markets(held, provider, {"BBB": "US"})
-    text = str(info.value)
-    assert "BBB is held in the US market but the data source lists it in LSE" in text
-    assert "finaethrex-correct-market --db DB --symbol BBB --market" in text
-    assert "if the data source is wrong" in text and "takes precedence" in text
+    stored = {"BBB": other} if source == "stored" else {}
+    bought = {"BBB": other} if source == "bought" else {}
+    markets, notes, issues = holding_markets(held, provider, stored, bought=bought)
+    assert markets == {"BBB": other}
+    (note,) = notes
+    assert f"BBB is held in the {other} market but the data source lists it in LSE" in note
+    assert "finaethrex-correct-market --db DB --symbol BBB --market" in note
+    assert "if the data source is wrong" in note and "takes precedence" in note
+    assert issues == {"BBB": note}
 
 
 def test_a_correction_is_used_even_when_the_data_source_disagrees(provider):
     """Stored market right, data source wrong: the correction is authoritative, and the
     disagreement is kept visible as a run note."""
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
-    markets, notes = holding_markets(
+    markets, notes, issues = holding_markets(
         held, MarketSpy(provider), {"BBB": "LSE"}, corrections={"BBB": "LSE"}
     )
-    assert markets == {"BBB": "LSE"}
+    assert markets == {"BBB": "LSE"} and issues == {}  # put right by hand: a note only
     (note,) = notes
     assert "BBB" in note and "LSE" in note and "data source lists it in US" in note
 
 
 def test_holding_markets_applies_the_latest_correction_before_comparing(provider):
     held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
-    markets, notes = holding_markets(held, provider, {"BBB": "US"}, corrections={"BBB": "LSE"})
-    assert (markets, notes) == ({"BBB": "LSE"}, ())  # the source agrees: no note
+    result = holding_markets(held, provider, {"BBB": "US"}, corrections={"BBB": "LSE"})
+    assert result == ({"BBB": "LSE"}, (), {})  # the source agrees: no note
 
 
-def test_holding_markets_refuses_a_kept_market_that_does_not_fit(provider):
-    """Checked here, in the packs step, before any analyst call, not at the snapshot."""
+def test_holding_markets_drops_a_kept_market_that_does_not_fit(provider):
+    """Checked here, in the packs step, before any analyst call: the holding is left
+    without a market (not reviewed, listed), and nothing fails."""
     held = [Position("GONE", 1, Decimal("1"), "GBP")]
-    with pytest.raises(DataError, match=r"GONE.*must end in \.US.*finaethrex-correct-market"):
-        holding_markets(held, provider, {"GONE": "US"})
+    markets, notes, issues = holding_markets(held, provider, {"GONE": "US"})
+    assert markets == {"GONE": None}
+    assert re.search(r"GONE.*must end in \.US.*finaethrex-correct-market", issues["GONE"])
+    assert notes == (issues["GONE"],)
 
 
 def test_held_symbol_the_screener_selected_is_reviewed_once_under_its_row(store, provider):
@@ -367,27 +385,48 @@ def test_the_price_summary_uses_the_traded_prices_not_the_adjusted_close():
     assert s.change_1m == 0.25  # 12.50 / 10.00 - 1 on traded closes
 
 
-def test_a_screener_row_in_another_market_than_the_holding_is_refused_not_reviewed(store, provider):
-    """The run moves corrected symbols before the screen, so this cannot come from it;
-    a review in the wrong market would lose the sell, so it fails loudly instead."""
-    run = screened(store, ("AAA",))
+def test_a_screener_row_in_another_market_than_the_holding_skips_only_that_review(store, provider):
+    """The run moves held symbols to their own market before the screen, so this should
+    not happen; if it does, only that holding's review is skipped and reported."""
+    run = screened(store, ("AAA", "BBB"))
     held = [Position("AAA", 100, Decimal("9.00"), "GBP")]
-    with pytest.raises(DataError, match="screened in LSE but is held in EU"):
-        build_subjects(store, run.id, provider, AS_OF, held, markets={"AAA": "EU"}, clock=clock)
+    skipped = []
+    subjects = build_subjects(
+        store,
+        run.id,
+        provider,
+        AS_OF,
+        held,
+        markets={"AAA": "EU"},
+        clock=clock,
+        on_skip=lambda symbol, why: skipped.append((symbol, why)),
+    )
+    assert [(s.pack.symbol, s.mode) for s in subjects] == [("BBB", Mode.NEW)]
+    ((symbol, why),) = skipped
+    assert symbol == "AAA" and "screened in LSE but is held in EU" in why
 
 
-def test_apply_corrections_moves_a_corrected_symbol_and_notes_it(provider, monkeypatch):
-    from finaethrex.data import apply_corrections
+def test_apply_holding_markets_moves_a_held_symbol_and_never_fails(store, provider, monkeypatch):
+    from finaethrex.data import apply_holding_markets
 
+    other = add_third_market(store.conn, monkeypatch)
     universe = provider.universe(AS_OF)
-    with pytest.raises(DataError, match=r"must end in \.US"):
-        apply_corrections(universe, {"AAA": "US"})
-    moved, notes = apply_corrections(universe, {"AAA": "LSE"})
+    kept, notes = apply_holding_markets(universe, {"AAA": "US"})  # does not fit: not moved
+    assert kept == universe
+    assert any("AAA" in n and "must end in .US" in n for n in notes)
+    moved, notes = apply_holding_markets(universe, {"AAA": "LSE"})
     assert moved == universe and notes == ()  # already there: nothing to note
+    moved, notes = apply_holding_markets(universe, {"AAA": other})
+    assert {i.symbol: i.market for i in moved}["AAA"] == other
+    assert len(notes) == 1
 
 
 def test_a_holding_with_no_stored_market_takes_the_market_it_was_bought_in(provider):
     """Before the data source: GONE is unlisted, but its buy carried a checked market."""
     held = [Position("GONE", 1, Decimal("1"), "GBP")]
-    assert holding_markets(held, provider, {}, bought={"GONE": "LSE"}) == ({"GONE": "LSE"}, ())
+    assert holding_markets(held, provider, {}, bought={"GONE": "LSE"}) == (
+        {"GONE": "LSE"},
+        (),
+        {},
+    )
     assert holding_markets(held, provider, {})[0] == {"GONE": None}

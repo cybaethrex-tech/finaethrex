@@ -1382,16 +1382,57 @@ class Store:
         return {"currency": bought["currency"], "market": bought["market"]}
 
     def bought_markets(self) -> dict[str, str]:
-        """For each symbol ever bought (filled), the market of the proposal it was last
-        bought through, which the store checked when the proposal was written. A holding
-        takes its market from here before the data source (0012)."""
+        """For each symbol held through the fills ledger (bought more than sold), the
+        market of the proposal it was last bought through, which the store checked when
+        the proposal was written. A holding takes its market from here before the data
+        source (0012)."""
         rows = _rows(
             self.conn,
             "SELECT p.symbol, p.market FROM fills f JOIN orders o ON o.id = f.order_id"
             " JOIN proposals p ON p.id = o.proposal_id"
-            " WHERE f.side = 'buy' AND p.market IS NOT NULL ORDER BY f.id",
+            " WHERE f.side = 'buy' AND p.market IS NOT NULL"
+            " AND (SELECT sum(CASE g.side WHEN 'buy' THEN g.qty ELSE -g.qty END)"
+            "      FROM fills g JOIN orders go ON go.id = g.order_id"
+            "      JOIN proposals gp ON gp.id = go.proposal_id WHERE gp.symbol = p.symbol) > 0"
+            " ORDER BY f.id",
         )
         return {r["symbol"]: r["market"] for r in rows}
+
+    def add_holding_market_issue(
+        self, run_id: int, symbol: str, detail: str, noted_at: datetime
+    ) -> None:
+        """A holding whose market needs the owner's attention, noted by a run (0012):
+        Home lists those of the run that wrote the latest snapshot."""
+        if not isinstance(detail, str) or not detail.strip():
+            raise StoreError("a holding market issue needs a detail")
+        self._insert(
+            "holding_market_issues",
+            {
+                "run_id": _int(run_id, "run_id"),
+                "symbol": symbol,
+                "detail": detail.strip(),
+                "noted_at": self._encode(encode_ts, noted_at, "noted_at"),
+            },
+        )
+
+    def latest_holding_market_issues(self) -> dict[str, str]:
+        """The holding market issues of the latest run that took a snapshot (the run
+        whose markets the account now carries)."""
+        row = _row(
+            self.conn,
+            "SELECT run_id FROM account_snapshots WHERE run_id IS NOT NULL"
+            " ORDER BY taken_at DESC, id DESC LIMIT 1",
+        )
+        return {} if row is None else self.holding_market_issues(row["run_id"])
+
+    def holding_market_issues(self, run_id: int) -> dict[str, str]:
+        """The run's holding market issues, by symbol (the last noted for each)."""
+        rows = _rows(
+            self.conn,
+            "SELECT symbol, detail FROM holding_market_issues WHERE run_id = ? ORDER BY id",
+            (_int(run_id, "run_id"),),
+        )
+        return {r["symbol"]: r["detail"] for r in rows}
 
     def get_market_corrections(self, symbol: str) -> tuple[MarketCorrection, ...]:
         """A symbol's corrections, in the order they were entered."""

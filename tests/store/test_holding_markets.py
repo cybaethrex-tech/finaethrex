@@ -474,3 +474,19 @@ def test_the_latest_correction_is_the_last_entered_not_the_latest_timestamp(stor
     second = store.add_market_correction("XYZ", "LSE", reason="b", who="w", corrected_at=at(40))
     assert second.old_market == other
     assert store.market_corrections() == {"XYZ": "LSE"}
+
+
+# holding market issues: what Home lists under Action needed ------------------------------
+
+
+def test_a_runs_holding_market_issues_are_kept_append_only(store):
+    run = store.start_run(at(0))
+    assert store.holding_market_issues(run.id) == {}
+    store.add_holding_market_issue(run.id, "XYZ", "XYZ is held in A but listed in B", at(1))
+    assert store.holding_market_issues(run.id) == {"XYZ": "XYZ is held in A but listed in B"}
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        store.conn.execute("UPDATE holding_market_issues SET detail = 'x'")
+    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+        store.conn.execute("DELETE FROM holding_market_issues")
+    with pytest.raises(StoreError):
+        store.add_holding_market_issue(run.id, "XYZ", "  ", at(2))

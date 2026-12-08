@@ -31,13 +31,15 @@ WHEN NEW.intent = 'exit' AND EXISTS (
            OR json_extract(j.value, '$.currency') IS NOT NEW.currency))
 BEGIN SELECT RAISE(ABORT, 'proposals: an exit takes its market and currency from the holding'); END;
 
--- Corrections. A stored holding market is kept from run to run, and a data source that
--- lists the holding in another market fails the run. Snapshots are append-only, so the
+-- Corrections. A stored holding market is kept from run to run, even when the data
+-- source lists the holding in another market (noted, and listed under Action needed;
+-- see holding_market_issues below). Snapshots are append-only, so the
 -- way to put a wrong stored market right is a correction: one row per change, with the
 -- old and new market, the reason and who made it (finaethrex-correct-market). The next
 -- run uses the latest correction for a symbol (the last entered, by id, whatever its
--- timestamp) even over a data source that disagrees, and stamps the new snapshot with it. The new market must be in the markets
--- table and fit the symbol and the holding's currency, by the same rule as 0011.
+-- timestamp) even over a data source that disagrees, and stamps the new snapshot with
+-- it. The new market must be in the markets table and fit the symbol and the holding's
+-- currency, by the same rule as 0011.
 
 CREATE TABLE holding_market_corrections (
     id            INTEGER PRIMARY KEY,
@@ -73,3 +75,25 @@ BEGIN SELECT RAISE(ABORT, 'holding_market_corrections: append-only, UPDATE is no
 
 CREATE TRIGGER holding_market_corrections_no_delete BEFORE DELETE ON holding_market_corrections
 BEGIN SELECT RAISE(ABORT, 'holding_market_corrections: append-only, DELETE is not allowed'); END;
+
+-- Holding market issues. One bad holding never fails a run (owner): a holding whose own
+-- market the data source disputes, whose recorded market does not fit it, or whose
+-- review had to be skipped is noted here by the run, one row per holding, and Home lists
+-- those of the run that wrote the latest snapshot under Action needed.
+
+CREATE TABLE holding_market_issues (
+    id        INTEGER PRIMARY KEY,
+    run_id    INTEGER NOT NULL REFERENCES runs (id),
+    symbol    TEXT NOT NULL CHECK (typeof(symbol) = 'text' AND length(symbol) > 0),
+    detail    TEXT NOT NULL CHECK (typeof(detail) = 'text' AND length(trim(detail)) > 0),
+    noted_at  TEXT NOT NULL CHECK (typeof(noted_at) = 'text' AND noted_at GLOB
+              '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9]+00:00')
+);
+
+CREATE INDEX holding_market_issues_run ON holding_market_issues (run_id, id);
+
+CREATE TRIGGER holding_market_issues_no_update BEFORE UPDATE ON holding_market_issues
+BEGIN SELECT RAISE(ABORT, 'holding_market_issues: append-only, UPDATE is not allowed'); END;
+
+CREATE TRIGGER holding_market_issues_no_delete BEFORE DELETE ON holding_market_issues
+BEGIN SELECT RAISE(ABORT, 'holding_market_issues: append-only, DELETE is not allowed'); END;
