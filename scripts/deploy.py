@@ -61,13 +61,12 @@ SERVICE_USER = "finaethrex"
 PORT = 8000
 UPLOADS = "finaethrex-upload"  # in the SSH user's home on the server
 DEFAULT_KEEP = 3
+DEFAULT_HEALTH_WAIT = 60  # seconds the check waits for the service to answer
 REPO = Path(__file__).resolve().parents[1]
 DEFAULT_WORK = REPO / "deploy-work"  # gitignored
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 q = shlex.quote
 
-# Run on the server as the service user with the system python, read-only:
-# "<migration> <runs>".
 # Run as root on a file with no -wal (a backup, a fresh copy): "ok|damaged <migration>
 # <runs>"; exit 1 unless whole. immutable=1 opens it without creating side files.
 CHECK = (
@@ -81,6 +80,8 @@ STOP = (
     f"systemctl stop {SERVICE} && ! systemctl is-active -q {SERVICE}"
     ' || { echo "stop failed: nothing moved"; exit 1; }'
 )
+# Run on the server as the service user with the system python, read-only:
+# "<migration> <runs>".
 DB_INFO = (
     'import sqlite3, sys; c = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True); '
     'print(c.execute("select max(version) from schema_migrations").fetchone()[0], '
@@ -113,24 +114,31 @@ class SshRemote:
         self.options = ["-i", key, "-o", "BatchMode=yes"]
 
     def run(self, command: str, *, check: bool = True, dry_output: str = "") -> Result:
-        done = subprocess.run(
-            ["ssh", *self.options, self.target, command],
-            capture_output=True,
-            text=True,
-            timeout=1800,
-        )
-        result = Result(done.returncode, done.stdout, done.stderr)
+        try:
+            done = subprocess.run(
+                ["ssh", *self.options, self.target, command],
+                capture_output=True,
+                text=True,
+                timeout=1800,
+            )
+            result = Result(done.returncode, done.stdout, done.stderr)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            # as ssh reports a lost connection, so every caller handles it the same way
+            result = Result(255, "", f"ssh did not finish: {exc}")
         if check and result.code != 0:
             raise DeployError(f"failed ({result.code}): {command}\n{result.err.strip()}")
         return result
 
     def put(self, local: Path, remote: str) -> None:
-        done = subprocess.run(
-            ["scp", "-q", *self.options, str(local), f"{self.target}:{remote}"],
-            capture_output=True,
-            text=True,
-            timeout=1800,
-        )
+        try:
+            done = subprocess.run(
+                ["scp", "-q", *self.options, str(local), f"{self.target}:{remote}"],
+                capture_output=True,
+                text=True,
+                timeout=1800,
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise DeployError(f"upload of {local} failed: {exc}") from exc
         if done.returncode != 0:
             raise DeployError(f"upload of {local} failed: {done.stderr.strip()}")
 
@@ -237,11 +245,15 @@ def resolve_commit(commit: str) -> str:
         raise DeployError(f"{commit!r} is not a commit here: {exc.stderr.strip()}") from exc
 
 
-def is_merged(sha: str) -> bool:
+def fetch_main() -> None:
+    """Bring origin/main up to date, before a commit is resolved or checked against it."""
     try:
         git("fetch", "-q", "origin", "main")
     except subprocess.CalledProcessError as exc:
         raise DeployError(f"git fetch origin main failed: {exc.stderr.strip()}") from exc
+
+
+def is_merged(sha: str) -> bool:
     done = subprocess.run(
         ["git", "-C", str(REPO), "merge-base", "--is-ancestor", sha, "origin/main"]
     )
@@ -598,7 +610,8 @@ class Deployer:
             )
         raise DeployError(
             f"deploy failed: {cause}\n{current} DID NOT COME BACK: see journalctl -u finaethrex"
-            f"; database untouched.\n{steps}"
+            f"; database untouched (at migration {version}, which {current} knows), so there"
+            " is nothing to restore."
         )
 
     def rollback(self) -> None:
@@ -628,19 +641,48 @@ class Deployer:
             if not self.healthy(previous):
                 raise DeployError(f"{previous} is not healthy")
         except DeployError as exc:
-            # Not back to `current`: the database may be older than it expects (a backup was
-            # put back for this rollback), and starting it would migrate that copy again.
-            stopped = not self.run(root(STOP), check=False).code
-            raise DeployError(
-                f"rollback failed: {exc}\n{APP} -> {previous}; "
-                + (
-                    "the service is stopped and left stopped. See journalctl -u finaethrex and "
-                    "`status` before starting anything."
-                    if stopped
-                    else "THE SERVICE COULD NOT BE STOPPED. See journalctl -u finaethrex."
-                )
-            ) from exc
+            self.rollback_failed(current, previous, exc)
         self.say(f"DONE: {previous} is live; {current} is kept as the previous release")
+
+    def rollback_failed(self, current: str, previous: str, cause: Exception) -> None:
+        """``previous`` failed its check after the switch. Stop, then go back to
+        ``current`` only if the database is at the migration it was running on (its newest);
+        if a backup was put back for this rollback, ``current`` would migrate it again,
+        so the service is left stopped."""
+        head = f"rollback failed: {cause}\n"
+        if self.run(root(STOP), check=False).code:
+            raise DeployError(
+                f"{head}{APP} -> {previous}; THE SERVICE COULD NOT BE STOPPED. "
+                "See journalctl -u finaethrex and `status`."
+            )
+        version = self.db_migration()
+        try:
+            expected = self.release_migrations(current)
+        except DeployError:
+            expected = None
+        if version is None or version != expected:
+            state = "could not be read" if version is None else f"is at migration {version}"
+            raise DeployError(
+                f"{head}{APP} -> {previous}; the service is stopped and left stopped: the "
+                f"database {state} and {current} runs on {expected}, so starting it is not "
+                "safe either. See journalctl -u finaethrex and `status`."
+            )
+        self.say(f"  the database is at migration {version}: switching back to {current}")
+        try:
+            self.switch(current, previous)
+            self.run(root(f"systemctl start {SERVICE}"))
+            back = self.healthy(current)
+            problem = "it is not healthy"
+        except DeployError as exc:
+            back, problem = False, str(exc)
+        if back:
+            raise DeployError(f"{head}{current} is live again; database untouched")
+        stopped = not self.run(root(STOP), check=False).code
+        raise DeployError(
+            f"{head}switched back, but {current} did not come up either ({problem}); "
+            + ("the service is left stopped." if stopped else "THE SERVICE COULD NOT BE STOPPED.")
+            + " See journalctl -u finaethrex and `status`."
+        )
 
     def convert(self, sha: str, listing: Path, digest: str) -> None:
         release = f"{RELEASES}/{sha}"
@@ -737,6 +779,12 @@ def main(argv: list[str] | None = None, remote: Remote | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="print, run nothing")
     parser.add_argument("--keep", type=int, default=DEFAULT_KEEP, help="releases to keep")
     parser.add_argument("--work", type=Path, default=DEFAULT_WORK, help="local work folder")
+    parser.add_argument(
+        "--health-wait",
+        type=int,
+        default=DEFAULT_HEALTH_WAIT,
+        help=f"seconds to wait for the service to answer (default {DEFAULT_HEALTH_WAIT})",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     code = commands.add_parser("code", help="install and switch to a commit")
     code.add_argument("--commit", required=True)
@@ -750,8 +798,15 @@ def main(argv: list[str] | None = None, remote: Remote | None = None) -> int:
     if remote is None:
         remote = DryRun() if args.dry_run else SshRemote(args.host, args.key, args.user)
     try:
-        deployer = Deployer(remote, dry_run=args.dry_run, keep=args.keep)
+        deployer = Deployer(
+            remote,
+            dry_run=args.dry_run,
+            keep=args.keep,
+            health_tries=max(1, args.health_wait // 2),
+        )
         if args.command in ("code", "convert"):
+            if args.command == "code" and (not args.allow_unmerged or "origin/" in args.commit):
+                fetch_main()
             sha = resolve_commit(args.commit)
             if args.command == "code" and not args.allow_unmerged and not is_merged(sha):
                 raise DeployError(f"{sha} is not on origin/main (--allow-unmerged to deploy it)")

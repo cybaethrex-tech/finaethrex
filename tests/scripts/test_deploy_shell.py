@@ -574,13 +574,60 @@ def test_the_put_back_of_an_older_backup_says_starting_will_migrate_it(server, t
     assert server.last_systemctl().startswith("is-active")  # stopped, not started
 
 
-def test_the_put_back_after_a_failed_deploy_disables_and_says_rollback(server, tmp_path):
+def _record(server, backup: str) -> None:
+    """The live release's .deploy.json, as the tool writes it (paths as the shell sees them)."""
     release = Path(os.readlink(server.base / "app"))
-    record = {"sha": "x", "previous": "y", "backup": "b", "migration": MIGRATIONS - 1}
+    local = backup.replace("/opt/finaethrex", str(server.base))
+    record = {"sha": "x", "previous": "y", "backup": local, "migration": MIGRATIONS - 1}
     (release / ".deploy.json").write_text(json.dumps(record) + "\n")
-    done = _run(server, _filled(server, "put-back", T="", BACKUP=_older_backup(server)))
+
+
+def test_the_put_back_after_a_failed_deploy_disables_and_says_rollback(server, tmp_path):
+    backup = _older_backup(server)
+    _record(server, backup)
+    done = _run(server, _filled(server, "put-back", T="", BACKUP=backup))
     assert done.code == 0, done.out + done.err
     assert "rollback" in done.out and server.last_systemctl() == "disable -q finaethrex"
+
+
+def test_the_put_back_matches_the_deploy_record_by_backup_path(server, tmp_path):
+    _record(server, "/opt/finaethrex/backups/deploy/another.db")  # same migration, other file
+    done = _run(server, _filled(server, "put-back", T="", BACKUP=_older_backup(server)))
+    assert done.code == 0, done.out + done.err
+    assert "migrates this database" in done.out and "rollback" not in done.out
+
+
+def test_the_put_back_of_a_prev_set_ignores_the_deploy_record(server, tmp_path):
+    values = _uploads(server, tmp_path, STAMP)
+    values["MIGRATION"] = str(MIGRATIONS)
+    assert _run(server, _filled(server, "replace", T=STAMP, **values)).code == 0
+    _record(server, "")
+    done = _run(server, _filled(server, "put-back", T=STAMP, BACKUP=""))
+    assert done.code == 0, done.out + done.err
+    assert "disable" not in server.log.read_text().split("stop finaethrex")[-1]
+
+
+def test_the_put_back_refuses_a_prev_file_without_its_wal_beside_a_live_wal(server, tmp_path):
+    values = _uploads(server, tmp_path, STAMP)
+    assert _run(server, _filled(server, "replace", T=STAMP, **values)).code == 0
+    data = server.base / "data"
+    (data / f"finaethrex.db.prev-{STAMP}-wal").unlink(missing_ok=True)
+    (data / "finaethrex.db-wal").write_bytes(b"")
+    live = _sums(server)
+    done = _run(server, _filled(server, "put-back", T=STAMP, BACKUP=""))
+    assert done.code != 0 and "nothing moved" in done.out
+    assert _sums(server) == live and not list(data.glob("*.failed-*"))
+
+
+def test_the_replace_stops_if_the_backup_does_not_say_backup_ok(server, tmp_path):
+    values = _uploads(server, tmp_path, STAMP)
+    release = Path(os.readlink(server.base / "app"))
+    fake = release / ".venv/bin/finaethrex-backup"
+    fake.write_text("#!/bin/sh\necho 'something else'\n")
+    live = _sums(server)
+    done = _run(server, _filled(server, "replace", T=STAMP, **values))
+    assert done.code != 0 and "nothing changed" in done.out
+    assert _sums(server) == live and "stop" not in server.log.read_text()
 
 
 def test_the_put_back_refuses_a_replacement_with_no_migration_number(server, tmp_path):

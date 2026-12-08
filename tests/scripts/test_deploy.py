@@ -365,8 +365,29 @@ def test_rollback_refuses_a_database_that_cannot_be_read():
     assert not server.has("app.new")
 
 
-def test_an_unhealthy_rollback_stops_and_leaves_the_service_stopped():
+def test_an_unhealthy_rollback_switches_back_when_current_can_run_on_the_database():
+    server = FakeServer()  # the database is at 12, the newest migration A has
+    server.health[B] = ("failed", "000")
+    with pytest.raises(deploy.DeployError, match=f"{A} is live again; database untouched"):
+        deployer(server).rollback()
+    assert server.links == {deploy.APP: A, deploy.PREVIOUS: B}
+    s = server.index
+    probe = max(i for i, c in enumerate(server.commands) if "schema_migrations" in c)
+    assert s("systemctl restart") < s("systemctl stop") < probe < s("systemctl start")
+
+
+def test_an_unhealthy_switch_back_after_a_rollback_is_stopped():
     server = FakeServer()
+    server.health[B] = ("failed", "000")
+    server.health[A] = ("failed", "000")
+    with pytest.raises(deploy.DeployError, match="did not come up either.*left stopped"):
+        deployer(server).rollback()
+    assert server.commands[-1].count("systemctl stop") == 1
+
+
+def test_an_unhealthy_rollback_on_a_database_current_does_not_expect_stays_stopped():
+    server = FakeServer(migration=11)  # a backup was put back; A would migrate it again
+    server.migrations[B] = 11
     server.health[B] = ("failed", "000")
     with pytest.raises(deploy.DeployError, match="left stopped"):
         deployer(server).rollback()
@@ -560,7 +581,7 @@ def test_after_a_migration_the_service_stays_stopped():
     assert not any("systemctl start" in c or "restart" in c for c in server.commands[stop:])
 
 
-@pytest.mark.parametrize("path", ["migrated", "unreadable", "switch back fails", "not back"])
+@pytest.mark.parametrize("path", ["migrated", "unreadable", "switch back fails"])
 def test_every_failure_after_the_switch_names_the_backup_and_the_steps(path):
     server = FakeServer(migration=11 if path == "migrated" else 12)
     if path == "migrated":
@@ -648,13 +669,10 @@ def test_status_shows_the_live_release_newest_migration():
     assert f"app -> {A} (newest migration 12)" in said
 
 
-def test_merged_is_checked_against_a_fresh_origin_main(monkeypatch):
+def test_fetch_main_fetches_origin_main(monkeypatch):
     calls = []
     monkeypatch.setattr(deploy, "git", lambda *a: calls.append(a) or "")
-    monkeypatch.setattr(
-        deploy.subprocess, "run", lambda *a, **k: deploy.subprocess.CompletedProcess(a, 0)
-    )
-    assert deploy.is_merged(NEW)
+    deploy.fetch_main()
     assert calls == [("fetch", "-q", "origin", "main")]
 
 
@@ -723,3 +741,51 @@ def test_the_printed_steps_disable_the_service_and_say_to_enable_it_after_rollba
     assert script.index("is-active") < script.index("systemctl disable -q finaethrex")
     assert script.index("systemctl disable") < script.index("mv -T")
     assert printed.index("rollback") < printed.index("sudo systemctl enable finaethrex")
+
+
+# review of #62 (ba24664) ----------------------------------------------------------------
+
+
+def test_did_not_come_back_does_not_send_anyone_to_restore():
+    server = FakeServer()
+    server.health[NEW] = ("failed", "000")
+    server.health[A] = ("failed", "000")
+    with pytest.raises(deploy.DeployError, match="DID NOT COME BACK") as raised:
+        code(server)
+    assert "sudo bash -c" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "error", [deploy.subprocess.TimeoutExpired("ssh", 1800), OSError("no ssh binary")]
+)
+def test_ssh_timeouts_and_os_errors_become_deploy_errors(monkeypatch, error):
+    def run(*a, **k):
+        raise error
+
+    monkeypatch.setattr(deploy.subprocess, "run", run)
+    remote = deploy.SshRemote("h", "k", "u")
+    with pytest.raises(deploy.DeployError):
+        remote.run("true")
+    assert remote.run("true", check=False).code == 255
+    with pytest.raises(deploy.DeployError):
+        remote.put(Path("x"), "y")
+
+
+def test_origin_main_is_fetched_before_the_commit_is_resolved(monkeypatch, tmp_path):
+    order = []
+    monkeypatch.setattr(deploy, "fetch_main", lambda: order.append("fetch"))
+    monkeypatch.setattr(deploy, "resolve_commit", lambda c: order.append("resolve") or NEW)
+    monkeypatch.setattr(deploy, "is_merged", lambda sha: order.append("merged") or True)
+    monkeypatch.setattr(deploy.Deployer, "code", lambda *a: None)
+    argv = ["--host", "h", "--key", "k", "--dry-run", "--work", str(tmp_path / "w")]
+    assert deploy.main([*argv, "code", "--commit", "origin/main"]) == 0
+    assert order == ["fetch", "resolve", "merged"]
+
+
+def test_the_health_wait_can_be_set(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(deploy.Deployer, "status", lambda self: seen.append(self.health_tries))
+    argv = ["--host", "h", "--key", "k", "--dry-run"]
+    assert deploy.main([*argv, "status"]) == 0
+    assert deploy.main([*argv, "--health-wait", "300", "status"]) == 0
+    assert seen == [30, 150]
