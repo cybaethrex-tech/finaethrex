@@ -108,9 +108,11 @@ class ScreenerConfig:
                 bound = f">= {low}" if high is None else f"in {low}..{high}"
                 errors.append(f"{name} must be {bound}, got {value}")
 
+        before = len(errors)
         need_int(self, "top_n", 1)
         need_int(self, "min_per_market", 0)
-        if not errors and self.min_per_market * len(MARKETS) > self.top_n:
+        counts_valid = len(errors) == before  # both are integers in range
+        if counts_valid and self.min_per_market * len(MARKETS) > self.top_n:
             errors.append(
                 f"min_per_market {self.min_per_market} for each of {len(MARKETS)} markets "
                 f"is more than top_n {self.top_n}"

@@ -129,6 +129,13 @@ def test_every_problem_is_reported_at_once():
     assert "top_n" in str(info.value) and "score_precision" in str(info.value)
 
 
+def test_the_minimum_per_market_is_reported_alongside_unrelated_errors():
+    with pytest.raises(ScreenerConfigError) as info:
+        config(base_currency="gbp", min_per_market=3)
+    assert "3-letter code" in str(info.value)
+    assert "min_per_market 3 for each of 2 markets is more than top_n 5" in str(info.value)
+
+
 def test_config_hash_is_stable_and_sensitive():
     c = config()
     assert c.config_hash() == load_config(CONFIG).config_hash()
