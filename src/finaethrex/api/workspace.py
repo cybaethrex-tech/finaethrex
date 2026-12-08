@@ -16,9 +16,10 @@ from decimal import Decimal
 from typing import Any
 
 from finaethrex.account import AccountProvider, AccountUnavailable
-from finaethrex.api import charts, queries
+from finaethrex.api import charts, holdings, queries
 from finaethrex.api import format as fmt
 from finaethrex.api.equity import EquityNote, equity_note, uncounted
+from finaethrex.api.listing import UNKNOWN, Listing
 from finaethrex.data import DataError, DataProvider
 from finaethrex.risk import Decision, RiskLimits
 from finaethrex.store import AccountSnapshot, FillSide, Run, RunStatus, Store
@@ -550,6 +551,10 @@ def _count(value: int) -> str:
     return f"{value:,}"
 
 
+def _no_listing(_symbol: str) -> Listing:
+    return UNKNOWN  # the meter needs no countries
+
+
 def meters(
     snapshot: AccountSnapshot | None,
     limits: RiskLimits,
@@ -607,12 +612,9 @@ def meters(
                 connector="minimum",
             )
         )
-        counted = [
-            p.last_price * p.qty
-            for p in snapshot.positions
-            if not p.stale and p.currency == snapshot.currency
-        ]
-        largest = max(counted, default=Decimal(0)) / equity * HUNDRED
+        # Each holding valued as the holdings card and the Allocation chart value it:
+        # the gate's own figure, a foreign one at its rate (display only).
+        largest = holdings.largest_share(holdings.measure(state, limits, _no_listing, now))
         if limits.max_position_pct > 0:
             ratio = largest / limits.max_position_pct
         else:  # a zero limit (no positions allowed): any holding fills the bar

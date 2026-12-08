@@ -12,7 +12,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from finaethrex.api import charts, heatmap, movers, queries, workspace
+from finaethrex.api import charts, heatmap, holdings, movers, queries, workspace
 from finaethrex.api.equity import EquityNote, equity_note
 from finaethrex.api.listing import LISTINGS, UNKNOWN, Listing
 from finaethrex.api.reasons import plain
@@ -789,9 +789,6 @@ class Portfolio:
     loss_reason: str | None
     loss_pct: Decimal | None
     curve: charts.Frame
-    # Counted holdings in another currency: not in the allocation chart, whose shares
-    # are of the equity in the account's currency.
-    not_charted: tuple[workspace.PositionRow, ...] = ()
 
 
 def snapshots(store: Store) -> list:
@@ -817,24 +814,21 @@ def portfolio(
     sort: str = "symbol",
     direction: str = "asc",
     today: date | None = None,
+    spread: holdings.Breakdown | None = None,
 ) -> Portfolio:
+    """``spread``: the holdings card's breakdown (api/holdings.py). The Allocation chart
+    is drawn from it, so both value every holding alike, at the gate's own figures."""
     snapshot = store.latest_snapshot()
     rows = workspace.position_rows(store, snapshot, provider)
     if today is not None:
         rows = workspace.with_trends(rows, provider, today)
     rows, sort, direction = workspace.sort_rows(rows, workspace.SORT_KEYS, sort, direction)
     note = equity_note(snapshot)
-    alloc = None
+    alloc = None if spread is None else holdings.allocation(spread)
     loss = reason = pct = None
-    not_charted: tuple[workspace.PositionRow, ...] = ()
     if snapshot is not None:
         base = snapshot.currency
         counted_rows = [r for r in rows if r.kind == "counted"]
-        # A holding counted at an exchange rate is valued in its own currency here: it
-        # is not drawn as a share of the equity, which is in the account's currency.
-        charted = [(r.symbol, r.value) for r in counted_rows if r.currency == base]
-        not_charted = tuple(r for r in counted_rows if r.currency != base)
-        alloc = charts.allocation(charted, snapshot.cash, snapshot.equity, base)
         if not counted_rows:
             loss, reason = Decimal(0), None
         elif any(r.stop is None for r in counted_rows):
@@ -862,7 +856,6 @@ def portfolio(
         reason,
         pct,
         charts.equity_curve(points, currency),
-        not_charted,
     )
 
 

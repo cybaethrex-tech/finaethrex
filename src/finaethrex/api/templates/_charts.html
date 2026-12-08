@@ -161,6 +161,7 @@
   <p>The shade changes at each figure printed under the scale; a change of exactly that size takes the stronger shade. Every tile's change is written with its sign.</p>
 </div>
 {% endif %}
+{% for text, cls in h.sizes_notes %}<p class="chart-note{% if cls %} {{ cls }}{% endif %}">{{ text }}</p>{% endfor %}
 {% for reason, syms in h.left_out %}<p class="chart-note">Not in the map: {{ syms | join(", ") }}: {{ reason }}.</p>{% endfor %}
 {%- endmacro %}
 

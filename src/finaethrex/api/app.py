@@ -678,8 +678,8 @@ def create_app(
     async def portfolio(request: Request, sort: str = "symbol", dir: str = "asc"):
         now = deps.clock.now()
         with lock:
-            view = pages.portfolio(deps.store, data_source(), sort, dir, now.date())
             spread = holdings.breakdown(deps.account, deps.limits, listings, now)
+            view = pages.portfolio(deps.store, data_source(), sort, dir, now.date(), spread)
         return render(request, "portfolio.html", title="Portfolio", portfolio=view, holdings=spread)
 
     @app.get("/performance")

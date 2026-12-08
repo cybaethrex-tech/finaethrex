@@ -652,3 +652,85 @@ def test_the_card_has_no_name_when_the_company_has_none():
 def test_the_legend_explanation_is_read_by_screen_readers(page):
     text = card(page())
     assert re.search(r'aria-hidden="true">.*?</ol>\s*</div>\s*<p>The shade changes', text, re.S)
+
+
+# the line under the maps: tile sizes and the oldest market value drawn
+
+
+def dated(symbol, published, listing=UK, currency="GBP", cap="1000000000"):
+    e = company(symbol, listing, currency, cap)
+    return heatmap.Entry(e.symbol, e.name, e.listing, e.currency, e.bars,
+                         (D(cap), date.fromisoformat(published)))  # fmt: skip
+
+
+SIZES = "Tile sizes use each company's latest published market value"
+
+
+def test_the_sizes_line_names_the_oldest_market_value_in_one_map():
+    h = heatmap.build(
+        [dated("A", "2026-08-01"), dated("B", "2024-12-03"), dated("C", "2026-09-01")],
+        AS_OF,
+        "day",
+    )
+    assert h.sizes_notes == ((f"{SIZES}; the oldest is from 3 Dec 2024 (B).", ""),)
+
+
+def test_the_sizes_line_takes_the_oldest_across_several_maps():
+    h = heatmap.build(
+        [
+            dated("A", "2026-08-01"),
+            dated("C", "2026-03-01", currency="USD"),
+            dated("BRK.B.US", "2024-12-03", US, "USD"),
+            dated("D.US", "2026-09-01", US, "USD"),
+        ],
+        AS_OF,
+        "day",
+    )
+    assert len(h.groups) == 3
+    assert h.sizes_notes == ((f"{SIZES}; the oldest is from 3 Dec 2024 (BRK.B.US).", ""),)
+
+
+def test_the_sizes_line_names_every_company_tied_for_the_oldest_up_to_three():
+    same = [dated(s, "2026-01-29") for s in ("E", "B", "D", "A", "C")]
+    h = heatmap.build([dated("Z", "2026-08-01"), *same[:2]], AS_OF, "day")
+    assert h.sizes_notes[0][0] == f"{SIZES}; the oldest are from 29 Jan 2026 (B and E)."
+    h = heatmap.build([dated("Z", "2026-08-01"), *same], AS_OF, "day")
+    assert h.sizes_notes[0][0] == (
+        f"{SIZES}; the oldest are from 29 Jan 2026 (A, B, C and 2 others)."
+    )
+
+
+def test_the_sizes_line_counts_only_tiles_drawn_in_each_drawing():
+    """A tile too small for a drawing is not drawn there, so its date is not the oldest
+    of that drawing: each drawing then has its own line, shown with it."""
+    big = [dated(f"B{i}", "2026-08-01", cap="1000000000000") for i in range(3)]
+    tiny = dated("TINY", "2020-01-02", cap="1000")
+    left = dated("NOCAP", "2026-08-01")
+    left = heatmap.Entry(left.symbol, left.name, left.listing, left.currency, left.bars, None)
+    h = heatmap.build([*big, tiny, left], AS_OF, "day")
+    assert h.sizes_notes == ((f"{SIZES}; the oldest are from 1 Aug 2026 (B0, B1 and B2).", ""),)
+
+
+def test_the_sizes_line_differs_per_drawing_when_their_tiles_do():
+    big = [dated(f"B{i}", "2026-08-01", cap="1000000000000") for i in range(40)]
+    small = dated("SMALL", "2025-05-05", cap="35000000000")  # drawn wide, not narrow
+    h = heatmap.build([*big, small], AS_OF, "day")
+    g = h.groups[0]
+    assert "SMALL" in [t.symbol for t in g.wide.tiles]
+    assert "SMALL" not in [t.symbol for t in g.narrow.tiles]
+    assert h.sizes_notes == (
+        (f"{SIZES}; the oldest is from 5 May 2025 (SMALL).", "heat-wide"),
+        (f"{SIZES}; the oldest are from 1 Aug 2026 (B0, B1, B10 and 37 others).", "heat-narrow"),
+    )
+
+
+def test_no_sizes_line_without_tiles(page):
+    assert heatmap.build([], AS_OF, "day").sizes_notes == ()
+    assert heatmap.build([company("A")], None, "day").sizes_notes == ()
+    assert heatmap.build([company("NOCAP", cap=None)], AS_OF, "day").sizes_notes == ()
+
+
+def test_the_page_shows_the_sizes_line_under_the_maps(page):
+    shown = html.unescape(card(page()))
+    # ACME 1 Aug 2026 is the oldest of the market values drawn (FUND)
+    assert f"{SIZES}; the oldest is from 1 Aug 2026 (ACME)." in shown

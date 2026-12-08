@@ -214,6 +214,7 @@ class Tile:
     name: str  # the detail card shown on hover or focus (app.js): the company ("" unnamed),
     value: str  # its market value (the currency as compact_money shows it) and date,
     move: str  # and the period of its change ("over the last trading day to ...")
+    published: date  # the day its market value (its size) was published
 
 
 @dataclass(frozen=True)
@@ -272,6 +273,41 @@ class Heatmap:
 
     def period_text(self, end: date) -> str:
         return period_text(self.period, end)
+
+    @property
+    def sizes_notes(self) -> tuple[tuple[str, str], ...]:
+        """The line under the maps: what sizes the tiles, and the oldest market value
+        among the tiles drawn, with its company: (text, the drawing's class). Once when
+        the wide and the phone's drawings agree; else one each, shown with its drawing.
+        None without a tile."""
+        wide = sizes_note([t for g in self.groups for t in g.wide.tiles])
+        narrow = sizes_note([t for g in self.groups for t in g.narrow.tiles])
+        if wide == narrow:
+            return () if wide is None else ((wide, ""),)
+        return tuple((n, cls) for n, cls in ((wide, "heat-wide"), (narrow, "heat-narrow")) if n)
+
+
+NAMED = 3  # companies tied for the oldest market value named before "and N others"
+
+
+def sizes_note(tiles: Sequence[Tile]) -> str | None:
+    """ "Tile sizes use each company's latest published market value; the oldest is
+    from 3 Dec 2024 (BRK.B.US)." None without a tile."""
+    if not tiles:
+        return None
+    oldest = min(t.published for t in tiles)
+    syms = sorted({t.symbol for t in tiles if t.published == oldest})
+    if len(syms) > NAMED:
+        who = f"{', '.join(syms[:NAMED])} and {len(syms) - NAMED} others"
+    elif len(syms) > 1:
+        who = f"{', '.join(syms[:-1])} and {syms[-1]}"
+    else:
+        who = syms[0]
+    verb = "is" if len(syms) == 1 else "are"
+    return (
+        "Tile sizes use each company's latest published market value; the oldest "
+        f"{verb} from {fmt.day(oldest)} ({who})."
+    )
 
 
 def period_text(period: str, end: date) -> str:
@@ -337,7 +373,7 @@ def _layout(group: list, width: int, height: int, top: int, cur: str, period: st
         tiles.append(Tile(e.symbol, shown(e), x, y, w, h, band(pct, period), text, label,
                           size, small, sym_y, round(sym_y + size * 0.75 + small / 2, 2),
                           e.name or "", f"{value} · published {fmt.day(e.cap[1])}",
-                          f"over {span} to {fmt.day(end)}"))  # fmt: skip
+                          f"over {span} to {fmt.day(end)}", e.cap[1]))  # fmt: skip
     return Layout(width, height, tuple(tiles), tuple(sorted(dropped)))
 
 

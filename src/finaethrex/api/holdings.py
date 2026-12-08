@@ -16,11 +16,12 @@ data source's listings (api/listing.py); a symbol it does not list is "unknown".
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 
 from finaethrex.account import AccountProvider, AccountUnavailable
+from finaethrex.api import charts
 from finaethrex.api import format as fmt
 from finaethrex.api.listing import Listing
 from finaethrex.risk import AccountState, Position, RiskLimits, equity_for_risk, foreign_exposure
@@ -96,6 +97,17 @@ class Row:
 
 
 @dataclass(frozen=True)
+class Held:
+    """One counted holding: its value in its own currency and as the gate counts it."""
+
+    symbol: str
+    currency: str
+    value: Decimal  # in its own currency, at the last price
+    counted: Decimal  # in the base currency: risk.fx.holdings_value of this holding alone
+    rate: RateUsed | None  # None in the base currency
+
+
+@dataclass(frozen=True)
 class NotCounted:
     symbol: str
     currency: str
@@ -147,6 +159,7 @@ class Breakdown:
     not_counted: tuple[NotCounted, ...]
     exposure: Exposure
     rates: tuple[RateUsed, ...]
+    held: tuple[Held, ...] = ()  # each counted holding, in the order of the account
 
     def share_of(self, amount: Decimal) -> Decimal | None:
         return amount / self.equity * HUNDRED if self.equity > 0 else None
@@ -281,6 +294,47 @@ def measure(
         unmeasured,
     )
     rates = tuple(r for c in sorted(convs) if (r := _rate_used(convs[c], limits)) is not None)
-    return Breakdown(
-        base, equity, now, cash, by_currency, by_country, tuple(left_out), exposure, rates
+    held = tuple(
+        Held(p.symbol, p.currency, p.last_price * p.qty, v, _rate_used(convs[p.currency], limits))
+        for p, _, v in counted
     )
+    return Breakdown(
+        base, equity, now, cash, by_currency, by_country, tuple(left_out), exposure, rates, held
+    )
+
+
+def largest_share(b: Breakdown) -> Decimal:
+    """The largest counted holding as a % of the equity used for risk (0 with none, or
+    when that equity is not positive)."""
+    if b.equity <= 0:
+        return Decimal(0)
+    return max((h.counted for h in b.held), default=Decimal(0)) / b.equity * HUNDRED
+
+
+def allocation(b: Breakdown) -> charts.Bars:
+    """The Allocation card: each counted holding at the value this breakdown counts it
+    at (the gate's own), plus cash, as shares of the same equity used for risk, so its
+    total is the holdings card's. A converted slice is noted with the rate; a holding
+    the gate cannot value stays out of the chart, with the reason."""
+    notes = [
+        f"{h.symbol} ({fmt.money(h.value, h.currency)}) converted {h.rate.text}, as the risk "
+        f"gate values {h.currency} holdings."
+        for h in b.held
+        if h.rate is not None
+    ]
+    base_name = CURRENCY_NAMES.get(b.base, b.base).lower()
+    for n in b.not_counted:
+        held_in = "" if n.currency == b.base else f", held in {n.currency_name}"
+        why = (  # the gate has no fresh rate for it: the only case pounds are not added
+            f"not added to {base_name} without a fresh exchange rate ({n.reason})"
+            if n.symbol in b.exposure.unmeasured
+            else n.reason
+        )
+        notes.append(
+            f"Not in the chart: {n.symbol}{held_in}: {why}, so it counts as zero in the equity "
+            "used for risk."
+        )
+    chart = charts.allocation(
+        [(h.symbol, h.counted) for h in b.held], b.cash.counted, b.equity, b.base
+    )
+    return replace(chart, notes=tuple(notes))

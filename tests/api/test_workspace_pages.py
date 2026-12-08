@@ -193,7 +193,10 @@ def test_portfolio_lists_every_kind_of_uncounted_holding(store):
     assert "Equity used for risk" in text
     for word in ("stale price", "no price", "in USD"):
         assert word in text, word
-    assert "Not in the chart: STAL, GONE, USDX" in text
+    # each named under the Allocation chart with the holdings card's reason
+    assert "Not in the chart: STAL: stale price: last priced" in text
+    assert "Not in the chart: GONE: no price" in text
+    assert "Not in the chart: USDX, held in US dollars: not added to pounds" in text
 
 
 # Performance: the under-20 rule -----------------------------------------------------------------
