@@ -186,3 +186,12 @@ Rated below important. One line each.
 
 - A symbol held in lots of two currencies, one without a rate, is both sized (from its valued lots only) and named as "not sized"; treat it as not sized if any lot lacks a rate.
 - A symbol with unvalued lots in two currencies names only the last lot's missing rate; collect every reason.
+
+## From the review of PR #46 (repo hygiene guard)
+
+- The guard doesn't flag `secrets.*`/`credentials.*` names (only ignored), nor id_dsa, .jks, .der, .netrc, .kdbx; add them with an allow-list for real source files.
+- Compressed or renamed database copies (`.db.gz`, `.db.old`, `.sqlite.bak`, `.db~`) pass the name rule and the header sniff; widen the pattern and mirror it in `.gitignore`.
+- The test skips silently when `git rev-parse` fails (e.g. "dubious ownership" in a container); fail instead when a `.git` entry exists.
+- A tracked path that isn't valid UTF-8 crashes the test; decode with `os.fsdecode`.
+- The header sniff reads the working tree, not the committed blob; read from the index.
+- The `.env.example` check rejects harmless forms (`X=""`, inline comments); strip them first or document bare empty values.
