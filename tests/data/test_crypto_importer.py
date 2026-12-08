@@ -183,3 +183,120 @@ def test_the_command_writes_every_configured_coin_and_says_which_failed(tmp_path
 
 def test_coinbase_is_the_registered_source():
     assert set(SOURCES) == {"coinbase"}
+
+
+# Review fixes: one unexpected error never stops the run or loses the reason. ---------
+
+
+class Broken:
+    name = "Coinbase Exchange public market data"
+    listed_on = "Coinbase"
+
+    def __init__(self, exc: Exception):
+        self.exc = exc
+
+    def fetch(self, pair, now):
+        raise self.exc
+
+
+@pytest.mark.parametrize(
+    "exc, words",
+    [
+        (ValueError("bad time"), "ValueError: bad time"),
+        (KeyError("price"), "KeyError"),
+        (RuntimeError(""), "RuntimeError"),
+    ],
+)
+def test_any_error_from_a_source_is_recorded_and_keeps_the_last_good_data(tmp_path, exc, words):
+    refresh(source(), tmp_path, "BTC-GBP", NOW)
+    coin = refresh(Broken(exc), tmp_path, "BTC-GBP", NOW + timedelta(hours=1))
+    again = read_coin(tmp_path, "BTC-GBP")
+    assert again == coin
+    assert words in again.last_error
+    assert again.snapshot.price == Decimal("1600.00") and again.fetched_at == NOW
+
+
+def test_an_incomplete_read_is_a_fetch_error(monkeypatch):
+    import http.client
+    import urllib.request
+
+    from finaethrex.data.crypto_coinbase import http_get
+
+    def cut_short(*a, **kw):
+        raise http.client.IncompleteRead(b"{")
+
+    monkeypatch.setattr(urllib.request, "urlopen", cut_short)
+    with pytest.raises(FetchError, match="IncompleteRead"):
+        http_get(BASE_URL + "/products/BTC-GBP")
+
+
+def test_the_command_goes_on_after_a_pair_that_cannot_be_written(tmp_path, capsys):
+    config = tmp_path / "crypto.toml"
+    config.write_text(
+        'source = "coinbase"\nstale_after_hours = 36\npairs = ["BTC-GBP", "ETH-GBP"]\n'
+    )
+    out = tmp_path / "market_data"
+    (out / "crypto" / "BTC-GBP.json").mkdir(parents=True)  # a directory where the file goes
+    code = main(
+        ["--out", str(out), "--config", str(config)],
+        sources={"coinbase": lambda: source()},
+        now=lambda: NOW,
+    )
+    assert code == 1
+    printed = capsys.readouterr().out
+    assert "BTC-GBP: failed:" in printed and "ETH-GBP: ok" in printed
+    assert read_coin(out / "crypto", "ETH-GBP").last_error is None
+
+
+def test_a_failed_write_leaves_the_old_file_and_no_temporary_file(tmp_path, monkeypatch):
+    refresh(source(), tmp_path, "BTC-GBP", NOW)
+    before = (tmp_path / "BTC-GBP.json").read_bytes()
+
+    def refuse(*a, **kw):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(crypto.os, "replace", refuse)
+    with pytest.raises(OSError):
+        refresh(source(), tmp_path, "BTC-GBP", NOW + timedelta(hours=1))
+    assert (tmp_path / "BTC-GBP.json").read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["BTC-GBP.json"]
+
+
+def test_candles_on_or_after_the_last_trade_s_day_are_left_out():
+    table = edited("BTC-GBP", "ticker", lambda t: {**t, "time": "2026-12-05T10:00:00Z"})
+    snap = CoinbaseSource(get=offline(table), pause=0).fetch("BTC-GBP", NOW)
+    assert snap.candles[-1].day == date(2026, 12, 4)
+
+
+def test_a_day_sent_twice_is_a_fetch_error():
+    table = edited("BTC-GBP", "candles", lambda c: [c[1], *c])
+    with pytest.raises(FetchError, match="twice"):
+        CoinbaseSource(get=offline(table), pause=0).fetch("BTC-GBP", NOW)
+
+
+@pytest.mark.parametrize("key", ["price", "open_24h", "high_24h", "low_24h"])
+def test_a_file_with_a_price_of_zero_is_refused(tmp_path, key):
+    refresh(source(), tmp_path, "BTC-GBP", NOW)
+    path = tmp_path / "BTC-GBP.json"
+    body = json.loads(path.read_text())
+    body["snapshot"][key] = "0"
+    path.write_text(json.dumps(body))
+    with pytest.raises(crypto.CryptoFileError):
+        read_coin(tmp_path, "BTC-GBP")
+
+
+def test_a_file_with_a_candle_price_of_zero_is_refused(tmp_path):
+    refresh(source(), tmp_path, "BTC-GBP", NOW)
+    path = tmp_path / "BTC-GBP.json"
+    body = json.loads(path.read_text())
+    body["snapshot"]["candles"][0][4] = "0"
+    path.write_text(json.dumps(body))
+    with pytest.raises(crypto.CryptoFileError):
+        read_coin(tmp_path, "BTC-GBP")
+
+
+def test_the_24h_change_is_none_without_a_positive_open():
+    snap = source().fetch("BTC-GBP", NOW)
+    from dataclasses import replace
+
+    assert replace(snap, open_24h=Decimal(0)).change_24h_pct is None

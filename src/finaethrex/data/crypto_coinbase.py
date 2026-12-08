@@ -13,12 +13,13 @@ fetch's UTC day) is left out.
 
 from __future__ import annotations
 
+import http.client
 import json
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -43,7 +44,7 @@ def http_get(url: str) -> Any:
         raise FetchError(f"HTTP {exc.code} from {url}") from None
     except urllib.error.URLError as exc:
         raise FetchError(f"network error: {exc.reason}") from None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         raise FetchError(f"{type(exc).__name__} reading {url}") from None
 
 
@@ -69,14 +70,17 @@ class CoinbaseSource:
         ticker = _object(self._call(f"/products/{pair}/ticker"), "ticker")
         stats = _object(self._call(f"/products/{pair}/stats"), "stats")
         raw = self._call(f"/products/{pair}/candles?granularity={DAY_SECONDS}")
+        price_time = _time(ticker.get("time"))
+        # A day is complete only once it is over both at the fetch and at the last trade.
+        before = min(now.astimezone(UTC).date(), price_time.date())
         return Snapshot(
             price=_positive(ticker, "price"),
-            price_time=_time(ticker.get("time")),
+            price_time=price_time,
             open_24h=_positive(stats, "open"),
             high_24h=_positive(stats, "high"),
             low_24h=_positive(stats, "low"),
             volume_24h=_number(stats, "volume"),
-            candles=_candles(raw, now),
+            candles=_candles(raw, before),
         )
 
 
@@ -109,18 +113,18 @@ def _time(value: Any) -> datetime:
         raise FetchError("no usable time in the ticker")
     head, _, frac = value[:-1].partition(".")
     try:
-        when = datetime.fromisoformat(head).replace(tzinfo=UTC)
         micros = int((frac + "000000")[:6]) if frac else 0
+        return datetime.fromisoformat(head).replace(tzinfo=UTC, microsecond=micros)
     except ValueError:
         raise FetchError("no usable time in the ticker") from None
-    return when.replace(microsecond=micros)
 
 
-def _candles(raw: Any, now: datetime) -> tuple[Candle, ...]:
+def _candles(raw: Any, before: date) -> tuple[Candle, ...]:
+    """The complete days, oldest first: those before ``before``."""
     if not isinstance(raw, list):
         raise FetchError("the candles response is not a list")
-    today = now.astimezone(UTC).date()
     out: dict = {}
+    seen: set[date] = set()
     for row in raw:
         try:
             t, low, high, open_, close, volume = row
@@ -134,6 +138,9 @@ def _candles(raw: Any, now: datetime) -> tuple[Candle, ...]:
             raise FetchError(f"a candle is not a daily bar: {str(row)[:80]}")
         if not (lo <= min(o, c) and h >= max(o, c)) or not vol.is_finite() or vol < 0:
             raise FetchError(f"a candle's high and low do not hold its prices: {str(row)[:80]}")
-        if day.date() < today:
+        if day.date() in seen:
+            raise FetchError(f"the candles give {day.date()} twice")
+        seen.add(day.date())
+        if day.date() < before:
             out[day.date()] = Candle(day.date(), o, h, lo, c, vol)
     return tuple(out[d] for d in sorted(out))

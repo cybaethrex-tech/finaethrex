@@ -48,7 +48,12 @@ def main(
     folder = args.out / FOLDER
     failed = 0
     for pair in config.pairs:
-        coin = refresh(source, folder, pair, now())
+        try:
+            coin = refresh(source, folder, pair, now())
+        except Exception as exc:  # e.g. the file could not be written: go on to the next
+            failed += 1
+            print(f"{pair}: failed: could not write its file: {type(exc).__name__}: {exc}")
+            continue
         if coin.last_error is None:
             print(f"{pair}: ok")
         else:

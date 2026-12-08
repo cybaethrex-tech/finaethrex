@@ -64,3 +64,10 @@ def test_a_bad_file_is_refused_with_the_reason(tmp_path, text, words):
 def test_a_missing_file_is_refused(tmp_path):
     with pytest.raises(CryptoConfigError, match="could not be read"):
         load_crypto_config(tmp_path / "nope.toml", SOURCES)
+
+
+def test_a_file_that_is_not_utf8_is_refused(tmp_path):
+    path = tmp_path / "crypto.toml"
+    path.write_bytes(b'source = "\xff"\n')
+    with pytest.raises(CryptoConfigError, match="UTF-8"):
+        load_crypto_config(path, SOURCES)

@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 import tomllib
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -62,6 +63,8 @@ def load_crypto_config(path: Path, sources: Collection[str]) -> CryptoConfig:
         raw = tomllib.loads(Path(path).read_text())
     except OSError as exc:
         raise CryptoConfigError(f"{path} could not be read: {exc.strerror}") from None
+    except UnicodeDecodeError:
+        raise CryptoConfigError(f"{path} is not UTF-8 text") from None
     except tomllib.TOMLDecodeError as exc:
         raise CryptoConfigError(f"{path} is not valid TOML: {exc}") from None
     extra = set(raw) - {"source", "pairs", "view_only", "stale_after_hours"}
@@ -118,7 +121,9 @@ class Snapshot:
     candles: tuple[Candle, ...]  # complete UTC days, oldest first
 
     @property
-    def change_24h_pct(self) -> Decimal:
+    def change_24h_pct(self) -> Decimal | None:
+        if self.open_24h <= 0:
+            return None
         return (self.price / self.open_24h - 1) * 100
 
 
@@ -153,17 +158,17 @@ def coin_path(folder: Path, pair: str) -> Path:
 
 
 def refresh(source: CryptoSource, folder: Path, pair: str, now: datetime) -> CoinData:
-    """Fetch one pair and write its file. On failure the last good snapshot is kept and
-    the reason recorded."""
+    """Fetch one pair and write its file. If the fetch fails, for any reason, the last
+    good snapshot is kept and the reason recorded. Only writing the file can raise."""
     try:
         snapshot = source.fetch(pair, now)
         coin = CoinData(pair, source.name, source.listed_on, now, snapshot, now, None)
-    except FetchError as exc:
+    except Exception as exc:  # an adapter's surprise must not lose the reason
         try:
             old = read_coin(folder, pair)
-        except CryptoFileError:
+        except (CryptoFileError, OSError):
             old = None
-        reason = (str(exc) or type(exc).__name__)[:MAX_ERROR_LEN]
+        reason = (_reason(exc) or "no reason given")[:MAX_ERROR_LEN]
         if old is None or old.snapshot is None:
             coin = CoinData(pair, source.name, source.listed_on, None, None, now, reason)
         else:
@@ -172,6 +177,14 @@ def refresh(source: CryptoSource, folder: Path, pair: str, now: datetime) -> Coi
             )
     write_coin(folder, coin)
     return coin
+
+
+def _reason(exc: Exception) -> str:
+    """A FetchError's message is the reason; anything else is named by its type too."""
+    if isinstance(exc, FetchError):
+        return str(exc)
+    text = str(exc)
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
 
 # The file -------------------------------------------------------------------------------
@@ -214,9 +227,16 @@ def write_coin(folder: Path, coin: CoinData) -> None:
     }
     path = coin_path(folder, coin.pair)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(body, indent=1) + "\n")
-    os.replace(tmp, path)  # a reader sees the old file or the new one, never half
+    fd, tmp = tempfile.mkstemp(prefix=f".{coin.pair}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(body, indent=1) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)  # a reader sees the old file or the new one, never half
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def read_coin(folder: Path, pair: str) -> CoinData | None:
@@ -235,16 +255,13 @@ def read_coin(folder: Path, pair: str) -> CoinData | None:
         snapshot = None
         if s is not None:
             snapshot = Snapshot(
-                _dec(s["price"]),
+                _price(s["price"]),
                 _when(s["price_time"]),
-                _dec(s["open_24h"]),
-                _dec(s["high_24h"]),
-                _dec(s["low_24h"]),
+                _price(s["open_24h"]),
+                _price(s["high_24h"]),
+                _price(s["low_24h"]),
                 _dec(s["volume_24h"]),
-                tuple(
-                    Candle(date.fromisoformat(d), *(_dec(v) for v in rest))
-                    for d, *rest in s["candles"]
-                ),
+                tuple(_candle(row) for row in s["candles"]),
             )
         error = body["last_error"]
         if error is not None and not isinstance(error, str):
@@ -263,12 +280,25 @@ def read_coin(folder: Path, pair: str) -> CoinData | None:
 
 
 def _dec(value: Any) -> Decimal:
+    """A finite, non-negative number written as text."""
     if not isinstance(value, str):
         raise ValueError("number")
     out = Decimal(value)
-    if not out.is_finite():
+    if not out.is_finite() or out < 0:
         raise ValueError("number")
     return out
+
+
+def _price(value: Any) -> Decimal:
+    out = _dec(value)
+    if out <= 0:
+        raise ValueError("price")
+    return out
+
+
+def _candle(row: Any) -> Candle:
+    d, o, h, lo, c, v = row
+    return Candle(date.fromisoformat(d), _price(o), _price(h), _price(lo), _price(c), _dec(v))
 
 
 def _when(value: Any) -> datetime:
