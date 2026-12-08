@@ -12,6 +12,8 @@ from finaethrex.data import (
     FileDataProvider,
     build_pack,
     build_subjects,
+    held_currencies,
+    held_currency_mismatches,
     holding_markets,
     mark_to_market,
     price_summary,
@@ -382,9 +384,13 @@ def test_mark_to_market_flags_a_price_older_than_the_staleness_limit(tmp_path, l
     assert marked.last_price == Decimal("9.00")  # the last known price is kept
 
 
-def test_mark_to_market_refuses_a_position_whose_currency_the_data_disagrees_with(tmp_path):
+def test_mark_to_market_leaves_a_position_whose_currency_the_data_disagrees_with_unpriced(
+    tmp_path,
+):
     """The snapshot says GBP, the data source prices AAA in USD: a USD close stored as a
-    GBP price would put a wrong figure into the equity every entry is sized against."""
+    GBP price would put a wrong figure into the equity every entry is sized against. So
+    it is left unpriced (counts as zero), and the run is not failed (owner, as PR #13);
+    held_currency_mismatches gives the reason."""
     manifest = {
         "symbols": {
             "AAA.US": {"name": "Alpha Example", "currency": "USD", "market": "US"},
@@ -392,20 +398,12 @@ def test_mark_to_market_refuses_a_position_whose_currency_the_data_disagrees_wit
         }
     }
     p = FileDataProvider(write_dir(tmp_path / "d", manifest=manifest, fundamentals={}))
-    with pytest.raises(
-        DataError, match=r"AAA\.US is held in GBP but the data source prices it in USD"
-    ):
-        mark_to_market(
-            [Position("AAA.US", 10, Decimal("1.00"), "GBP")],
-            p,
-            AS_OF,
-            CALENDARS,
-            markets=MARKETS,
-            market_dates={},
-            max_stale=5,
-        )
-    (marked,) = mark_to_market(
-        [Position("BBB", 10, Decimal("1.00"), "GBP")],
+    held = [
+        Position("AAA.US", 10, Decimal("1.00"), "GBP"),
+        Position("BBB", 10, Decimal("1.00"), "GBP"),
+    ]
+    aaa, bbb = mark_to_market(
+        held,
         p,
         AS_OF,
         CALENDARS,
@@ -413,7 +411,19 @@ def test_mark_to_market_refuses_a_position_whose_currency_the_data_disagrees_wit
         market_dates={},
         max_stale=5,
     )
-    assert marked.currency == "GBP"
+    assert (aaa.currency, aaa.last_price, aaa.stale, aaa.price_date) == (
+        "GBP",
+        Decimal("1.00"),
+        True,
+        None,
+    )
+    assert bbb.currency == "GBP" and bbb.price_date is not None
+    mismatches = held_currency_mismatches(held, held_currencies(held, p))
+    assert set(mismatches) == {"AAA.US"}
+    assert mismatches["AAA.US"].startswith(
+        "AAA.US is held in GBP but the data source prices it in USD"
+    )
+    assert "exited by hand, in GBP" in mismatches["AAA.US"]
 
 
 def test_the_price_summary_uses_the_traded_prices_not_the_adjusted_close():

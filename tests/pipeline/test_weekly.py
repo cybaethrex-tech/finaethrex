@@ -242,12 +242,10 @@ def test_no_account_fails_the_run_at_the_packs_step(store):
     assert "no starting cash" in info.value.error
 
 
-def test_a_holding_in_another_currency_than_its_listing_fails_the_run_before_any_candidate(
-    store,
-):
-    """QXDL.US is listed in USD. Held in GBP, marking refuses it (the rule of
-    mark_to_market), so it never reaches add_candidate's market check; the run fails at
-    the packs step with the reason recorded, and no held candidate is written."""
+def test_a_holding_in_another_currency_than_its_listing_is_skipped_not_failed(store):
+    """QXDL.US is listed in USD. Held in GBP, it is left unpriced (counted as zero) and
+    not reviewed, with a note and a currency issue for Home; the run succeeds (owner,
+    2026-12-08: the rule of PR #13). No review row is written for it."""
     clock = Ticker()
     store.add_snapshot(
         taken_at=clock(),
@@ -257,14 +255,25 @@ def test_a_holding_in_another_currency_than_its_listing_fails_the_run_before_any
         positions=[Position("QXDL.US", 10, Decimal("10.00"), "GBP")],
         markets={"QXDL.US": None},  # never stamped: the data source's listing is used
     )
-    with pytest.raises(StepFailed) as info:
-        run(store, clock=clock, starting_cash=None)
-    assert info.value.step == "packs"
+    result = run(store, clock=clock, starting_cash=None)
+    assert result.run.status is RunStatus.SUCCEEDED
     reason = "QXDL.US is held in GBP but the data source prices it in USD"
-    assert reason in info.value.error
-    failure = store.get_run_failure(info.value.run.id)
-    assert failure.step == "packs" and reason in failure.error
-    assert store.find_candidate(info.value.run.id, "QXDL.US") is None
+    assert any(n.startswith(reason) for n in result.notes)
+    assert store.holding_market_issues(result.run.id, kind="currency")["QXDL.US"].startswith(reason)
+    snap = store.snapshot_for_run(result.run.id)
+    (p,) = snap.positions
+    assert (p.currency, p.stale, p.price_date) == ("GBP", True, None)
+    assert snap.equity == Decimal("90000")  # counted as zero
+    # Not reviewed: no held candidate row; and a US market cannot be stored for it in GBP.
+    held_rows = [
+        c
+        for c in store.get_candidates(result.run.id)
+        if c.symbol == "QXDL.US" and c.origin == "held"
+    ]
+    assert held_rows == []
+    assert snap.markets == {"QXDL.US": None}
+    assert "QXDL.US" not in store.holding_market_issues(result.run.id)  # currency only
+    assert [a for a in store.get_analyses(result.run.id) if a.symbol == "QXDL.US"] == []
 
 
 def test_after_a_failed_run_the_same_as_of_can_run_again(store, monkeypatch):

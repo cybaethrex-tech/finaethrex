@@ -17,10 +17,12 @@ Steps, in order (``STEPS``):
    source's; a disagreement, a market that does not fit or a data-source failure is
    noted and listed on Home, never fails the run) and mark it at its last close on or
    before its market's date, flagging it stale when that close is older than the
-   screener's staleness limit on its market's calendar. Mark the exchange rate for each
-   currency other than the base that the universe or a holding uses, flagging it stale
-   when it is older than ``max_rate_age_weekdays`` (a risk limit: the gate ages the
-   same rate again at each later check). Build an evidence pack, cut at its market's
+   screener's staleness limit on its market's calendar. A holding the data source
+   prices in another currency than it is held in is left unpriced (counted as zero, not
+   reviewed), noted and listed on Home; it never fails the run. Mark the exchange rate
+   for each currency other than the base that the universe or a holding uses, flagging
+   it stale when it is older than ``max_rate_age_weekdays`` (a risk limit: the gate ages
+   the same rate again at each later check). Build an evidence pack, cut at its market's
    date, for each held position that is not stale and has a market, then each selected
    candidate, the markets interleaved.
 5. **analyst**: run the analyst over them (two agreeing calls per symbol).
@@ -60,7 +62,8 @@ from finaethrex.data import (
     DataProvider,
     apply_holding_markets,
     build_subjects,
-    check_held_currencies,
+    held_currencies,
+    held_currency_mismatches,
     holding_markets,
     mark_to_market,
     marking_notes,
@@ -348,7 +351,13 @@ class WeeklyRun:
 
     def packs(self) -> None:
         state = self.account.account_state(self.clock())
-        check_held_currencies(state.positions, self.provider)  # the plainer error first
+        # A holding the data source prices in another currency than it is held in is
+        # left unpriced by mark_to_market (counted as zero, not reviewed), noted, and
+        # listed on Home; it never fails the run (owner, 2026-12-08: as PR #13).
+        # Each holding's currency is looked up once, so every use below agrees.
+        currencies = held_currencies(state.positions, self.provider)
+        mismatched = held_currency_mismatches(state.positions, currencies)
+        unfit: dict[str, str] = {}
         # Each holding keeps its own market (correction, stored, bought: as read in the
         # universe step); only one without is stamped from the data source. Nothing
         # here fails the run: a disputed or unfit market is noted and listed on Home.
@@ -359,7 +368,16 @@ class WeeklyRun:
             self.result.stored_markets,
             corrections=self.result.corrections,
             bought=self.result.bought_markets,
+            mismatched=mismatched,
+            on_unfit=unfit.__setitem__,
         )
+        held_in = {p.symbol: p.currency for p in state.positions}
+        for symbol, market in unfit.items():
+            mismatched[symbol] += (
+                f". Its market ({market}) cannot be recorded while it is held in "
+                f"{held_in[symbol]}, so it is stored without one; a manual exit is not "
+                "blocked by that"
+            )
         calendars = {m: self.configs.screener.calendar_for(m) for m in MARKETS}
         held = mark_to_market(
             state.positions,
@@ -369,22 +387,28 @@ class WeeklyRun:
             markets=self.result.markets,
             market_dates=self.market_dates,
             max_stale=self.configs.screener.eligibility.max_stale_trading_days,
+            currencies=currencies,
         )
         # A holding the data source failed on is unpriced (one bad holding never fails
         # the run, PR #13): keep the error itself in a note.
         for p in held:
-            if p.price_date is None:
-                try:
-                    self.provider.currency(p.symbol)
-                except UnknownSymbol:
-                    pass
-                except DataError as exc:
+            exc = currencies[p.symbol]
+            if p.price_date is None and isinstance(exc, DataError):
+                if not isinstance(exc, UnknownSymbol):
                     notes += (
                         f"{p.symbol}: the data source failed on it ({exc}), so it is "
                         "unpriced and counted as zero",
                     )
         # Every holding left without a market, stale ones too, as Home lists them.
-        unmarked = sorted({p.symbol for p in held if self.result.markets[p.symbol] is None})
+        # A currency mismatch is noted on its own (its market may be unrecordable).
+        unmarked = sorted(
+            {
+                p.symbol
+                for p in held
+                if self.result.markets[p.symbol] is None and p.symbol not in mismatched
+            }
+        )
+        notes += tuple(detail for _, detail in sorted(mismatched.items()))
         notes += marking_notes(self.result.markets, calendars)
         self.result.notes += notes + tuple(
             f"{symbol} has no recorded market, so it is not reviewed; it can still be "
@@ -418,11 +442,14 @@ class WeeklyRun:
             clock=self.clock,
             on_skip=skip,
             on_drop=lambda symbol, why: skipped.append(why),  # a note; never fails the run
+            unreviewed=[p.symbol for p in held if p.stale],  # not analysed as new either
         )
         self.result.notes += tuple(skipped)
         now = self.clock()
         for symbol, detail in sorted(issues.items()):
             self.store.add_holding_market_issue(self.run_id, symbol, detail, now)
+        for symbol, detail in sorted(mismatched.items()):
+            self.store.add_holding_market_issue(self.run_id, symbol, detail, now, kind="currency")
 
     def analyst(self) -> None:
         self.result.analyst = run_analyst(
