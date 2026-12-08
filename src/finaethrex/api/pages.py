@@ -739,7 +739,7 @@ def symbol_view(store: Store, provider: DataProvider | None, symbol: str) -> Sym
         scored = queries._find(screen.result.get("scored"), symbol)
         excluded = queries._find(screen.result.get("excluded"), symbol)
         if scored is not None:
-            note = "selected for the analyst" if scored.get("selected") else "not selected"
+            note = screen_text.history_note(scored)
             scores.append(
                 ScoreRow(
                     r.id,

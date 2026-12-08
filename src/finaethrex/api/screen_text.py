@@ -66,9 +66,19 @@ def thin_text(market: str, eligible: Any, minimum: Any) -> str:
     )
 
 
+def ranked_count(result: Mapping[str, Any]) -> Any:
+    """How many shares were ranked overall: the eligible ones, less any of a thin market."""
+    rows = result.get("scored")
+    if isinstance(rows, list) and any(
+        isinstance(r, Mapping) and r.get("not_ranked_reason") for r in rows
+    ):
+        return sum(1 for r in rows if isinstance(r, Mapping) and r.get("rank") is not None)
+    return result.get("eligible_count")
+
+
 def not_selected(scored: Mapping[str, Any], result: Mapping[str, Any]) -> str:
     """Why an eligible share was not sent to the analyst."""
-    rank, eligible, top_n = scored.get("rank"), result.get("eligible_count"), result.get("top_n")
+    rank, eligible, top_n = scored.get("rank"), ranked_count(result), result.get("top_n")
     if scored.get("not_ranked_reason") == THIN:
         found = next((t for t in thin_markets(result) if t[0] == scored.get("market")), None)
         more = ""
@@ -109,6 +119,53 @@ def rank_note(scored: Mapping[str, Any], result: Mapping[str, Any]) -> str | Non
         return None
     k = result.get("min_per_market")
     return f"selected to meet the minimum of {k} {market_word(scored.get('market'))} shares"
+
+
+def selected_text(scored: Mapping[str, Any], result: Mapping[str, Any]) -> str:
+    """Why a share was sent to the analyst, for the symbol page's stages."""
+    if not _per_market(result, scored):
+        return f"Selected, rank {scored.get('rank')}."
+    market = scored.get("market")
+    word = market_word(market)
+    ranks = (
+        f"ranked {scored.get('market_rank')} of {result['markets'][market].get('eligible')} "
+        f"eligible {word} shares ({scored.get('rank')} of {ranked_count(result)} overall)."
+    )
+    if scored.get("selected_by") == "market_minimum":
+        k = result.get("min_per_market")
+        return f"Selected to meet the minimum of {k} {word} shares: {ranks}"
+    return f"Selected, {ranks}"
+
+
+def rank_phrase(symbol: str, scored: Mapping[str, Any]) -> str:
+    """ "<symbol> ranked ..." for the score bars' summary, from the scored row alone."""
+    if scored.get("not_ranked_reason") == THIN:
+        return f"{symbol} was not ranked: too few eligible shares this run"
+    if scored.get("market_rank") is None:
+        return f"{symbol} ranked {scored.get('rank')}"
+    word = market_word(scored.get("market"))
+    text = (
+        f"{symbol} ranked {scored['market_rank']} among {word} shares "
+        f"({scored.get('rank')} overall)"
+    )
+    if scored.get("selected_by") == "market_minimum":
+        text += f", selected to meet the minimum of {word} shares"
+    elif scored.get("displaced"):
+        text += ", displaced by another market's minimum"
+    return text
+
+
+def history_note(scored: Mapping[str, Any]) -> str:
+    """The symbol page's one-word-or-so screen outcome for a run."""
+    if scored.get("not_ranked_reason") == THIN:
+        return "not ranked: too few eligible in its market"
+    if scored.get("selected_by") == "market_minimum":
+        return "selected to meet its market's minimum"
+    if scored.get("selected"):
+        return "selected for the analyst"
+    if scored.get("displaced"):
+        return "not selected: displaced by another market's minimum"
+    return "not selected"
 
 
 def entry_markets(proposer_config: Any) -> tuple[str, ...]:

@@ -347,9 +347,9 @@ def test_research_only_rule(market, currency, exclusion, entry, expected):
 # A thin market: too few eligible shares to rank, so no new candidates from it ----------------
 
 
-def thin_store() -> Store:
+def thin_store_result() -> dict:
     """The same screen, but with the US below its minimum of eligible shares: its shares
-    are not ranked and none is selected (a field set from PR #53's thin-market rule)."""
+    are not ranked and none is selected (PR #53's thin-market rule)."""
     import copy
 
     result = copy.deepcopy(RESULT)
@@ -365,6 +365,11 @@ def thin_store() -> Store:
                 "selected_by": None,
                 "not_ranked_reason": "thin_market",
             }
+    return result
+
+
+def thin_store() -> Store:
+    result = thin_store_result()
     conn = connect(":memory:", check_same_thread=False)
     migrate(conn, RUN_AT - timedelta(days=1))
     store = Store(conn)
@@ -385,6 +390,12 @@ def test_research_shows_a_thin_markets_shares_as_not_ranked():
     assert "not ranked in its market: too few eligible" in r  # the rank cell
 
 
+def test_overall_ranks_count_only_the_ranked_markets():
+    # The US shares are eligible but unranked: "overall" counts the 6 ranked London ones.
+    r = row(page(thin_store(), "/research"), "ORVF")
+    assert "Ranked 6 of 6 eligible London shares (6 of 6 overall)." in r
+
+
 def test_home_names_the_thin_market_and_how_many_were_eligible():
     text = page(thin_store(), "/")
     assert "No new US candidates in run #1" in text
@@ -397,3 +408,45 @@ def test_home_names_the_thin_market_and_how_many_were_eligible():
 
 def test_no_thin_market_item_when_every_market_is_ranked():
     assert "No new US candidates" not in page(mixed_store(), "/")
+
+
+# The symbol page's texts: never "ranked None", and percentiles within the market -------------
+
+
+def test_the_score_bars_of_a_thin_row_never_say_ranked_none():
+    from finaethrex.api import charts
+
+    (talq,) = [s for s in thin_store_result()["scored"] if s["symbol"] == "TALQ.US"]
+    summary = charts.score_bars("TALQ.US", talq).summary
+    assert "None" not in summary
+    assert "TALQ.US was not ranked: too few eligible shares this run" in summary
+
+
+def test_the_score_bars_give_the_market_rank_and_say_percentiles_are_within_the_market():
+    from finaethrex.api import charts
+
+    (talr,) = [s for s in RESULT["scored"] if s["symbol"] == "TALR.US"]
+    summary = charts.score_bars("TALR.US", talr).summary
+    assert summary.startswith("TALR.US ranked 2 among US shares (8 overall), selected to meet")
+    assert "among this run's eligible stocks in its market" in summary
+
+
+def test_the_symbol_page_of_a_thin_row_never_says_none():
+    text = page(thin_store(), "/symbols/TALQ.US")
+    assert "ranked None" not in text and "Ranked None" not in text and "rank None" not in text
+    assert "not ranked: too few eligible in its market" in text  # the scores-across-runs note
+
+
+def test_why_not_says_a_share_was_selected_by_the_minimum():
+    (stage, *_rest) = queries.why_not(mixed_store(), 1, "TALR.US")
+    assert stage.status == "passed"
+    assert (
+        "Selected to meet the minimum of 2 US shares: ranked 2 of 2 eligible US shares "
+        "(8 of 8 overall)." == stage.detail
+    )
+
+
+def test_the_percentile_glossary_says_within_its_market():
+    from finaethrex.api.glossary import GLOSSARY
+
+    assert "in the same market" in GLOSSARY["percentile_score"][1]

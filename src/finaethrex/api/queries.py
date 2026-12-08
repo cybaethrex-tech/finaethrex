@@ -14,7 +14,7 @@ from typing import Any
 from finaethrex.analyst.stub import STUB_MODEL
 from finaethrex.api.equity import EquityNote, equity_note, has_rate
 from finaethrex.api.evidence import EvidenceView, cited_evidence
-from finaethrex.api.screen_text import not_selected
+from finaethrex.api.screen_text import not_selected, selected_text
 from finaethrex.risk import Code, Decision, Order, Position, RiskLimits, limits_hash
 from finaethrex.risk.fx import Conversion, risk_per_share
 from finaethrex.store import (
@@ -688,7 +688,7 @@ def why_not(store: Store, run_id: int, symbol: str) -> list[Stage]:
     if held:
         stages.append(Stage("Screen", "passed", "Held position: sent to the analyst for review."))
     elif scored is not None:
-        stages.append(Stage("Screen", "passed", f"Selected, rank {scored.get('rank')}."))
+        stages.append(Stage("Screen", "passed", selected_text(scored, result)))
     else:
         stages.append(Stage("Screen", "passed", "A candidate in this run."))
 

@@ -48,8 +48,8 @@ GLOSSARY: dict[str, tuple[str, str]] = {
     ),
     "percentile_score": (
         "Percentile score",
-        "Where a stock ranks among all the eligible stocks this run, from 0 (worst) to 1 "
-        "(best). It compares stocks with each other, not with a fixed standard.",
+        "Where a stock ranks among the eligible stocks in the same market this run, from 0 "
+        "(worst) to 1 (best). It compares stocks with each other, not with a fixed standard.",
     ),
     "data_quality": (
         "Data quality",
