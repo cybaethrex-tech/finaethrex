@@ -557,3 +557,11 @@ def test_one_eligible_share_is_singular():
 def test_the_thin_market_item_has_its_own_kind():
     text = page(thin_store(), "/")
     assert 'class="action action-thin"' in text
+
+
+def test_the_calendar_not_covered_skip_has_plain_english():
+    from finaethrex.api.reasons import plain
+
+    text = plain("skip", "calendar_not_covered")
+    assert "no plain-English explanation" not in text
+    assert "holiday calendar does not cover the dates needed" in text
