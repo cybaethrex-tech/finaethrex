@@ -70,9 +70,18 @@ from finaethrex.store.models import (
     Trace,
 )
 
+# What a holding issue (holding_market_issues) is about: its market (0012) or its
+# currency, when the data source prices it in another (0013).
+HOLDING_ISSUE_KINDS = ("market", "currency")
+
 
 class StoreError(Exception):
     """The store refused a write, or a requested record does not exist."""
+
+
+def _issue_kind(kind: Any) -> None:
+    if kind not in HOLDING_ISSUE_KINDS:
+        raise StoreError(f"a holding issue's kind must be one of {HOLDING_ISSUE_KINDS}")
 
 
 def _text(value: Any, name: str, *, optional: bool = False) -> str | None:
@@ -1399,12 +1408,14 @@ class Store:
         return {r["symbol"]: r["market"] for r in rows}
 
     def add_holding_market_issue(
-        self, run_id: int, symbol: str, detail: str, noted_at: datetime
+        self, run_id: int, symbol: str, detail: str, noted_at: datetime, *, kind: str = "market"
     ) -> None:
-        """A holding whose market needs the owner's attention, noted by a run (0012):
-        Home lists those of the run that wrote the latest snapshot."""
+        """A holding that needs the owner's attention, noted by a run (0012): Home lists
+        those of the run that wrote the latest snapshot. ``kind`` is "market" (its market,
+        0012) or "currency" (the data source prices it in another currency, 0013)."""
         if not isinstance(detail, str) or not detail.strip():
             raise StoreError("a holding market issue needs a detail")
+        _issue_kind(kind)
         self._insert(
             "holding_market_issues",
             {
@@ -1412,25 +1423,29 @@ class Store:
                 "symbol": symbol,
                 "detail": detail.strip(),
                 "noted_at": self._encode(encode_ts, noted_at, "noted_at"),
+                "kind": kind,
             },
         )
 
-    def latest_holding_market_issues(self) -> dict[str, str]:
-        """The holding market issues of the latest run that took a snapshot (the run
+    def latest_holding_market_issues(self, kind: str = "market") -> dict[str, str]:
+        """The holding issues of ``kind`` of the latest run that took a snapshot (the run
         whose markets the account now carries)."""
+        _issue_kind(kind)
         row = _row(
             self.conn,
             "SELECT run_id FROM account_snapshots WHERE run_id IS NOT NULL"
             " ORDER BY taken_at DESC, id DESC LIMIT 1",
         )
-        return {} if row is None else self.holding_market_issues(row["run_id"])
+        return {} if row is None else self.holding_market_issues(row["run_id"], kind)
 
-    def holding_market_issues(self, run_id: int) -> dict[str, str]:
-        """The run's holding market issues, by symbol (the last noted for each)."""
+    def holding_market_issues(self, run_id: int, kind: str = "market") -> dict[str, str]:
+        """The run's holding issues of ``kind``, by symbol (the last noted for each)."""
+        _issue_kind(kind)
         rows = _rows(
             self.conn,
-            "SELECT symbol, detail FROM holding_market_issues WHERE run_id = ? ORDER BY id",
-            (_int(run_id, "run_id"),),
+            "SELECT symbol, detail FROM holding_market_issues WHERE run_id = ? AND kind = ?"
+            " ORDER BY id",
+            (_int(run_id, "run_id"), kind),
         )
         return {r["symbol"]: r["detail"] for r in rows}
 

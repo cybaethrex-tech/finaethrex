@@ -496,7 +496,7 @@ def actions(
         )
     held = set() if snapshot is None else {p.symbol for p in snapshot.positions}
     # A held sell with no exit that passed the gate: one item each, linking to its manual
-    # exit form, or to the exit already waiting for it.
+    # exit form, or to the exit already on its way.
     sells = queries.skipped_sells(store)
     for sell in sells:
         href = exit_form(sell.symbol) if sell.exit_id is None else f"/proposals/{sell.exit_id}"
@@ -507,11 +507,18 @@ def actions(
         for s, d in store.latest_holding_market_issues().items()
         if s in held and s not in skipped
     }
+    mismatched = {
+        s: d
+        for s, d in store.latest_holding_market_issues(kind="currency").items()
+        if s in held and s not in skipped
+    }
     if sh.latest is not None:
+        # Skipped sells, market issues and currency mismatches have their own items
+        # below (the attention page still lists each, with the exit form): not named twice.
         items = [
             i
             for i in queries.needs_attention(store, sh.latest.id, sells)
-            if i.symbol not in skipped and i.symbol not in issues
+            if i.symbol not in skipped and i.symbol not in issues and i.symbol not in mismatched
         ]
         if items:
             named = ", ".join(
@@ -537,10 +544,20 @@ def actions(
                 exit_form(symbol),
             )
         )
+    if mismatched:
+        out.append(
+            Action(
+                "attention",
+                f"{_plural(len(mismatched), 'holding')} whose currency does not match the "
+                "data source",
+                " ".join(f"{detail.rstrip('.')}." for _, detail in sorted(mismatched.items())),
+                "/attention",
+            )
+        )
     unmarked = tuple(
         s
         for s in (() if snapshot is None else snapshot.without_market())
-        if s not in issues and s not in skipped
+        if s not in issues and s not in skipped and s not in mismatched
     )
     if unmarked:
         out.append(

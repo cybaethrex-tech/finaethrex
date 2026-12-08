@@ -738,6 +738,12 @@ def foreign_reason(
     )
 
 
+def currency_reason(detail: str, source: AccountSnapshot | None = None, newer: bool = False) -> str:
+    """Why a holding the data source prices in another currency needs attention: the
+    run's own reason (``holding_market_issues``, kind "currency")."""
+    return f"{_flagged_in(source, newer)}{detail.rstrip('.')}."
+
+
 def needs_attention(
     store: Store, run_id: int, sells: list[SkippedSell] | None = None
 ) -> list[AttentionItem]:
@@ -809,15 +815,33 @@ def needs_attention(
     flagged = snap
     source = None if own is not None and snap is not None and snap.id == own.id else snap
     is_newer = own is not None and source is not None
+    # A holding left unpriced because the data source prices it in another currency
+    # carries that reason, noted by the run that wrote the snapshot.
+    mismatched = (
+        {}
+        if flagged is None or flagged.run_id is None
+        else store.holding_market_issues(flagged.run_id, kind="currency")
+    )
     # Only what is still held (the latest snapshot) is listed, at the quantity held now:
     # a holding sold since that snapshot has nothing left to exit.
     for p in () if flagged is None else flagged.positions:
         if p.stale and p.symbol not in listed and p.symbol in held:
+            mismatch = mismatched.get(p.symbol) if p.price_date is None else None
             items.append(
                 AttentionItem(
                     symbol=p.symbol,
-                    outcome="no price" if p.price_date is None else "stale price",
-                    failure_reason=stale_reason(p, source, is_newer),
+                    outcome=(
+                        "currency mismatch"
+                        if mismatch is not None
+                        else "no price"
+                        if p.price_date is None
+                        else "stale price"
+                    ),
+                    failure_reason=(
+                        currency_reason(mismatch, source, is_newer)
+                        if mismatch is not None
+                        else stale_reason(p, source, is_newer)
+                    ),
                     analysis=None,
                     held_qty=held[p.symbol],
                     pending_exit=pending_exit(store, p.symbol),
