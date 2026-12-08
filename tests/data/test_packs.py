@@ -115,7 +115,9 @@ SCORES = {
 def screened(store: Store, symbols=("AAA",)):
     run = store.start_run(clock())
     for symbol in symbols:
-        store.add_candidate(run.id, symbol, "GBP", SCORES | {"symbol": symbol}, clock())
+        store.add_candidate(
+            run.id, symbol, "GBP", SCORES | {"symbol": symbol}, clock(), market="LSE"
+        )
     return run
 
 
@@ -155,6 +157,30 @@ def test_subjects_new_for_screened_and_review_for_held(store, provider):
     bbb = store.get_candidate(subjects[1].candidate_id)
     assert (bbb.origin, bbb.scores) == ("held", {})
     assert subjects[1].pack.scores == {} and subjects[1].pack.raw_values == {}
+
+
+class MarketSpy:
+    """A provider that records which symbols' markets were asked for."""
+
+    def __init__(self, provider: FileDataProvider) -> None:
+        self.provider = provider
+        self.asked: list[str] = []
+
+    def __getattr__(self, name):
+        return getattr(self.provider, name)
+
+    def market(self, symbol: str) -> str:
+        self.asked.append(symbol)
+        return self.provider.market(symbol)
+
+
+def test_a_held_candidate_takes_its_market_from_the_provider(store, provider):
+    run = screened(store, ("AAA",))
+    spy = MarketSpy(provider)
+    held = [Position("BBB", 100, Decimal("9.00"), "GBP")]
+    subjects = build_subjects(store, run.id, spy, AS_OF, held, clock=clock)
+    assert spy.asked == ["BBB"]
+    assert store.get_candidate(subjects[1].candidate_id).market == "LSE"
 
 
 def test_held_symbol_the_screener_selected_is_reviewed_once_under_its_row(store, provider):

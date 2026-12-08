@@ -216,3 +216,7 @@ Rated below important. One line each.
 
 - `set -e` in section 3 doesn't stop on a failure on the left of `&&` (`rm -rf`, `chown`); put each command on its own line.
 - backup-and-restore.md's restore steps are for a laptop; add the server restore (`/opt/finaethrex/backups`, `/opt/finaethrex/data/finaethrex.db`, the `finaethrex` user, `systemctl stop finaethrex`, `chown`).
+
+## From the review of PR #51 (market columns)
+
+- `DashboardDataSource.universe` drops the protocol's `market_dates` keyword (pre-existing); pass it through and make the conformance test compare signatures.

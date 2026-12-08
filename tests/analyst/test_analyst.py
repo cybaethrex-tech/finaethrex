@@ -463,10 +463,12 @@ def test_an_unknown_candidate_is_refused(store, run):
 
 
 def test_held_candidate_reuses_the_screeners_row(store, run):
-    screened_row = store.add_candidate(run.id, "XYZ", "GBP", {"rank": 1}, T0)
-    assert held_candidate(store, run.id, "XYZ", "GBP", T0) == screened_row
-    new_row = held_candidate(store, run.id, "HELD", "GBP", T0)
+    screened_row = store.add_candidate(run.id, "XYZ", "GBP", {"rank": 1}, T0, market="LSE")
+    assert held_candidate(store, run.id, "XYZ", "GBP", T0, market="LSE") == screened_row
+    new_row = held_candidate(store, run.id, "HELD", "GBP", T0, market="LSE")
     assert new_row.origin == "held" and new_row.scores == {}
+    us_row = held_candidate(store, run.id, "AAPL.US", "USD", T0, market="US")
+    assert (us_row.origin, us_row.market) == ("held", "US")
 
 
 # retries: an answer over a length or count limit -------------------------------------

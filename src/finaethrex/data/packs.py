@@ -104,7 +104,7 @@ def build_subjects(
 ) -> tuple[Subject, ...]:
     """Screened candidates (mode new) first, in rank order, then held positions (mode
     review) by symbol. Writes a candidate row for each held symbol the screener did not
-    select."""
+    select, in the market the provider lists it in."""
     positions = sorted(held, key=lambda p: p.symbol)
     held_symbols = {p.symbol for p in positions}
     subjects = [
@@ -113,7 +113,9 @@ def build_subjects(
         if c.origin == "screener" and c.symbol not in held_symbols
     ]
     for p in positions:
-        candidate = held_candidate(store, run_id, p.symbol, p.currency, clock())
+        candidate = held_candidate(
+            store, run_id, p.symbol, p.currency, clock(), market=provider.market(p.symbol)
+        )
         subjects.append(Subject(candidate.id, Mode.REVIEW, build_pack(candidate, provider, as_of)))
     return tuple(subjects)
 

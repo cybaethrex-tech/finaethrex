@@ -515,3 +515,9 @@ class FileDataProvider:
         if symbol not in data:
             raise DataError(f"{symbol} is not in {self.root / MANIFEST}")
         return data[symbol].currency
+
+    def market(self, symbol: str) -> str:
+        data = self._load()
+        if symbol not in data:
+            raise DataError(f"{symbol} is not in {self.root / MANIFEST}")
+        return data[symbol].market

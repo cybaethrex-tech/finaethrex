@@ -208,7 +208,7 @@ def run_at(store, monkeypatch, pid):
 def test_a_dollar_entry_is_not_shown_as_a_share_of_pound_equity(store, monkeypatch):
     """AMZN.US risks $995 at its stop; the run's equity is £100,000. $995 is not 0.995%
     of it, and the equity is never printed with a dollar sign."""
-    pid = add_entry(store, "AMZN.US", NOW - timedelta(minutes=10), currency="USD")
+    pid = add_entry(store, "AMZN.US", NOW - timedelta(minutes=10), currency="USD", market="US")
     run_at(store, monkeypatch, pid)
     view = queries.proposal_view(store, pid)
     assert view.loss_at_stop == Decimal("995.00")

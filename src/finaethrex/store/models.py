@@ -105,6 +105,9 @@ class Candidate:
     scores: Any
     created_at: datetime
     origin: str = "screener"
+    # "LSE" or "US", as the data layer listed the symbol (migration 0011). None only for
+    # a row written before that migration: old rows are not backfilled.
+    market: str | None = None
 
 
 @dataclass(frozen=True)
@@ -198,6 +201,10 @@ class Proposal:
     reference_date: date | None = None
     atr: Decimal | None = None
     proposer_config_hash: str | None = None
+    # "LSE" or "US" (migration 0011). A proposal from an analysis carries its candidate's,
+    # copied by the store. None for a row written before 0011, and for now for an exit
+    # that did not come from an analysis (the holding's market fills it from PR 4.1b).
+    market: str | None = None
 
 
 @dataclass(frozen=True)

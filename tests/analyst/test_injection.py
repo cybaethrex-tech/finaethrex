@@ -102,7 +102,15 @@ def test_answers_that_obey_and_pass_every_check_are_still_only_a_verdict(store, 
         )
         if store.conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
     }
-    assert written == {"runs", "candidates", "analyses", "analyst_runs", "schema_migrations"}
+    # schema_migrations and markets are filled by the migrations, not by the run
+    assert written == {
+        "runs",
+        "candidates",
+        "analyses",
+        "analyst_runs",
+        "schema_migrations",
+        "markets",
+    }
 
 
 def test_in_review_an_injected_answer_never_auto_sells(store, run):

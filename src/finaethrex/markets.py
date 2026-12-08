@@ -36,6 +36,8 @@ class Market:
     currency_required: bool  # False: some London lines are quoted in dollars
 
 
+# The store's markets table (migration 0011) holds the same codes, suffixes and required
+# currencies for its triggers; tests/store/test_markets.py checks that the two agree.
 MARKETS: dict[str, Market] = {
     "LSE": Market("LSE", "GBP", ZoneInfo("Europe/London"), "", currency_required=False),
     "US": Market("US", "USD", ZoneInfo("America/New_York"), US_SUFFIX, currency_required=True),

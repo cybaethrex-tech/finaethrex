@@ -70,3 +70,14 @@ def test_each_market_is_cut_at_its_own_date(tmp_path):
 def test_a_market_date_after_the_run_date_is_refused(tmp_path):
     with pytest.raises(DataError, match="after the run's as_of"):
         FileDataProvider(mixed(tmp_path)).universe(AS_OF, market_dates={"US": date(2026, 11, 30)})
+
+
+def test_the_provider_answers_each_symbols_market_from_the_manifest(tmp_path):
+    provider = FileDataProvider(mixed(tmp_path))
+    assert (provider.market("AAA"), provider.market("BOE.US")) == ("LSE", "US")
+
+
+def test_the_market_of_an_unknown_symbol_is_an_error(tmp_path):
+    provider = FileDataProvider(mixed(tmp_path))
+    with pytest.raises(DataError, match="ZZZ is not in"):
+        provider.market("ZZZ")

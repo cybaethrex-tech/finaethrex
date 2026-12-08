@@ -428,7 +428,9 @@ def test_performance_never_measures_a_buy_backwards_in_time(store):
         rerun=False,
         created_at=NOW - timedelta(minutes=10),
     )
-    c = store.add_candidate(run.id, "BOLT", "GBP", {"combined": 0.7}, NOW - timedelta(minutes=9))
+    c = store.add_candidate(
+        run.id, "BOLT", "GBP", {"combined": 0.7}, NOW - timedelta(minutes=9), market="LSE"
+    )
     store.add_analysis(
         c.id,
         model="claude-opus-5-5",

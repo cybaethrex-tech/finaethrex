@@ -148,7 +148,8 @@ def main(argv: list[str] | None = None) -> int:
         store = Store(conn)
         run = store.start_run(now())
         pack = build_pack()
-        candidate = store.add_candidate(run.id, pack.symbol, pack.currency, {}, now())
+        # The made-up company is a London share in pounds.
+        candidate = store.add_candidate(run.id, pack.symbol, pack.currency, {}, now(), market="LSE")
         subject = Subject(candidate.id, Mode.NEW, pack)
 
         print(

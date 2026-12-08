@@ -195,7 +195,11 @@ def test_database_refuses_analysis_proposal_without_run(store, conn):
         insert_raw(
             conn,
             proposal_row(
-                source="analysis", analysis_id=chain.analysis.id, symbol="XYZ", intent="entry"
+                source="analysis",
+                analysis_id=chain.analysis.id,
+                symbol="XYZ",
+                intent="entry",
+                market="LSE",  # its candidate's, so only the missing run is wrong
             ),
         )
 
@@ -210,6 +214,7 @@ def test_database_still_ties_analysis_proposals_to_their_analysis(store, conn):
                 analysis_id=chain.analysis.id,
                 run_id=chain.run.id,
                 symbol="OTHER",
+                market="LSE",  # its candidate's, so only the symbol is wrong
             ),
         )
 

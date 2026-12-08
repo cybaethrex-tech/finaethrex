@@ -84,6 +84,14 @@ def test_full_weekly_run_on_the_sample_data(store):
     # proposals, each traced back through the whole chain
     proposals = store.get_proposals(r.id)
     assert [p.order.symbol for p in proposals] == EXPECTED_ENTRIES
+
+    # every candidate and proposal carries the market the data layer set: London only,
+    # since US shares are still excluded by the currency filter
+    candidates = store.get_candidates(r.id)
+    selected = [s["symbol"] for s in screen.result["scored"] if s["selected"]]
+    assert [c.symbol for c in candidates] == selected
+    assert {c.market for c in candidates} == {"LSE"}
+    assert {p.market for p in proposals} == {"LSE"}
     for p in proposals:
         t = store.trace(p.id)
         assert t.candidate.run_id == r.id
@@ -133,6 +141,8 @@ def test_held_positions_are_reviewed_and_marked_to_market(store):
     )
     assert (outcome.mode, outcome.verdict) == ("review", "hold")
     snap = store.latest_snapshot()
+    held_row = store.find_candidate(result.run.id, "QVRN")
+    assert held_row.market == "LSE"  # from the data source's listing
     (position,) = snap.positions
     last_close = FileDataProvider(SAMPLE).bars(["QVRN"], AS_OF)["QVRN"][-1].close
     assert position.last_price == last_close
@@ -230,6 +240,30 @@ def test_no_account_fails_the_run_at_the_packs_step(store):
         run(store, starting_cash=None)
     assert info.value.step == "packs"
     assert "no starting cash" in info.value.error
+
+
+def test_a_holding_in_another_currency_than_its_listing_fails_the_run_before_any_candidate(
+    store,
+):
+    """QXDL.US is listed in USD. Held in GBP, marking refuses it (the rule of
+    mark_to_market), so it never reaches add_candidate's market check; the run fails at
+    the packs step with the reason recorded, and no held candidate is written."""
+    clock = Ticker()
+    store.add_snapshot(
+        taken_at=clock(),
+        currency="GBP",
+        cash=Decimal("90000"),
+        equity=Decimal("91000"),
+        positions=[Position("QXDL.US", 10, Decimal("10.00"), "GBP")],
+    )
+    with pytest.raises(StepFailed) as info:
+        run(store, clock=clock, starting_cash=None)
+    assert info.value.step == "packs"
+    reason = "QXDL.US is held in GBP but the data source prices it in USD"
+    assert reason in info.value.error
+    failure = store.get_run_failure(info.value.run.id)
+    assert failure.step == "packs" and reason in failure.error
+    assert store.find_candidate(info.value.run.id, "QXDL.US") is None
 
 
 def test_after_a_failed_run_the_same_as_of_can_run_again(store, monkeypatch):

@@ -24,7 +24,7 @@ def run(store):
 
 
 def outcome(store, run, symbol="XYZ", verdict="buy", origin="screener"):
-    c = store.add_candidate(run.id, symbol, "GBP", {}, at(1), origin=origin)
+    c = store.add_candidate(run.id, symbol, "GBP", {}, at(1), origin=origin, market="LSE")
     mode = "new" if verdict in ("buy", "avoid") else "review"
     return store.add_analysis(
         c.id,

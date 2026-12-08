@@ -31,6 +31,7 @@ from finaethrex.screener import Bar, TradingCalendar
 from finaethrex.store import Run, Store
 
 CONFIG_HASH = "c0" * 32
+DEMO_MARKET = "LSE"  # every company in the demo spec is an invented London share, in GBP
 
 
 def _positions(spec: Mapping[str, Any]) -> tuple[Position, ...]:
@@ -111,6 +112,7 @@ def seed_run(
         {
             "symbol": s["symbol"],
             "currency": "GBP",
+            "market": DEMO_MARKET,
             "rank": s["rank"],
             "selected": s["selected"],
             "combined": s["combined"],
@@ -125,6 +127,7 @@ def seed_run(
         {
             "symbol": e["symbol"],
             "currency": "GBP",
+            "market": DEMO_MARKET,
             "code": e["code"],
             "detail": e["detail"],
             "value": None,
@@ -159,7 +162,7 @@ def seed_run(
         mode = Mode.REVIEW if held else Mode.NEW
         scores = {} if held else {"combined": combined[symbol]}
         candidate = store.add_candidate(
-            run.id, symbol, "GBP", scores, tick(), origin=subject["origin"]
+            run.id, symbol, "GBP", scores, tick(), market=DEMO_MARKET, origin=subject["origin"]
         )
         if not held:
             bars[symbol] = _bars(

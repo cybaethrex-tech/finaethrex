@@ -71,7 +71,9 @@ def build_proposal(store: Store, symbol: str = "XYZ", run: Run | None = None) ->
     """Run -> candidate -> analysis -> proposal, at T0 + 0/60/120/180s."""
     run = run or store.start_run(T0)
     c = CHAIN["candidate"]
-    candidate = store.add_candidate(run.id, symbol, c["currency"], c["scores"], at(60))
+    candidate = store.add_candidate(
+        run.id, symbol, c["currency"], c["scores"], at(60), market=c["market"]
+    )
     a = CHAIN["analysis"]
     analysis = store.add_analysis(
         candidate.id,
