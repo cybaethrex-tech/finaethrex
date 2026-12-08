@@ -18,6 +18,7 @@
     <select id="status" name="status">
       <option value="">All ({{ res.total }})</option>
       {% for s in statuses %}<option value="{{ s }}"{% if res.status == s %} selected{% endif %}>{{ s | capitalize }} ({{ res.counts[s] }})</option>{% endfor %}
+      <option value="research only"{% if res.status == "research only" %} selected{% endif %}>Research only ({{ res.counts["research only"] }})</option>
     </select>
   </div>
   <div class="field">
@@ -74,6 +75,7 @@
     {% for label, key, numeric, help_term in [
         ("Rank", "rank", True, none), ("Symbol", "symbol", False, none),
     ] %}{{ sort_th(label, key, res.sort, res.direction, numeric, help_term, extra) }}{% endfor %}
+    <th scope="col">Market</th>
     <th scope="col">3-month price</th>
     <th scope="col">Name</th>
     {{ sort_th("Combined", "combined", res.sort, res.direction, True, "combined_score", extra) }}
@@ -85,8 +87,9 @@
   <tbody>
   {% for r in rows %}
   <tr>
-    <td class="num">{{ r.rank if r.rank is not none else "—" }}</td>
-    <th scope="row">{{ symbol(r.symbol) }}{% if r.held %} {{ badge("neutral", "held") }}{% endif %}</th>
+    <td class="num rank-cell">{% if r.market_rank is not none and r.market %}{{ r.market_rank }} {{ r.market }}<span class="cell-sub">{{ r.rank }} overall</span>{% else %}{{ r.rank if r.rank is not none else "—" }}{% endif %}{% if r.rank_note %}<span class="cell-sub">{{ r.rank_note }}</span>{% endif %}</td>
+    <th scope="row">{{ symbol(r.symbol) }}{% if r.held %} {{ badge("neutral", "held") }}{% endif %}{% if r.research_only %} <span class="ro-mark">{{ badge("info", "Research only") }}</span>{% endif %}</th>
+    <td>{{ r.market or "unknown" }}</td>
     <td class="trend-cell">{{ trend_cell(r.trend) }}</td>
     <td>{{ r.name or "—" }}</td>
     <td class="num">{{ score(r.combined) }}</td>
@@ -95,6 +98,7 @@
     <td class="num">{{ r.confidence if r.confidence is not none else "—" }}</td>
     <td class="status-cell">
       {{ badge({"proposed": "ok", "blocked": "block", "skipped": "neutral", "not selected": "neutral", "excluded": "neutral"}[r.status], r.status, {"proposed": "✓", "blocked": "✕"}.get(r.status)) }}
+      {% if r.research_only %}<span class="reason">{{ r.research_only }}</span>{% endif %}
       <span class="reason">{{ r.reason }}{% if r.proposal_id %} <a href="/proposals/{{ r.proposal_id }}">Proposal #{{ r.proposal_id }}</a>{% endif %}</span>
       {% if r.detail %}<span class="cell-sub">{{ r.detail }}</span>{% endif %}
     </td>

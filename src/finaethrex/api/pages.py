@@ -12,7 +12,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from finaethrex.api import charts, heatmap, holdings, movers, queries, workspace
+from finaethrex.api import charts, heatmap, holdings, movers, queries, screen_text, workspace
 from finaethrex.api.equity import EquityNote, equity_note
 from finaethrex.api.listing import LISTINGS, UNKNOWN, Listing
 from finaethrex.api.reasons import plain
@@ -66,6 +66,12 @@ def _screen_entry(store: Store, run_id: int | None, symbol: str) -> dict | None:
     if screen is None or not isinstance(screen.result, dict):
         return None
     return queries._find(screen.result.get("scored"), symbol)
+
+
+def _min_per_market(store: Store, run_id: int | None) -> Any:
+    screen = None if run_id is None else queries.screen_run(store, run_id)
+    result = screen.result if screen is not None and isinstance(screen.result, dict) else {}
+    return result.get("min_per_market")
 
 
 @dataclass(frozen=True)
@@ -141,7 +147,9 @@ def rec_card(store: Store, provider: DataProvider | None, view: queries.Proposal
         as_of=as_of,
         chart=chart,
         chart_reason=reason,
-        scores=None if scored is None else charts.score_bars(o.symbol, scored),
+        scores=None
+        if scored is None
+        else charts.score_bars(o.symbol, scored, min_per_market=_min_per_market(store, p.run_id)),
         reasons=gate_reasons(view),
         tab=tab_of(view),
     )
@@ -180,6 +188,7 @@ def recommendations(
 # Research -----------------------------------------------------------------------------------
 
 STATUSES = ("proposed", "blocked", "skipped", "not selected", "excluded")
+RESEARCH_ONLY = "research only"  # a mark across the statuses: shown, not tradable here
 
 
 @dataclass(frozen=True)
@@ -200,6 +209,12 @@ class ResearchRow:
     listing: Listing = UNKNOWN  # where the data source says it is listed
     currency: str | None = None  # its price currency in the data source; None: unknown
     trend: charts.Trend | None = None  # its closes up to the run's as_of, when enough
+    market: str | None = None  # as the screen or candidate stored it, else its listing's
+    market_rank: int | None = None  # 1 is best within its market; None for old results
+    rank_note: str | None = None  # e.g. selected to meet its market's minimum
+    stored_currency: str | None = None  # the currency the screen or candidate recorded
+    exclusion: str | None = None  # the screen's exclusion code, if it was excluded
+    research_only: str | None = None  # why it can be shown but not traded here
 
 
 def _row_status(store: Store, run_id: int, symbol: str, scored: dict | None, result: dict):
@@ -209,8 +224,7 @@ def _row_status(store: Store, run_id: int, symbol: str, scored: dict | None, res
         if held is None or held.origin != "held":
             return (
                 "not selected",
-                f"Ranked {scored.get('rank')} of {result.get('eligible_count')} eligible; "
-                f"only the top {result.get('top_n')} go to the analyst.",
+                screen_text.not_selected(scored, result),
                 None,
                 None,
                 None,
@@ -368,6 +382,20 @@ def _place(
     return out
 
 
+def _mark(rows: list[ResearchRow], entry: tuple[str, ...]) -> list[ResearchRow]:
+    """Each row's market (the stored one, else its listing's) and, when it can be shown
+    but not traded here, why (:func:`screen_text.research_only`)."""
+    out = []
+    for r in rows:
+        market = r.market or r.listing.market
+        currency = r.stored_currency or r.currency
+        why = screen_text.research_only(
+            market, currency, r.exclusion, entry, held=r.held, proposed=r.status == "proposed"
+        )
+        out.append(replace(r, market=market, research_only=why))
+    return out
+
+
 def _prices(rows: list[ResearchRow], source: _Guarded, as_of: date | None) -> dict:
     """Each listed row's daily closes up to the run's as_of, in one bars lookup for all of
     them, answered from the provider's cached as_of cut."""
@@ -433,6 +461,7 @@ def research(
         st, reason, detail, verdict, confidence, pid = _row_status(
             store, run.id, s["symbol"], s, result
         )
+        candidate = store.find_candidate(run.id, s["symbol"])
         rows.append(
             ResearchRow(
                 s.get("rank"),
@@ -446,7 +475,12 @@ def research(
                 reason,
                 detail,
                 pid,
+                held=candidate is not None and candidate.origin == "held",
                 debt_assumed_zero=(s.get("raw") or {}).get("debt_assumed_zero") is True,
+                market=s.get("market"),
+                market_rank=s.get("market_rank"),
+                rank_note=screen_text.rank_note(s, result),
+                stored_currency=s.get("currency"),
             )
         )
     for e in result.get("excluded", []):
@@ -474,6 +508,9 @@ def research(
                     "; ".join(x for x in (detail, excluded) if x),
                     pid,
                     held=True,
+                    market=e.get("market"),
+                    stored_currency=e.get("currency"),
+                    exclusion=e.get("code"),
                 )
             )
             continue
@@ -489,6 +526,9 @@ def research(
                 "excluded",
                 plain("exclusion", e.get("code")),
                 e.get("detail"),
+                market=e.get("market"),
+                stored_currency=e.get("currency"),
+                exclusion=e.get("code"),
             )
         )
     listed = {r.symbol for r in rows}
@@ -511,13 +551,18 @@ def research(
                     detail,
                     pid,
                     held=True,
+                    market=c.market,
+                    stored_currency=c.currency,
                 )
             )
             listed.add(c.symbol)
     source = _Guarded(provider)
     rows = _place(rows, source, listing)
+    pr = queries.proposer_run(store, run.id)
+    rows = _mark(rows, screen_text.entry_markets(pr.config if pr is not None else None))
     total = len(rows)
     counts = {s: sum(1 for r in rows if r.status == s) for s in STATUSES}
+    counts[RESEARCH_ONLY] = sum(1 for r in rows if r.research_only)
     # Every country we have display text for, and unknown; each currency present, and
     # unknown. Counts, like the statuses', are of the whole universe.
     countries = {
@@ -532,6 +577,8 @@ def research(
         rows = [r for r in rows if needle in r.symbol.lower() or needle in (r.name or "").lower()]
     if status in STATUSES:
         rows = [r for r in rows if r.status == status]
+    elif status == RESEARCH_ONLY:
+        rows = [r for r in rows if r.research_only]
     else:
         status = ""
     if country in countries:
@@ -704,7 +751,7 @@ def symbol_view(store: Store, provider: DataProvider | None, symbol: str) -> Sym
         scored = queries._find(screen.result.get("scored"), symbol)
         excluded = queries._find(screen.result.get("excluded"), symbol)
         if scored is not None:
-            note = "selected for the analyst" if scored.get("selected") else "not selected"
+            note = screen_text.history_note(scored)
             scores.append(
                 ScoreRow(
                     r.id,

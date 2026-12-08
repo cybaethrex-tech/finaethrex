@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from finaethrex.api import format as fmt
+from finaethrex.api.screen_text import rank_phrase
 from finaethrex.screener.models import Bar
 
 W, H = 640, 260  # the viewBox; the SVG scales to its card
@@ -710,7 +711,7 @@ def _raw_text(name: str, raw: dict, quality_missing: str | None) -> str:
     return ""
 
 
-def score_bars(symbol: str, scored: dict) -> Bars:
+def score_bars(symbol: str, scored: dict, min_per_market: int | None = None) -> Bars:
     """The screener's four percentile scores for one symbol, each with its raw value."""
     components = scored.get("components") or {}
     raw = scored.get("raw") or {}
@@ -729,10 +730,11 @@ def score_bars(symbol: str, scored: dict) -> Bars:
         )
     combined = scored.get("combined")
     summary = (
-        f"{symbol} ranked {scored.get('rank')} with a combined score of "
+        f"{rank_phrase(symbol, scored, min_per_market)}, with a combined score of "
         f"{'—' if combined is None else f'{float(combined):.2f}'}: "
         + ", ".join(f"{r.label.lower()} {r.value_text}" for r in rows)
-        + " (0 is worst, 1 is best among this run's eligible stocks)."
+        + " (0 is worst, 1 is best among this run's eligible stocks"
+        + (" in its market)." if "market_rank" in scored else ").")
     )
     return Bars(f"{symbol}: the screener's percentile scores", summary, tuple(rows))
 
