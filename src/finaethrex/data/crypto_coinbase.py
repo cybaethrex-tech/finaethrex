@@ -19,7 +19,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -30,6 +30,9 @@ BASE_URL = "https://api.exchange.coinbase.com"
 USER_AGENT = "finaethrex-research/0.1 (read-only market data)"
 TIMEOUT_SECONDS = 15
 DAY_SECONDS = 86400
+# How far ahead of our clock the last trade's time may be and still be believed as
+# clock skew. Further ahead, it is a bad time and is ignored for the cutoff.
+MAX_SKEW = timedelta(minutes=5)
 
 
 def http_get(url: str) -> Any:
@@ -52,9 +55,15 @@ class CoinbaseSource:
     name = "Coinbase Exchange public market data"
     listed_on = "Coinbase"
 
-    def __init__(self, get: Callable[[str], Any] = http_get, pause: float = 0.4) -> None:
+    def __init__(
+        self,
+        get: Callable[[str], Any] = http_get,
+        pause: float = 0.4,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
         self._get = get
         self._pause = pause
+        self._clock = clock
 
     def _call(self, path: str) -> Any:
         if self._pause:
@@ -67,14 +76,22 @@ class CoinbaseSource:
             raise FetchError(f"the product record is not for {pair}")
         if product.get("quote_currency") != "GBP":
             raise FetchError(f"{pair} is quoted in {product.get('quote_currency')}, not GBP")
+        if product.get("status") != "online":
+            raise FetchError(f"{pair} is {product.get('status')!s} at the exchange, not online")
+        if product.get("trading_disabled") is not False:
+            raise FetchError(f"{pair} has trading disabled at the exchange")
         ticker = _object(self._call(f"/products/{pair}/ticker"), "ticker")
         stats = _object(self._call(f"/products/{pair}/stats"), "stats")
         raw = self._call(f"/products/{pair}/candles?granularity={DAY_SECONDS}")
         price_time = _time(ticker.get("time"))
-        # A day is complete once it is over at the fetch. The last trade's time counts
-        # only when it is ahead of our clock (skew): then the exchange has moved on. A
-        # thin pair's old last trade never drops days that have since finished.
-        before = max(now.astimezone(UTC), price_time).date()
+        # A day is complete once it is over when the candles have arrived. The last
+        # trade's time counts only when it is a little ahead of our clock (skew): then
+        # the exchange has moved on. A thin pair's old last trade never drops days that
+        # have since finished, and a trade dated far ahead is not believed.
+        cutoff = max(now, self._clock()).astimezone(UTC)
+        if cutoff < price_time <= cutoff + MAX_SKEW:
+            cutoff = price_time
+        before = cutoff.date()
         return Snapshot(
             price=_positive(ticker, "price"),
             price_time=price_time,

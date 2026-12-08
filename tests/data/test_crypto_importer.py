@@ -48,8 +48,12 @@ def offline(table: dict[str, object] | None = None, fail: str | None = None):
     return get
 
 
-def source(**kw) -> CoinbaseSource:
-    return CoinbaseSource(get=offline(**kw), pause=0)
+def at(when: datetime):
+    return lambda: when
+
+
+def source(clock=None, **kw) -> CoinbaseSource:
+    return CoinbaseSource(get=offline(**kw), pause=0, clock=clock or at(NOW))
 
 
 def test_the_core_names_no_exchange():
@@ -107,7 +111,7 @@ def edited(pair: str, part: str, change) -> dict[str, object]:
 )
 def test_a_response_of_the_wrong_shape_is_a_fetch_error_with_the_reason(table, words):
     with pytest.raises(FetchError, match=words):
-        CoinbaseSource(get=offline(table), pause=0).fetch("BTC-GBP", NOW)
+        CoinbaseSource(get=offline(table), pause=0, clock=at(NOW)).fetch("BTC-GBP", NOW)
 
 
 def test_refresh_writes_the_coin_s_file_with_time_source_and_listing(tmp_path):
@@ -267,7 +271,7 @@ def test_a_failed_write_leaves_the_old_file_and_no_temporary_file(tmp_path, monk
 def test_a_thin_pair_keeps_its_finished_days():
     """The last trade was days ago, but the days since are over: their candles stay."""
     table = edited("BTC-GBP", "ticker", lambda t: {**t, "time": "2026-12-05T10:00:00Z"})
-    snap = CoinbaseSource(get=offline(table), pause=0).fetch("BTC-GBP", NOW)
+    snap = CoinbaseSource(get=offline(table), pause=0, clock=at(NOW)).fetch("BTC-GBP", NOW)
     assert snap.candles[-1].day == date(2026, 12, 7)
 
 
@@ -275,7 +279,7 @@ def test_a_last_trade_ahead_of_our_clock_counts_as_the_time():
     """Our clock is a minute slow: the exchange has already finished 8 December."""
     late = datetime(2026, 12, 8, 23, 59, tzinfo=UTC)
     table = edited("BTC-GBP", "ticker", lambda t: {**t, "time": "2026-12-09T00:00:30Z"})
-    snap = CoinbaseSource(get=offline(table), pause=0).fetch("BTC-GBP", late)
+    snap = CoinbaseSource(get=offline(table), pause=0, clock=at(NOW)).fetch("BTC-GBP", late)
     assert snap.candles[-1].day == date(2026, 12, 8)
     # Without the skew, 8 December is still forming at 23:59 and is left out.
     assert source().fetch("BTC-GBP", late).candles[-1].day == date(2026, 12, 7)
@@ -284,7 +288,7 @@ def test_a_last_trade_ahead_of_our_clock_counts_as_the_time():
 def test_a_day_sent_twice_is_a_fetch_error():
     table = edited("BTC-GBP", "candles", lambda c: [c[1], *c])
     with pytest.raises(FetchError, match="twice"):
-        CoinbaseSource(get=offline(table), pause=0).fetch("BTC-GBP", NOW)
+        CoinbaseSource(get=offline(table), pause=0, clock=at(NOW)).fetch("BTC-GBP", NOW)
 
 
 @pytest.mark.parametrize("key", ["price", "open_24h", "high_24h", "low_24h"])
@@ -318,13 +322,20 @@ def test_the_24h_change_is_none_without_a_positive_open():
 # Round 2 ---------------------------------------------------------------------------------
 
 
-def test_a_failed_fetch_whose_file_cannot_be_written_reports_both(tmp_path, capsys):
+def test_a_failed_fetch_whose_file_cannot_be_written_reports_both(tmp_path, capsys, monkeypatch):
     config = tmp_path / "crypto.toml"
     config.write_text(
         'source = "coinbase"\nstale_after_hours = 36\npairs = ["BTC-GBP", "ETH-GBP"]\n'
     )
     out = tmp_path / "market_data"
-    (out / "crypto" / "BTC-GBP.json").mkdir(parents=True)
+    real = crypto.os.replace
+
+    def refuse_btc(src, dst):
+        if str(dst).endswith("BTC-GBP.json"):
+            raise OSError("disk full")
+        return real(src, dst)
+
+    monkeypatch.setattr(crypto.os, "replace", refuse_btc)
     code = main(
         ["--out", str(out), "--config", str(config)],
         sources={"coinbase": lambda: source(fail="HTTP 503 from the exchange")},
@@ -371,15 +382,41 @@ def test_deeply_nested_json_is_an_unreadable_file(tmp_path):
         read_coin(tmp_path, "BTC-GBP")
 
 
-def test_a_failed_fetch_over_an_unreadable_old_file_keeps_the_fetch_reason(tmp_path, monkeypatch):
+def test_a_failed_fetch_never_overwrites_a_file_it_cannot_read(tmp_path, monkeypatch):
+    """The old file may still hold good figures that this code cannot read (a newer
+    format, a bug): a failed fetch leaves it as it is and says why."""
     refresh(source(), tmp_path, "BTC-GBP", NOW)
+    before = (tmp_path / "BTC-GBP.json").read_bytes()
 
     def explode(folder, pair):
         raise MemoryError()
 
     monkeypatch.setattr(crypto, "read_coin", explode)
-    coin = refresh(source(fail="HTTP 503 from the exchange"), tmp_path, "BTC-GBP", NOW)
-    assert coin.last_error == "HTTP 503 from the exchange" and coin.snapshot is None
+    with pytest.raises(crypto.CoinKeptError) as caught:
+        refresh(source(fail="HTTP 503 from the exchange"), tmp_path, "BTC-GBP", NOW)
+    assert caught.value.fetch_reason == "HTTP 503 from the exchange"
+    assert "MemoryError" in caught.value.read_reason
+    assert (tmp_path / "BTC-GBP.json").read_bytes() == before
+
+
+def test_the_command_reports_a_file_left_untouched_with_both_reasons(tmp_path, capsys):
+    config = tmp_path / "crypto.toml"
+    config.write_text('source = "coinbase"\nstale_after_hours = 36\npairs = ["BTC-GBP"]\n')
+    out = tmp_path / "market_data"
+    (out / "crypto").mkdir(parents=True)
+    (out / "crypto" / "BTC-GBP.json").write_text("{broken")
+    code = main(
+        ["--out", str(out), "--config", str(config)],
+        sources={"coinbase": lambda: source(fail="HTTP 503 from the exchange")},
+        now=lambda: NOW,
+    )
+    assert code == 1
+    printed = capsys.readouterr().out
+    assert "BTC-GBP: fetch failed: HTTP 503 from the exchange; its file was left as it is" in (
+        printed
+    )
+    assert "could not be read" in printed
+    assert (out / "crypto" / "BTC-GBP.json").read_text() == "{broken"
 
 
 def test_the_file_is_readable_by_others_like_any_data_file(tmp_path):
@@ -387,11 +424,22 @@ def test_the_file_is_readable_by_others_like_any_data_file(tmp_path):
     assert (tmp_path / "BTC-GBP.json").stat().st_mode & 0o777 == 0o644
 
 
-def test_leftover_temporary_files_are_swept(tmp_path):
-    (tmp_path / ".BTC-GBP.abc123.tmp").write_text("half")
+def test_leftover_temporary_files_over_an_hour_old_are_swept(tmp_path):
+    import os
+    import time
+
+    old = tmp_path / ".BTC-GBP.abc123.tmp"
+    old.write_text("half")
+    two_hours_ago = time.time() - 7200
+    os.utime(old, (two_hours_ago, two_hours_ago))
+    (tmp_path / ".BTC-GBP.fresh1.tmp").write_text("another run, still writing")
     (tmp_path / ".ETH-GBP.abc123.tmp").write_text("not ours")
     refresh(source(), tmp_path, "BTC-GBP", NOW)
-    assert sorted(p.name for p in tmp_path.iterdir()) == [".ETH-GBP.abc123.tmp", "BTC-GBP.json"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        ".BTC-GBP.fresh1.tmp",
+        ".ETH-GBP.abc123.tmp",
+        "BTC-GBP.json",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -420,3 +468,61 @@ def test_a_file_with_a_day_twice_is_refused(tmp_path):
     path.write_text(json.dumps(body))
     with pytest.raises(crypto.CryptoFileError):
         read_coin(tmp_path, "BTC-GBP")
+
+
+# Round 4 ---------------------------------------------------------------------------------
+
+
+def test_a_last_trade_far_ahead_of_our_clock_is_not_believed():
+    """Only a few minutes of skew count; a trade dated days ahead is a bad time."""
+    table = edited("BTC-GBP", "ticker", lambda t: {**t, "time": "2026-12-10T12:00:00Z"})
+    snap = CoinbaseSource(get=offline(table), pause=0, clock=at(NOW)).fetch("BTC-GBP", NOW)
+    assert snap.candles[-1].day == date(2026, 12, 7)
+
+
+def test_the_cutoff_is_taken_after_the_candles_arrive():
+    """The fetch began before midnight; the candles came after: 8 December is over."""
+    began = datetime(2026, 12, 8, 23, 59, 59, tzinfo=UTC)
+    after = datetime(2026, 12, 9, 0, 0, 5, tzinfo=UTC)
+    snap = source(clock=at(after)).fetch("BTC-GBP", began)
+    assert snap.candles[-1].day == date(2026, 12, 8)
+
+
+@pytest.mark.parametrize(
+    "change, words",
+    [
+        (lambda p: {**p, "status": "delisted"}, "delisted"),
+        (lambda p: {**p, "trading_disabled": True}, "trading disabled"),
+    ],
+)
+def test_a_product_that_is_not_online_is_a_fetch_error(change, words):
+    table = edited("BTC-GBP", "product", change)
+    with pytest.raises(FetchError, match=words):
+        CoinbaseSource(get=offline(table), pause=0, clock=at(NOW)).fetch("BTC-GBP", NOW)
+
+
+@pytest.mark.parametrize("key", ["source", "listed_on"])
+def test_a_file_whose_source_is_not_text_is_refused(tmp_path, key):
+    refresh(source(), tmp_path, "BTC-GBP", NOW)
+    path = tmp_path / "BTC-GBP.json"
+    body = json.loads(path.read_text())
+    body[key] = {"name": "x"}
+    path.write_text(json.dumps(body))
+    with pytest.raises(crypto.CryptoFileError):
+        read_coin(tmp_path, "BTC-GBP")
+
+
+def test_an_adapter_that_cannot_start_is_reported(tmp_path, capsys):
+    config = tmp_path / "crypto.toml"
+    config.write_text('source = "coinbase"\nstale_after_hours = 36\npairs = ["BTC-GBP"]\n')
+
+    def broken():
+        raise RuntimeError("no network stack")
+
+    code = main(
+        ["--out", str(tmp_path / "md"), "--config", str(config)],
+        sources={"coinbase": broken},
+        now=lambda: NOW,
+    )
+    assert code == 1
+    assert "RuntimeError: no network stack" in capsys.readouterr().err

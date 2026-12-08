@@ -16,6 +16,7 @@ import json
 import os
 import re
 import tempfile
+import time
 import tomllib
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -40,6 +41,17 @@ class CryptoFileError(ValueError):
 
 class FetchError(Exception):
     """A coin could not be fetched; the message is the reason shown on the page."""
+
+
+class CoinKeptError(Exception):
+    """A fetch failed and the coin's existing file could not be read, so it was left as
+    it is (it may hold good figures this code cannot read). Carries both reasons."""
+
+    def __init__(self, pair: str, fetch_reason: str, read_reason: str) -> None:
+        super().__init__(f"{fetch_reason}; its file could not be read: {read_reason}")
+        self.pair = pair
+        self.fetch_reason = fetch_reason
+        self.read_reason = read_reason
 
 
 class CoinWriteError(Exception):
@@ -170,17 +182,18 @@ def coin_path(folder: Path, pair: str) -> Path:
 
 def refresh(source: CryptoSource, folder: Path, pair: str, now: datetime) -> CoinData:
     """Fetch one pair and write its file. If the fetch fails, for any reason, the last
-    good snapshot is kept and the reason recorded. Only writing the file can raise, as a
-    CoinWriteError that carries the fetch's reason too."""
+    good snapshot is kept and the reason recorded. Raises CoinKeptError when the fetch
+    failed and the existing file could not be read (the file is left untouched), and
+    CoinWriteError when the file could not be written; both carry the fetch's reason."""
     try:
         snapshot = source.fetch(pair, now)
         coin = CoinData(pair, source.name, source.listed_on, now, snapshot, now, None)
     except Exception as exc:  # an adapter's surprise must not lose the reason
+        reason = (_reason(exc) or "no reason given")[:MAX_ERROR_LEN]
         try:
             old = read_coin(folder, pair)
-        except Exception:  # an unreadable old file must not hide why the fetch failed
-            old = None
-        reason = (_reason(exc) or "no reason given")[:MAX_ERROR_LEN]
+        except Exception as bad:  # never overwrite figures that could not be read
+            raise CoinKeptError(pair, reason, _reason(bad)[:MAX_ERROR_LEN]) from bad
         if old is None or old.snapshot is None:
             coin = CoinData(pair, source.name, source.listed_on, None, None, now, reason)
         else:
@@ -242,11 +255,11 @@ def write_coin(folder: Path, coin: CoinData) -> None:
     }
     path = coin_path(folder, coin.pair)
     path.parent.mkdir(parents=True, exist_ok=True)
-    for left in path.parent.glob(f".{coin.pair}.*.tmp"):  # from a run that was killed
-        left.unlink(missing_ok=True)
+    _sweep(path.parent, coin.pair)
     fd, tmp = tempfile.mkstemp(prefix=f".{coin.pair}.", suffix=".tmp", dir=path.parent)
     try:
-        os.fchmod(fd, 0o644)  # a data file like the others, not mkstemp's 0600
+        if hasattr(os, "fchmod"):  # not on every platform
+            os.fchmod(fd, 0o644)  # a data file like the others, not mkstemp's 0600
         try:
             f = os.fdopen(fd, "w")
         except BaseException:
@@ -261,6 +274,18 @@ def write_coin(folder: Path, coin: CoinData) -> None:
         Path(tmp).unlink(missing_ok=True)
         raise
     _sync_dir(path.parent)
+
+
+def _sweep(folder: Path, pair: str) -> None:
+    """Remove this pair's temporary files left by a run that was killed. Only those over
+    an hour old: a younger one may belong to a run still writing."""
+    cutoff = time.time() - 3600
+    for left in folder.glob(f".{pair}.*.tmp"):
+        try:
+            if left.stat().st_mtime < cutoff:
+                left.unlink()
+        except OSError:
+            pass
 
 
 def _sync_dir(folder: Path) -> None:
@@ -307,10 +332,12 @@ def read_coin(folder: Path, pair: str) -> CoinData | None:
         error = body["last_error"]
         if error is not None and not isinstance(error, str):
             raise ValueError("last_error")
+        if not isinstance(body["source"], str) or not isinstance(body["listed_on"], str):
+            raise ValueError("source")
         return CoinData(
             pair,
-            str(body["source"]),
-            str(body["listed_on"]),
+            body["source"],
+            body["listed_on"],
             None if body["fetched_at"] is None else _when(body["fetched_at"]),
             snapshot,
             _when(body["last_attempt_at"]),
