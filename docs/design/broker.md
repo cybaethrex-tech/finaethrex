@@ -583,6 +583,22 @@ cancelled or rejected, the worker places a new stop at the entry proposal's stop
 for the shares still held (a `stop` leg with no `fill_mark`, reason
 `after_partial_exit`), and a target if option A is in force.
 
+**When a sent exit stops counting as "on its way" (owner, 8 Dec 2026).** Since PR #60, an
+exit counts as on its way (so no second manual-exit form is offered) while it can still be
+approved, or while it is approved and unsent, or while its order is sent and not finished.
+Once orders go to a broker, a sent exit also stops counting as on its way, and the
+manual-exit form shows again with the reason, when either:
+
+- the broker reports its order `lost` (section 8.2), or
+- the order has had no broker event (no `order_events` row and no change found by
+  reconciliation) for longer than `exit_silence_limit_seconds`, a required setting in the
+  broker config with no default.
+
+The holding then appears under Action needed with that reason. The PR that adds order
+events must include a test for both cases: a lost exit order offers the form again, and a
+sent exit order with no event past the limit offers the form again, while one inside the
+limit still offers no second form anywhere.
+
 ### 7.6 Brokers without resting orders
 
 If a later broker's `Capabilities.resting_stop` is false, the worker refuses to send an
