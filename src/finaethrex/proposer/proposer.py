@@ -275,13 +275,13 @@ def propose(
     )
     outcomes = [a for a in store.get_analyses(run_id) if a.kind == "outcome"]
     candidates = {a.id: store.get_candidate(a.candidate_id) for a in outcomes}
-    market = {a.id: candidates[a.id].market for a in outcomes}
+    market_of = {a.id: candidates[a.id].market for a in outcomes}
     held = {p.symbol: p for p in account.positions}
     skipped: list[Skip] = []
     warnings: list[str] = []  # run-level: shown with the run, not just per symbol
 
     def skip(analysis: Analysis, reason: SkipReason, detail: str) -> None:
-        skipped.append(Skip(analysis.symbol, analysis.id, reason, detail, market[analysis.id]))
+        skipped.append(Skip(analysis.symbol, analysis.id, reason, detail, market_of[analysis.id]))
 
     needs_attention = tuple(a for a in outcomes if a.mode == "review" and a.outcome != "agreed")
 
@@ -326,16 +326,16 @@ def propose(
     )
     already = _proposed_today(store, account, config, now) if buys else frozenset()
     eligible: list[tuple[Analysis, Any]] = []
-    traded = [a for a in buys if market[a.id] in config.entry_markets]
+    traded = [a for a in buys if market_of[a.id] in config.entry_markets]
     # The one cut per market: nothing below sees a bar after its market's date.
-    known, bar_errors = _cut_all(bars, {a.symbol: days[market[a.id]] for a in traded})
+    known, bar_errors = _cut_all(bars, {a.symbol: days[market_of[a.id]] for a in traded})
     for a in buys:
-        if market[a.id] not in config.entry_markets:
+        if market_of[a.id] not in config.entry_markets:
             # Before slots are counted, so it uses none. Exits above are not affected.
-            if market[a.id] is None:
+            if market_of[a.id] is None:
                 detail = "candidate predates markets (migration 0011); no market recorded"
             else:
-                detail = f"entries in {market[a.id]} shares are switched off (entry_markets)"
+                detail = f"entries in {market_of[a.id]} shares are switched off (entry_markets)"
             skip(a, SkipReason.MARKET_NOT_TRADED, detail)
         elif a.confidence < config.min_confidence:
             skip(
@@ -374,7 +374,7 @@ def propose(
             skip(a, SkipReason.BAD_BARS, bar_errors[a.symbol])
             continue
         if not known.get(a.symbol):
-            day = days[market[a.id]]
+            day = days[market_of[a.id]]
             skip(a, SkipReason.NO_BARS, f"no bars on or before {day} for {a.symbol}")
             continue
         currency = candidates[a.id].currency
@@ -389,7 +389,7 @@ def propose(
             skip(a, SkipReason.FX_RATE_MISSING, detail)
             continue
         try:
-            m = market[a.id]
+            m = market_of[a.id]
             prices = price_entry(known[a.symbol], config, calendars[m], days[m], m)
         except _Skipped as exc:
             skip(a, exc.reason, exc.detail)
