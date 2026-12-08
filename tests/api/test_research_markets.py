@@ -1,0 +1,399 @@
+"""Research and Home with a screen across two markets (US PR 4.5a).
+
+A run screened London and US shares with top_n 5 and a minimum of 2 per market. Six
+London shares rank 1 to 6 overall and two weak US shares rank 7 and 8. The minimum
+selects both US shares, so London keeps its top 3 and its ranks 4 and 5 are displaced.
+Every symbol is invented. Offline; the store is in memory.
+"""
+
+from __future__ import annotations
+
+import html
+from datetime import date, timedelta
+from decimal import Decimal
+
+import pytest
+
+from finaethrex.api import FixedClock, queries
+from finaethrex.store import Store, connect, migrate
+from tests.api.helpers import NOW, RUN_AT, login, make_client
+
+AS_OF = date(2026, 11, 27)
+LSE = ["ORVA", "ORVB", "ORVC", "ORVD", "ORVE", "ORVF"]
+US = ["TALQ.US", "TALR.US"]
+SELECTED_BY = {"ORVA": "score", "ORVB": "score", "ORVC": "score"}
+SELECTED_BY |= {"TALQ.US": "market_minimum", "TALR.US": "market_minimum"}
+DISPLACED = {"ORVD", "ORVE"}
+
+
+def scored_rows() -> list[dict]:
+    rows = []
+    for i, symbol in enumerate(LSE + US):
+        us = symbol in US
+        rows.append(
+            {
+                "symbol": symbol,
+                "currency": "USD" if us else "GBP",
+                "market": "US" if us else "LSE",
+                "rank": i + 1,
+                "market_rank": US.index(symbol) + 1 if us else i + 1,
+                "selected": symbol in SELECTED_BY,
+                "selected_by": SELECTED_BY.get(symbol),
+                "displaced": symbol in DISPLACED,
+                "combined": round(0.9 - i * 0.05, 6),
+                "components": {},
+                "raw": {},
+                "flags": [],
+                "quality_missing_reason": None,
+            }
+        )
+    return rows
+
+
+RESULT = {
+    "as_of": AS_OF.isoformat(),
+    "config_hash": "c0" * 32,
+    "universe_size": 10,
+    "eligible_count": 8,
+    "excluded_count": 2,
+    "top_n": 5,
+    "min_per_market": 2,
+    "markets": {
+        "LSE": {
+            "as_of": AS_OF.isoformat(),
+            "universe": 7,
+            "eligible": 6,
+            "selected": 3,
+            "by_minimum": 0,
+            "displaced": 2,
+        },
+        "US": {
+            "as_of": (AS_OF - timedelta(days=1)).isoformat(),
+            "universe": 3,
+            "eligible": 2,
+            "selected": 2,
+            "by_minimum": 2,
+            "displaced": 0,
+        },
+    },
+    "weights": {},
+    "scored": scored_rows(),
+    "excluded": [
+        {
+            "symbol": "CPXL",
+            "currency": "USD",
+            "market": "LSE",
+            "code": "currency",
+            "detail": "currency USD is not the base currency GBP",
+            "value": "USD",
+        },
+        {
+            "symbol": "MINQ.US",
+            "currency": "USD",
+            "market": "US",
+            "code": "price_below_min",
+            "detail": "last close 0.05 is below the minimum 0.10",
+            "value": "0.05",
+        },
+    ],
+    "config": {},
+}
+
+FAILED = {"verdict": None, "confidence": None, "thesis": None, "invalidation": None}
+
+
+def outcome(store: Store, candidate_id: int, at, value: str, verdict: str | None = None):
+    agreed = value == "agreed"
+    return store.add_analysis(
+        candidate_id,
+        model="claude-opus-5-5",
+        prompt="{}",
+        response="{}" if agreed else "",
+        created_at=at,
+        mode="new",
+        kind="outcome",
+        prompt_hash="ab" * 32 if agreed else None,
+        outcome=value,
+        failure_reason=None if agreed else "max_tokens_per_run",
+        key_risks=["Market"] if agreed else None,
+        evidence_ids=["n1"] if agreed else None,
+        **(
+            {
+                "verdict": verdict,
+                "confidence": Decimal("0.8"),
+                "thesis": "Invented.",
+                "invalidation": "Invented.",
+            }
+            if agreed
+            else FAILED
+        ),
+    )
+
+
+def mixed_store(*, stopped_by: str | None = "max_tokens_per_run", entry_markets=None) -> Store:
+    """The mixed run. ``entry_markets``: the proposer config the run logged (None: no
+    proposer run, as before PR 4.3)."""
+    conn = connect(":memory:", check_same_thread=False)
+    migrate(conn, RUN_AT - timedelta(days=1))
+    store = Store(conn)
+    start = RUN_AT - timedelta(hours=1)
+    tick = iter(start + timedelta(seconds=s) for s in range(1, 1000))
+    run = store.start_run(start)
+    store.add_screen_run(
+        run.id, as_of=AS_OF, config_hash="c0" * 32, result=RESULT, created_at=next(tick)
+    )
+    ids = {}
+    for symbol in SELECTED_BY:
+        us = symbol in US
+        ids[symbol] = store.add_candidate(
+            run.id,
+            symbol,
+            "USD" if us else "GBP",
+            {"combined": 0.5},
+            next(tick),
+            market="US" if us else "LSE",
+        ).id
+    outcome(store, ids["ORVA"], next(tick), "agreed", "avoid")
+    outcome(store, ids["ORVB"], next(tick), "agreed", "avoid")
+    agreed_us = outcome(store, ids["TALQ.US"], next(tick), "agreed", "buy")
+    outcome(store, ids["ORVC"], next(tick), "budget_exhausted")
+    outcome(store, ids["TALR.US"], next(tick), "budget_exhausted")
+    store.add_analyst_run(
+        run.id,
+        model="claude-opus-5-5",
+        config_hash="c0" * 32,
+        config={},
+        subjects=5,
+        symbols_called=3,
+        calls=6,
+        input_tokens=100,
+        output_tokens=10,
+        cache_creation_input_tokens=0,
+        cache_read_input_tokens=0,
+        estimated_cost=Decimal("0.01"),
+        cost_currency="USD",
+        stopped_by=stopped_by,
+        created_at=next(tick),
+    )
+    if entry_markets is not None:
+        store.add_proposer_run(
+            run.id,
+            as_of=AS_OF,
+            config_hash="cd" * 32,
+            config={"entry_markets": entry_markets},
+            result={
+                "proposals": [],
+                "skipped": [
+                    {
+                        "symbol": "TALQ.US",
+                        "analysis_id": agreed_us.id,
+                        "reason": "market_not_traded",
+                        "detail": "entries in US shares are switched off (entry_markets)",
+                    }
+                ],
+                "needs_attention": [],
+            },
+            created_at=next(tick),
+        )
+    store.finish_run(run.id, "succeeded", RUN_AT)
+    return store
+
+
+def page(store: Store, path: str) -> str:
+    with make_client(store, FixedClock(NOW)) as client:
+        login(client)
+        response = client.get(path)
+        assert response.status_code == 200
+        return html.unescape(response.text)
+
+
+def row(text: str, symbol: str) -> str:
+    """The table row of ``symbol`` on a Research page."""
+    start = text.index(f'href="/symbols/{symbol}"')
+    start = text.rindex("<tr>", 0, start)
+    return text[start : text.index("</tr>", start)]
+
+
+# Research ---------------------------------------------------------------------------------
+
+
+def test_research_shows_each_market_its_market_rank_and_the_overall_rank():
+    text = page(mixed_store(), "/research")
+    assert '<th scope="col">Market</th>' in text
+    talr = row(text, "TALR.US")
+    assert ">US<" in talr and "2 US" in talr and "8 overall" in talr
+    orvb = row(text, "ORVB")
+    assert ">LSE<" in orvb and "2 LSE" in orvb and "2 overall" in orvb
+
+
+def test_a_displaced_share_says_its_place_went_to_another_market_not_outside_the_top_n():
+    text = page(mixed_store(), "/research")
+    for symbol, rank in (("ORVD", 4), ("ORVE", 5)):
+        r = row(text, symbol)
+        assert "only the top 5 go to the analyst" not in r
+        assert (
+            f"Ranked {rank} of 8 overall, within the top 5, but its place went to a US share "
+            "selected to meet the minimum of 2 per market." in r
+        )
+
+
+def test_a_share_outside_the_top_n_gives_its_rank_in_its_market_and_overall():
+    r = row(page(mixed_store(), "/research"), "ORVF")
+    assert (
+        "Ranked 6 of 6 eligible London shares (6 of 8 overall). The top 5 overall go to the "
+        "analyst, with at least 2 from each market." in r
+    )
+
+
+def test_a_share_selected_by_the_minimum_says_so_in_its_rank_cell():
+    text = page(mixed_store(), "/research")
+    assert "selected to meet the minimum of 2 US shares" in row(text, "TALR.US")
+    assert "selected to meet the minimum" not in row(text, "ORVA")
+
+
+def test_the_currency_exclusion_no_longer_says_pounds_and_a_london_dollar_line_is_research_only():
+    text = page(mixed_store(), "/research")
+    assert "not priced in pounds" not in text
+    cpxl = row(text, "CPXL")
+    assert "It is priced in a currency its market is not screened in." in cpxl
+    assert "Research only" in cpxl
+    assert "London lines in USD are not screened, so it cannot be traded here." in cpxl
+    assert "Research only" not in row(text, "MINQ.US")  # excluded on price, still tradable
+
+
+def test_with_us_entries_switched_off_us_shares_are_research_only():
+    text = page(mixed_store(entry_markets=["LSE"]), "/research")
+    talq = row(text, "TALQ.US")
+    assert "Research only: entries in US shares are switched off." in talq
+    assert "entries in US shares are switched off (entry_markets)" in talq  # the recorded detail
+    for symbol in ("TALR.US", "MINQ.US"):
+        assert "Research only" in row(text, symbol)
+    assert "Research only" not in row(text, "ORVA")
+
+
+def test_the_status_filter_counts_and_shows_research_only_shares():
+    text = page(mixed_store(entry_markets=["LSE"]), "/research?status=research+only")
+    assert "Research only (4)" in text  # CPXL, TALQ.US, TALR.US, MINQ.US
+    assert "Showing 4 of 10" in text
+    assert 'href="/symbols/ORVA"' not in text
+
+
+def test_why_not_gives_the_displaced_reason():
+    store = mixed_store()
+    (stage,) = queries.why_not(store, 1, "ORVD")
+    assert stage.status == "dropped"
+    assert "only the top 5 go to the analyst" not in stage.detail
+    assert "within the top 5, but its place went to a US share" in stage.detail
+    (stage,) = queries.why_not(store, 1, "ORVF")
+    assert "Ranked 6 of 6 eligible London shares (6 of 8 overall)" in stage.detail
+
+
+# Home: the budget stop -----------------------------------------------------------------------
+
+
+def test_home_lists_a_budget_stop_with_the_shares_skipped_per_market():
+    text = page(mixed_store(), "/")
+    assert "The analyst's token budget stopped run #1 early" in text
+    assert "1 London and 1 US shares were not analysed." in text
+    assert 'href="/research?run=1&status=skipped"' in text
+
+
+def test_the_budget_counts_are_the_budget_exhausted_rows_per_candidate_market():
+    store = mixed_store()
+    assert queries.budget_skips(store, 1) == {"LSE": 1, "US": 1}
+
+
+def test_a_symbol_limit_stop_names_the_symbol_limit():
+    text = page(mixed_store(stopped_by="max_symbols_per_run"), "/")
+    assert "The analyst's symbol limit stopped run #1 early" in text
+
+
+def test_no_budget_item_when_the_run_was_not_stopped():
+    text = page(mixed_store(stopped_by=None), "/")
+    assert "stopped run #1 early" not in text
+
+
+# The rule for "research only" -----------------------------------------------------------------
+
+
+ALL = ("LSE", "US")
+
+
+@pytest.mark.parametrize(
+    "market, currency, exclusion, entry, expected",
+    [
+        ("LSE", "GBP", None, ALL, None),
+        ("US", "USD", None, ALL, None),
+        ("LSE", "GBP", "price_below_min", ALL, None),
+        ("LSE", "USD", "currency", ALL, "London lines in USD are not screened"),
+        ("LSE", "EUR", "currency", ALL, "London lines in EUR are not screened"),
+        ("LSE", "GBX", "currency", ALL, None),  # pence: a unit problem, not untradable
+        ("US", "USD", None, ("LSE",), "entries in US shares are switched off"),
+        ("US", "USD", "illiquid", ("LSE",), "entries in US shares are switched off"),
+        ("XETR", "EUR", None, ALL, "entries in XETR shares are switched off"),  # a new market
+        (None, "GBP", "currency", ("LSE",), None),  # unknown market: nothing is claimed
+    ],
+)
+def test_research_only_rule(market, currency, exclusion, entry, expected):
+    from finaethrex.api.screen_text import research_only
+
+    got = research_only(market, currency, exclusion, entry)
+    if expected is None:
+        assert got is None
+    else:
+        assert got is not None and got.startswith("Research only: ") and expected in got
+
+
+# A thin market: too few eligible shares to rank, so no new candidates from it ----------------
+
+
+def thin_store() -> Store:
+    """The same screen, but with the US below its minimum of eligible shares: its shares
+    are not ranked and none is selected (a field set from PR #53's thin-market rule)."""
+    import copy
+
+    result = copy.deepcopy(RESULT)
+    result["min_eligible_per_market"] = 20
+    result["markets"]["US"] |= {"thin": True, "selected": 0, "by_minimum": 0}
+    result["markets"]["LSE"]["thin"] = False
+    for s in result["scored"]:
+        if s["market"] == "US":
+            s |= {
+                "rank": None,
+                "market_rank": None,
+                "selected": False,
+                "selected_by": None,
+                "not_ranked_reason": "thin_market",
+            }
+    conn = connect(":memory:", check_same_thread=False)
+    migrate(conn, RUN_AT - timedelta(days=1))
+    store = Store(conn)
+    run = store.start_run(RUN_AT - timedelta(hours=1))
+    store.add_screen_run(
+        run.id, as_of=AS_OF, config_hash="c0" * 32, result=result, created_at=RUN_AT
+    )
+    store.finish_run(run.id, "succeeded", RUN_AT)
+    return store
+
+
+def test_research_shows_a_thin_markets_shares_as_not_ranked():
+    text = page(thin_store(), "/research")
+    r = row(text, "TALQ.US")
+    assert "Not ranked: too few eligible shares this run." in r
+    assert "Only 2 US shares were eligible, below 20." in r
+    assert "only the top 5" not in r and "within the top" not in r
+    assert "not ranked in its market: too few eligible" in r  # the rank cell
+
+
+def test_home_names_the_thin_market_and_how_many_were_eligible():
+    text = page(thin_store(), "/")
+    assert "No new US candidates in run #1" in text
+    assert (
+        "US: only 2 shares were eligible, below 20, so no new US candidates this run. "
+        "Held US positions were still reviewed." in text
+    )
+    assert "No new London candidates" not in text
+
+
+def test_no_thin_market_item_when_every_market_is_ranked():
+    assert "No new US candidates" not in page(mixed_store(), "/")

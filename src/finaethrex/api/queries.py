@@ -14,6 +14,7 @@ from typing import Any
 from finaethrex.analyst.stub import STUB_MODEL
 from finaethrex.api.equity import EquityNote, equity_note, has_rate
 from finaethrex.api.evidence import EvidenceView, cited_evidence
+from finaethrex.api.screen_text import not_selected
 from finaethrex.risk import Code, Decision, Order, Position, RiskLimits, limits_hash
 from finaethrex.risk.fx import Conversion, risk_per_share
 from finaethrex.store import (
@@ -110,6 +111,19 @@ def analyst_run(store: Store, run_id: int) -> AnalystRun | None:
 
 def proposer_run(store: Store, run_id: int) -> ProposerRun | None:
     return _optional(store.get_proposer_run, run_id)
+
+
+def budget_skips(store: Store, run_id: int) -> dict[str | None, int]:
+    """How many subjects of the run the analyst's budget cut, per candidate market (None
+    for a candidate written before markets were stored): the ``budget_exhausted``
+    outcome rows, joined to their candidates."""
+    rows = store.conn.execute(
+        "SELECT c.market, count(*) FROM analyses a JOIN candidates c ON c.id = a.candidate_id"
+        " WHERE c.run_id = ? AND a.kind = 'outcome' AND a.outcome = 'budget_exhausted'"
+        " GROUP BY c.market",
+        (run_id,),
+    ).fetchall()
+    return {market: n for market, n in rows}
 
 
 def outcomes(store: Store, run_id: int) -> list[Analysis]:
@@ -666,11 +680,7 @@ def why_not(store: Store, run_id: int, symbol: str) -> list[Stage]:
         detail = f"Excluded by the screen: {excluded.get('code')}: {excluded.get('detail')}"
         return [Stage("Screen", "dropped", detail)]
     if scored is not None and not scored.get("selected") and not held:
-        detail = (
-            f"Eligible and ranked {scored.get('rank')} of {result.get('eligible_count')}, "
-            f"but only the top {result.get('top_n')} go to the analyst."
-        )
-        return [Stage("Screen", "dropped", detail)]
+        return [Stage("Screen", "dropped", f"Eligible. {not_selected(scored, result)}")]
     if candidate is None:
         if screen is None:
             return [Stage("Screen", "dropped", "No screen was recorded for this run.")]

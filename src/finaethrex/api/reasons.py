@@ -49,11 +49,12 @@ SKIP = {
     "size_zero": "Sized to the loss limit, the order came to zero shares.",
     "account_not_funded": "The account has no money to size an entry against.",
     "not_held": "The analyst said sell, but it is not held.",
+    "market_not_traded": "Entries in its market are switched off, so no entry was proposed.",
 }
 
 EXCLUSION = {
     "bad_data": "Its price or fundamentals data failed the checks.",
-    "currency": "It is not priced in pounds.",
+    "currency": "It is priced in a currency its market is not screened in.",
     "insufficient_history": "It does not have enough price history yet.",
     "stale": "Its latest price is too old: it may be suspended.",
     "gap": "Its price history has too long a gap.",
