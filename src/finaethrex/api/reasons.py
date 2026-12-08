@@ -48,7 +48,7 @@ SKIP = {
     "stop_not_positive": "The stop would have been at or below zero.",
     "size_zero": "Sized to the loss limit, the order came to zero shares.",
     "account_not_funded": "The account has no money to size an entry against.",
-    "not_held": "The analyst said sell, but it is not held.",
+    "not_held": "The analyst said sell, but the account read when proposals were built did not list it as held, so no exit was proposed.",
     "holding_market_mismatch": "The analyst said sell, but the holding's recorded market does not match its review, so no exit was proposed. It can still be exited by hand.",
     "market_not_traded": "Entries in its market are switched off, so no entry was proposed.",
     "fx_rate_missing": "Not proposed: there is no fresh exchange rate for its currency, so it cannot be sized or valued in pounds.",

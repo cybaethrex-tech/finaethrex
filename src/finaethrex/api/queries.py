@@ -14,6 +14,7 @@ from typing import Any
 from finaethrex.analyst.stub import STUB_MODEL
 from finaethrex.api.equity import EquityNote, equity_note, has_rate
 from finaethrex.api.evidence import EvidenceView, cited_evidence
+from finaethrex.api.reasons import plain
 from finaethrex.api.screen_text import not_selected, selected_text
 from finaethrex.risk import Code, Decision, Order, Position, RiskLimits, limits_hash
 from finaethrex.risk.fx import Conversion, risk_per_share
@@ -500,6 +501,57 @@ class AttentionItem:
     pending_exit: int | None
 
 
+# The proposer's skip codes for an agreed sell (proposer.models.SkipReason). A skip under
+# one of these, or of any analysis whose verdict is sell, is a sell that got no exit.
+SELL_SKIPS = frozenset({"not_held", "holding_market_mismatch"})
+
+
+@dataclass(frozen=True)
+class SkippedSell:
+    symbol: str
+    reason: str  # the plain-English reason, then the proposer's recorded detail
+    analysis: Analysis | None
+    held_qty: int
+    pending_exit: int | None
+
+
+def _analysis(store: Store, analysis_id: object) -> Analysis | None:
+    if not isinstance(analysis_id, int):
+        return None
+    try:
+        return store.get_analysis(analysis_id)
+    except StoreError:
+        return None
+
+
+def skipped_sells(store: Store, run_id: int) -> list[SkippedSell]:
+    """Each holding still held (the latest snapshot) whose AI sell verdict in the run got
+    no exit proposal: every entry of the proposer's logged ``skipped`` list under a sell
+    code, or whose analysis is a sell, whatever the reason (one this version has no text
+    for included). One per symbol, by symbol. Each can be exited by hand."""
+    pr = proposer_run(store, run_id)
+    entries = pr.result.get("skipped") if pr and isinstance(pr.result, dict) else None
+    snap = store.latest_snapshot()
+    held = {} if snap is None else {p.symbol: p.qty for p in snap.positions}
+    found: dict[str, SkippedSell] = {}
+    for entry in entries if isinstance(entries, list) else ():
+        symbol = entry.get("symbol") if isinstance(entry, dict) else None
+        if not isinstance(symbol, str) or symbol not in held or symbol in found:
+            continue
+        analysis = _analysis(store, entry.get("analysis_id"))
+        code = entry.get("reason")
+        if code not in SELL_SKIPS and (analysis is None or analysis.verdict != "sell"):
+            continue
+        reason = plain("skip", code)
+        detail = entry.get("detail")
+        if isinstance(detail, str) and detail.strip():
+            reason += f" Recorded: {detail.strip().rstrip('.')}."
+        found[symbol] = SkippedSell(
+            symbol, reason, analysis, held[symbol], pending_exit(store, symbol)
+        )
+    return [found[s] for s in sorted(found)]
+
+
 def _flagged_in(source: AccountSnapshot | None, newer: bool = False) -> str:
     """'' for the run's own snapshot; otherwise which snapshot the flag comes from, and
     why: a newer run's (``newer``), or the latest one because this run took none."""
@@ -547,7 +599,8 @@ def foreign_reason(
 
 
 def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
-    """The proposer's needs-attention list for the run, then every stale, unpriced or
+    """The proposer's needs-attention list for the run, its skipped sells, the holdings
+    the run did not review because of their market, then every stale, unpriced or
     foreign-currency holding in the run's snapshot that is still held. When the newest
     run (this one or a later one) did not succeed or is still open, every other held
     position is listed too, so each one can be exited by hand."""
@@ -576,6 +629,35 @@ def needs_attention(store: Store, run_id: int) -> list[AttentionItem]:
             )
         )
     listed = {item.symbol for item in items}
+    # A sell the proposer skipped, and a holding the run did not review because of its
+    # market (``build_subjects``' on_skip, noted in holding_market_issues): both exited
+    # by hand here.
+    for sell in skipped_sells(store, run_id):
+        if sell.symbol not in listed:
+            items.append(
+                AttentionItem(
+                    symbol=sell.symbol,
+                    outcome="sell not proposed",
+                    failure_reason=sell.reason,
+                    analysis=sell.analysis,
+                    held_qty=sell.held_qty,
+                    pending_exit=sell.pending_exit,
+                )
+            )
+            listed.add(sell.symbol)
+    for symbol, detail in sorted(store.latest_holding_market_issues().items()):
+        if symbol in held and symbol not in listed:
+            items.append(
+                AttentionItem(
+                    symbol=symbol,
+                    outcome="market to check",
+                    failure_reason=detail,
+                    analysis=None,
+                    held_qty=held[symbol],
+                    pending_exit=pending_exit(store, symbol),
+                )
+            )
+            listed.add(symbol)
     # Flags come from the most recent snapshot, whichever run (or none) wrote it, and
     # the reason names it when it is not this run's own: a later run's, perhaps one that
     # failed, or the latest one because this run took none.

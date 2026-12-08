@@ -1,0 +1,237 @@
+"""A held position whose AI verdict is sell but that got no exit proposal is listed
+under Action needed on Home, with the plain-English reason and a link to the manual
+exit form for that holding on Needs attention.
+
+The runs here are built with the real proposer (tests/proposer/helpers.py), so each
+skip is the one it records in proposer_runs.result_json. Offline, in memory.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+from datetime import timedelta
+from decimal import Decimal
+
+import pytest
+
+from finaethrex.api import FixedClock
+from finaethrex.api.reasons import SKIP
+from finaethrex.proposer import SkipReason
+from finaethrex.risk import ExchangeRate, Position
+from finaethrex.store import ProposalSource, Store, connect, migrate
+from tests.api.helpers import login, make_client, post
+from tests.proposer.helpers import NOW, Scenario, account, position
+
+AAPL = Position("AAPL.US", 10, Decimal("190.00"), "USD")
+REVIEW_AT = NOW + timedelta(minutes=30)
+RATE = ExchangeRate("GBPUSD", Decimal("1.25"), NOW.date() - timedelta(days=1))  # fresh
+ITEM_RE = re.compile(r'<li class="action action-(\w+)">\s*<a href="([^"]+)">(.*?)</li>', re.S)
+
+
+@pytest.fixture
+def scenario():
+    conn = connect(":memory:", check_same_thread=False)
+    migrate(conn, NOW - timedelta(days=1))
+    store = Store(conn)
+    yield Scenario(store, store.start_run(NOW - timedelta(hours=3)))
+    conn.close()
+
+
+def snapshot(scenario, *positions: Position, markets: dict, run: bool = True):
+    return scenario.store.add_snapshot(
+        taken_at=NOW - timedelta(hours=1) + timedelta(minutes=0 if run else 45),
+        currency="GBP",
+        cash=Decimal("100000"),
+        equity=Decimal("100000"),
+        positions=positions,
+        markets=markets,
+        run_id=scenario.run.id if run else None,
+        fx_rates=(RATE,),
+    )
+
+
+def finish(scenario):
+    scenario.store.finish_run(scenario.run.id, "succeeded", NOW)
+
+
+def action_items(client) -> list[tuple[str, str, str]]:
+    """(kind, href, text) of each Action needed item on Home, tags stripped."""
+    page = client.get("/").text
+    return [
+        (kind, href, html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body)).strip()))
+        for kind, href, body in ITEM_RE.findall(page)
+    ]
+
+
+def items_for(client, symbol: str) -> list[tuple[str, str, str]]:
+    return [i for i in action_items(client) if symbol in i[2]]
+
+
+def exit_form_on_attention(client, href: str, symbol: str) -> str:
+    """The Needs attention card the Home item links to, holding the exit form."""
+    path, _, anchor = href.partition("#")
+    assert path == "/attention" and anchor, href
+    page = client.get(path).text
+    card = re.search(rf'<article [^>]*id="{re.escape(anchor)}".*?</article>', page, re.S)
+    assert card is not None, f"no card #{anchor} on Needs attention"
+    form = re.search(r'<form method="post" action="/attention/exit".*?</form>', card[0], re.S)
+    assert form is not None, "the card has no manual exit form"
+    assert f'name="symbol" value="{symbol}"' in form[0]
+    return form[0]
+
+
+def exit_through_the_form(client, store, symbol: str):
+    resp = post(client, "/attention/exit", {"symbol": symbol, "reason": "Sell."}, follow=False)
+    assert resp.status_code == 303, resp.headers.get("location")
+    pid = int(resp.headers["location"].split("/")[2].split("?")[0])
+    return store.trace(pid).proposal
+
+
+def test_a_sell_skipped_for_a_holding_market_mismatch_is_listed_with_its_exit_form(scenario):
+    """(1) Held with no recorded market, reviewed in LSE: the proposer skips the exit
+    (the store would refuse it). Home lists it once, with the reason, linking to its
+    manual exit form, which exits it with the holding's own market (none) and currency."""
+    store = scenario.store
+    oldco = Position("OLDCO", 25, Decimal("4.00"), "GBP")
+    snapshot(scenario, oldco, markets={"OLDCO": None})
+    scenario.review("OLDCO", market="LSE")
+    scenario.account = account(positions=(oldco,))
+    summary = scenario.propose()
+    assert [s.reason for s in summary.skipped] == [SkipReason.HOLDING_MARKET_MISMATCH]
+    assert summary.proposals == ()
+    finish(scenario)
+
+    with make_client(store, FixedClock(REVIEW_AT)) as client:
+        login(client)
+        (item,) = items_for(client, "OLDCO")  # one item, not also "no recorded market"
+        kind, href, text = item
+        assert kind == "attention"
+        assert "OLDCO" in text and "no exit was proposed" in text
+        assert SKIP["holding_market_mismatch"] in text
+        assert "held with no recorded market, but its review is in LSE" in text  # detail
+        form = exit_form_on_attention(client, href, "OLDCO")
+        assert "Propose manual exit of all 25" in form
+        p = exit_through_the_form(client, store, "OLDCO")
+    assert p.source is ProposalSource.MANUAL
+    assert (p.order.symbol, p.order.intent, p.order.qty) == ("OLDCO", "exit", 25)
+    assert (p.market, p.order.currency) == (None, "GBP")  # the holding's, not the review's
+
+
+def test_a_sell_skipped_because_the_proposers_account_read_lacked_it_is_listed(scenario):
+    """(2) not_held: the proposer re-reads the account, and that read did not list the
+    holding the run's snapshot has. It is still held, so it is listed with its form."""
+    store = scenario.store
+    xyz = position("XYZ", 40, "12.00")
+    snapshot(scenario, xyz, markets={"XYZ": "LSE"})
+    scenario.review("XYZ")
+    scenario.account = account(positions=())  # the proposer's own read missed it
+    summary = scenario.propose()
+    assert [s.reason for s in summary.skipped] == [SkipReason.NOT_HELD]
+    finish(scenario)
+
+    with make_client(store, FixedClock(REVIEW_AT)) as client:
+        login(client)
+        ((kind, href, text),) = items_for(client, "XYZ")
+        assert kind == "attention" and "no exit was proposed" in text
+        assert SKIP["not_held"] in text
+        assert "Propose manual exit of all 40" in exit_form_on_attention(client, href, "XYZ")
+        p = exit_through_the_form(client, store, "XYZ")
+    assert (p.market, p.order.currency, p.order.qty) == ("LSE", "GBP", 40)
+
+
+def test_a_sell_skipped_for_a_reason_with_no_text_yet_is_still_listed(scenario):
+    """Any skip of a sell verdict counts, also one recorded under a code this version
+    has no sentence for: it is listed with the honest fallback and the recorded detail."""
+    store = scenario.store
+    xyz = position("XYZ", 40, "12.00")
+    snapshot(scenario, xyz, markets={"XYZ": "LSE"})
+    analysis = scenario.review("XYZ")
+    store.add_proposer_run(
+        scenario.run.id,
+        as_of=scenario.as_of,
+        config_hash="ab" * 32,
+        config={},
+        result={
+            "proposals": [],
+            "needs_attention": [],
+            "skipped": [
+                {
+                    "symbol": "XYZ",
+                    "market": "LSE",
+                    "analysis_id": analysis.id,
+                    "reason": "a_future_reason",
+                    "detail": "a detail from the proposer",
+                }
+            ],
+        },
+        created_at=NOW,
+    )
+    finish(scenario)
+    with make_client(store, FixedClock(REVIEW_AT)) as client:
+        login(client)
+        ((_, href, text),) = items_for(client, "XYZ")
+        assert "Recorded as a_future_reason" in text and "a detail from the proposer" in text
+        exit_form_on_attention(client, href, "XYZ")
+
+
+def test_a_sell_that_was_proposed_is_not_listed(scenario):
+    """(3) The review is in the holding's own market: the exit is proposed."""
+    store = scenario.store
+    snapshot(scenario, AAPL, markets={"AAPL.US": "US"})
+    scenario.review("AAPL.US", currency="USD", market="US")
+    scenario.account = account(positions=(AAPL,))
+    summary = scenario.propose()
+    assert [p.symbol for p in summary.proposals] == ["AAPL.US"] and summary.skipped == ()
+    finish(scenario)
+    with make_client(store, FixedClock(REVIEW_AT)) as client:
+        login(client)
+        items = action_items(client)
+        page = client.get("/attention").text
+    assert not [i for i in items if "AAPL.US" in i[2]]
+    assert not [i for i in items if "no exit was proposed" in i[2]]
+    assert 'value="AAPL.US"' not in page
+
+
+def test_a_skipped_sell_of_a_holding_sold_since_is_not_listed(scenario):
+    """(4) The sell was skipped, then the holding was sold: the latest snapshot does
+    not hold it, so there is nothing to exit."""
+    store = scenario.store
+    oldco, other = position("OLDCO", 25), position("ZZZ", 5)
+    snapshot(scenario, oldco, other, markets={"OLDCO": None, "ZZZ": "LSE"})
+    scenario.review("OLDCO", market="LSE")
+    scenario.account = account(positions=(oldco, other))
+    summary = scenario.propose()
+    assert [s.reason for s in summary.skipped] == [SkipReason.HOLDING_MARKET_MISMATCH]
+    finish(scenario)
+    snapshot(scenario, other, markets={"ZZZ": "LSE"}, run=False)  # OLDCO sold
+    with make_client(store, FixedClock(REVIEW_AT)) as client:
+        login(client)
+        items = action_items(client)
+        page = client.get("/attention").text
+    assert not [i for i in items if "OLDCO" in i[2]]
+    assert 'value="OLDCO"' not in page
+
+
+def test_a_held_review_skipped_before_the_analyst_offers_the_exit_form(scenario):
+    """on_skip in build_subjects: a holding screened in another market is not reviewed,
+    and the run notes it (holding_market_issues). Home lists it, and the page it links
+    to has the manual exit form for it."""
+    store = scenario.store
+    snapshot(scenario, AAPL, markets={"AAPL.US": "US"})
+    detail = (
+        "AAPL.US was screened in LSE but is held in US, so it was not reviewed this run; "
+        "it can still be exited by hand"
+    )
+    store.add_holding_market_issue(scenario.run.id, "AAPL.US", detail, NOW)
+    scenario.account = account(positions=(AAPL,))
+    scenario.propose()
+    finish(scenario)
+    with make_client(store, FixedClock(REVIEW_AT)) as client:
+        login(client)
+        ((kind, href, text),) = items_for(client, "AAPL.US")
+        assert kind == "attention" and detail in text
+        form = exit_form_on_attention(client, href, "AAPL.US")
+        assert "Propose manual exit of all 10" in form
+        p = exit_through_the_form(client, store, "AAPL.US")
+    assert (p.market, p.order.currency) == ("US", "USD")

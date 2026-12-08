@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from urllib.parse import quote
 
 from finaethrex.account import AccountProvider
 from finaethrex.api import charts, funnel, holdings, queries
@@ -468,6 +469,11 @@ def _plural(n: int, word: str, plural: str | None = None) -> str:
     return f"{n} {word if n == 1 else plural or word + 's'}"
 
 
+def exit_form(symbol: str) -> str:
+    """The link to ``symbol``'s manual exit form on Needs attention."""
+    return f"/attention#exit-{quote(symbol, safe='')}"
+
+
 def actions(
     store: Store,
     sh: Shell,
@@ -489,8 +495,30 @@ def actions(
                 "/proposals",
             )
         )
+    held = set() if snapshot is None else {p.symbol for p in snapshot.positions}
+    # A held sell with no exit: one item each, linking to its manual exit form.
+    sells = [] if sh.latest is None else queries.skipped_sells(store, sh.latest.id)
+    for sell in sells:
+        out.append(
+            Action(
+                "attention",
+                f"{sell.symbol}: the analyst said sell, but no exit was proposed",
+                f"{sell.reason} Exit it by hand from Needs attention.",
+                exit_form(sell.symbol),
+            )
+        )
+    skipped = {sell.symbol for sell in sells}
+    issues = {
+        s: d
+        for s, d in store.latest_holding_market_issues().items()
+        if s in held and s not in skipped
+    }
     if sh.latest is not None:
-        items = queries.needs_attention(store, sh.latest.id)
+        items = [
+            i
+            for i in queries.needs_attention(store, sh.latest.id)
+            if i.symbol not in skipped and i.symbol not in issues
+        ]
         if items:
             named = ", ".join(
                 f"{i.symbol} ({i.outcome})" if i.outcome else i.symbol for i in items[:6]
@@ -505,19 +533,20 @@ def actions(
                     "/attention",
                 )
             )
-    held = set() if snapshot is None else {p.symbol for p in snapshot.positions}
-    issues = {s: d for s, d in store.latest_holding_market_issues().items() if s in held}
-    if issues:
+    for symbol, detail in sorted(issues.items()):
         out.append(
             Action(
                 "attention",
-                f"{_plural(len(issues), 'holding')} whose market needs checking",
-                " ".join(f"{detail.rstrip('.')}." for _, detail in sorted(issues.items())),
-                "/attention",
+                f"{symbol}: its market needs checking",
+                f"{detail.rstrip('.')}. Exit it by hand from Needs attention if it should "
+                "be closed.",
+                exit_form(symbol),
             )
         )
     unmarked = tuple(
-        s for s in (() if snapshot is None else snapshot.without_market()) if s not in issues
+        s
+        for s in (() if snapshot is None else snapshot.without_market())
+        if s not in issues and s not in skipped
     )
     if unmarked:
         out.append(
