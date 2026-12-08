@@ -23,18 +23,20 @@ Two more that the platform needs:
 
 ## Comparison
 
-✓ = confirmed on the provider's page, ✗ = confirmed absent, partial = part of the
-requirement, n/c = not confirmed.
+✓ = confirmed on the provider's own page, ✗ = confirmed absent there, partial = part of
+the requirement, n/c = not confirmed. A mark followed by † comes only from a search snippet or
+a third-party copy, not the provider's own page: treat it as unconfirmed. EODHD's prices are
+in pounds on its own page (re-read 2026-12-08); the others are in dollars as published.
 
 | Provider | Cheapest business price / month | Quotes (LSE / US / Xetra) | For trading decisions | LSE | US | Xetra | Euronext | Tokyo | Hong Kong | Sector + country | Corporate actions | Fundamentals with filing date | 10+ years of bars | Crypto in GBP | Display to viewers | Free trial |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | **EODHD** | £499 internal-only (no display outside the company); £2,499 Enterprise (5 seats, display terms not stated); Custom from £499 | 15–20 min delayed; real-time streaming only on Custom | ✗ (terms: "not appropriate for trading purposes") | ✓ | ✓ | ✓ | ✓ | n/c | partial | ✓ (country is where registered) | ✓ splits and dividends; delisted from 2018; symbol changes US only | ✓ `filing_date`, from 2000 outside the US | ✓ 30+ years | n/c | ✗ on internal tier; n/c on others | Free tier |
-| **Twelve Data** | $149 (Venture, "External display") | Real-time US; Europe via a Cboe Europe licence (Cboe fees); Xetra end-of-day only | n/c | partial (via Cboe UK) | ✓ | partial (end-of-day) | partial (via Cboe) | n/c | n/c | n/c | ✓ splits and dividends; delistings n/c | ✗ only `fiscal_date` | n/c | n/c | partial (help page contradicts itself) | No paid trial |
-| **Financial Modeling Prep** | n/c (needs a "Data Display and Licensing Agreement") | n/c | n/c | ✓ (third-party copy) | ✓ | n/c | n/c | n/c | n/c | n/c | n/c | n/c | ✓ 30 years (third-party copy) | n/c | Enterprise only | Free tier |
+| **Twelve Data** | $149 (Venture, "External display") | Real-time US; Europe via a Cboe Europe licence (Cboe fees); Xetra end-of-day only† | n/c | partial (via Cboe UK) | ✓ | partial† (end-of-day) | partial (via Cboe) | n/c | n/c | n/c | ✓ splits and dividends; delistings n/c | ✗ only `fiscal_date` | n/c | n/c | partial (help page contradicts itself) | No paid trial |
+| **Financial Modeling Prep** | n/c (needs a "Data Display and Licensing Agreement") | n/c | n/c | ✓† | ✓† | n/c | n/c | n/c | n/c | n/c | n/c | n/c | ✓† 30 years | n/c | Enterprise only | Free tier |
 | **Massive** (Polygon.io, renamed 30 Oct 2025) | $2,499 + $699 for financials | US real-time, no exchange fees | n/c | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ | n/c | ✓ | n/c | ✓ 20+ years | n/c | n/c | No |
-| **Finnhub** | Enterprise only, price n/c | LSE 15 min delayed; others end-of-day | n/c | ✓ | ✓ | partial | partial | n/c | n/c | n/c | n/c | n/c | n/c | n/c | Enterprise only | Free tier |
+| **Finnhub** | Enterprise only, price n/c | LSE 15 min delayed†; others end-of-day† | n/c | ✓† | ✓† | partial† | partial† | n/c | n/c | n/c | n/c | n/c | n/c | n/c | Enterprise only† | Free tier |
 | **Marketstack** | $149.99 (Business, "Commercial Use") | Real-time stated, exchanges not named; US intraday from IEX | n/c | n/c | ✓ | n/c | n/c | n/c | n/c | n/c | n/c | n/c (looks SEC-only) | ✓ 15+ years | n/c | n/c | Free tier |
-| **Interactive Brokers** (with a broker account) | Professional rates per exchange; LSE Level I+ about £50 (search snippet) | Real-time with a subscription | ✓ for own trading | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | n/c | n/c | ✗ | n/c | n/c | n/c (normally not allowed) | n/a |
+| **Interactive Brokers** (with a broker account) | Professional rates per exchange; LSE Level I+ about £50† | Real-time with a subscription† | ✓† for own trading | ✓† | ✓† | ✓† | ✓† | ✓† | ✓† | n/c | n/c | ✗† | n/c | n/c | n/c (normally not allowed) | n/a |
 
 Ruled out:
 
@@ -49,7 +51,8 @@ Ruled out:
 ## Best fits
 
 **EODHD.** The strongest on research data: statements carry `filing_date`, 30+ years of daily
-bars, delisted tickers from 2018, splits and dividends, and Xetra, Paris and Amsterdam. The
+bars, delisted tickers from 2018, splits and dividends, and Xetra, Paris and Amsterdam. Tokyo
+is not confirmed and Hong Kong only partly, though both are planned markets. The
 catches: personal plans can't be used by a company; the £499 commercial tier forbids showing
 data outside the company; its terms say prices are "not appropriate for trading purposes";
 quotes are 15–20 minutes delayed. The demo site needs Enterprise (£2,499) or a Custom quote,
@@ -62,20 +65,26 @@ end-of-day only; European real-time comes from Cboe Europe (its own fees), not t
 exchanges; non-US prices need "additional approval for commercial use"; its help page both
 allows and forbids commercial display to third parties.
 
-**Interactive Brokers.** The only option with real-time quotes on every market listed, meant
-for trading. A company pays professional rates per exchange, there are no fundamentals, and
+**Interactive Brokers.** From search snippets only (its pages refused automated reading):
+the only option with real-time quotes on every market listed, meant for trading. A company pays professional rates per exchange, there are no fundamentals, and
 showing the data on a website is almost certainly not allowed (n/c). It could feed live quotes
 next to a research provider; it can't be the main source.
 
 ## Recommendation
 
-1. Ask EODHD for a Custom commercial quote first. It is the only one that confirms the research
-   core on its own pages: filing dates, 30+ years including delisted companies, and European
-   coverage. Delayed quotes are acceptable while the platform only paper trades. The "not for
-   trading" wording and the display rights must be settled in writing before live trading.
-2. Fallback: Twelve Data Venture at $149 a month, if EODHD's quote with display rights is well
-   above about £500 a month. It needs an estimated publication lag, and its UK and European
-   prices come from Cboe rather than LSE and Xetra.
+1. Ask EODHD for a Custom commercial quote first. It is the only one that confirms on its
+   own pages the research core: filing dates on fundamentals, 30+ years of daily bars
+   (delisted companies only from 2018, so earlier history has survivorship bias), and
+   Xetra, Paris and Amsterdam. Tokyo is not confirmed and Hong Kong only partly.
+   **It does not meet your first requirement:** its terms say prices are "not appropriate
+   for trading purposes", and quotes are 15–20 minutes delayed. That is workable while the
+   platform only paper trades, but choosing it means accepting that gap for now; the
+   trading-use wording and the display rights must be settled in writing first.
+2. Fallback: Twelve Data Venture at $149 a month, if EODHD's quote with display rights is
+   above a budget you set (its own published tiers are £499 internal-only, which forbids
+   display, and £2,499 Enterprise, whose display terms are not stated). Twelve Data needs an
+   estimated publication lag, and its UK and European prices come from Cboe rather than LSE
+   and Xetra.
 3. For live trading, real-time quotes probably come from the broker, with a research provider
    alongside. No candidate confirms that real-time LSE or Xetra prices may be shown to outside
    viewers; exchange fees will likely decide that.
