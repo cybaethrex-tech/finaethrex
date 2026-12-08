@@ -123,7 +123,8 @@ MESSAGES: dict[str, tuple[str, str]] = {
     Result.EXIT_NOT_HELD: ("error", "That symbol is not held in the latest account state."),
     Result.EXIT_PENDING: (
         "error",
-        "An exit for this symbol is already waiting: this one. Reject it first to propose another.",
+        "An exit for this symbol is already on its way: this one. Reject it, or wait for its "
+        "order to finish, before proposing another.",
     ),
     Result.REASON_REQUIRED: ("error", "A manual exit needs a reason."),
     Result.BAD_TEXT: (
@@ -191,6 +192,7 @@ def _environment() -> Environment:
     env.filters.update(money=_money, pct=_pct, ts=_ts, opt=_opt)
     env.filters.update({k: v for k, v in fmt.FILTERS.items() if k not in ("money", "pct")})
     env.globals["GLOSSARY"] = GLOSSARY
+    env.globals["exit_anchor"] = queries.exit_anchor
     env.globals["currency_noun"] = lambda code: workspace.CURRENCY_NOUNS.get(code, code)
     # tojson for stored JSON, which holds Decimals. Jinja's tojson still escapes < > & '.
     env.policies["json.dumps_function"] = _dumps

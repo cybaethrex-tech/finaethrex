@@ -195,9 +195,9 @@ def test_a_second_manual_exit_waits_for_the_first(client, store):
     first = post(client, "/attention/exit", {"symbol": "HLDC", "reason": "Out."}, follow=False)
     pid = int(first.headers["location"].split("/")[2].split("?")[0])
     second = post(client, "/attention/exit", {"symbol": "HLDC", "reason": "Again."})
-    assert "An exit for this symbol is already waiting" in second.text
+    assert "An exit for this symbol is already on its way" in second.text
     assert proposal_id(store, "HLDC") == pid
-    assert "An exit is already waiting" in client.get("/attention").text
+    assert "is waiting for your decision" in client.get("/attention").text
     post(client, f"/proposals/{pid}/reject")
     third = post(client, "/attention/exit", {"symbol": "HLDC", "reason": "Now."}, follow=False)
     assert third.status_code == 303 and proposal_id(store, "HLDC") != pid
