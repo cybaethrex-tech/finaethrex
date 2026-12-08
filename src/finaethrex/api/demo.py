@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -260,5 +261,20 @@ def seed_run(
         start_of_day_equity=equity,
         pnl_today=Decimal(acct["pnl_today"]),
     )
-    propose(store, run.id, bars, account, limits, proposer_config, calendar, as_of, now=now)
+    # The demo has London shares only and no US holiday list, so US entries are switched
+    # off: a US buy would be skipped as market_not_traded, never priced on London's days.
+    calendars = {DEMO_MARKET: calendar, "US": TradingCalendar()}
+    proposer_config = replace(proposer_config, entry_markets=(DEMO_MARKET,))
+    propose(
+        store,
+        run.id,
+        bars,
+        account,
+        limits,
+        proposer_config,
+        calendars,
+        as_of,
+        market_dates={},
+        now=now,
+    )
     return store.finish_run(run.id, "succeeded", now)

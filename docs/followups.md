@@ -247,3 +247,10 @@ Rated below important. One line each.
 - Home's no-market item should say the holding "is not reviewed", and its link goes to /attention, which does not list it; link somewhere that does.
 - 0012 was edited in place across review rounds. No real database has run it (the real DB is at migration 8, the server at 10), but check that before release, and do not edit a migration in place once it has run anywhere.
 - The "screened in" notes were written for every corrected symbol; round 5 writes them only for held symbols moved to their own market. Consider whether a note per run per moved holding is wanted at all.
+
+## From the review of PR #55 (proposer per market)
+
+- Proposer warnings reach the CLI notes and `proposer_runs.result["warnings"]` (Home reads it) but not the stored pipeline run (`add_pipeline_run` is written at start); persist them with the run or reword the comment.
+- `price_entry`'s `market` defaults to London: make it keyword-only with no default, so a US calendar passed without `market="US"` cannot mislabel the warning.
+- "Already proposed today" uses London's day for US entries; key it on each market's date if wanted.
+- `tests/proposer/test_markets.py` uses `pytest.raises(Exception, ...)` for London's calendar on US bars; catch the specific bad-bars skip.
