@@ -104,6 +104,15 @@ def tone(value: Any) -> str:
     return "pos" if amount > 0 else "neg"
 
 
+def score_band(value: Any) -> str:
+    """A percentile score's colour band: 'band-low' below 1/3, 'band-high' from 2/3,
+    'band-mid' between, '' when there is none. The number is always written beside it."""
+    if value is None:
+        return ""
+    v = float(value)
+    return "band-low" if v < 1 / 3 else "band-high" if v >= 2 / 3 else "band-mid"
+
+
 FILTERS = {
     "money": money,
     "signed_money": signed_money,
@@ -113,4 +122,5 @@ FILTERS = {
     "day": day,
     "stamp": stamp,
     "tone": tone,
+    "score_band": score_band,
 }

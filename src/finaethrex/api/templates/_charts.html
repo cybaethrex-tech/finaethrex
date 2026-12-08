@@ -2,37 +2,68 @@
     autoescaped text. Each has a title saying what it shows, a one-sentence summary for
     screen readers, axis labels and a "data as of" note. -#}
 
-{% macro chart_frame(f, id) -%}
-<figure class="chart" aria-labelledby="{{ id }}-title">
-  <figcaption>
-    <span class="chart-title" id="{{ id }}-title">{{ f.title }}</span>
-    {% if f.as_of %}<span class="chart-asof">Data as of {{ f.as_of | day }}</span>{% endif %}
-  </figcaption>
-  <p class="sr-only" id="{{ id }}-summary">{{ f.summary }}</p>
-  {% if f.series %}
-  <svg class="chart-svg" viewBox="0 0 {{ f.width }} {{ f.height }}" role="img" aria-labelledby="{{ id }}-title {{ id }}-summary" focusable="false">
+{#- One drawing of a chart frame: gridlines and axes, the volume histogram, candles,
+    lines, levels and the last-close tag. Candles and volume use crisp edges and a 1px
+    wick that stays 1px however the SVG scales. -#}
+{% macro _drawing(f, id, gid) -%}
+<svg class="chart-svg" viewBox="0 0 {{ f.width }} {{ f.height }}" role="img" aria-labelledby="{{ id }}-title {{ id }}-summary" focusable="false">
+  {% if f.area %}<defs><linearGradient id="{{ gid }}-fill" x1="0" y1="0" x2="0" y2="1"><stop class="fill-top" offset="0"/><stop class="fill-bottom" offset="1"/></linearGradient></defs>{% endif %}
+  <g shape-rendering="crispEdges">
     {% for t in f.y_ticks %}
     <line class="grid-line" x1="{{ f.left }}" x2="{{ f.right }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
     <text class="axis-label" x="{{ f.left - 6 }}" y="{{ t.pos }}" text-anchor="end" dominant-baseline="middle">{{ t.label }}</text>
     {% endfor %}
     {% for t in f.x_ticks %}
+    <line class="grid-line grid-v" x1="{{ t.pos }}" x2="{{ t.pos }}" y1="{{ f.top }}" y2="{{ f.bottom }}"/>
     <line class="tick" x1="{{ t.pos }}" x2="{{ t.pos }}" y1="{{ f.bottom }}" y2="{{ f.bottom + 4 }}"/>
-    <text class="axis-label" x="{{ t.pos }}" y="{{ f.bottom + 16 }}" text-anchor="middle">{{ t.label }}</text>
+    <text class="axis-label" x="{{ t.pos }}" y="{{ f.bottom + 16 }}" text-anchor="{{ t.anchor }}">{{ t.label }}</text>
     {% endfor %}
     <line class="axis" x1="{{ f.left }}" x2="{{ f.right }}" y1="{{ f.bottom }}" y2="{{ f.bottom }}"/>
-    <text class="axis-label axis-title" x="12" y="{{ (f.top + f.bottom) / 2 }}" transform="rotate(-90 12 {{ (f.top + f.bottom) / 2 }})" text-anchor="middle">{{ f.y_label }}</text>
-    {% for l in f.levels %}
-    <line class="level {{ l.cls }}" x1="{{ f.left }}" x2="{{ f.right }}" y1="{{ l.y }}" y2="{{ l.y }}"/>
-    <text class="level-label" x="{{ f.right + 6 }}" y="{{ l.label_y if l.label_y is not none else l.y }}" dominant-baseline="middle">{{ l.label }}</text>
-    {% endfor %}
-    {% for s in f.series %}
-    <polyline class="series {{ s.cls }}" points="{{ s.points }}"/>
-    {% if not f.levels %}<text class="series-label {{ s.cls }}-label" x="{{ f.right + 6 }}" y="{{ s.end_y }}" dominant-baseline="middle">{{ s.label }}</text>{% endif %}
-    {% endfor %}
-  </svg>
-  {% if f.levels %}
-  <ul class="legend" aria-hidden="true">{% for s in f.series %}<li><svg width="22" height="8"><line class="series {{ s.cls }}" x1="0" x2="22" y1="4" y2="4"/></svg>{{ s.label }}</li>{% endfor %}</ul>
-  {% endif %}
+  </g>
+  <text class="axis-label axis-title" x="12" y="{{ (f.top + f.bottom) / 2 }}" transform="rotate(-90 12 {{ (f.top + f.bottom) / 2 }})" text-anchor="middle">{{ f.y_label }}</text>
+  {% if f.area %}<path class="area" d="{{ f.area }}" fill="url(#{{ gid }}-fill)"/>{% endif %}
+  {% if f.volume %}<g class="volume" shape-rendering="crispEdges">{% for v in f.volume %}<rect class="vol vol-{{ v.cls }}" x="{{ v.x }}" y="{{ v.y }}" width="{{ v.width }}" height="{{ v.height }}"/>{% endfor %}</g>{% endif %}
+  {% for l in f.levels %}
+  <line class="level {{ l.cls }}" x1="{{ f.left }}" x2="{{ f.right }}" y1="{{ l.y }}" y2="{{ l.y }}"/>
+  {% endfor %}
+  {% if f.candles %}<g class="candles" shape-rendering="crispEdges">{% for c in f.candles %}{% set d = "up" if c.up else "down" %}<line class="wick {{ d }}" x1="{{ c.wick_x }}" x2="{{ c.wick_x }}" y1="{{ c.high }}" y2="{{ c.low }}" vector-effect="non-scaling-stroke"/><rect class="body {{ d }}" x="{{ c.x }}" y="{{ c.top }}" width="{{ c.width }}" height="{{ c.height }}"/>{% endfor %}</g>{% endif %}
+  {% for s in f.series %}
+  {% if s.d %}<path class="series {{ s.cls }}" d="{{ s.d }}"/>{% else %}<polyline class="series {{ s.cls }}" points="{{ s.points }}"/>{% endif %}
+  {% endfor %}
+  {% for x, y in f.dots %}<circle class="dot" cx="{{ x }}" cy="{{ y }}" r="2.5"/>{% endfor %}
+  {% for l in f.levels %}
+  {% set ly = l.label_y if l.label_y is not none else l.y %}
+  {% if l.tag_w %}<rect class="last-tag" x="{{ f.right + 2 }}" y="{{ ly - 8 }}" width="{{ l.tag_w }}" height="16" rx="3"/><text class="last-tag-text" x="{{ f.right + 6 }}" y="{{ ly }}" dominant-baseline="middle">{{ l.label }}</text>
+  {% else %}<text class="level-label" x="{{ f.right + 6 }}" y="{{ ly }}" dominant-baseline="middle">{{ l.label }}</text>{% endif %}
+  {% endfor %}
+</svg>
+{%- endmacro %}
+
+{% macro _key(k) -%}
+<svg class="key" viewBox="0 0 22 12" width="22" height="12" focusable="false">
+{%- if k.kind in ("up", "down") %}<line class="wick {{ k.kind }}" x1="11" x2="11" y1="0" y2="12"/><rect class="body {{ k.kind }}" x="8" y="3" width="6" height="6"/>
+{%- elif k.kind == "volume" %}<rect class="vol vol-plain" x="2" y="5" width="4" height="7"/><rect class="vol vol-plain" x="9" y="2" width="4" height="10"/><rect class="vol vol-plain" x="16" y="7" width="4" height="5"/>
+{%- elif k.kind == "last" %}<rect class="last-tag" x="1" y="1" width="20" height="10" rx="2"/>
+{%- else %}<line class="series {{ k.kind }}" x1="0" x2="22" y1="6" y2="6"/>{% endif -%}
+</svg>
+{%- endmacro %}
+
+{% macro _legend(f) -%}
+{% if f.legend %}<ul class="legend" aria-hidden="true">{% for k in f.legend %}<li>{{ _key(k) }}{{ k.label }}</li>{% endfor %}</ul>{% endif %}
+{%- endmacro %}
+
+{% macro chart_frame(f, id) -%}
+<figure class="chart{{ ' chart-price' if f.candles }}" aria-labelledby="{{ id }}-title">
+  <figcaption>
+    <span class="chart-title" id="{{ id }}-title">{{ f.title }}</span>
+    {% if f.as_of %}<span class="chart-asof">Data as of {{ f.as_of | day }}</span>{% endif %}
+  </figcaption>
+  <p class="sr-only" id="{{ id }}-summary">{{ f.summary }}</p>
+  {% if f.series or f.candles %}
+  {% if f.narrow %}
+  <div class="chart-wide">{{ _drawing(f, id, id) }}{{ _legend(f) }}</div>
+  <div class="chart-narrow">{{ _drawing(f.narrow, id, id ~ "-n") }}{% if f.narrow_note %}<p class="chart-note">{{ f.narrow_note }}</p>{% endif %}{{ _legend(f.narrow) }}</div>
+  {% else %}{{ _drawing(f, id, id) }}{{ _legend(f) }}{% endif %}
   {% else %}
   <div class="empty-state chart-empty"><p>{{ f.summary }}</p></div>
   {% endif %}
@@ -131,4 +162,39 @@
 </div>
 {% endif %}
 {% for reason, syms in h.left_out %}<p class="chart-note">Not in the map: {{ syms | join(", ") }}: {{ reason }}.</p>{% endfor %}
+{%- endmacro %}
+
+{#- The allocation as a donut: one ring segment per holding plus cash, each share of the
+    equity used for risk; the table beside it names every slice with its value and share
+    and is what a screen reader reads. -#}
+{% macro donut_chart(b, id, as_of=None) -%}
+<figure class="chart" aria-labelledby="{{ id }}-title">
+  <figcaption>
+    <span class="chart-title" id="{{ id }}-title">{{ b.title }}</span>
+    {% if as_of %}<span class="chart-asof">Data as of {{ as_of | day }}</span>{% endif %}
+  </figcaption>
+  <p class="sr-only">{{ b.summary }}</p>
+  <div class="donut-wrap">
+    <svg class="donut" viewBox="0 0 200 200" aria-hidden="true" focusable="false">
+      <circle class="donut-track" cx="100" cy="100" r="76"/>
+      {% for s in b.donut.slices if s.d %}<path class="slice {{ s.cls }}" d="{{ s.d }}"/>{% endfor %}
+      <text class="donut-value" x="100" y="98" text-anchor="middle">{{ b.donut.centre_value }}</text>
+      <text class="donut-label" x="100" y="116" text-anchor="middle">{{ b.donut.centre_label }}</text>
+    </svg>
+    <table class="data donut-legend">
+      <caption class="sr-only">{{ b.title }}</caption>
+      <thead><tr><th scope="col">Holding</th><th scope="col" class="num">Value</th><th scope="col" class="num">Share</th></tr></thead>
+      <tbody>{% for s in b.donut.slices %}
+      <tr><th scope="row"><svg class="swatch" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true" focusable="false"><rect class="slice {{ s.cls }}" width="10" height="10" rx="2"/></svg>{{ s.label }}</th><td class="num">{{ s.value_text }}</td><td class="num">{{ s.share_text }}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+  {% for n in b.notes %}<p class="chart-note">{{ n }}</p>{% endfor %}
+</figure>
+{%- endmacro %}
+
+{#- A percentile score in a table cell: a small bar coloured by band, with the number
+    beside it, so the colour never carries the value alone. -#}
+{% macro score(v) -%}
+{% if v is none %}—{% else %}<span class="score {{ v | score_band }}"><svg class="score-bar" viewBox="0 0 40 6" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect class="score-track" width="40" height="6" rx="1.5"/><rect class="score-fill" width="{{ ([[v, 0] | max, 1] | min * 40) | round(2) }}" height="6" rx="1.5"/></svg><span class="score-num">{{ "%.2f" | format(v) }}</span></span>{% endif %}
 {%- endmacro %}

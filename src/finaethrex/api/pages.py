@@ -132,7 +132,7 @@ def rec_card(store: Store, provider: DataProvider | None, view: queries.Proposal
             if o.intent == "exit"
             else [("Limit", o.entry_price), ("Stop", o.stop), ("Target", o.target)]
         )
-        chart = charts.price_chart(o.symbol, bars, as_of, o.currency, levels)
+        chart = charts.price_chart(o.symbol, bars, as_of, o.currency, levels, charts.CARD_W)
     scored = _screen_entry(store, p.run_id, o.symbol)
     return RecCard(
         view=view,
