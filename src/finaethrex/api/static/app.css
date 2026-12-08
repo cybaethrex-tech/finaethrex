@@ -959,3 +959,7 @@ table.data.movers-table th, table.data.movers-table td { padding-left: var(--s2)
   .crypto-limits .limit-key { overflow-wrap: anywhere; }
   .crypto-prices thead { display: none; }
 }
+/* Crypto Trading steps: only a working step looks done; planned and waiting are muted */
+.pipe-step.is-warn { border-top-color: var(--gold); }
+.pipe-step.is-not-reached .pipe-name { color: var(--text-muted); }
+.pipe-also { margin: var(--s1) 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); color: var(--text-muted); }

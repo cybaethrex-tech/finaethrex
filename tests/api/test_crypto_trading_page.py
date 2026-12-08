@@ -14,10 +14,12 @@ from fastapi.testclient import TestClient
 
 from finaethrex.api import FixedClock
 from finaethrex.api.crypto import CryptoSection
-from finaethrex.api.crypto_trading import ACCOUNT_LIMITS, CRYPTO_LIMITS, NOT_SET
+from finaethrex.api.crypto_trading import ACCOUNT_LIMITS, CRYPTO_LIMITS, NOT_SET, trading
 from finaethrex.data.crypto import refresh
 from finaethrex.data.crypto_importer import SOURCES
 from finaethrex.risk.config import load_limits
+from finaethrex.store import Store
+from finaethrex.trading_mode import TradingMode
 from tests.api.helpers import BASE, LIMITS, TOKEN, login
 from tests.api.test_crypto_pages import RESEARCH_ONLY, client_for, main_part, section
 from tests.data.test_crypto_importer import NOW, source
@@ -120,7 +122,7 @@ def test_the_limits_shown_are_the_loaded_values(store, tmp_path, folder):
             assert ("Allowed" if value else "Not allowed") in row, key
         else:
             assert f">{value}{unit if unit.startswith('%') else ''}" in row, key
-    for key, _label in CRYPTO_LIMITS:
+    for key, _label, _unit in CRYPTO_LIMITS:
         row = re.search(rf'<tr id="limit-{key}">.*?</tr>', main, flags=re.S).group(0)
         assert NOT_SET in row, key
     assert "0 of 9 crypto limits set" in main
@@ -183,3 +185,84 @@ def test_the_prices_tab_links_to_the_trading_tab(store, tmp_path, folder):
         text = c.get("/crypto").text
     assert 'href="/crypto/trading"' in text
     assert 'href="/crypto" aria-current="page"' in text
+
+
+# Review round: nothing unbuilt may look as if it works. ------------------------------
+
+
+def test_the_fetch_has_no_schedule_and_says_so(store, tmp_path, folder):
+    config = tmp_path / "two.toml"  # both coins fresh: the files are fine
+    config.write_text(
+        'source = "coinbase"\nstale_after_hours = 36\npairs = ["BTC-GBP", "ETH-GBP"]\n'
+    )
+    text = main_part(get(store, CryptoSection.load(config, folder, SOURCES)))
+    assert steps(text)["Daily prices"] == "Working"  # about the files' freshness only
+    assert (
+        "Fetched when the crypto importer is run (once a day is expected); no schedule yet" in text
+    )
+    assert "Fetched once a day" not in text
+    schedule = re.search(r'<p class="pipe-also">.*?</p>', text, flags=re.S).group(0)
+    assert "Daily schedule" in schedule and "Planned" in schedule
+
+
+@pytest.mark.parametrize(
+    "mode, paper",
+    [
+        (TradingMode(False, False), True),
+        (TradingMode(True, False), True),
+        (TradingMode(False, True), True),
+        (TradingMode(True, True), False),
+    ],
+)
+def test_the_safety_rules_follow_the_real_mode(tmp_path, folder, mode, paper):
+    from tests.api.helpers import seeded_store
+
+    store = Store(seeded_store().conn, allow_live=mode.live)
+    rules = re.search(
+        r'<ul class="crypto-rules">.*?</ul>',
+        get(store, section(tmp_path, folder), mode=mode),
+        flags=re.S,
+    ).group(0)
+    assert f"Trading mode now: {mode.label}." in rules
+    assert mode.explanation.replace("'", "&#39;") in rules
+    assert "No crypto order can be sent in any mode" in rules
+    assert ("no real money moves" in rules) is paper
+    assert ("Paper only" in rules) is paper
+
+
+def test_each_step_state_has_a_styled_class(store, tmp_path, folder):
+    text = get(store, section(tmp_path, folder))
+    found = re.findall(
+        r'<li class="pipe-step (is-[a-z-]+)">\s*<span class="pipe-name">\d\. ([^<]+)<', text
+    )
+    classes = {name: cls for cls, name in found}
+    assert classes == {
+        "Daily prices": "is-warn",  # SOL-GBP has no file: needs attention
+        "Weekly screen": "is-not-reached",
+        "AI analyst": "is-not-reached",
+        "Risk gate": "is-not-reached",
+        "Owner approval": "is-not-reached",
+        "Paper order": "is-not-reached",
+    }
+    css = (Path(__file__).resolve().parents[2] / "src/finaethrex/api/static/app.css").read_text()
+    for cls in set(classes.values()) | {"is-done", "is-failed"}:
+        assert f".pipe-step.{cls}" in css, cls
+    broken = get(store, section(tmp_path, tmp_path / "nowhere"))
+    assert '<li class="pipe-step is-failed">' in broken
+
+
+def test_allow_options_is_listed_and_crypto_limits_have_units(store, tmp_path, folder):
+    main = main_part(get(store, section(tmp_path, folder)))
+    assert '<tr id="limit-allow_options">' in main
+    assert all(unit for _key, _label, unit in CRYPTO_LIMITS)
+
+
+def test_two_view_only_pairs_are_view_only(tmp_path, folder):
+    config = tmp_path / "three.toml"
+    config.write_text(
+        'source = "coinbase"\nstale_after_hours = 36\npairs = ["BTC-GBP", "ETH-GBP", '
+        '"SOL-GBP"]\nview_only = ["ETH-GBP", "SOL-GBP"]\n'
+    )
+    view = trading(CryptoSection.load(config, folder, SOURCES), LIMITS, NOW)
+    screen = next(s for s in view.steps if s.name == "Weekly screen")
+    assert "ETH-GBP, SOL-GBP are view only and never screened" in screen.summary
