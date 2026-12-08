@@ -741,15 +741,17 @@ DONUT_R, DONUT_IN = 92, 60  # the ring's outer and inner radius, in a 200 x 200 
 SLICE_COLOURS = 5  # slice-0 .. slice-4 take the accents in turn; cash is slice-cash
 
 
-def _ring(start: float, sweep: float) -> str:
-    """One segment of the ring, clockwise from ``start`` degrees (0 is twelve o'clock)."""
-    sweep = min(sweep, 359.99)  # a whole ring would start and end on the same point
+def _ring(start: float, end: float) -> str:
+    """One segment of the ring, clockwise from ``start`` to ``end`` degrees (0 is twelve
+    o'clock). Neighbours share their end and start angle, so they meet exactly."""
+    end = min(end, start + 359.99)  # a whole ring would start and end on the same point
+    sweep = end - start
 
     def at(r: float, deg: float) -> str:
         rad = math.radians(deg - 90)
         return f"{round(100 + r * math.cos(rad), 2)},{round(100 + r * math.sin(rad), 2)}"
 
-    end, big = start + sweep, int(sweep > 180)
+    big = int(sweep > 180)
     return (
         f"M{at(DONUT_R, start)} A{DONUT_R},{DONUT_R} 0 {big} 1 {at(DONUT_R, end)} "
         f"L{at(DONUT_IN, end)} A{DONUT_IN},{DONUT_IN} 0 {big} 0 {at(DONUT_IN, start)} Z"
@@ -762,7 +764,8 @@ def allocation(
     """One bar per counted holding plus cash, as shares of the equity used for risk, and
     the same shares as a donut. Holdings not charted leave the ring short of whole."""
     items = sorted(rows, key=lambda r: r[1], reverse=True) + [("Cash", cash)]
-    out, slices, at = [], [], 0.0
+    out, slices, done = [], [], Decimal(0)  # done: the share of the whole drawn so far
+    whole = sum((v for _, v in items), Decimal(0)) == total
     for i, (label, value) in enumerate(items):
         share = value / total * 100 if total else Decimal(0)
         out.append(
@@ -774,22 +777,27 @@ def allocation(
                 "is-cash" if label == "Cash" else "",
             )
         )
-        sweep = round(float(share) * 3.6, 4)
+        # Angles from the exact running share, rounded only where drawn, so the slices
+        # meet end to end; when the items are the whole, the last closes at 360.
+        start = float(done * Decimal("3.6"))
+        done += max(share, Decimal(0))
+        last = i == len(items) - 1
+        end = 360.0 if last and whole else float(done * Decimal("3.6"))
         cls = "slice-cash" if label == "Cash" else f"slice-{i % SLICE_COLOURS}"
         slices.append(
             Slice(
                 label,
                 fmt.money(value, currency),
                 fmt.pct(share),
-                sweep,
-                _ring(at, sweep) if sweep > 0 else "",
+                float(share * Decimal("3.6")),
+                _ring(start, end) if end > start else "",
                 cls,
             )  # fmt: skip
         )
-        at += max(sweep, 0.0)
     # A negative value (cash below zero) has no slice a ring could show truthfully, and
-    # the rest would add to more than the whole: keep the bars only.
-    ring_ok = total > 0 and all(v >= 0 for _, v in items) and at <= 360.0001
+    # the rest would add to more than the whole: keep the bars only. The check is on the
+    # exact shares, not on rounded angles.
+    ring_ok = total > 0 and all(v >= 0 for _, v in items) and done <= 100
     largest = max(rows, key=lambda r: r[1], default=None)
     summary = (
         f"Of {fmt.money(total, currency)} equity used for risk, cash is "

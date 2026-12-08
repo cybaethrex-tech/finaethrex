@@ -373,3 +373,38 @@ def test_each_drawing_has_its_own_legend_below_it():
     wide = re.search(r'<div class="chart-wide">.*?</div>', html, re.S).group(0)
     narrow = re.search(r'<div class="chart-narrow">.*?</div>', html, re.S).group(0)
     assert 'class="legend"' in wide and 'class="legend"' in narrow
+
+
+def ring_end(d: str) -> str:
+    """The outer arc's end point of a slice path: 'M start A r,r 0 big 1 END L ...'."""
+    return d.split(" L")[0].split()[-1]
+
+
+def test_a_whole_portfolio_whose_rounded_angles_overshoot_still_gets_its_donut():
+    # Seven holdings and cash adding up to the whole: each angle rounded to 4 places
+    # used to sum past the 360.0001 check, and the page fell back to bars.
+    values = ["19203.07", "19010.74", "13098.06", "7344.05", "18340.17", "9589.53", "4826.69"]
+    rows = [(f"S{i}", Decimal(v)) for i, v in enumerate(values)]
+    bars = charts.allocation(rows, Decimal("8587.69"), Decimal(100000))
+    assert bars.donut is not None
+    assert sum(s.angle for s in bars.donut.slices) == pytest.approx(360, abs=1e-9)
+    first, last = bars.donut.slices[0].d, bars.donut.slices[-1].d
+    assert ring_end(last) == first[1:].split()[0]  # the last closes where the first starts
+
+
+def test_the_donut_is_drawn_for_every_valid_whole_and_its_slices_meet_end_to_end():
+    import random
+
+    rng = random.Random(20261208)
+    total = Decimal(100000)
+    for _ in range(500):
+        values = [Decimal(rng.randint(1, 2_000_000)) / 100 for _ in range(rng.randint(1, 9))]
+        if sum(values) > total:
+            continue
+        rows = [(f"S{i}", v) for i, v in enumerate(values)]
+        bars = charts.allocation(rows, total - sum(values), total)
+        assert bars.donut is not None, values
+        drawn = [s for s in bars.donut.slices if s.d]
+        assert sum(s.angle for s in bars.donut.slices) == pytest.approx(360, abs=1e-9)
+        for a, b in zip(drawn, drawn[1:], strict=False):  # no gap and no overlap
+            assert ring_end(a.d) == b.d[1:].split()[0]
