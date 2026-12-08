@@ -88,7 +88,7 @@ because the limit is part of the idea.
 
 1. open ≤ stop: exit **at the open** (a gap through the stop fills worse than the stop).
 2. open ≥ target: exit **at the open** (a gap through the target fills better).
-3. low ≤ stop and high ≥ target on the same bar: **ambiguous**. Daily bars can't say
+3. low ≤ stop and high > target on the same bar: **ambiguous**. Daily bars can't say
    which came first, so the **stop** is taken, and the trade is flagged ambiguous and
    counted on the page. Pessimistic by design.
 4. low ≤ stop: exit **at the stop**. A touch triggers a stop (a stop is a trigger, not a
