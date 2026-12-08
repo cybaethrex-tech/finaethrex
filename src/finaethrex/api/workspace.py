@@ -404,7 +404,7 @@ class Meter:
 
 @dataclass(frozen=True)
 class Action:
-    kind: str  # "decide", "attention", "run", "budget", "data", "stub", "account"
+    kind: str  # "decide", "attention", "run", "budget", "thin", "data", "stub", "account"
     title: str
     detail: str
     href: str
@@ -576,7 +576,7 @@ def _thin_markets(store: Store, run_id: int) -> list[Action]:
     result = screen.result if screen is not None and isinstance(screen.result, dict) else {}
     return [
         Action(
-            "budget",
+            "thin",
             f"No new {market_word(m)} candidates in run #{run_id}",
             thin_text(m, eligible, minimum),
             f"/research?run={run_id}&status=not+selected",
@@ -598,7 +598,7 @@ def _budget_stop(store: Store, run_id: int) -> list[Action]:
     total = sum(skipped.values())
     if not total:
         return []
-    parts = [f"{skipped.get(m, 0)} {market_word(m)}" for m in MARKETS]
+    parts = [f"{skipped[m]} {market_word(m)}" for m in MARKETS if skipped.get(m)]
     parts += [f"{n} {market_word(m)}" for m, n in skipped.items() if m not in MARKETS and m]
     if skipped.get(None):
         parts.append(f"{skipped[None]} unknown-market")

@@ -257,14 +257,14 @@ def test_the_currency_exclusion_no_longer_says_pounds_and_a_london_dollar_line_i
     cpxl = row(text, "CPXL")
     assert "It is priced in a currency its market is not screened in." in cpxl
     assert "Research only" in cpxl
-    assert "London lines in USD are not screened, so it cannot be traded here." in cpxl
+    assert "London lines in USD are not screened, so no new entry can be made here." in cpxl
     assert "Research only" not in row(text, "MINQ.US")  # excluded on price, still tradable
 
 
 def test_with_us_entries_switched_off_us_shares_are_research_only():
     text = page(mixed_store(entry_markets=["LSE"]), "/research")
     talq = row(text, "TALQ.US")
-    assert "Research only: entries in US shares are switched off." in talq
+    assert "Research only: new entries in US shares are switched off." in talq
     assert "entries in US shares are switched off (entry_markets)" in talq  # the recorded detail
     for symbol in ("TALR.US", "MINQ.US"):
         assert "Research only" in row(text, symbol)
@@ -328,9 +328,9 @@ ALL = ("LSE", "US")
         ("LSE", "USD", "currency", ALL, "London lines in USD are not screened"),
         ("LSE", "EUR", "currency", ALL, "London lines in EUR are not screened"),
         ("LSE", "GBX", "currency", ALL, None),  # pence: a unit problem, not untradable
-        ("US", "USD", None, ("LSE",), "entries in US shares are switched off"),
-        ("US", "USD", "illiquid", ("LSE",), "entries in US shares are switched off"),
-        ("XETR", "EUR", None, ALL, "entries in XETR shares are switched off"),  # a new market
+        ("US", "USD", None, ("LSE",), "new entries in US shares are switched off"),
+        ("US", "USD", "illiquid", ("LSE",), "new entries in US shares are switched off"),
+        ("XETR", "EUR", None, ALL, "new entries in XETR shares are switched off"),  # new market
         (None, "GBP", "currency", ("LSE",), None),  # unknown market: nothing is claimed
     ],
 )
@@ -426,8 +426,10 @@ def test_the_score_bars_give_the_market_rank_and_say_percentiles_are_within_the_
     from finaethrex.api import charts
 
     (talr,) = [s for s in RESULT["scored"] if s["symbol"] == "TALR.US"]
-    summary = charts.score_bars("TALR.US", talr).summary
-    assert summary.startswith("TALR.US ranked 2 among US shares (8 overall), selected to meet")
+    summary = charts.score_bars("TALR.US", talr, min_per_market=2).summary
+    assert summary.startswith(
+        "TALR.US ranked 2 among US shares (8 overall), selected to meet the minimum of 2 US shares"
+    )
     assert "among this run's eligible stocks in its market" in summary
 
 
@@ -446,7 +448,112 @@ def test_why_not_says_a_share_was_selected_by_the_minimum():
     )
 
 
-def test_the_percentile_glossary_says_within_its_market():
+def test_the_percentile_glossary_covers_old_and_per_market_runs():
     from finaethrex.api.glossary import GLOSSARY
 
-    assert "in the same market" in GLOSSARY["percentile_score"][1]
+    text = GLOSSARY["percentile_score"][1]
+    assert "within its own market" in text and "all the eligible stocks" in text
+
+
+def test_old_score_bars_keep_the_old_caption():
+    from finaethrex.api import charts
+
+    old = {"symbol": "ORVA", "rank": 1, "combined": 0.9, "components": {}, "raw": {}}
+    summary = charts.score_bars("ORVA", old).summary
+    assert "best among this run's eligible stocks)." in summary and "in its market" not in summary
+
+
+# Review of #58 ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("held, proposed", [(True, False), (False, True)])
+def test_a_held_or_proposed_share_is_never_research_only(held, proposed):
+    from finaethrex.api.screen_text import research_only
+
+    for args in (("US", "USD", None, ("LSE",)), ("LSE", "USD", "currency", ALL)):
+        assert research_only(*args, held=held, proposed=proposed) is None
+
+
+def with_holdings(store: Store) -> Store:
+    """Add held reviews to run 1 (re-opened): TALH.US, a held US share outside the screen,
+    and CPXL, the London line in USD the screen excluded, held all the same."""
+    run = store.start_run(RUN_AT + timedelta(minutes=1))
+    assert run.id == 2
+    store.add_screen_run(
+        run.id, as_of=AS_OF, config_hash="c0" * 32, result=RESULT, created_at=RUN_AT
+    )
+    at = RUN_AT + timedelta(minutes=2)
+    store.add_candidate(run.id, "TALH.US", "USD", {}, at, market="US", origin="held")
+    store.add_candidate(run.id, "CPXL", "USD", {}, at, market="LSE", origin="held")
+    store.add_proposer_run(
+        run.id,
+        as_of=AS_OF,
+        config_hash="cd" * 32,
+        config={"entry_markets": ["LSE"]},
+        result={"proposals": [], "skipped": [], "needs_attention": []},
+        created_at=at,
+    )
+    store.finish_run(run.id, "succeeded", RUN_AT + timedelta(minutes=3))
+    return store
+
+
+def test_held_rows_are_never_marked_research_only():
+    text = page(with_holdings(mixed_store(stopped_by=None)), "/research?run=2")
+    for symbol in ("TALH.US", "CPXL"):
+        assert "held" in row(text, symbol)
+        assert "Research only" not in row(text, symbol), symbol
+    assert "Research only" in row(text, "TALQ.US")  # not held: still marked
+
+
+def test_a_displaced_share_with_no_other_market_named_reads_well():
+    from finaethrex.api.screen_text import not_selected
+
+    result = {**RESULT, "markets": {"LSE": RESULT["markets"]["LSE"]}}
+    (orvd,) = [s for s in RESULT["scored"] if s["symbol"] == "ORVD"]
+    text = not_selected(orvd, result)
+    assert "a another" not in text
+    assert "its place went to a share from another market selected to meet" in text
+
+
+def test_the_budget_item_lists_only_markets_with_skips():
+    from finaethrex.api.workspace import _budget_stop
+
+    store = mixed_store()
+    store_skips = queries.budget_skips(store, 1)
+    assert store_skips == {"LSE": 1, "US": 1}
+    queries_skips = queries.budget_skips
+    try:
+        queries.budget_skips = lambda _s, _r: {"US": 3}
+        (item,) = _budget_stop(store, 1)
+    finally:
+        queries.budget_skips = queries_skips
+    assert item.detail.startswith("3 US shares were not analysed.")
+
+
+def test_budget_skips_count_each_candidate_once():
+    store = mixed_store()
+    sql = store.conn.execute
+    rows = sql(
+        "SELECT count(*) FROM analyses WHERE kind = 'outcome' AND outcome = 'budget_exhausted'"
+    ).fetchone()[0]
+    assert rows == 2 and sum(queries.budget_skips(store, 1).values()) == 2
+    import inspect
+
+    assert "DISTINCT" in inspect.getsource(queries.budget_skips)
+
+
+def test_one_eligible_share_is_singular():
+    from finaethrex.api.screen_text import thin_text
+
+    assert thin_text("US", 1, 20).startswith("US: only 1 share was eligible, below 20")
+    result = thin_store_result()
+    result["markets"]["US"]["eligible"] = 1
+    (talq,) = [s for s in result["scored"] if s["symbol"] == "TALQ.US"]
+    from finaethrex.api.screen_text import not_selected
+
+    assert "Only 1 US share was eligible, below 20." in not_selected(talq, result)
+
+
+def test_the_thin_market_item_has_its_own_kind():
+    text = page(thin_store(), "/")
+    assert 'class="action action-thin"' in text

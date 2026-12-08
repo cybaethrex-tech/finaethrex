@@ -68,6 +68,12 @@ def _screen_entry(store: Store, run_id: int | None, symbol: str) -> dict | None:
     return queries._find(screen.result.get("scored"), symbol)
 
 
+def _min_per_market(store: Store, run_id: int | None) -> Any:
+    screen = None if run_id is None else queries.screen_run(store, run_id)
+    result = screen.result if screen is not None and isinstance(screen.result, dict) else {}
+    return result.get("min_per_market")
+
+
 @dataclass(frozen=True)
 class GateReason:
     code: str
@@ -141,7 +147,9 @@ def rec_card(store: Store, provider: DataProvider | None, view: queries.Proposal
         as_of=as_of,
         chart=chart,
         chart_reason=reason,
-        scores=None if scored is None else charts.score_bars(o.symbol, scored),
+        scores=None
+        if scored is None
+        else charts.score_bars(o.symbol, scored, min_per_market=_min_per_market(store, p.run_id)),
         reasons=gate_reasons(view),
         tab=tab_of(view),
     )
@@ -381,7 +389,9 @@ def _mark(rows: list[ResearchRow], entry: tuple[str, ...]) -> list[ResearchRow]:
     for r in rows:
         market = r.market or r.listing.market
         currency = r.stored_currency or r.currency
-        why = screen_text.research_only(market, currency, r.exclusion, entry)
+        why = screen_text.research_only(
+            market, currency, r.exclusion, entry, held=r.held, proposed=r.status == "proposed"
+        )
         out.append(replace(r, market=market, research_only=why))
     return out
 

@@ -56,12 +56,17 @@ def thin_markets(result: Mapping[str, Any]) -> list[tuple[str, Any, Any]]:
     ]
 
 
+def _shares_were(n: Any) -> str:
+    return "share was" if n == 1 else "shares were"
+
+
 def thin_text(market: str, eligible: Any, minimum: Any) -> str:
     """Home's sentence for a market too thin to rank."""
     word = market_word(market)
     below = f", below {minimum}" if minimum is not None else ""
     return (
-        f"{word}: only {eligible} shares were eligible{below}, so no new {word} candidates "
+        f"{word}: only {eligible} {_shares_were(eligible)} eligible{below}, so no new {word} "
+        "candidates "
         f"this run. Held {word} positions were still reviewed."
     )
 
@@ -84,7 +89,8 @@ def not_selected(scored: Mapping[str, Any], result: Mapping[str, Any]) -> str:
         more = ""
         if found is not None:
             below = f", below {found[2]}" if found[2] is not None else ""
-            more = f" Only {found[1]} {market_word(found[0])} shares were eligible{below}."
+            word = market_word(found[0])
+            more = f" Only {found[1]} {word} {_shares_were(found[1])} eligible{below}."
         return f"Not ranked: too few eligible shares this run.{more}"
     k = result.get("min_per_market")
     if scored.get("displaced"):
@@ -94,10 +100,10 @@ def not_selected(scored: Mapping[str, Any], result: Mapping[str, Any]) -> str:
             for m, s in (result.get("markets") or {}).items()
             if m != mine and isinstance(s, Mapping) and s.get("by_minimum")
         ]
-        whose = " or ".join(others) if others else "another market's"
+        whose = f"a {' or '.join(others)} share" if others else "a share from another market"
         return (
             f"Ranked {rank} of {eligible} overall, within the top {top_n}, but its place went "
-            f"to a {whose} share selected to meet the minimum of {k} per market."
+            f"to {whose} selected to meet the minimum of {k} per market."
         )
     if not _per_market(result, scored):
         return f"Ranked {rank} of {eligible} eligible; only the top {top_n} go to the analyst."
@@ -137,8 +143,9 @@ def selected_text(scored: Mapping[str, Any], result: Mapping[str, Any]) -> str:
     return f"Selected, {ranks}"
 
 
-def rank_phrase(symbol: str, scored: Mapping[str, Any]) -> str:
-    """ "<symbol> ranked ..." for the score bars' summary, from the scored row alone."""
+def rank_phrase(symbol: str, scored: Mapping[str, Any], minimum: Any = None) -> str:
+    """ "<symbol> ranked ..." for the score bars' summary. ``minimum``: the run's
+    min_per_market, when known."""
     if scored.get("not_ranked_reason") == THIN:
         return f"{symbol} was not ranked: too few eligible shares this run"
     if scored.get("market_rank") is None:
@@ -149,7 +156,8 @@ def rank_phrase(symbol: str, scored: Mapping[str, Any]) -> str:
         f"({scored.get('rank')} overall)"
     )
     if scored.get("selected_by") == "market_minimum":
-        text += f", selected to meet the minimum of {word} shares"
+        k = f"{minimum} " if minimum is not None else ""
+        text += f", selected to meet the minimum of {k}{word} shares"
     elif scored.get("displaced"):
         text += ", displaced by another market's minimum"
     return text
@@ -184,22 +192,28 @@ def research_only(
     currency: str | None,
     exclusion: str | None,
     entry: Collection[str],
+    *,
+    held: bool = False,
+    proposed: bool = False,
 ) -> str | None:
-    """Why a share can be shown but not traded here, or None when nothing stops it.
+    """Why no new entry in a share can be made here, or None when nothing stops one.
+
+    The mark is about new entries only, so a held share (it can still be reviewed and
+    exited) and one with a proposal are never marked.
 
     - Its market is not among the run's entry markets (US entries switched off, or a
       market we have data for but do not trade).
     - Its screen excluded it for a currency its market is not screened in (a London line
       priced in USD or EUR). Pence (GBX) is a unit to convert, not a reason.
     A share whose market is unknown is not claimed either way."""
-    if market is None:
+    if market is None or held or proposed:
         return None
     word = market_word(market)
     if market not in entry:
-        return f"Research only: entries in {word} shares are switched off."
+        return f"Research only: new entries in {word} shares are switched off."
     if exclusion == "currency" and currency and currency != PENCE:
         return (
-            f"Research only: {word} lines in {currency} are not screened, so it cannot be "
-            "traded here."
+            f"Research only: {word} lines in {currency} are not screened, so no new entry "
+            "can be made here."
         )
     return None

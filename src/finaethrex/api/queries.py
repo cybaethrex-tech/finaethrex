@@ -118,7 +118,8 @@ def budget_skips(store: Store, run_id: int) -> dict[str | None, int]:
     for a candidate written before markets were stored): the ``budget_exhausted``
     outcome rows, joined to their candidates."""
     rows = store.conn.execute(
-        "SELECT c.market, count(*) FROM analyses a JOIN candidates c ON c.id = a.candidate_id"
+        "SELECT c.market, count(DISTINCT a.candidate_id)"
+        " FROM analyses a JOIN candidates c ON c.id = a.candidate_id"
         " WHERE c.run_id = ? AND a.kind = 'outcome' AND a.outcome = 'budget_exhausted'"
         " GROUP BY c.market",
         (run_id,),
