@@ -489,8 +489,16 @@ def actions(
                 "/proposals",
             )
         )
+    held = set() if snapshot is None else {p.symbol for p in snapshot.positions}
+    mismatched = {
+        s: d for s, d in store.latest_holding_market_issues(kind="currency").items() if s in held
+    }
     if sh.latest is not None:
-        items = queries.needs_attention(store, sh.latest.id)
+        # A currency mismatch has its own item below (the attention page still lists it,
+        # with the exit form): not named twice.
+        items = [
+            i for i in queries.needs_attention(store, sh.latest.id) if i.symbol not in mismatched
+        ]
         if items:
             named = ", ".join(
                 f"{i.symbol} ({i.outcome})" if i.outcome else i.symbol for i in items[:6]
@@ -505,7 +513,6 @@ def actions(
                     "/attention",
                 )
             )
-    held = set() if snapshot is None else {p.symbol for p in snapshot.positions}
     issues = {s: d for s, d in store.latest_holding_market_issues().items() if s in held}
     if issues:
         out.append(
@@ -516,9 +523,6 @@ def actions(
                 "/attention",
             )
         )
-    mismatched = {
-        s: d for s, d in store.latest_holding_market_issues(kind="currency").items() if s in held
-    }
     if mismatched:
         out.append(
             Action(
@@ -530,7 +534,9 @@ def actions(
             )
         )
     unmarked = tuple(
-        s for s in (() if snapshot is None else snapshot.without_market()) if s not in issues
+        s
+        for s in (() if snapshot is None else snapshot.without_market())
+        if s not in issues and s not in mismatched
     )
     if unmarked:
         out.append(

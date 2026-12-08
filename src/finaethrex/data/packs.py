@@ -21,7 +21,7 @@ and the run fails, rather than leaving a position unreviewed.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -264,7 +264,8 @@ def build_subjects(
             on_drop(candidate.symbol, f"{candidate.symbol} was not analysed this run: {exc}")
 
     positions = sorted(held, key=lambda p: p.symbol)
-    held_symbols = {p.symbol for p in positions} | set(unreviewed)
+    unreviewed = set(unreviewed) - {p.symbol for p in positions}
+    held_symbols = {p.symbol for p in positions} | unreviewed
     rows = {c.symbol: c for c in store.get_candidates(run_id) if c.origin == "screener"}
     subjects = []
     for p in positions:
@@ -286,6 +287,12 @@ def build_subjects(
         subjects.append(Subject(candidate.id, Mode.REVIEW, pack(candidate, review=True)))
     orderable = []
     for c in store.get_candidates(run_id):
+        if c.origin == "screener" and c.symbol in unreviewed and on_drop is not None:
+            on_drop(
+                c.symbol,
+                f"{c.symbol} was picked by the screener but is held and not reviewed this "
+                "run (see its note), so it is not analysed as a new candidate either",
+            )
         if c.origin != "screener" or c.symbol in held_symbols:
             continue
         try:
@@ -356,6 +363,8 @@ def holding_markets(
     *,
     corrections: Mapping[str, str] | None = None,
     bought: Mapping[str, str] | None = None,
+    mismatched: Collection[str] = (),
+    on_unfit: Callable[[str, str], None] | None = None,
 ) -> tuple[dict[str, str | None], tuple[str, ...], dict[str, str]]:
     """Each holding's market, run notes, and issues for Home's Action needed (by
     symbol). Nothing here fails the run: one bad holding never does (owner).
@@ -371,6 +380,13 @@ def holding_markets(
     * Only a holding with no own market takes the data source's listing. A symbol it
       does not list (UnknownSymbol) has no market; any other DataError from the lookup
       also leaves it without one, with the error in a note.
+
+    A holding in ``mismatched`` (the data source prices it in another currency than it
+    is held in: :func:`held_currency_mismatches`) raises no market issue and no
+    market note: its currency issue is the only one. It keeps its own market (else the
+    listing) when that fits the currency it is held in; when it does not (a US share
+    held in pounds: the store refuses that pair), it has no market and
+    ``on_unfit(symbol, market)`` is told, so the currency issue can say so.
 
     A holding with no market is not reviewed and is listed on Home from the snapshot
     (``AccountSnapshot.without_market``). Every market is checked against the symbol and
@@ -398,6 +414,11 @@ def holding_markets(
             try:
                 check_listing(p.symbol, market, p.currency, "holding")
             except MarketError as exc:
+                if p.symbol in mismatched:  # the currency issue says it all
+                    if on_unfit is not None:
+                        on_unfit(p.symbol, market)
+                    out[p.symbol] = None
+                    continue
                 text = (
                     f"{p.symbol} has no market this run: {exc}. Record the right market "
                     "with: " + CORRECT.format(symbol=p.symbol, market="MARKET")
@@ -406,7 +427,12 @@ def holding_markets(
                 issues[p.symbol] = text
                 out[p.symbol] = None
                 continue
-        if kept is not None and listed is not None and listed != kept:
+        if (
+            kept is not None
+            and listed is not None
+            and listed != kept
+            and p.symbol not in mismatched
+        ):
             corrected = corrections.get(p.symbol)
             if corrected is not None:
                 notes.append(
@@ -427,30 +453,34 @@ def holding_markets(
     return out, tuple(notes), issues
 
 
-def _listed_in_its_currency(p: Position, provider: DataProvider) -> bool:
-    """False if the data source does not list ``p``, fails on it (a run note keeps the
-    error), or prices it in another currency than it is held in
-    (:func:`held_currency_mismatches` says so)."""
-    try:
-        priced_in = provider.currency(p.symbol)
-    except DataError:  # not listed, or the source failed on it: unpriced, not fatal
-        return False
-    return priced_in == p.currency
+def held_currencies(
+    positions: Iterable[Position], provider: DataProvider
+) -> dict[str, str | DataError]:
+    """Each holding's currency as the data source gives it, or the DataError it raised
+    (UnknownSymbol for one it does not list). Looked up once per run, so every step
+    that asks gets the same answer."""
+    out: dict[str, str | DataError] = {}
+    for p in positions:
+        try:
+            out[p.symbol] = provider.currency(p.symbol)
+        except DataError as exc:
+            out[p.symbol] = exc
+    return out
 
 
 def held_currency_mismatches(
-    positions: Iterable[Position], provider: DataProvider
+    positions: Iterable[Position], currencies: Mapping[str, str | DataError]
 ) -> dict[str, str]:
     """Each holding the data source prices in another currency than it is held in, with
-    the reason, by symbol. Such a holding is not failed on (owner, 2026-12-08: the rule
-    of PR #13): :func:`mark_to_market` leaves it unpriced, so it counts as zero and is
-    not reviewed, and the run notes it and lists it under Action needed. A data-source
-    failure is not a mismatch (it leaves the holding unpriced too, with its own note)."""
+    the reason, by symbol (``currencies`` from :func:`held_currencies`). Such a holding is
+    not failed on (owner, 2026-12-08: the rule of PR #13): :func:`mark_to_market` leaves
+    it unpriced, so it counts as zero and is not reviewed, and the run notes it and lists
+    it under Action needed. A data-source failure is not a mismatch (it leaves the
+    holding unpriced too, with its own note)."""
     out = {}
     for p in positions:
-        try:
-            priced_in = provider.currency(p.symbol)
-        except DataError:
+        priced_in = currencies[p.symbol]
+        if isinstance(priced_in, DataError):
             continue
         if priced_in != p.currency:
             out[p.symbol] = (
@@ -490,6 +520,7 @@ def mark_to_market(
     markets: Mapping[str, str | None],
     market_dates: Mapping[str, date],
     max_stale: int,
+    currencies: Mapping[str, str | DataError] | None = None,
 ) -> tuple[Position, ...]:
     """Each position at its last close on or before its market's date
     (:func:`market_day`), with that close's date and age in trading days on its
@@ -507,14 +538,18 @@ def mark_to_market(
     A position the data source prices in another currency than it is held in is left
     unpriced the same way: its close would be stored as a price it is not, and one bad
     holding must not fail the run (the owner, PR #13; :func:`held_currency_mismatches`
-    gives the reason). A position with no
+    gives the reason). ``currencies`` is :func:`held_currencies`, looked up once per run
+    (looked up here when not given). A position with no
     market is marked at the run's earliest market date (no market is read past its
     own) on London's calendar, and one whose market has no calendar in ``calendars`` is left
     unpriced (:func:`marking_notes` says why)."""
+    positions = list(positions)
+    if currencies is None:
+        currencies = held_currencies(positions, provider)
     out = []
     for p in positions:
         market = markets.get(p.symbol)
-        if not _listed_in_its_currency(p, provider):
+        if currencies[p.symbol] != p.currency:  # a DataError, or another currency
             out.append(_unpriced(p))
             continue
         if market is None:

@@ -264,11 +264,15 @@ def test_a_holding_in_another_currency_than_its_listing_is_skipped_not_failed(st
     (p,) = snap.positions
     assert (p.currency, p.stale, p.price_date) == ("GBP", True, None)
     assert snap.equity == Decimal("90000")  # counted as zero
-    assert [c for c in store.get_candidates(result.run.id) if c.symbol == "QXDL.US"] == [
+    # Not reviewed: no held candidate row; and a US market cannot be stored for it in GBP.
+    held_rows = [
         c
         for c in store.get_candidates(result.run.id)
-        if c.symbol == "QXDL.US" and c.origin == "screener"
+        if c.symbol == "QXDL.US" and c.origin == "held"
     ]
+    assert held_rows == []
+    assert snap.markets == {"QXDL.US": None}
+    assert "QXDL.US" not in store.holding_market_issues(result.run.id)  # currency only
     assert [a for a in store.get_analyses(result.run.id) if a.symbol == "QXDL.US"] == []
 
 

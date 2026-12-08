@@ -12,6 +12,7 @@ from finaethrex.data import (
     FileDataProvider,
     build_pack,
     build_subjects,
+    held_currencies,
     held_currency_mismatches,
     holding_markets,
     mark_to_market,
@@ -417,7 +418,7 @@ def test_mark_to_market_leaves_a_position_whose_currency_the_data_disagrees_with
         None,
     )
     assert bbb.currency == "GBP" and bbb.price_date is not None
-    mismatches = held_currency_mismatches(held, p)
+    mismatches = held_currency_mismatches(held, held_currencies(held, p))
     assert set(mismatches) == {"AAA.US"}
     assert mismatches["AAA.US"].startswith(
         "AAA.US is held in GBP but the data source prices it in USD"

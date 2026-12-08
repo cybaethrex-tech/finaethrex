@@ -79,6 +79,11 @@ class StoreError(Exception):
     """The store refused a write, or a requested record does not exist."""
 
 
+def _issue_kind(kind: Any) -> None:
+    if kind not in HOLDING_ISSUE_KINDS:
+        raise StoreError(f"a holding issue's kind must be one of {HOLDING_ISSUE_KINDS}")
+
+
 def _text(value: Any, name: str, *, optional: bool = False) -> str | None:
     if value is None and optional:
         return None
@@ -1410,8 +1415,7 @@ class Store:
         0012) or "currency" (the data source prices it in another currency, 0013)."""
         if not isinstance(detail, str) or not detail.strip():
             raise StoreError("a holding market issue needs a detail")
-        if kind not in HOLDING_ISSUE_KINDS:
-            raise StoreError(f"a holding issue's kind must be one of {HOLDING_ISSUE_KINDS}")
+        _issue_kind(kind)
         self._insert(
             "holding_market_issues",
             {
@@ -1426,6 +1430,7 @@ class Store:
     def latest_holding_market_issues(self, kind: str = "market") -> dict[str, str]:
         """The holding issues of ``kind`` of the latest run that took a snapshot (the run
         whose markets the account now carries)."""
+        _issue_kind(kind)
         row = _row(
             self.conn,
             "SELECT run_id FROM account_snapshots WHERE run_id IS NOT NULL"
@@ -1435,6 +1440,7 @@ class Store:
 
     def holding_market_issues(self, run_id: int, kind: str = "market") -> dict[str, str]:
         """The run's holding issues of ``kind``, by symbol (the last noted for each)."""
+        _issue_kind(kind)
         rows = _rows(
             self.conn,
             "SELECT symbol, detail FROM holding_market_issues WHERE run_id = ? AND kind = ?"

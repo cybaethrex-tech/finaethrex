@@ -528,6 +528,10 @@ def test_a_currency_issue_is_kept_apart_from_market_issues(store):
     }
     with pytest.raises(StoreError, match="kind"):
         store.add_holding_market_issue(run.id, "XYZ", "x", at(3), kind="other")
+    with pytest.raises(StoreError, match="kind"):
+        store.holding_market_issues(run.id, kind="other")
+    with pytest.raises(StoreError, match="kind"):
+        store.latest_holding_market_issues(kind="other")
     with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
         store.conn.execute(
             "INSERT INTO holding_market_issues (run_id, symbol, detail, noted_at, kind)"
