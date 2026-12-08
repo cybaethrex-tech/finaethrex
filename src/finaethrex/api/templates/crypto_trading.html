@@ -10,7 +10,7 @@
   {% call card("How a trade would go", span=12, id="steps") %}
   <ol class="pipeline crypto-steps" aria-label="Steps of a crypto trade">
     {% for s in t.steps %}
-    <li class="pipe-step is-{{ 'done' if s.status == 'working' else s.status | replace(' ', '-') }}">
+    <li class="pipe-step {{ s.css }}">
       <span class="pipe-name">{{ loop.index }}. {{ s.name }}</span>
       {%- if s.status == "working" %}{{ badge("ok", "Working", "✓") }}
       {%- elif s.status == "needs attention" %}{{ badge("warn", "Needs attention", "!") }}
@@ -18,6 +18,7 @@
       {%- elif s.status == "not set up" %}{{ badge("block", "Not set up", "✕") }}
       {%- else %}{{ badge("neutral", "Planned") }}{% endif %}
       <span class="pipe-summary">{{ s.summary }}</span>
+      {% if s.planned_part %}<p class="pipe-also">{{ s.planned_part }}: {{ badge("neutral", "Planned") }}</p>{% endif %}
     </li>
     {% endfor %}
   </ol>
@@ -25,7 +26,8 @@
 
   {% call card("Safety rules", span=6, id="rules") %}
   <ul class="crypto-rules">
-    <li><strong>Paper only.</strong> Trading mode now: {{ mode.label }}. No real money moves.</li>
+    <li><strong>Trading mode now: {{ mode.label }}.</strong> {{ mode.explanation }}{% if not mode.live %} <strong>Paper only:</strong> no real money moves.{% endif %}</li>
+    <li><strong>No crypto order can be sent in any mode.</strong> There is no crypto order path yet, paper or live.</li>
     <li><strong>Live trading is off by default.</strong> It needs <code>live_trading = true</code> in <code>config/trading.toml</code> and <code>LIVE_TRADING_ENABLED=true</code> in the environment; nothing on the dashboard can change either.</li>
     <li><strong>Every order passes the risk gate.</strong> The risk module alone sets the size and checks the stop and limits; the AI never does.</li>
     <li><strong>Every order waits for the owner.</strong> Nothing is sent until the owner has looked at it and agreed.</li>

@@ -27,6 +27,7 @@ ACCOUNT_LIMITS = (
     ("min_reward_risk", "Least reward for the risk", "times the loss at the stop"),
     ("allow_short", "Short selling", ""),
     ("allow_margin", "Borrowing (margin)", ""),
+    ("allow_options", "Options", ""),
     ("verdict_max_age_seconds", "Gate verdict usable for", "seconds"),
     ("base_currency", "Account currency", ""),
 )
@@ -34,15 +35,15 @@ ACCOUNT_LIMITS = (
 # Crypto's own limits, as the crypto design names them. None is defined yet; each is
 # read from the loaded limits, so one that is added later shows its value.
 CRYPTO_LIMITS = (
-    ("max_crypto_exposure_pct", "All crypto held, with a new entry"),
-    ("crypto_max_loss_per_trade_pct", "Most loss at the stop, per crypto trade"),
-    ("crypto_max_position_pct", "Largest single crypto position"),
-    ("crypto_max_open_positions", "Most crypto positions open at once"),
-    ("crypto_max_new_trades_per_week", "Most new crypto trades a week"),
-    ("crypto_stop_slippage_pct", "How far past the stop a stop is assumed to fill"),
-    ("crypto_max_quote_age_seconds", "Oldest exchange price an approval may use"),
-    ("crypto_max_price_band_pct", "Furthest the price may move before approval"),
-    ("crypto_allowed_pairs", "Pairs that may be entered"),
+    ("max_crypto_exposure_pct", "All crypto held, with a new entry", "% of equity"),
+    ("crypto_max_loss_per_trade_pct", "Most loss at the stop, per crypto trade", "% of equity"),
+    ("crypto_max_position_pct", "Largest single crypto position", "% of equity"),
+    ("crypto_max_open_positions", "Most crypto positions open at once", "positions"),
+    ("crypto_max_new_trades_per_week", "Most new crypto trades a week", "trades"),
+    ("crypto_stop_slippage_pct", "How far past the stop a stop is assumed to fill", "%"),
+    ("crypto_max_quote_age_seconds", "Oldest exchange price an approval may use", "seconds"),
+    ("crypto_max_price_band_pct", "Furthest the price may move before approval", "%"),
+    ("crypto_allowed_pairs", "Pairs that may be entered", "pairs"),
 )
 NOT_SET = "Not set for crypto yet"
 
@@ -52,6 +53,14 @@ class Step:
     name: str
     status: str  # "working", "needs attention", "not set up", "planned" or "waiting"
     summary: str
+    planned_part: str | None = None  # a part of a working step that is not built yet
+
+    @property
+    def css(self) -> str:
+        """The step's look: only a working step looks done."""
+        return {"working": "is-done", "needs attention": "is-warn", "not set up": "is-failed"}.get(
+            self.status, "is-not-reached"
+        )
 
 
 @dataclass(frozen=True)
@@ -87,21 +96,27 @@ def limits_shown(limits: RiskLimits) -> tuple[tuple[Limit, ...], tuple[Limit, ..
     )
     defined = {f.name for f in fields(limits)}
     crypto = tuple(
-        Limit(key, label, _value(getattr(limits, key)) if key in defined else NOT_SET)
-        for key, label in CRYPTO_LIMITS
+        Limit(key, label, _value(getattr(limits, key), unit) if key in defined else NOT_SET)
+        for key, label, unit in CRYPTO_LIMITS
     )
     return account, crypto
+
+
+# Nothing runs the crypto importer on a timer yet: the fetch is by hand.
+SCHEDULE = "Daily schedule"
 
 
 def _prices_step(section: CryptoSection | None, prices: CryptoPage) -> Step:
     name = "Daily prices"
     if section is None or section.config is None or prices.problem is not None:
-        return Step(name, "not set up", prices.problem or "Crypto is not set up here.")
+        text = prices.problem or "Crypto is not set up here."
+        return Step(name, "not set up", text, SCHEDULE)
     states = [c.state for c in prices.coins]
     fresh = states.count("fresh")
     summary = (
-        f"Fetched once a day from the exchange's free public daily candles "
-        f"({section.config.source}). {fresh} of {len(states)} coins up to date."
+        f"From the exchange's free public daily candles ({section.config.source}). "
+        "Fetched when the crypto importer is run (once a day is expected); no schedule "
+        f"yet. {fresh} of {len(states)} coins up to date."
     )
     others = [
         f"{states.count(state)} {word}"
@@ -114,8 +129,8 @@ def _prices_step(section: CryptoSection | None, prices: CryptoPage) -> Step:
     ]
     if others:
         summary += " " + ", ".join(others) + "."
-        return Step(name, "needs attention", summary)
-    return Step(name, "working", summary)
+        return Step(name, "needs attention", summary, SCHEDULE)
+    return Step(name, "working", summary, SCHEDULE)
 
 
 def trading(section: CryptoSection | None, limits: RiskLimits, now: datetime) -> TradingPage:
@@ -132,7 +147,12 @@ def trading(section: CryptoSection | None, limits: RiskLimits, now: datetime) ->
             "Weekly screen",
             "planned",
             f"Not built. Would rank {screened} once a week"
-            + (f"; {', '.join(view_only)} is view only and never screened." if view_only else "."),
+            + (
+                f"; {', '.join(view_only)} {'is' if len(view_only) == 1 else 'are'} view only "
+                "and never screened."
+                if view_only
+                else "."
+            ),
         ),
         Step(
             "AI analyst",
