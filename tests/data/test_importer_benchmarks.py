@@ -388,3 +388,34 @@ def test_zero_and_negative_cash_rates_are_kept():
     d = parse_series(SONIA, text, FETCHED)
     assert [r["rate"] for r in d.rows] == ["0", "-0.05", "0.10"]
     assert d.dropped == 0
+
+
+def test_dot_and_a_symlink_take_the_same_lock_as_the_plain_path(monkeypatch, tmp_path):
+    from finaethrex.data.importer import __main__ as screened
+    from tests.data.test_importer import Fake
+
+    data = tmp_path / "market_data"
+    data.mkdir()
+    link = tmp_path / "md-link"
+    link.symlink_to(data, target_is_directory=True)
+    monkeypatch.setitem(SOURCES, "fake", (lambda env, cal: Fake(), ()))
+    universe = tmp_path / "u.csv"
+    universe.write_text("symbol,name,market,fake\nVOD,Vodafone Group,LSE,VOD.L\n")
+    # the benchmarks import run as --data . from inside market_data, or through a link
+    for held in (Path("."), link):
+        monkeypatch.chdir(data)
+        with data_lock(held):
+            monkeypatch.chdir(tmp_path)
+            out, err = io.StringIO(), io.StringIO()
+            args = ["--provider", "fake", "--universe", str(universe), "--out", "market_data"]
+            code = screened.main([*args, "--replace"], {}, out=out, err=err, sleep=lambda s: None)
+            assert code == screened.REFUSED and "another import is writing" in err.getvalue()
+    # and the other way round: the screened import holds it, --data . is refused
+    monkeypatch.chdir(data)
+    with data_lock(tmp_path / "market_data"):
+        monkeypatch.setitem(SOURCES, "yfinance", (lambda env, cal: FakeYahoo(), ()))
+        monkeypatch.setitem(CASH_SOURCES, "boe", (lambda env, cal: FakeBoe(), ()))
+        monkeypatch.setitem(CASH_SOURCES, "nyfed", (lambda env, cal: FakeNyFed(), ()))
+        err = io.StringIO()
+        code = cli.main(["--data", "."], {}, out=io.StringIO(), err=err, sleep=lambda s: None)
+        assert code == cli.REFUSED and "another import is writing" in err.getvalue()

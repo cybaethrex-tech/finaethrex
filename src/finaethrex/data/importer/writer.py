@@ -8,7 +8,6 @@ download that the pipeline would refuse is never left where the pipeline would r
 from __future__ import annotations
 
 import csv
-import fcntl
 import json
 import shutil
 import tempfile
@@ -46,6 +45,11 @@ def data_lock(data: Path) -> Iterator[None]:
     file sits beside the directory (``.<name>.import-lock``), not inside it: the swap
     renames the directory, and a lock inside would move with the old copy. It is never
     deleted (deleting a lock file lets two holders lock different files)."""
+    try:
+        import fcntl
+    except ImportError:
+        raise ImportLocked("the import lock needs a POSIX system (fcntl); none here") from None
+    data = Path(data).resolve()  # one lock however the directory is named (".", a symlink)
     path = data.parent / f".{data.name}{LOCK_SUFFIX}"
     data.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a") as handle:

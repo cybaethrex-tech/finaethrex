@@ -80,6 +80,9 @@ OPTIONAL_KEYS = {"notice"}
 COMMAND = "python -m finaethrex.data.importer.benchmarks --data <data directory>"
 # Days in a year for a cash rate, by currency: SONIA is ACT/365, SOFR ACT/360.
 DAY_BASIS = {"GBP": 365, "USD": 360}
+# Cash rates whose source's terms make the notice name the site's publisher (SOFR: the
+# New York Fed). No level of these is given out without a configured publisher.
+NEEDS_PUBLISHER = {"USD"}
 # A cash rate older than this many weekdays on a session ends its chain: a hole in the
 # published rates, not a weekend or a bank holiday. Separate from FX staleness.
 MAX_RATE_GAP_WEEKDAYS = 4
@@ -99,7 +102,9 @@ class Benchmark:
     role: str  # "index" or "cash"
     bars: tuple[Bar, ...] = ()  # an index's
     rates: tuple[RateRow, ...] = ()  # cash: percent a year
-    notice: str | None = None  # the source's required notice: show it with the figures
+    # The source's required notice as stored, perhaps naming ``{publisher}``: never show
+    # it as is, call notice_text().
+    notice: str | None = None
 
 
 P = TypeVar("P")
@@ -136,11 +141,13 @@ class Series:
     market: str
     currency: str  # of the levels
     as_of: date
-    data_ends: date  # the last bar or rate on or before as_of
+    data_ends: date  # the date of the last level
     levels: tuple[Level, ...]
     gaps: tuple[Gap, ...] = ()  # days in range with no level (e.g. no usable rate)
-    stale: str | None = None  # set when the data ends too long before as_of
-    notice: str | None = None  # the source's required notice: show it with the figures
+    stale: str | None = None  # set when the last level is too long before as_of
+    # The complete notice to show beside the figures (series() fills in the publisher);
+    # still, show it through notice_text() like any other.
+    notice: str | None = None
 
     def at(self, day: date) -> Level | Gap:
         """The level on ``day``, or a Gap saying why there is none."""
@@ -159,14 +166,12 @@ class Series:
         """``point(date, level at the close)`` per level, oldest first: the plain,
         already-cut series the ledger engine takes. Pass L1's ``BenchmarkPoint`` to get
         exactly its type. Days without a level are left out, never filled. ``around``:
-        only the chain holding that day's level (none if it has no level), so a window
-        that starts there never spans a break in the rates."""
+        only the chain of the first level on or after that day (none if there is no
+        such level), so a window that starts there never spans a break in the rates."""
         levels = self.levels
         if around is not None:
-            at = self.at(around)
-            levels = (
-                () if isinstance(at, Gap) else tuple(lv for lv in levels if lv.chain == at.chain)
-            )
+            first = next((lv for lv in levels if lv.date >= around), None)
+            levels = tuple(lv for lv in levels if first is not None and lv.chain == first.chain)
         return tuple(point(lv.date, lv.close) for lv in levels)
 
     def change(
@@ -197,6 +202,8 @@ def notice_text(item: Series | Benchmark, environ: Mapping[str, str]) -> str | N
     :class:`PublisherNotConfigured` when the notice names the publisher and none is set:
     the figures must not be shown without their complete notice."""
     if item.notice is None or "{publisher}" not in item.notice:
+        if isinstance(item, Benchmark) and item.role == CASH and item.currency in NEEDS_PUBLISHER:
+            raise DataError(f"{item.symbol}: its notice must name {{publisher}}")
         return item.notice
     publisher = (environ.get(PUBLISHER_ENV) or "").strip()
     if not publisher:
@@ -232,6 +239,15 @@ def load_benchmarks(root: Path) -> dict[str, Benchmark]:
         notice = entry.get("notice")
         if notice is not None and (not isinstance(notice, str) or not notice.strip()):
             raise DataError(f"{where}.notice must be a non-empty string")
+        if (
+            entry["role"] == CASH
+            and entry["currency"] in NEEDS_PUBLISHER
+            and (not notice or "{publisher}" not in notice)
+        ):
+            raise DataError(
+                f"{where}: a {entry['currency']} cash rate's notice must name {{publisher}}; "
+                f"this set was fetched before that rule: fetch it again with {COMMAND}"
+            )
         if not isinstance(entry["name"], str) or not entry["name"].strip():
             raise DataError(f"{where}.name must be a non-empty string")
         currency = check_currency(entry["currency"], f"{where}.currency")
@@ -313,14 +329,21 @@ def series(
     *,
     max_age: int,
     max_gap: int = MAX_RATE_GAP_WEEKDAYS,
+    environ: Mapping[str, str] | None = None,
 ) -> Series:
     """``benchmark``'s total-return levels in its own currency, from nothing dated after
     ``as_of``. ``calendar`` is the market's trading calendar, required for cash (a level
     on each session). ``stale`` is set when the last level is more than ``max_age``
-    weekdays before as_of. Raises DataError when there is no data on or before as_of."""
+    weekdays before as_of. Raises DataError when there is no level on or before as_of.
+
+    A cash rate whose notice names the publisher (SOFR) needs it in ``environ``
+    (:data:`PUBLISHER_ENV`): without it this raises :class:`PublisherNotConfigured`, so
+    no level of it reaches a page without its complete notice."""
     if isinstance(as_of, datetime) or not isinstance(as_of, date):
         raise DataError("as_of must be a date")
     b = benchmark
+    needs = b.role == CASH and (b.currency in NEEDS_PUBLISHER or "{publisher}" in (b.notice or ""))
+    notice = notice_text(b, environ or {}) if needs else b.notice
     if b.role == INDEX:
         levels = tuple(
             Level(bar.date, bar.open * bar.adj_close / bar.close, bar.adj_close)
@@ -334,7 +357,10 @@ def series(
         rates = [r for r in b.rates if r.date <= as_of]
         levels, gaps = _accrue(b.symbol, rates, as_of, calendar, DAY_BASIS[b.currency], max_gap)
     if not levels:
-        raise DataError(f"no {b.symbol} data on or before {as_of}")
+        raise DataError(
+            f"no {b.symbol} data on or before {as_of}"
+            + ("" if b.role == INDEX else ": no session after a fresh rate")
+        )
     last = levels[-1].date
     age = weekdays_after(last, as_of)
     stale = (
@@ -342,9 +368,7 @@ def series(
         if age > max_age
         else None
     )
-    return Series(
-        b.symbol, b.role, b.market, b.currency, as_of, last, levels, gaps, stale, b.notice
-    )
+    return Series(b.symbol, b.role, b.market, b.currency, as_of, last, levels, gaps, stale, notice)
 
 
 def _accrue(
@@ -355,38 +379,50 @@ def _accrue(
     basis: int,
     max_gap: int,
 ) -> tuple[tuple[Level, ...], tuple[Gap, ...]]:
-    """A level on every session from the first rate's day to as_of. A chain starts at 1
-    on a session with a rate dated on or before it at most ``max_gap`` weekdays old (its
-    value is not used). Each later session's level is the previous session's, grown by
-    the last rate dated BEFORE it for the calendar days between (simple, ACT/``basis``),
-    as SONIA and SOFR are compounded: a session never uses a rate dated on or after it,
-    so as_of has a level before its own rate is published. When that rate is more than
-    ``max_gap`` weekdays old, the session is a Gap and the chain ends; the next fresh
-    rate starts a new chain."""
+    """A level on sessions after the first rate, up to as_of. Everything about a session
+    D, whether it has a level and what it is, comes from rates dated strictly BEFORE D:
+    a rate dated D is published the next business day.
+
+    D's last earlier rate more than ``max_gap`` weekdays old: D is a Gap and any chain
+    ends. Otherwise, with no chain running, a new chain starts at 1 on D; with one
+    running, D's level is the previous session's grown by each rate in force between
+    them over its own calendar days (simple, ACT/``basis``), as SONIA and SOFR compound:
+    a SOFR rate published on Good Friday earns its own three days to Monday."""
     levels: list[Level] = []
     gaps: list[Gap] = []
     dates = [r.date for r in rates]
     chain, level, prev = -1, Decimal(1), None
-    day = dates[0] if dates else as_of + timedelta(days=1)
+    day = dates[0] + timedelta(days=1) if dates else as_of + timedelta(days=1)
     while day <= as_of:
         if calendar.is_trading_day(day):
-            k = bisect_left(dates, day) - 1  # the last rate dated before the session
-            before = rates[k] if k >= 0 else None
-            if prev is not None and before and weekdays_after(before.date, day) <= max_gap:
-                level *= 1 + before.rate * (day - prev).days / (100 * basis)
+            before = rates[bisect_left(dates, day) - 1]  # day > dates[0]: there is one
+            if weekdays_after(before.date, day) > max_gap:
+                prev = None  # the chain ends, and nothing fresh can start a new one
+                gaps.append(Gap(day, f"no {symbol} rate in the {max_gap} weekdays before "
+                                     f"{day}: the last is of {before.date}"))  # fmt: skip
+            elif prev is None:
+                chain, level, prev = chain + 1, Decimal(1), day
+                levels.append(Level(day, level, level, None, chain))
+            else:
+                level *= _growth(rates, dates, prev, day, basis)
                 levels.append(Level(day, level, level, None, chain))
                 prev = day
-            else:
-                latest = rates[bisect_right(dates, day) - 1]  # on or before the session
-                if prev is None and weekdays_after(latest.date, day) <= max_gap:
-                    chain, level, prev = chain + 1, Decimal(1), day
-                    levels.append(Level(day, level, level, None, chain))
-                else:
-                    prev = None
-                    gaps.append(Gap(day, f"no {symbol} rate within {max_gap} weekdays before "
-                                         f"{day}: the last is of {latest.date}"))  # fmt: skip
         day += timedelta(days=1)
     return tuple(levels), tuple(gaps)
+
+
+def _growth(
+    rates: Sequence[RateRow], dates: list[date], start: date, end: date, basis: int
+) -> Decimal:
+    """Growth from session ``start`` to session ``end``: the rate in force at ``start``
+    (the last dated on or before it), then each rate dated before ``end``, each over its
+    own calendar days."""
+    i = bisect_right(dates, start) - 1
+    growth, since = Decimal(1), start
+    while i + 1 < len(rates) and dates[i + 1] < end:
+        growth *= 1 + rates[i].rate * (dates[i + 1] - since).days / (100 * basis)
+        i, since = i + 1, dates[i + 1]
+    return growth * (1 + rates[i].rate * (end - since).days / (100 * basis))
 
 
 def converted(s: Series, base: str, rates: Sequence[RateRow], *, max_age: int) -> Series:

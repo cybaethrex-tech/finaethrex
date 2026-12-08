@@ -35,8 +35,11 @@ from tests.data.helpers import HEADER, write_dir
 ROOT = Path(__file__).resolve().parents[2]
 UNIVERSES = ROOT / "config" / "universes"
 MAX_AGE = 3
+PUB = {"FINAETHREX_PUBLISHER": "Example Operator Ltd"}
 CAL = TradingCalendar([])  # every weekday a session (no holidays in these weeks)
-US_CAL = TradingCalendar([date(2026, 11, 26)])  # NYSE: open on Columbus and Veterans Day
+US_CAL = TradingCalendar(
+    [date(2026, 4, 3), date(2026, 11, 26)]
+)  # Good Friday, Thanksgiving  # NYSE: open on Columbus and Veterans Day
 
 MANIFEST = {
     "benchmarks": {
@@ -73,7 +76,8 @@ VUKG_BARS = HEADER + (
 # percent a year, one per UK business day
 SONIA = "date,rate\n2026-11-02,3.65\n2026-11-03,3.65\n2026-11-04,3.65\n2026-11-05,3.65\n"
 SONIA += "2026-11-06,3.65\n"
-SOFR = "date,rate\n2026-11-04,3.60\n2026-11-05,3.60\n2026-11-06,3.60\n2026-11-09,3.60\n"
+SOFR = "date,rate\n2026-11-03,3.60\n2026-11-04,3.60\n2026-11-05,3.60\n2026-11-06,3.60\n"
+SOFR += "2026-11-09,3.60\n"
 
 
 def write_benchmarks(
@@ -217,7 +221,7 @@ def test_no_benchmark_is_also_a_screened_symbol():
 
 
 def test_an_index_series_is_total_return_in_its_own_currency(bench):
-    s = series(bench["IVV.US"], date(2026, 11, 6), CAL, max_age=MAX_AGE)
+    s = series(bench["IVV.US"], date(2026, 11, 6), CAL, max_age=MAX_AGE, environ=PUB)
     assert s.currency == "USD"
     day = s.at(date(2026, 11, 3))
     assert day.close == Decimal("561")
@@ -229,7 +233,7 @@ def test_an_index_series_is_total_return_in_its_own_currency(bench):
 
 
 def test_a_series_is_cut_at_as_of(bench):
-    s = series(bench["VUKG"], date(2026, 11, 4), CAL, max_age=MAX_AGE)
+    s = series(bench["VUKG"], date(2026, 11, 4), CAL, max_age=MAX_AGE, environ=PUB)
     assert [lv.date for lv in s.levels] == [date(2026, 11, d) for d in (2, 3, 4)]
     gap = s.at(date(2026, 11, 5))
     assert isinstance(gap, Gap)
@@ -250,12 +254,12 @@ def test_appending_future_rows_changes_nothing(tmp_path):
         )
     )
     for symbol in ("VUKG", "IVV.US", "SONIA", "SOFR.US"):
-        assert series(a[symbol], as_of, CAL, max_age=MAX_AGE) == series(
-            b[symbol], as_of, CAL, max_age=MAX_AGE
+        assert series(a[symbol], as_of, CAL, max_age=MAX_AGE, environ=PUB) == series(
+            b[symbol], as_of, CAL, max_age=MAX_AGE, environ=PUB
         )
     rates = [RateRow(date(2026, 11, d), Decimal("1.25")) for d in (2, 3, 4)]
     future = [*rates, RateRow(date(2026, 11, 5), Decimal("9"))]
-    s = series(a["IVV.US"], as_of, CAL, max_age=MAX_AGE)
+    s = series(a["IVV.US"], as_of, CAL, max_age=MAX_AGE, environ=PUB)
     assert converted(s, "GBP", rates, max_age=MAX_AGE) == converted(
         s, "GBP", future, max_age=MAX_AGE
     )
@@ -266,7 +270,7 @@ def test_a_missing_bar_is_a_gap_with_its_reason(tmp_path):
     bench = load_benchmarks(
         write_benchmarks(tmp_path / "b", bars={"VUKG": VUKG_BARS, "IVV.US": holey})
     )
-    s = series(bench["IVV.US"], date(2026, 11, 6), CAL, max_age=MAX_AGE)
+    s = series(bench["IVV.US"], date(2026, 11, 6), CAL, max_age=MAX_AGE, environ=PUB)
     gap = s.change(date(2026, 11, 4), date(2026, 11, 6))
     assert isinstance(gap, Gap)
     assert gap.reason == "no IVV.US bar on 2026-11-04"
@@ -274,97 +278,132 @@ def test_a_missing_bar_is_a_gap_with_its_reason(tmp_path):
 
 
 def test_stale_data_is_reported_not_hidden(bench):
-    fresh = series(bench["VUKG"], date(2026, 11, 9), CAL, max_age=MAX_AGE)
+    fresh = series(bench["VUKG"], date(2026, 11, 9), CAL, max_age=MAX_AGE, environ=PUB)
     assert fresh.stale is None
-    old = series(bench["VUKG"], date(2026, 11, 13), CAL, max_age=MAX_AGE)
+    old = series(bench["VUKG"], date(2026, 11, 13), CAL, max_age=MAX_AGE, environ=PUB)
     assert old.stale == ("VUKG data ends on 2026-11-06, 5 weekdays before 2026-11-13 (more than 3)")
     with pytest.raises(Exception, match="no VUKG data on or before 2026-10-30"):
-        series(bench["VUKG"], date(2026, 10, 30), CAL, max_age=MAX_AGE)
+        series(bench["VUKG"], date(2026, 10, 30), CAL, max_age=MAX_AGE, environ=PUB)
 
 
 # cash ---------------------------------------------------------------------------------
 
 
+def grow(rate: str, days: int, basis: int) -> Decimal:
+    return 1 + Decimal(rate) * days / 100 / basis
+
+
 def test_sonia_has_a_level_on_every_session_from_rates_dated_before_it(bench):
-    s = series(bench["SONIA"], date(2026, 11, 9), CAL, max_age=MAX_AGE)
-    daily = 1 + Decimal("3.65") / 100 / 365  # 1.0001
-    assert [lv.date for lv in s.levels] == [date(2026, 11, d) for d in (2, 3, 4, 5, 6, 9)]
-    assert s.at(date(2026, 11, 2)).close == 1
-    assert s.at(date(2026, 11, 3)).close == daily
-    assert s.at(date(2026, 11, 6)).close == daily**4
+    s = series(bench["SONIA"], date(2026, 11, 9), CAL, max_age=MAX_AGE, environ=PUB)
+    daily = grow("3.65", 1, 365)  # 1.0001
+    # 2 Nov's own rate is published on 3 Nov: the first level is on 3 Nov
+    assert [lv.date for lv in s.levels] == [date(2026, 11, d) for d in (3, 4, 5, 6, 9)]
+    assert s.at(date(2026, 11, 3)).close == 1
+    assert s.at(date(2026, 11, 4)).close == daily
+    assert s.at(date(2026, 11, 6)).close == daily**3
     assert s.at(date(2026, 11, 6)).open == s.at(date(2026, 11, 6)).close
-    # as_of is the latest session: its own rate is not published yet, Friday's is used
+    # as_of is the latest session: its own rate is not published yet; Friday's is used
     # for the three calendar days
-    assert s.at(date(2026, 11, 9)).close == daily**4 * (1 + 3 * Decimal("3.65") / 100 / 365)
+    assert s.at(date(2026, 11, 9)).close == daily**3 * grow("3.65", 3, 365)
     assert s.data_ends == date(2026, 11, 9) and s.stale is None
     # a weekend is not a session: no level is made up for it
     assert isinstance(s.at(date(2026, 11, 7)), Gap)
-    assert s.change(date(2026, 11, 3), date(2026, 11, 5)) == daily**3 / daily - 1
+    assert s.change(date(2026, 11, 4), date(2026, 11, 6)) == daily**3 / daily - 1
 
 
 SOFR_HOLIDAYS = (
     "date,rate\n"
-    "2026-10-09,3.60\n2026-10-13,3.96\n"  # no SOFR on Columbus Day, 12 Oct
+    "2026-04-01,3.50\n2026-04-02,3.70\n2026-04-03,3.90\n2026-04-06,3.50\n"  # Good Friday 3 Apr
+    "2026-10-08,3.60\n2026-10-09,3.60\n2026-10-13,3.96\n"  # no SOFR on Columbus Day, 12 Oct
     "2026-11-09,3.60\n2026-11-10,3.96\n2026-11-12,3.60\n"  # none on Veterans Day, 11 Nov
 )
 
 
-def test_sofr_has_a_level_on_nyse_sessions_when_no_sofr_is_published(tmp_path):
+def sofr_holidays(tmp_path, as_of):
     root = write_benchmarks(tmp_path / "b", cash={"SONIA": SONIA, "SOFR.US": SOFR_HOLIDAYS})
-    s = series(load_benchmarks(root)["SOFR.US"], date(2026, 11, 12), US_CAL, max_age=MAX_AGE)
+    return series(load_benchmarks(root)["SOFR.US"], as_of, US_CAL, max_age=MAX_AGE, environ=PUB)
+
+
+def test_sofr_has_a_level_on_nyse_sessions_when_no_sofr_is_published(tmp_path):
+    s = sofr_holidays(tmp_path, date(2026, 11, 12))
     assert s.currency == "USD"
-    assert s.notice == load_benchmarks(root)["SOFR.US"].notice  # shown with the figures
-
-    def grow(rate: str, days: int) -> Decimal:
-        return 1 + Decimal(rate) * days / 100 / 360  # ACT/360
-
     # Columbus Day: NYSE open, no SOFR. Friday's rate carries the three days to it.
-    columbus = s.at(date(2026, 10, 12))
-    assert columbus.close == grow("3.60", 3)
-    assert s.at(date(2026, 10, 13)).close == grow("3.60", 3) * grow("3.60", 1)
+    oct9 = s.at(date(2026, 10, 9)).close
+    assert s.at(date(2026, 10, 12)).close == oct9 * grow("3.60", 3, 360)
+    assert s.at(date(2026, 10, 13)).close == oct9 * grow("3.60", 3, 360) * grow("3.60", 1, 360)
     # Veterans Day the same, with Tuesday's rate
     nov10 = s.at(date(2026, 11, 10)).close
-    assert s.at(date(2026, 11, 11)).close == nov10 * grow("3.96", 1)
-    assert s.at(date(2026, 11, 12)).close == nov10 * grow("3.96", 1) * grow("3.96", 1)
+    assert s.at(date(2026, 11, 11)).close == nov10 * grow("3.96", 1, 360)
+    assert s.at(date(2026, 11, 12)).close == nov10 * grow("3.96", 1, 360) ** 2
     # Thanksgiving is not a session
     assert isinstance(s.at(date(2026, 11, 26)), Gap)
 
 
-def test_a_rate_dated_on_or_after_the_day_never_moves_its_level(tmp_path):
+def test_each_rate_earns_its_own_days_between_sessions(tmp_path):
+    # NYSE is shut on Good Friday, but SOFR is published for it: Thursday's rate earns
+    # one day, Good Friday's its own three days to Monday
+    s = sofr_holidays(tmp_path, date(2026, 4, 6))
+    assert isinstance(s.at(date(2026, 4, 3)), Gap)
+    assert s.at(date(2026, 4, 2)).close == 1
+    assert s.at(date(2026, 4, 6)).close == grow("3.70", 1, 360) * grow("3.90", 3, 360)
+
+
+def test_a_rate_dated_on_the_day_changes_nothing_about_the_day(tmp_path):
     as_of = date(2026, 11, 6)
     a = load_benchmarks(write_benchmarks(tmp_path / "a"))
     changed = SONIA.replace("2026-11-06,3.65", "2026-11-06,99")
-    b = load_benchmarks(write_benchmarks(tmp_path / "b", cash={"SONIA": changed, "SOFR.US": SOFR}))
-    assert series(a["SONIA"], as_of, CAL, max_age=MAX_AGE) == series(
-        b["SONIA"], as_of, CAL, max_age=MAX_AGE
-    )
+    gone = SONIA.replace("2026-11-06,3.65\n", "")
+    for i, text in enumerate((changed, gone)):
+        root = write_benchmarks(tmp_path / f"b{i}", cash={"SONIA": text, "SOFR.US": SOFR})
+        b = load_benchmarks(root)
+        assert series(a["SONIA"], as_of, CAL, max_age=MAX_AGE, environ=PUB) == series(
+            b["SONIA"], as_of, CAL, max_age=MAX_AGE, environ=PUB
+        )
+
+
+def test_a_rate_dated_on_the_day_never_starts_a_chain_that_day(tmp_path):
+    # after a hole, 10 Nov's rate exists only from 11 Nov: 10 Nov stays a gap
+    holey = "date,rate\n2026-11-02,3.65\n2026-11-03,3.65\n2026-11-10,3.65\n"
+    without = "date,rate\n2026-11-02,3.65\n2026-11-03,3.65\n"
+    for text in (holey, without):
+        root = write_benchmarks(tmp_path / str(len(text)), cash={"SONIA": text, "SOFR.US": SOFR})
+        s = series(load_benchmarks(root)["SONIA"], date(2026, 11, 10), CAL, max_age=9,
+                   max_gap=3, environ=PUB)  # fmt: skip
+        assert [lv.date for lv in s.levels][-1] == date(2026, 11, 6)
+        assert isinstance(s.at(date(2026, 11, 10)), Gap)
+    # the very first rate's day has no level either: nothing is dated before it
+    assert isinstance(s.at(date(2026, 11, 2)), Gap)
 
 
 def test_a_hole_in_the_rates_ends_a_chain_and_returns_across_it_are_gaps(tmp_path):
     holey = "date,rate\n2026-11-02,3.65\n2026-11-03,3.65\n2026-11-10,3.65\n2026-11-11,3.65\n"
     root = write_benchmarks(tmp_path / "b", cash={"SONIA": holey, "SOFR.US": SOFR})
-    s = series(load_benchmarks(root)["SONIA"], date(2026, 11, 12), CAL, max_age=9, max_gap=3)
-    # 3 Nov's rate serves up to 3 weekdays (to 6 Nov); 9 Nov has no fresh rate
-    assert isinstance(s.at(date(2026, 11, 9)), Gap)
-    assert "2026-11-03" in s.at(date(2026, 11, 9)).reason
-    # a new chain starts at 1 on 10 Nov, the first new rate's day
-    assert s.at(date(2026, 11, 10)).close == 1
-    assert s.at(date(2026, 11, 12)).close == (1 + Decimal("3.65") / 100 / 365) ** 2
-    across = s.change(date(2026, 11, 4), date(2026, 11, 11))
+    s = series(load_benchmarks(root)["SONIA"], date(2026, 11, 13), CAL, max_age=9, max_gap=3,
+               environ=PUB)  # fmt: skip
+    # 3 Nov's rate serves up to 3 weekdays (to 6 Nov); 9 and 10 Nov have no fresh rate
+    for day in (9, 10):
+        gap = s.at(date(2026, 11, day))
+        assert isinstance(gap, Gap)
+        assert gap.reason == (
+            f"no SONIA rate in the 3 weekdays before 2026-11-{day:02d}: the last is of 2026-11-03"
+        )
+    # a new chain starts at 1 on 11 Nov, the first session after a fresh rate
+    assert s.at(date(2026, 11, 11)).close == 1
+    assert s.at(date(2026, 11, 13)).close == grow("3.65", 1, 365) ** 2
+    across = s.change(date(2026, 11, 4), date(2026, 11, 12))
     assert isinstance(across, Gap) and "break" in across.reason
-    assert isinstance(s.change(date(2026, 11, 10), date(2026, 11, 12)), Decimal)
-    # the points of one chain, for the engine; the other chain is left out
-    assert [d for d, _ in s.points(around=date(2026, 11, 10))] == [
-        date(2026, 11, 10),
-        date(2026, 11, 11),
-        date(2026, 11, 12),
-    ]
+    assert isinstance(s.change(date(2026, 11, 11), date(2026, 11, 13)), Decimal)
+    # the points of one chain, for the engine: that of the first level on or after the day
+    new = [date(2026, 11, 11), date(2026, 11, 12), date(2026, 11, 13)]
+    assert [d for d, _ in s.points(around=date(2026, 11, 11))] == new
+    assert [d for d, _ in s.points(around=date(2026, 11, 9))] == new  # 9 Nov: a gap
     assert [d for d, _ in s.points(around=date(2026, 11, 4))][-1] == date(2026, 11, 6)
-    assert s.points(around=date(2026, 11, 9)) == ()
+    assert [d for d, _ in s.points(around=date(2026, 11, 1))][0] == date(2026, 11, 3)
+    assert s.points(around=date(2026, 11, 14)) == ()
 
 
 def test_stale_cash_is_judged_from_its_last_level(bench):
-    s = series(bench["SONIA"], date(2026, 11, 16), CAL, max_age=1, max_gap=4)
+    s = series(bench["SONIA"], date(2026, 11, 16), CAL, max_age=1, max_gap=4, environ=PUB)
     # Friday's rate serves sessions up to Thursday 12 Nov (4 weekdays); none after
     assert s.data_ends == date(2026, 11, 12)
     assert s.stale == "SONIA data ends on 2026-11-12, 2 weekdays before 2026-11-16 (more than 1)"
@@ -374,16 +413,17 @@ def test_stale_cash_is_judged_from_its_last_level(bench):
 
 
 def test_signed_and_zero_cash_rates_are_read(tmp_path):
-    signed = "date,rate\n2026-11-02,-0.10\n2026-11-03,0\n2026-11-04,0.05\n"
+    signed = "date,rate\n2026-11-02,0.05\n2026-11-03,-0.10\n2026-11-04,0\n"
     root = write_benchmarks(tmp_path / "b", cash={"SONIA": signed, "SOFR.US": SOFR})
-    s = series(load_benchmarks(root)["SONIA"], date(2026, 11, 5), CAL, max_age=MAX_AGE)
-    assert s.at(date(2026, 11, 3)).close == 1 + Decimal("-0.10") / 100 / 365
-    assert s.at(date(2026, 11, 4)).close == s.at(date(2026, 11, 3)).close
+    s = series(load_benchmarks(root)["SONIA"], date(2026, 11, 5), CAL, max_age=MAX_AGE,
+               environ=PUB)  # fmt: skip
+    assert s.at(date(2026, 11, 4)).close == grow("-0.10", 1, 365)
+    assert s.at(date(2026, 11, 5)).close == s.at(date(2026, 11, 4)).close  # a zero rate
 
 
 def test_a_cash_series_needs_its_calendar(bench):
     with pytest.raises(Exception, match="calendar"):
-        series(bench["SONIA"], date(2026, 11, 6), None, max_age=MAX_AGE)
+        series(bench["SONIA"], date(2026, 11, 6), None, max_age=MAX_AGE, environ=PUB)
 
 
 def test_tracker_levels_are_only_compared_within_one_fetch():
@@ -396,7 +436,7 @@ def test_tracker_levels_are_only_compared_within_one_fetch():
 
 
 def test_a_dollar_tracker_is_converted_at_the_platforms_rate_for_each_day(bench):
-    s = series(bench["IVV.US"], date(2026, 11, 6), CAL, max_age=MAX_AGE)
+    s = series(bench["IVV.US"], date(2026, 11, 6), CAL, max_age=MAX_AGE, environ=PUB)
     rates = [
         RateRow(date(2026, 11, 2), Decimal("1.25")),
         RateRow(date(2026, 11, 3), Decimal("1.30")),
@@ -419,7 +459,7 @@ def test_a_dollar_tracker_is_converted_at_the_platforms_rate_for_each_day(bench)
 
 
 def test_a_missing_or_stale_rate_is_a_gap_never_a_guess(bench):
-    s = series(bench["IVV.US"], date(2026, 11, 6), CAL, max_age=1)
+    s = series(bench["IVV.US"], date(2026, 11, 6), CAL, max_age=1, environ=PUB)
     gbp = converted(s, "GBP", [RateRow(date(2026, 11, 3), Decimal("1.3"))], max_age=1)
     assert gbp.at(date(2026, 11, 2)).reason == "no GBPUSD rate on or before 2026-11-02"
     assert gbp.at(date(2026, 11, 4)).close == Decimal("566.5") / Decimal("1.3")
@@ -429,7 +469,7 @@ def test_a_missing_or_stale_rate_is_a_gap_never_a_guess(bench):
 
 
 def test_a_pound_benchmark_is_unchanged_by_conversion(bench):
-    s = series(bench["VUKG"], date(2026, 11, 6), CAL, max_age=MAX_AGE)
+    s = series(bench["VUKG"], date(2026, 11, 6), CAL, max_age=MAX_AGE, environ=PUB)
     assert converted(s, "GBP", [], max_age=MAX_AGE) is s
 
 
@@ -437,7 +477,7 @@ def test_in_base_reads_the_platforms_own_stored_rates_cut_at_as_of(tmp_path, ben
     rates = "date,rate\n2026-11-02,1.25\n2026-11-03,1.30\n2026-11-04,1.20\n2026-11-05,9.99\n"
     data = write_dir(tmp_path / "market_data", rates={"GBPUSD": rates})
     provider = FileDataProvider(data)
-    s = series(bench["IVV.US"], date(2026, 11, 4), CAL, max_age=MAX_AGE)
+    s = series(bench["IVV.US"], date(2026, 11, 4), CAL, max_age=MAX_AGE, environ=PUB)
     gbp = in_base(s, provider, "GBP", max_age=MAX_AGE)
     assert gbp.at(date(2026, 11, 4)).close == Decimal("566.5") / Decimal("1.20")
     assert gbp == converted(s, "GBP", provider.fx_rates("GBPUSD", date(2026, 11, 4)), max_age=3)
@@ -445,7 +485,7 @@ def test_in_base_reads_the_platforms_own_stored_rates_cut_at_as_of(tmp_path, ben
 
 def test_an_unreadable_rate_file_makes_every_day_a_gap_with_its_reason(tmp_path, bench):
     data = write_dir(tmp_path / "market_data", rates={"GBPUSD": "date,rate\n2026-11-07,1.2\n"})
-    s = series(bench["IVV.US"], date(2026, 11, 6), CAL, max_age=MAX_AGE)
+    s = series(bench["IVV.US"], date(2026, 11, 6), CAL, max_age=MAX_AGE, environ=PUB)
     gbp = in_base(s, FileDataProvider(data), "GBP", max_age=MAX_AGE)
     assert gbp.levels == ()
     assert len(gbp.gaps) == 5
@@ -456,7 +496,7 @@ def test_a_series_needs_a_date_not_a_datetime(bench):
     from datetime import datetime
 
     with pytest.raises(Exception, match="as_of must be a date"):
-        series(bench["VUKG"], datetime(2026, 11, 6), CAL, max_age=MAX_AGE)  # type: ignore[arg-type]
+        series(bench["VUKG"], datetime(2026, 11, 6), CAL, max_age=MAX_AGE, environ=PUB)  # type: ignore[arg-type]
 
 
 def test_points_are_the_plain_cut_series_the_ledger_engine_takes(bench):
@@ -465,7 +505,7 @@ def test_points_are_the_plain_cut_series_the_ledger_engine_takes(bench):
         date: date
         level: Decimal
 
-    s = series(bench["IVV.US"], date(2026, 11, 4), CAL, max_age=MAX_AGE)
+    s = series(bench["IVV.US"], date(2026, 11, 4), CAL, max_age=MAX_AGE, environ=PUB)
     assert s.points(BenchmarkPoint) == (
         BenchmarkPoint(date(2026, 11, 2), Decimal("550")),
         BenchmarkPoint(date(2026, 11, 3), Decimal("561")),
@@ -481,11 +521,10 @@ def test_points_are_the_plain_cut_series_the_ledger_engine_takes(bench):
 
 
 def test_a_notice_naming_the_publisher_is_refused_until_one_is_configured(bench):
-    s = series(bench["SOFR.US"], date(2026, 11, 6), US_CAL, max_age=MAX_AGE)
     for environ in ({}, {PUBLISHER_ENV: "  "}):
         with pytest.raises(PublisherNotConfigured, match="publisher not configured"):
-            notice_text(s, environ)
-    assert notice_text(s, {PUBLISHER_ENV: "Example Operator Ltd"}) == (
+            notice_text(bench["SOFR.US"], environ)
+    assert notice_text(bench["SOFR.US"], {PUBLISHER_ENV: "Example Operator Ltd"}) == (
         "SOFR is subject to the Terms of Use posted at newyorkfed.org; "
         "published by Example Operator Ltd."
     )
@@ -500,3 +539,29 @@ def test_a_notice_without_a_publisher_or_no_notice_needs_no_configuration(bench)
     assert notice_text(replace(sonia, notice="Licensed under the OGL."), {}) == (
         "Licensed under the OGL."
     )
+
+
+def test_no_sofr_level_is_given_out_without_a_publisher(bench):
+    for environ in (None, {}, {PUBLISHER_ENV: " "}):
+        with pytest.raises(PublisherNotConfigured, match="publisher not configured"):
+            series(bench["SOFR.US"], date(2026, 11, 6), US_CAL, max_age=MAX_AGE, environ=environ)
+    s = series(bench["SOFR.US"], date(2026, 11, 6), US_CAL, max_age=MAX_AGE, environ=PUB)
+    assert s.notice.endswith("published by Example Operator Ltd.")
+    # SONIA and the trackers need none
+    assert series(bench["SONIA"], date(2026, 11, 6), CAL, max_age=MAX_AGE).levels
+    assert series(bench["IVV.US"], date(2026, 11, 6), None, max_age=MAX_AGE).levels
+
+
+def test_a_set_with_a_hard_coded_sofr_publisher_must_be_fetched_again(tmp_path):
+    manifest = json.loads(json.dumps(MANIFEST))
+    manifest["benchmarks"]["SOFR.US"]["notice"] = (
+        "The SOFR data is subject to the Terms of Use posted at newyorkfed.org. The New "
+        "York Fed is not responsible for publication of the SOFR data by Finaethrex."
+    )
+    root = write_benchmarks(tmp_path / "b", manifest=manifest)
+    with pytest.raises(Exception, match="fetch it again"):
+        load_benchmarks(root)
+    del manifest["benchmarks"]["SOFR.US"]["notice"]
+    root = write_benchmarks(tmp_path / "c", manifest=manifest)
+    with pytest.raises(Exception, match="fetch it again"):
+        load_benchmarks(root)
