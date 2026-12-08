@@ -1,12 +1,12 @@
 # Design: screening per market (US PR 4)
 
-Status: design only. Nothing here is built yet. Written 2026-12-08 against main at
-`f7aa12e`, for the owner to approve before anything is built, because it changes core
-types (`ScoredInstrument`, `Exclusion`, `ScreenResult`, `Candidate`, `Proposal`) and two
-guarded areas (the store with its triggers, and the proposer).
+Status: **approved by the owner on 2026-12-08**; nothing is built yet. Written
+2026-12-08 against main at `f7aa12e`. It changes core types (`ScoredInstrument`,
+`Exclusion`, `ScreenResult`, `Candidate`, `Proposal`, `AccountSnapshot`) and two guarded
+areas (the store with its triggers, and the proposer).
 
-Section 14 lists the decisions needed. Until they are answered, the text below follows
-the recommended answer to each.
+Section 14 quotes the owner's decisions verbatim and says where each one applies. The
+text below already follows them. No decision is open. Building starts with PR 4.1.
 
 ## 1. Summary
 
@@ -39,10 +39,19 @@ the recommended answer to each.
   - The later guarded PR, **"rank proposals by the screener's combined score, with the
     AI as a veto"**, is **not** part of this work. This design only makes sure it can
     stay small (section 9.4).
-- **Six PRs**, each under about 600 lines. Two of them are guarded and stop at green CI
-  for the independent check: the store PR and the proposer PR. The last PR is the one
-  that actually lets US shares through. It is small and is recommended to stop as well
-  (decision 12).
+- **Holdings carry their market** (decision 8). A holding's market is stamped once,
+  by the data layer, and stored with it in the account snapshot. Every exit takes its
+  market, calendar and currency from the holding, never from a blank field. The store
+  fills an exit's market from the holding itself, so no caller can leave it blank
+  (section 4.2).
+- **The analyst's order interleaves the markets** (decision 14). A budget cut then
+  falls on the lowest-ranked shares of both markets, in proportion. Home shows any
+  budget stop under Action needed, with the shares skipped per market (sections 9.3
+  and 10.4).
+- **Eight PRs**, each under about 600 lines:
+  - three are guarded and stop at green CI for the independent check: the two store
+    PRs (4.1 and 4.1b) and the proposer PR (4.3);
+  - 4.6, the PR that lets US shares through, stops as well (decision 12).
 
 ## 2. What exists today
 
@@ -55,6 +64,8 @@ the recommended answer to each.
 | Ranking | Percentiles across the whole eligible universe; top `top_n = 40` by combined score, ties broken by symbol | `screener/screen.py` `_score()`, `screener/ranking.py` |
 | Candidates | `symbol`, `currency`, `scores_json`, `origin`; **no market** | `0001_initial.sql`, `0004_analyst.sql` |
 | Proposals | `Order` fields plus the proposer's details (0005); **no market** | `0001_initial.sql`, `0005_proposer.sql` |
+| Holdings | `account_snapshots.positions_json` items: symbol, qty, last price, currency, stale, price date and age; **no market** | `store/store.py` `add_snapshot()` |
+| Exits | The proposer's exits and the manual exit take qty and currency from the holding. Nothing gives them a market. `propose_manual_exit` calls `add_exit_proposal` with no market, so today it **would write an exit without the holding's market**. No code builds rule exits yet. | `proposer/proposer.py`, `api/decisions.py:176` |
 | Packs | `build_pack` reads bars, fundamentals and evidence at the **run's** (London) as_of for every symbol | `data/packs.py:76` |
 | Held positions | `mark_to_market` uses the **London** calendar and as_of for every holding, including `AAPL.US` | `data/packs.py:126`, `pipeline/weekly.py` `packs()` |
 | Proposer | One `calendar` (London) and one `as_of` (London) for every entry: bars are cut, checked (`check_read`) and aged on them | `proposer/proposer.py` `propose()`, `price_entry()` |
@@ -131,21 +142,34 @@ the log can still be rebuilt from them.
 
 - `EvidencePack` gains `market: str`. Its `as_of` becomes the **market's** date, so
   for a US share it is the US date. The run's date stays on the run.
-- `held_candidate(store, run_id, symbol, currency, created_at)` gains `market`. The
-  pack builder passes `provider.market(symbol)`.
+- `held_candidate(store, run_id, symbol, currency, created_at)` gains `market`. In
+  4.1 the pack builder passes `provider.market(symbol)`. From 4.1b it passes the
+  **holding's** market (section 4.2).
 
 ### 3.5 Store (`src/finaethrex/store/models.py`)
 
 - `Candidate.market: str | None`. It is None only for rows written before the migration.
-- `Proposal.market: str | None`. It is None for rows written before the migration, and
-  for a rule or manual exit whose symbol the data source does not list (decision 8).
+- `Proposal.market: str | None`. It is None for rows written before the migration. It
+  is also None for an exit of a holding whose own market is unknown: a holding from a
+  snapshot written before 4.1b that the data source does not list. Exits are never
+  blocked, so such an exit is still written, and Home lists the holding under Action
+  needed (section 10.4).
 - `Store.add_candidate(..., *, market: str)` takes `market` as a **required** keyword.
 - `Store.add_proposal(analysis_id, order, ...)` takes **no** market argument. The
   store copies it from the analysis's candidate, so the proposer cannot pass a wrong
   one.
-- `Store.add_exit_proposal(..., market: str | None = None)` gets an optional market.
-  The manual exit form and rule exits are **not** changed in this PR, so they keep
-  writing NULL until a later PR passes the market (decision 8).
+- `Store.add_exit_proposal(...)` takes **no** market argument either. From 4.1b it
+  copies the market from the holding in the latest snapshot (section 4.2). The same
+  snapshot is the one `SnapshotAccountProvider` reads.
+- From 4.1b, `AccountSnapshot.markets: dict[str, str | None]` maps each held symbol to
+  its market. Each `positions_json` item gains `"market"`, and
+  `add_snapshot(..., markets=...)` requires an entry for every position (None only
+  for an unknown one).
+  - `Position` (in `risk/`) does **not** gain a field, so the gate, `account_hash`
+    and verdict binding are untouched.
+  - Broker PR B4 (`BrokerAccountProvider`) writes snapshots too. It must fill
+    `markets` from its symbol map's `market` column; it does not need a field of
+    its own.
 
 ### 3.6 Risk (`src/finaethrex/risk`): unchanged
 
@@ -155,14 +179,20 @@ require a gate change. The gate needs no market (section 8). Note for broker PR 
 either add `market` to `Order` (a hash change in a guarded PR) or apply the duty by
 another rule. This PR leaves that choice to B6.
 
-## 4. Tables: migration `00NN_markets.sql`
+## 4. Tables: two migrations
 
-**Numbering.** Migrations are gap-free and hashed, so the number cannot be reserved
-ahead. The broker design (PR #39) plans `0011_broker.sql` and
-`0012_broker_control.sql`, but neither is built. **This migration takes the next free
-number at build time.** If broker B2 has not merged by then, this is `0011_markets.sql`
-and the broker design's numbers shift by one (B2 becomes 0012, B3 becomes 0013). The
-broker design's section 17 is then updated in the same PR (decision 9).
+**Numbering.** Migrations are gap-free and hashed, so a number cannot be reserved ahead.
+The broker design (PR #39) plans `0011_broker.sql` and `0012_broker_control.sql`, but
+neither is built. **Each migration here takes the next free number at build time**
+(decision 9):
+
+- If broker B2 has not merged by then, PR 4.1's is `0011_markets.sql` and PR 4.1b's is
+  `0012_holding_markets.sql`.
+- The broker design's numbers then shift by two: B2 becomes 0013 and B3 becomes 0014.
+- The broker design's sections 8.1, 17 and 18 are updated in the same PR that takes
+  the number.
+
+### 4.1 `00NN_markets.sql` (PR 4.1): candidates and proposals
 
 ```sql
 -- 00NN: the market of each candidate and proposal (src/finaethrex/markets.py).
@@ -171,7 +201,7 @@ broker design's section 17 is then updated in the same PR (decision 9).
 -- Rows written before this migration have NULL: the tables are append-only, so they are
 -- not backfilled, and the dashboard shows the data source's listing for them instead.
 -- From now on a candidate must have one; a proposal from an analysis carries its
--- candidate's; a rule or manual exit has one when the data source lists the symbol.
+-- candidate's. An exit's market comes from its holding (the next migration).
 -- The suffix check repeats markets.check_listing: it checks agreement, it derives nothing.
 
 ALTER TABLE candidates ADD COLUMN market TEXT
@@ -211,6 +241,76 @@ CREATE INDEX candidates_run_market ON candidates (run_id, market);
   succeeded-run guard (0006) do not depend on the market.
 - `screen_runs.result_json` and `proposer_runs.result_json` are JSON objects. They
   carry the new fields (`markets`, `market` per row) without a schema change.
+
+### 4.2 `00NN+1_holding_markets.sql` (PR 4.1b): holdings carry their market (decision 8)
+
+**The rule.** A holding's market is stamped **once**, by the data layer, and is then
+read only from the holding. An exit, whoever builds it, takes three things from the
+holding: its **currency** (as today), its **market**, and the **calendar** of that
+market. The calendar is used to mark and age the holding (section 7); an exit at
+market carries no prices to check against it.
+
+How the market gets onto the holding:
+
+1. **Stamped at marking.** `mark_to_market` (the packs step) returns each holding with
+   its market:
+   - the market the previous snapshot already stored for it, if there is one;
+   - otherwise `provider.market(symbol)`.
+
+   If the provider lists the symbol in a **different** market from the stored one,
+   marking raises `DataError` and the run fails. This is the same rule as today's
+   currency check (`data/packs.py:152`). A symbol the provider does not list keeps
+   the stored market, or None if there is none.
+2. **Stored with the holding.** The snapshot step writes it into `positions_json`
+   (`"market"`) through `add_snapshot(..., markets=...)`.
+3. **Read from the holding.** Every exit path reads the stored market:
+   - **The store fills every exit's market itself.** `add_exit_proposal` (rule and
+     manual exits) and `add_proposal` with a sell (the proposer's exits) both take it
+     from the latest snapshot's holding. There is no argument a caller could leave
+     blank.
+   - **The proposer's exits** also come from the holding, through their candidate:
+     `held_candidate` takes the holding's market, so the review candidate, the analysis
+     and the exit proposal all carry the same market.
+   - **The manual exit form** (`api/decisions.py` `propose_manual_exit`, guarded):
+     today it would write an exit without the holding's market. After 4.1b, the store
+     fills the market from the holding, so the form's code **does not change** and its
+     result is fixed. The form's currency already comes from the holding.
+   - **Rule exits:** no code builds them yet (audit, gap 7). When the daily job adds
+     them, they go through `add_exit_proposal` and get the same guarantee.
+
+The triggers make the database enforce this:
+
+```sql
+-- 00NN+1: each holding's market, and exits that take theirs from the holding.
+--
+-- positions_json items written from now on carry "market" (LSE, US, or null when the
+-- data source does not list a symbol whose market was never stamped). An exit's market
+-- and currency must be its holding's, in the latest snapshot (the one the account
+-- provider reads). When no snapshot holds the symbol the gate blocks the exit as not
+-- held; the triggers do not add a second refusal.
+
+CREATE TRIGGER account_snapshots_position_markets BEFORE INSERT ON account_snapshots
+WHEN EXISTS (SELECT 1 FROM json_each(NEW.positions_json) j
+             WHERE json_type(j.value, '$.market') IS NULL
+                OR (json_type(j.value, '$.market') <> 'null'
+                    AND json_extract(j.value, '$.market') NOT IN ('LSE', 'US')))
+BEGIN SELECT RAISE(ABORT, 'account_snapshots: every position needs a market key (LSE, US or null)'); END;
+
+CREATE TRIGGER proposals_exit_takes_the_holdings_market BEFORE INSERT ON proposals
+WHEN NEW.intent = 'exit' AND EXISTS (
+    SELECT 1 FROM json_each((SELECT positions_json FROM account_snapshots
+                             ORDER BY taken_at DESC, id DESC LIMIT 1)) j
+    WHERE json_extract(j.value, '$.symbol') = NEW.symbol
+      AND (json_extract(j.value, '$.market') IS NOT NEW.market
+           OR json_extract(j.value, '$.currency') IS NOT NEW.currency))
+BEGIN SELECT RAISE(ABORT, 'proposals: an exit takes its market and currency from the holding'); END;
+```
+
+- Snapshots written before 4.1b have no `market` key and read back with markets None.
+  The first run after 4.1b stamps each listed holding.
+- The `proposals_analysis_market_is_the_candidates` trigger from 4.1 still holds for a
+  proposer exit. The candidate's market equals the holding's, because `held_candidate`
+  took it from the holding.
 
 ## 5. Ranking and selection
 
@@ -360,7 +460,7 @@ in `pipeline_runs.market_dates_json` (0010) is used. Call it `day(m)`.
 | --- | --- |
 | Universe and screen | Unchanged (PR 3). |
 | Packs (`data/packs.py`) | `build_subjects` takes `market_dates` and the calendars. Each candidate's pack is built at `day(candidate.market)`: bars, the 52-week range, fundamentals and **evidence** are all cut at that date (decision 10), and `pack.as_of` is that date. |
-| Held positions (`mark_to_market`) | Each holding is marked at `day(provider.market(symbol))` and aged on its market's calendar. A symbol the provider does not list stays unpriced and stale, as today. |
+| Held positions (`mark_to_market`) | Each holding is marked at `day(m)` and aged on the calendar of `m`, where `m` is **the holding's own market** (stamped in 4.1b, section 4.2). A holding whose market is unknown cannot be dated, so it stays unpriced and stale, as today, and is listed under Action needed. |
 | FX rates (`mark_rates`) | Unchanged: the GBPUSD rate is marked at the run's London as_of and aged in weekdays by the gate. "Display converts at the run's as_of rate" means this rate. |
 | Proposer | Section 8. |
 
@@ -405,6 +505,10 @@ in the pipeline parses a symbol.
   `SkipReason.MARKET_NOT_TRADED`, detail "entries in US shares are switched off
   (entry_markets)". The check runs before slots are counted, so it never uses a slot.
   Agreed sells on held positions in that market still become exits.
+- **Exits come from the holding** (decision 8). Today an exit already takes its qty
+  and currency from the holding. After 4.1b the store fills its market from the
+  holding (section 4.2). 4.3 adds the proposer-side test: a US holding's agreed sell
+  becomes an exit with the holding's market and currency, whatever the switch says.
 - `_result()` gains `"market"` on each proposal and each skip, so the funnel can count
   them per market without joins.
 - `_rank_key` is **unchanged**: confidence, then combined, then symbol (section 9.4).
@@ -472,13 +576,54 @@ stories, up to the existing cap of 40 items per symbol (`MAX_EVIDENCE_ITEMS`). I
 roughly 25 US packs were twice the London average, cache writes would rise by about
 $0.48. **Confirmed: about the same, $2 to $2.60 a run.** It is bounded by the existing
 `max_tokens_per_run = 3000000`; the last run used 364,478. This holds when US entries
-are switched off, too: US shares are still analysed (decision 5).
+are switched off, too. US shares are still analysed (decision 5), so the outcome ledger
+builds a US record of the analyst's calls even while US entries are research only.
 
-### 9.3 Budget order
+### 9.3 Analysis order: markets interleaved (decision 14)
 
-If a run hits the token budget, the subjects at the end of the list are not called.
-Those are the ones with the highest `rank`, which is where `market_minimum` picks sit.
-This is accepted (decision 14): the budget is about 8 times what a run uses.
+The analyst calls subjects in list order. When the token budget
+(`max_tokens_per_run`) or the symbol cap (`max_symbols_per_run`) stops a run, every
+remaining subject gets a `budget_exhausted` outcome (`analyst/analyst.py`). So the order
+decides who is cut. Today's order is screened candidates by overall rank, then held
+reviews. With that order a cut would fall mostly on one market: the `market_minimum`
+picks sit at the end.
+
+**The rule** (`data/packs.py` `build_subjects`, PR 4.2):
+
+1. **Held reviews come first, by symbol.** They have no rank, and a missed review
+   could leave a sell unmade. So a budget cut never falls on them while a screened
+   share is still waiting. Today they come last.
+2. **Then the screened candidates, ordered by their place within their own market,
+   scaled to that market's share of the selection.** For a selected candidate `x` in
+   market `m`:
+   - `s_m` is the number of candidates selected from `m`;
+   - `i(x)` is `x`'s position (1-based) among them, by `market_rank`;
+   - the sort key is `(Fraction(2*i(x) - 1, 2*s_m), rank(x), symbol)`.
+
+   For example, with 25 US and 15 LSE selected, the order runs US, LSE, US, US, LSE and
+   so on. Each market's own order is kept, and the markets are spread through the
+   list in proportion to their size.
+
+What this guarantees, for a cut of the last `c` screened subjects:
+
+- each market loses **its own lowest-ranked** selected shares, never one above another
+  that survives;
+- the number cut from market `m` is within 1 of `c * s_m / S`, where `S` is the total
+  selected. So the cut falls on both markets in proportion, not mostly on one.
+
+Exact fractions are used (no floats), so the order is deterministic. A test checks
+both properties for every `c` from 0 to `S` over random selections.
+
+**Where the skips are stored.** No new table or column is needed:
+
+- each skipped subject already gets an `analyses` row (`kind = 'outcome'`,
+  `outcome = 'budget_exhausted'`), and its candidate has `market` (4.1);
+- `analyst_runs.stopped_by` records which limit stopped the run.
+
+The per-market count is
+`SELECT c.market, count(*) FROM analyses a JOIN candidates c ON c.id = a.candidate_id
+WHERE a.run_id = ? AND a.kind = 'outcome' AND a.outcome = 'budget_exhausted' GROUP BY
+c.market`. Home shows it (section 10.4).
 
 ### 9.4 Keeping the later "screener rank, AI veto" PR small
 
@@ -541,11 +686,12 @@ For an order whose currency is not the account's:
   `risk.fx.Conversion.at(rate, limits)`. This is read-only use of the gate's own
   arithmetic. The rate is the verdict's (`fx_pair`, `fx_rate`, `fx_rate_date`): the
   run's snapshot rate, marked at the run's as_of. The line shows both figures
-  (decision 11):
-  - "about £<a> at GBPUSD <rate> on <date>", the plain conversion;
-  - "£<b> as the gate counts it, with the 2% rate margin and the 0.25% conversion
-    cost", the figure the 1% loss limit was checked against, shown with its share of
-    equity.
+  (decision 11), **the gate's figure first**:
+  - first, labelled **"Used for risk"**: "£<b>, as the gate counts it at GBPUSD
+    <rate> on <date>, with the 2% rate margin and the 0.25% conversion cost". This is
+    the figure the 1% loss limit was checked against, shown with its share of equity;
+  - then, labelled "At the run's rate": "about £<a> at GBPUSD <rate> on <date>", the
+    plain conversion, for reference.
 
   The current "not a share of the equity: US dollars are not compared with pounds
   without an exchange rate" note stays only for a verdict that has no rate (a BLOCK
@@ -573,6 +719,22 @@ The step summaries change too, to the form "<n> screened (LSE <a>, US <b>), <s> 
 (LSE <c>, US <d>)". On a phone the table becomes stacked rows, using the holdings
 tables' pattern.
 
+### 10.4 Action needed on Home (`api/workspace.py` `actions`)
+
+Two new items, each shown only when it applies:
+
+- **The analyst's budget stopped the run early** (decision 14). Shown when the latest
+  run's `analyst_runs.stopped_by` is set and at least one outcome is
+  `budget_exhausted`. Text: "The analyst's <token budget | symbol limit> stopped run
+  #<id> early: <a> London and <b> US shares were not analysed." The counts come from
+  the query in 9.3. The item links to Research filtered to those rows, where their
+  status already reads "The analyst's budget for the run ran out before it was
+  reached."
+- **A holding's market is unknown** (decision 8). Shown for any holding in the latest
+  snapshot whose market is None. Text: "<symbol> has no recorded market, so it cannot
+  be priced on its market's calendar. It can still be exited." This happens only for a
+  holding from an old snapshot that the data source does not list.
+
 ## 11. Tests
 
 All offline, on saved fixtures or synthetic universes. `sample_data/` and its generator
@@ -581,11 +743,13 @@ symbol is now screened and can be selected by the minimum.
 
 | PR | Tests |
 | --- | --- |
-| 4.1 store | The migration applies on a database at the previous number. Old rows read back with `market` None. `add_candidate` without a market is refused by the trigger as well as by the Python check. `candidates_market_fits` refuses an LSE row with a `.US` symbol, a US row without `.US`, and a US row in GBP. A proposal from an analysis gets its candidate's market, and a forged one is refused. An exit with and without a market. The SQL market list equals `MARKETS`. Append-only still holds for the new columns. `held_candidate` passes the provider's market, and `FileDataProvider.market` raises for an unknown symbol. |
-| 4.2 packs | A US pack is cut at the US date: a bar, fundamentals and a story dated after it are absent even though they are before the London date. `pack.as_of` is the market's date. The 52-week window ends there. A held `AAPL.US` is aged on the US calendar: a London bank holiday is not a missing day for it, and Thanksgiving is not stale. The prompt contains market and currency. Prompts stay byte-identical for the same pack. Prompt snapshots are updated. |
-| 4.3 proposer | A US entry whose window holds 4 May and 31 Aug 2026 (London bank holidays, New York open) is not `bad_bars`. Reference age is counted on the US calendar. A US bar after the US date but before the London date is never read. A USD entry's limit, stop and target are in cents, and the gate passes it with an `fx_pair` (end-to-end with the real gate). A stale or missing GBPUSD rate gives `fx_rate_missing` and no proposal. With `entry_markets = ["LSE"]`, a US agreed buy is skipped with `market_not_traded` and uses no slot, while a US agreed sell still exits. A config with an unknown or empty market list is refused. The proposer config hash changes with the switch. `_result()` carries market. Same inputs give the same proposals. |
+| 4.1 store | The migration applies on a database at the previous number. Old rows read back with `market` None. `add_candidate` without a market is refused by the trigger as well as by the Python check. `candidates_market_fits` refuses an LSE row with a `.US` symbol, a US row without `.US`, and a US row in GBP. A proposal from an analysis gets its candidate's market, and a forged one is refused. The SQL market list equals `MARKETS`. Append-only still holds for the new columns. `held_candidate` passes the provider's market, and `FileDataProvider.market` raises for an unknown symbol. |
+| 4.1b holdings | **The exit rule (decision 8):** (a) a manual exit through `propose_manual_exit`, with the code unchanged, of a held `AAPL.US` gets market `US` and currency `USD` from the holding; (b) a rule exit through `add_exit_proposal` gets the holding's market; (c) a proposer exit's candidate, analysis and proposal all carry the holding's market. In each case the market comes from the holding, not from the data source: the test's provider lists the symbol under the other market and the exit still takes the holding's. A direct insert with a different market or currency than the holding is refused by the trigger. Other tests: an exit of a holding with an unknown market is still written, with NULL. A snapshot position without a `market` key is refused, and `null` is accepted. Marking keeps the stored market and raises when the provider disagrees. An old snapshot reads back with markets None. The account hash and verdicts are unchanged for the same account. |
+| 4.2 packs | A US pack is cut at the US date: a bar, fundamentals and a story dated after it are absent even though they are before the London date. `pack.as_of` is the market's date. The 52-week window ends there. A held `AAPL.US` is aged on its holding's market calendar: a London bank holiday is not a missing day for it, and Thanksgiving is not stale. The prompt contains market and currency. Prompts stay byte-identical for the same pack. Prompt snapshots are updated. **Interleaved order (decision 14):** held reviews come first. For every cut length `c` from 0 to `S` over random selections, each market loses only its lowest-ranked, and the cut from each market is within 1 of `c * s_m / S`. Ties are broken by rank, then symbol. The order does not depend on input order. An analyst run with a small token budget records `budget_exhausted` outcomes on both markets in proportion. |
+| 4.3 proposer | A US entry whose window holds 4 May and 31 Aug 2026 (London bank holidays, New York open) is not `bad_bars`. Reference age is counted on the US calendar. A US bar after the US date but before the London date is never read. A USD entry's limit, stop and target are in cents, and the gate passes it with an `fx_pair` (end-to-end with the real gate). A US holding's agreed sell becomes an exit with the holding's market and currency, also when `entry_markets = ["LSE"]`. A stale or missing GBPUSD rate gives `fx_rate_missing` and no proposal. With `entry_markets = ["LSE"]`, a US agreed buy is skipped with `market_not_traded` and uses no slot, while a US agreed sell still exits. A config with an unknown or empty market list is refused. The proposer config hash changes with the switch. `_result()` carries market. Same inputs give the same proposals. |
 | 4.4 ranking | Percentiles are within each market: adding US instruments changes no LSE component. Each property in 5.2 has its own test: the size of S, under-k markets, S = T when the minimum does not bind, displacement count, ties across markets by symbol, monotone within a market, input order does not matter. A market with no instruments. `k * markets > N` is refused at load. Quality is neutral per market below 2 with fundamentals. `to_dict` has `markets`, `min_per_market`, `market_rank`, `selected_by` and `displaced`. A property test over random universes recomputes S by brute force. |
-| 4.5 dashboard | Research shows the market column, market rank, the displaced and minimum texts, and the new exclusion text. Proposal card: pounds lines at the verdict's rate, with the date shown, and the gate figure equals `risk_per_share * qty`. A BLOCK without a rate keeps the old note. The funnel table counts match the store, and phone stacked rows. Pages are checked in a browser at 1440 and 390 in both themes. |
+| 4.5a dashboard: Research and Action needed | Research shows the market column, market rank, the displaced and minimum texts, the new exclusion text and `market_not_traded` text. Action needed: the budget-stop item appears only when the run was stopped, with the per-market counts equal to the `budget_exhausted` rows per `candidates.market`. The unknown-market holding item. Pages are checked in a browser at 1440 and 390 in both themes. |
+| 4.5b dashboard: proposal card and funnel | Proposal card: the gate's figure comes first, labelled "Used for risk", and equals `risk_per_share * qty` in pounds. The plain conversion is second. Both show the verdict's rate and its date. A BLOCK without a rate keeps the old note. The funnel table counts match the store, and phone stacked rows. Pages are checked in a browser at 1440 and 390 in both themes. |
 | 4.6 currency rules | A US share in USD is screened. An LSE line in USD or EUR is excluded with the new detail, and screened when `[markets.LSE.USD]` is added. GBX is refused at load and excluded. Thresholds are read in the line's own currency: a $4 US share is below `min_price`, and a 50p LSE share passes. Config validation covers missing markets, US not exactly USD, an unknown market and negative thresholds. A pipeline end-to-end on `sample_data` with the stub: the US symbol is screened, selected by the minimum, analysed, and proposed in USD or skipped for its rate. |
 
 ## 12. PR plan
@@ -598,11 +762,13 @@ filter until 4.6.
 
 | PR | Content | Approx. lines | Guarded? | Stop? |
 | --- | --- | --- | --- | --- |
-| 4.1 | Migration `00NN_markets.sql` (next free number); `Candidate.market`, `Proposal.market`; `add_candidate(market=)`, `add_proposal` copies the candidate's market, `add_exit_proposal(market=None)`; `Exclusion.market` and `ScoredInstrument.market` carried through `screen()` and `record_screen`; `DataProvider.market()`; `held_candidate(market=)`; tests. | ~550 | **Yes**: store, triggers | **stop** |
-| 4.2 | Packs, held marking and the evidence cut at each market's date and calendar; `EvidencePack.market`; prompt and system-prompt line; pipeline passes market dates and calendars to packs; tests and prompt snapshots. | ~450 | No | merge on review |
+| 4.1 | Migration `00NN_markets.sql` (next free number); `Candidate.market`, `Proposal.market`; `add_candidate(market=)`, `add_proposal` copies the candidate's market; `Exclusion.market` and `ScoredInstrument.market` carried through `screen()` and `record_screen`; `DataProvider.market()`; `held_candidate(market=)`; tests. | ~500 | **Yes**: store, triggers | **stop** |
+| 4.1b | Holdings carry their market (decision 8): migration `00NN+1_holding_markets.sql`; `positions_json` `"market"`, `add_snapshot(markets=)`, `AccountSnapshot.markets`; `add_exit_proposal` and exits through `add_proposal` take the market from the holding; marking stamps and keeps the market; `held_candidate` from the holding; the exit-rule tests, including the manual exit path. | ~450 | **Yes**: store, triggers; the manual exit path is tested, not changed | **stop** |
+| 4.2 | Packs, held marking and the evidence cut at each market's date and calendar; `EvidencePack.market`; prompt and system-prompt line; the interleaved analysis order with held reviews first (decision 14); pipeline passes market dates and calendars to packs; tests and prompt snapshots. | ~550 | No | merge on review |
 | 4.3 | Proposer per market: calendars and dates, one cut per market, `entry_markets` switch and `MARKET_NOT_TRADED`, market in `_result()`; `config/proposer.toml`; pipeline passes calendars and dates to the proposer; tests. | ~500 | **Yes**: proposer | **stop** |
 | 4.4 | Ranking within each market and the combined top N with `min_per_market`; `ScreenResult.markets`, `market_rank`, `selected_by`, `displaced`; `min_per_market` in config; tests. No behaviour change while US shares are still excluded, except the new fields. | ~550 | No | merge on review |
-| 4.5 | Dashboard: market column and market rank in Research, new not-selected, displaced and minimum texts, proposal card pounds lines at the verdict's rate with its date, the funnel per market, `market_not_traded` text; tests and browser check. | ~550 | No | merge on review |
+| 4.5a | Dashboard: market column and market rank in Research, the new not-selected, displaced, minimum and `market_not_traded` texts; Home's Action needed items for a budget stop (shares skipped per market) and for a holding with an unknown market; tests and browser check. | ~450 | No | merge on review |
+| 4.5b | Dashboard: proposal card pounds lines (the gate's figure first, labelled "Used for risk", then the plain conversion, both with the verdict's rate and date); the funnel per market on Home; tests and browser check. | ~450 | No | merge on review |
 | 4.6 | **Turns US on.** Per-market currency rules and thresholds (`[markets.LSE.GBP]`, `[markets.US.USD]`), `base_currency` removed from the screener config, the new exclusion detail and reason text, pipeline end-to-end on `sample_data`; tests. | ~400 | No | **stop** (decision 12) |
 
 Guarded files per PR:
@@ -610,14 +776,17 @@ Guarded files per PR:
 | PR | Guarded files touched |
 | --- | --- |
 | 4.1 | `src/finaethrex/store/migrations/00NN_markets.sql` (new, triggers), `src/finaethrex/store/store.py`, `src/finaethrex/store/models.py`, `src/finaethrex/store/__init__.py` if exports change |
+| 4.1b | `src/finaethrex/store/migrations/00NN+1_holding_markets.sql` (new, triggers), `src/finaethrex/store/store.py`, `src/finaethrex/store/models.py`. The manual exit's file `src/finaethrex/api/decisions.py` is **not changed**: the store fills the market from the holding. A new test drives it end to end. |
 | 4.2 | None |
 | 4.3 | `src/finaethrex/proposer/proposer.py`, `src/finaethrex/proposer/config.py`, `src/finaethrex/proposer/models.py` (`SkipReason`), `config/proposer.toml` |
 | 4.4 | None |
-| 4.5 | None. `api/queries.py` only reads verdicts and uses `risk.fx` arithmetic; the approve, reject and manual-exit handlers are not touched. |
+| 4.5a | None. |
+| 4.5b | None. `api/queries.py` only reads verdicts and uses `risk.fx` arithmetic; the approve, reject and manual-exit handlers are not touched. |
 | 4.6 | None. It is the PR that changes what can be proposed, which is why it stops anyway. |
 
-No PR touches `src/finaethrex/risk/`, the approve or reject flow, the manual exit form,
-login, sessions or the PAPER/LIVE mode.
+No PR touches `src/finaethrex/risk/`, the approve or reject flow, the manual exit
+form's code, login, sessions or the PAPER/LIVE mode. The manual exit's **result**
+changes in 4.1b, which is why that PR stops for the independent check.
 
 **If B0 says no.** If tonight's B0 check shows Trading 212 refuses US buys from a GBP
 account, nothing in the plan changes except one line: 4.3 ships with
@@ -631,53 +800,53 @@ shown in Research and the funnel as "research only", and never proposed.
     9.4);
   - a per-market minimum for proposals (decision 13);
   - stamp duty (B6);
-  - backfilling old rows;
-  - the manual exit form passing a market.
+  - backfilling old rows.
 - **Yahoo's currency for `.L` lines** may not match how the broker trades them. This
   is the reason London lines stay GBP only for now (decision 1).
 - **The US minimum costs analyst calls even when US entries are off.** That cost is
-  about $0.50 a run for 10 symbols, and it is accepted under the owner's "screened and
-  analysed regardless".
+  about $0.50 a run for 10 symbols. The owner accepted it (decision 5) so that the
+  outcome ledger builds a US record.
+- **Held reviews now come before screened candidates** in the analyst's order (9.3).
+  This changes which subjects a budget cut hits. It is deliberate: a missed review
+  could leave a sell unmade.
 - **The same weights for both markets.** Momentum's 12-1 window and the 200-day average
   behave alike in both markets. Weights per market would be a later config change if
   the outcome ledger shows a need.
 
-## 14. Decisions needed from the owner
+## 14. Decisions taken (2026-12-08)
 
-1. **London lines priced in USD or EUR** (CPG, IHG and MTLN in the last real run):
-   keep them excluded, with the clearer reason (recommended), or screen them within
-   London by adding `[markets.LSE.USD]` and `[markets.LSE.EUR]` thresholds?
-2. **US thresholds:** `min_price = 5.00` USD and `min_median_traded_value = 1000000` USD
-   a day (recommended)? Every S&P 100 and Nasdaq-100 name passes both easily; they
-   guard against later, wider universes.
-3. **A market with fewer than 10 eligible** gives all of them, and the rest of the 40
-   are filled by score, with no place left empty (recommended). Confirm.
-4. **Ties across markets** are broken by combined score, then symbol, as today
-   (recommended). Confirm.
-5. **When US entries are switched off, US shares are still in the 40 with the minimum
-   of 10** and are still analysed, at about $0.50 a run (as you decided on 2026-12-08).
-   Confirm that the minimum stays too.
-6. **Where the switch lives:** `entry_markets` in `config/proposer.toml`, logged with
-   every proposer run, default `["LSE", "US"]` (recommended). If B0 refuses US buys,
-   4.3 ships with `["LSE"]`.
-7. **Old rows** keep `market` NULL (the tables are append-only, so no backfill). The
-   dashboard shows the data source's listing for them. Confirm.
-8. **Rule and manual exits:** `market` is optional and set when the data source lists
-   the symbol. The manual exit form (guarded) is not changed in this work, so exits
-   always stay possible. Confirm, or ask for a later small guarded PR that passes it.
-9. **Migration number:** take the next free number at build time (0011 if broker B2 has
-   not merged), and shift the broker design's 0011/0012 by one in the same PR.
-   Confirm.
-10. **Evidence for a US share is cut at the US date**, like its prices and
-    fundamentals, not at the London as_of. This leaves out news from the London
-    morning after the US close (recommended, consistent). Confirm.
-11. **Proposal card for a USD entry:** show both the plain conversion at the run's
-    rate and the gate's figure with margin and cost, each with the rate and its date
-    (recommended), or only one of them?
-12. **4.6, which turns US on, stops at green CI** for your check, although it touches
-    no guarded file (recommended), or does it merge on review?
-13. **No per-market minimum for proposals:** the 5 weekly entries go to the best agreed
-    buys regardless of market (recommended). Confirm.
-14. **Budget order:** if the token budget runs out, the last subjects by rank are not
-    called. These are often the minimum picks. Accept (recommended: the budget is about
-    8 times a run's use), or interleave markets in the subject order?
+The owner's answers, verbatim:
+
+> "1. Keep excluding London lines priced in dollars or euros.
+> 2. Yes: US minimum price $5, median daily traded value $1,000,000.
+> 3. Confirmed. 4. Confirmed.
+> 5. Confirmed. Analyse the minimum 10 US shares even if US entries are off, so the outcome ledger builds a US record.
+> 6. Yes. 7. Confirmed.
+> 8. Confirmed, with one condition: an exit must always get its market, calendar and currency from the holding itself, never from a blank field. Add a test.
+> 9. Confirmed. 10. Confirmed.
+> 11. Both, with the gate's figure shown first and labelled as the one used for risk.
+> 12. Yes, PR 4.6 stops for the independent check.
+> 13. Confirmed.
+> 14. Interleave the markets. If the token budget runs out, the cut should fall on the lowest-ranked shares across both markets, not mostly on one of them. And whenever the budget stops a run early, Home shows it under Action needed with the number of shares skipped per market.
+> Approved. Start with 4.1."
+
+What each decision settles, and where it applies:
+
+| # | Decision | Where |
+| --- | --- | --- |
+| 1 | London lines priced in USD or EUR (CPG, IHG and MTLN) stay excluded, with the clearer reason. | Section 6; PR 4.6 |
+| 2 | US `min_price = 5.00`, `min_median_traded_value = 1000000` (USD). | Section 6; PR 4.6 |
+| 3 | A market with fewer than 10 eligible gives all of them; the rest are filled by score. | Section 5.2; PR 4.4 |
+| 4 | Ties across markets go by combined score, then symbol. | Section 5.2; PR 4.4 |
+| 5 | The minimum of 10 US shares is analysed even with US entries off, for the outcome ledger's US record. | Sections 9.2 and 13; PRs 4.3 and 4.4 |
+| 6 | `entry_markets` in `config/proposer.toml`, default `["LSE", "US"]`; `["LSE"]` if B0 refuses. | Section 8.1; PR 4.3 |
+| 7 | Old rows keep `market` NULL; the dashboard shows the listing. | Sections 3.5 and 4.1; PRs 4.1 and 4.5a |
+| 8 | Every exit takes market, calendar and currency from the holding, never from a blank field, with tests. Holdings carry a stamped market. The store fills every exit's market from the holding, and triggers enforce market and currency. The manual exit form today would write an exit without the holding's market; this is fixed in the guarded **PR 4.1b** without changing the form's code. | Sections 3.5, 4.2, 7 and 8.1; PRs 4.1b (rule, triggers and the manual-exit test), 4.2 (calendar) and 4.3 (proposer exit test) |
+| 9 | Each migration takes the next free number at build time; the broker design's numbers shift. | Section 4; PRs 4.1 and 4.1b |
+| 10 | A US share's evidence is cut at the US date. | Section 7; PR 4.2 |
+| 11 | Both figures on the card: the gate's first, labelled "Used for risk", then the plain conversion. | Section 10.2; PR 4.5b |
+| 12 | PR 4.6 stops for the independent check. | Section 12 |
+| 13 | No per-market minimum for proposals. | Section 13 |
+| 14 | The analysis order interleaves the markets in proportion (exact rule and tests in 9.3), and held reviews come first. Skips are already stored as `budget_exhausted` outcomes, joined to `candidates.market`. Home's Action needed shows a budget stop with the shares skipped per market. | Sections 9.3 and 10.4; PRs 4.2 (order) and 4.5a (Home) |
+
+No decision is open.
