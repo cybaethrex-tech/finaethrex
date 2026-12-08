@@ -246,6 +246,32 @@ def test_market_rules_errors(markets, message):
         config(markets=markets)
 
 
+@pytest.mark.parametrize(
+    ("markets", "message"),
+    [
+        # a typo would otherwise exclude every London share and leave the market thin
+        (rules(LSE={"GPB": ("0.10", "500000")}, US=US), "'GPB' is not a known currency"),
+        (
+            rules(LSE={"GPB": ("0.10", "500000")}, US=US),
+            "markets.LSE must list GBP, the currency LSE shares are priced in",
+        ),
+        (
+            rules(LSE={"USD": ("0.10", "500000")}, US=US),
+            "markets.LSE must list GBP, the currency LSE shares are priced in",
+        ),
+        (rules(LSE={**LONDON, "JPY": ("1", "1")}, US=US), "'JPY' is not a known currency"),
+    ],
+)
+def test_each_market_lists_its_own_currency_and_only_known_ones(markets, message):
+    with pytest.raises(ScreenerConfigError, match=message):
+        config(markets=markets)
+
+
+def test_london_with_pounds_and_dollars_is_accepted():
+    c = config(markets=rules(LSE={**LONDON, "USD": ("1", "1000000")}, US=US))
+    assert set(c.markets["LSE"].thresholds) == {"GBP", "USD"}
+
+
 def test_a_float_threshold_is_refused():
     bad = {"LSE": rules(LSE=LONDON)["LSE"], "US": MarketRules({"USD": Thresholds(5.0, 1)})}
     with pytest.raises(ScreenerConfigError, match="markets.US.USD.min_price must be a finite"):

@@ -15,6 +15,7 @@ from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.screener.config import PENCE_CURRENCY, ScreenerConfig, Thresholds
 from finaethrex.screener.metrics import median_traded_value
 from finaethrex.screener.models import Bar, ExclusionCode
+from finaethrex.screener.validate import ScreenerInputError
 
 Failure = tuple[ExclusionCode, str, Any]
 
@@ -33,7 +34,10 @@ class FilterInput:
         """The thresholds in the line's own currency. Only read after ``currency`` has
         passed, so the market screens that currency."""
         found = self.config.thresholds(self.market, self.currency)
-        assert found is not None, "currency() runs before price and liquidity"
+        if found is None:  # currency() runs first and excludes such a line
+            raise ScreenerInputError(
+                f"{self.market} is not screened in {self.currency}: no thresholds to apply"
+            )
         return found
 
 

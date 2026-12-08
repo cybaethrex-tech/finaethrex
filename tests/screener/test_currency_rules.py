@@ -142,3 +142,14 @@ def test_the_us_date_is_used_for_a_us_share():
     assert inst.bars[-1].date == us_date
     result = screen((*universe(), inst), date(2026, 11, 26), config(), market_dates={"US": us_date})
     assert "WED.US" in {s.symbol for s in result.scored}
+
+
+def test_reading_thresholds_for_an_unscreened_currency_is_a_clear_error():
+    from finaethrex.screener import ScreenerInputError
+    from finaethrex.screener.filters import FilterInput
+
+    x = FilterInput(
+        "EUR", us_series("10", 1), AS_OF, config(), TradingCalendar(config().lse_holidays), "LSE"
+    )
+    with pytest.raises(ScreenerInputError, match="LSE is not screened in EUR"):
+        x.thresholds  # noqa: B018

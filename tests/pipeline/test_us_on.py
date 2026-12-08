@@ -86,7 +86,8 @@ def test_with_twenty_us_shares_they_are_ranked_selected_analysed_and_proposed(st
     us_out = {e["symbol"]: e["code"] for e in result["excluded"] if e["market"] == "US"}
     assert len(us_rows) + len(us_out) == 20
     assert set(us_out.values()) <= {"price", "illiquid"}  # never "currency"
-    assert result["markets"]["US"]["eligible"] == len(us_rows) >= 20 - len(us_out)
+    assert result["markets"]["US"]["eligible"] == len(us_rows)
+    assert len(us_rows) >= 20  # every invented US share clears the US thresholds
     assert not result["markets"]["US"]["thin"]
     assert sorted(s["market_rank"] for s in us_rows) == list(range(1, len(us_rows) + 1))
     assert result["markets"]["LSE"]["eligible"] == 26

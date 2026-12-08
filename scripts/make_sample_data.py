@@ -17,7 +17,7 @@ holidays in HOLIDAYS), half-yearly fundamentals and two or three evidence items 
 plus ``stub_verdicts.json`` for the stub analyst. A few are built to be excluded by the
 screener, so the dashboard has something to show for each reason:
 
-* QXDL.US is a US share quoted in USD (not the base currency), trading on US days;
+* QXDL.US is a US share quoted in USD (screened in dollars), trading on US days;
   fx/GBPUSD.csv has a rate for every weekday, UK holidays included;
 * ZOMB has thin volume (illiquid);
 * VELK stopped trading ten days before the end (stale);

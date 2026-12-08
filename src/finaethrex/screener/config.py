@@ -29,6 +29,10 @@ from finaethrex.screener.models import COMPONENTS
 
 CURRENCY_RE = re.compile(r"[A-Z]{3}")
 PENCE_CURRENCY = "GBX"
+# The price currencies a market's table may list: the ones the data source gives (the
+# FTSE 100 and US universes are priced in these three). A code outside this set is
+# refused at load, so a typo such as "GPB" cannot silently exclude a whole market.
+KNOWN_CURRENCIES = frozenset({"GBP", "USD", "EUR"})
 MAX_SCORE_PRECISION = 12
 # The lowest min_eligible_per_market the config may set: percentiles over fewer shares
 # than this are too coarse to rank a market on.
@@ -271,16 +275,25 @@ def _market_errors(markets: Any, need_decimal: Any) -> list[str]:
         if not table:
             errors.append(f"{where} lists no currency: none of its shares could be screened")
         need = MARKETS[market]
+        listed = ", ".join(sorted(table, key=str)) or "none"
+        if need.currency not in table:
+            errors.append(
+                f"{where} must list {need.currency}, the currency {market} shares are "
+                f"priced in, got {listed}"
+            )
         if need.currency_required and set(table) != {need.currency}:
             errors.append(
                 f"{where}: {market} shares are priced only in {need.currency}, "
-                f"so it lists exactly {need.currency}, got {', '.join(sorted(table)) or 'none'}"
+                f"so it lists exactly {need.currency}, got {listed}"
             )
         for currency, limits in table.items():
             if currency == PENCE_CURRENCY:
                 errors.append(f"{where}.{currency}: GBX (pence) is not screened; use GBP")
             elif not isinstance(currency, str) or not CURRENCY_RE.fullmatch(currency):
                 errors.append(f"{where}: {currency!r} is not a 3-letter currency code")
+            elif currency not in KNOWN_CURRENCIES:
+                known = ", ".join(sorted(KNOWN_CURRENCIES))
+                errors.append(f"{where}: {currency!r} is not a known currency ({known})")
             elif not isinstance(limits, Thresholds):
                 errors.append(f"{where}.{currency} must be a table of thresholds")
             else:
