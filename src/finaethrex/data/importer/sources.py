@@ -12,7 +12,8 @@ environment variables it reads its API key from) and ``fetch``, and one line in
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Protocol
@@ -62,6 +63,53 @@ class RateDownload:
     dropped: int = 0  # rates the source returned that could not be used
 
 
+@dataclass(frozen=True)
+class CashDownload:
+    """One cash rate's daily values, already in the benchmarks directory's terms."""
+
+    symbol: str
+    name: str
+    market: str
+    currency: str
+    rows: list[dict[str, str]]  # date, rate (percent a year) as text; weekdays, in order
+    dropped: int = 0  # values the source returned that could not be used
+    notice: str | None = None  # what the source's terms require beside its figures
+
+
+PLAIN_RATE = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?")  # signed: rates can be 0 or below
+
+
+def cash_download(
+    entry: UniverseEntry,
+    values: Iterable[tuple[date | None, str]],
+    fetched_on: date,
+    currency: str,
+    what: str,
+    notice: str | None = None,
+) -> CashDownload:
+    """A CashDownload from (day, rate text) pairs; a day of None is an unreadable row.
+    A value dated on or after the fetch day (not yet final), on a weekend, repeated,
+    or not plain decimal text (a sign and zero are fine) is dropped and counted. Raises SourceError
+    naming ``what`` when nothing is usable."""
+    rows: dict[date, dict[str, str]] = {}
+    dropped = 0
+    for day, value in values:
+        if (
+            day is None
+            or not PLAIN_RATE.fullmatch(value)
+            or day >= fetched_on
+            or day.weekday() >= 5
+            or day in rows
+        ):
+            dropped += 1
+            continue
+        rows[day] = {"date": day.isoformat(), "rate": value}
+    if not rows:
+        raise SourceError(f"{what}: no usable daily values")
+    out = [rows[d] for d in sorted(rows)]
+    return CashDownload(entry.symbol, entry.name, entry.market, currency, out, dropped, notice)
+
+
 class Source(Protocol):
     name: str
 
@@ -73,6 +121,17 @@ class Source(Protocol):
     def fetch_rates(self, pair: str, start: date, end: date) -> RateDownload:
         """Daily rates for ``pair`` dated start..end (end excluded). Raises
         SourceError when they cannot be supplied."""
+        ...
+
+
+class CashSource(Protocol):
+    """A cash rate (a benchmark, never screened): a second class of source."""
+
+    name: str
+
+    def fetch_cash(self, entry: UniverseEntry, start: date, end: date) -> CashDownload:
+        """Daily rates dated start..end (end excluded). Raises SourceError when they
+        cannot be supplied."""
         ...
 
 
@@ -92,12 +151,37 @@ SOURCES: dict[str, tuple[SourceFactory, tuple[str, ...]]] = {
 }
 
 
-def make_source(name: str, environ: Mapping[str, str], calendars: Any) -> Source:
-    """The named source; ``calendars`` maps each market to its trading calendar. Raises
-    SourceError naming any missing key variable."""
-    if name not in SOURCES:
-        raise SourceError(f"unknown provider {name!r}; available: {', '.join(sorted(SOURCES))}")
-    factory, needs = SOURCES[name]
+def _boe(environ: Mapping[str, str], calendars: Any) -> CashSource:
+    from finaethrex.data.importer.boe import BoeSource
+
+    return BoeSource()
+
+
+def _nyfed(environ: Mapping[str, str], calendars: Any) -> CashSource:
+    from finaethrex.data.importer.nyfed import NyFedSource
+
+    return NyFedSource()
+
+
+# Cash-rate sources for the benchmarks, in the same pattern.
+CASH_SOURCES: dict[str, tuple[SourceFactory, tuple[str, ...]]] = {
+    "boe": (_boe, ()),
+    "nyfed": (_nyfed, ()),
+}
+
+
+def make_source(
+    name: str,
+    environ: Mapping[str, str],
+    calendars: Any,
+    sources: Mapping[str, tuple[SourceFactory, tuple[str, ...]]] = SOURCES,
+) -> Any:
+    """The named source from ``sources`` (:data:`SOURCES` or :data:`CASH_SOURCES`);
+    ``calendars`` maps each market to its trading calendar. Raises SourceError naming
+    any missing key variable."""
+    if name not in sources:
+        raise SourceError(f"unknown provider {name!r}; available: {', '.join(sorted(sources))}")
+    factory, needs = sources[name]
     missing = [v for v in needs if not environ.get(v)]
     if missing:
         raise SourceError(f"provider {name} needs {', '.join(missing)} set in the environment")

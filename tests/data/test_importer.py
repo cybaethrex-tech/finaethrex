@@ -219,7 +219,7 @@ def test_an_existing_directory_is_kept_unless_replace_is_given(tmp_path):
     assert (out / "keep").exists()
     write_directory(downloads(), out, replace=True)
     assert not (out / "keep").exists() and (out / "manifest.json").exists()
-    assert [p.name for p in tmp_path.iterdir()] == ["market_data"]  # no temp dirs left
+    assert beside(tmp_path) == ["market_data"]  # no temp dirs left
 
 
 def test_a_download_the_pipeline_would_refuse_leaves_the_old_directory(tmp_path):
@@ -231,7 +231,12 @@ def test_a_download_the_pipeline_would_refuse_leaves_the_old_directory(tmp_path)
     with pytest.raises(DataError):
         write_directory(bad, out, replace=True)
     assert (out / "manifest.json").read_text() == before
-    assert [p.name for p in tmp_path.iterdir()] == ["market_data"]
+    assert beside(tmp_path) == ["market_data"]
+
+
+def beside(folder: Path) -> list[str]:
+    """What is in ``folder``, less the import lock file (kept on purpose: see data_lock)."""
+    return sorted(p.name for p in folder.iterdir() if not p.name.endswith(".import-lock"))
 
 
 def _fail_moving_into_place(monkeypatch, out: Path, exc: BaseException) -> None:
@@ -255,7 +260,7 @@ def test_a_failure_while_swapping_puts_the_old_directory_back(monkeypatch, tmp_p
     with pytest.raises(type(exc)):
         write_directory(downloads(), out, replace=True)
     assert sorted(p.name for p in (out / "bars").iterdir()) == before == ["VOD.csv"]
-    assert [p.name for p in tmp_path.iterdir()] == ["market_data"]  # nothing left beside it
+    assert beside(tmp_path) == ["market_data"]  # nothing left beside it
 
 
 def test_a_failed_cleanup_is_a_warning_and_the_new_data_stays(monkeypatch, tmp_path):
@@ -274,7 +279,7 @@ def test_a_failed_cleanup_is_a_warning_and_the_new_data_stays(monkeypatch, tmp_p
     warnings: list[str] = []
     assert write_directory(downloads(), out, replace=True, warn=warnings.append) == 2
     assert sorted(load_directory(out)) == ["CPG", "VOD"]
-    (left,) = [p for p in tmp_path.iterdir() if p.name != "market_data"]
+    (left,) = [tmp_path / n for n in beside(tmp_path) if n != "market_data"]
     assert len(warnings) == 1 and str(left) in warnings[0] and "busy" in warnings[0]
 
 

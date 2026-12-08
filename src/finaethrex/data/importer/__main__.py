@@ -51,7 +51,7 @@ from finaethrex.data.importer.sources import (
     UniverseEntry,
     make_source,
 )
-from finaethrex.data.importer.writer import check_download, write_directory
+from finaethrex.data.importer.writer import ImportLocked, check_download, write_directory
 from finaethrex.data.provider import DataError
 from finaethrex.data.quality import REPAIRED, build_report, summary_line
 from finaethrex.markets import MARKETS, US_SUFFIX
@@ -82,6 +82,11 @@ def load_universe(path: Path) -> list[UniverseEntry]:
     fields = reader.fieldnames or []
     if fields[:3] != ["symbol", "name", "market"]:
         raise ValueError(f"{path}: the first columns must be symbol,name,market")
+    if "role" in fields:  # config/universes/benchmarks.csv
+        raise ValueError(
+            f"{path} is a benchmarks file: benchmarks are never screened; fetch them with "
+            "python -m finaethrex.data.importer.benchmarks"
+        )
     entries, seen = [], set()
     for (n, _), row in zip(numbered[1:], reader, strict=False):
         symbol, name, market = ((row.get(k) or "").strip() for k in ("symbol", "name", "market"))
@@ -283,6 +288,9 @@ def main(
             warn=lambda message: print(f"warning: {message}", file=err),
             rates=rates,
         )
+    except ImportLocked as exc:
+        print(f"refused: {exc}", file=err)
+        return REFUSED
     except (DataError, OSError, ValueError) as exc:
         print(f"refused: the download did not pass the data checks: {exc}", file=err)
         return REFUSED
