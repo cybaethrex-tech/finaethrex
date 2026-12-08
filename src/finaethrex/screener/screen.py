@@ -338,6 +338,19 @@ def screen(
     )
 
 
+def thin_market_notes(result: ScreenResult) -> tuple[str, ...]:
+    """A note for each thin market, with its counts, so a run that adds no new
+    candidates from a market says why."""
+    need = result.min_eligible_per_market
+    return tuple(
+        f"{market}: {m.eligible} of {m.universe} shares eligible, fewer than the {need} "
+        f"needed to rank the market, so no new {market} candidates this run; held "
+        f"{market} positions are still reviewed"
+        for market, m in sorted(result.markets.items())
+        if m.thin
+    )
+
+
 def _summary(
     market: str,
     as_of: date,

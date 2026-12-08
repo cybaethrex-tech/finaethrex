@@ -35,8 +35,15 @@ BEFORE = [
 def test_the_sample_data_gives_the_same_candidates_with_the_new_fields():
     store = new_store()
     try:
-        r = run(store).run
+        weekly = run(store)
+        r = weekly.run
         assert [c.symbol for c in store.get_candidates(r.id)] == BEFORE
+        # London is not thin; every US share is excluded for its currency until 4.6, so
+        # the US is, and the note says so with its counts.
+        assert weekly.notes == (
+            "US: 0 of 1 shares eligible, fewer than the 20 needed to rank the market, so "
+            "no new US candidates this run; held US positions are still reviewed",
+        )
         result = store.get_screen_run(r.id).result
         assert result["min_per_market"] == 10
         assert result["min_eligible_per_market"] == 20
@@ -83,7 +90,7 @@ def test_a_position_held_in_a_thin_market_is_still_reviewed():
             positions=(held,),
         )
         configs = replace(CONFIGS, screener=replace(CONFIGS.screener, min_eligible_per_market=30))
-        r = run_weekly(
+        weekly = run_weekly(
             store,
             FileDataProvider(SAMPLE),
             stub_client(),
@@ -94,7 +101,12 @@ def test_a_position_held_in_a_thin_market_is_still_reviewed():
             data_dir=str(SAMPLE),
             rerun=False,
             clock=Ticker(),
-        ).run
+        )
+        r = weekly.run
+        assert (
+            "LSE: 26 of 29 shares eligible, fewer than the 30 needed to rank the market, so "
+            "no new LSE candidates this run; held LSE positions are still reviewed"
+        ) in weekly.notes
         assert store.get_run(r.id).status is RunStatus.SUCCEEDED
         result = store.get_screen_run(r.id).result
         assert result["markets"]["LSE"]["thin"] is True

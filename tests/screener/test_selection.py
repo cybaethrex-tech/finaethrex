@@ -17,7 +17,14 @@ from datetime import date, timedelta
 
 import pytest
 
-from finaethrex.screener import Instrument, MarketSummary, NotRankedReason, SelectedBy, screen
+from finaethrex.screener import (
+    Instrument,
+    MarketSummary,
+    NotRankedReason,
+    SelectedBy,
+    screen,
+    thin_market_notes,
+)
 from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.screener.ranking import select
 from finaethrex.store.codec import decode_json, encode_json
@@ -172,6 +179,17 @@ def test_a_thin_market_gets_no_places_and_its_shares_are_not_ranked():
     row = {r["symbol"]: r for r in data["scored"]}["MOMO.US"]
     assert (row["rank"], row["market_rank"], row["selected"]) == (None, None, False)
     assert (row["selected_by"], row["not_ranked_reason"]) == (None, "thin_market")
+
+
+def test_a_thin_market_gets_a_note_with_its_counts_and_none_otherwise():
+    us = [us_clone(x) for x in CLEAN[:9]]
+    thin = screen((*universe(), *us), AS_OF, config())
+    assert thin_market_notes(thin) == (
+        "US: 9 of 9 shares eligible, fewer than the 10 needed to rank the market, so no "
+        "new US candidates this run; held US positions are still reviewed",
+    )
+    assert thin_market_notes(screen((*universe(), *weak_us(10)), AS_OF, config())) == ()
+    assert thin_market_notes(screen(universe(), AS_OF, config())) == ()
 
 
 def test_a_market_exactly_at_the_threshold_is_ranked_and_one_below_is_not():

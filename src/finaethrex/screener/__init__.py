@@ -35,7 +35,7 @@ from finaethrex.screener.models import (
     SelectedBy,
 )
 from finaethrex.screener.persist import candidate_scores, record_screen
-from finaethrex.screener.screen import screen
+from finaethrex.screener.screen import screen, thin_market_notes
 from finaethrex.screener.validate import ScreenerInputError
 
 __all__ = [
@@ -63,4 +63,5 @@ __all__ = [
     "load_config",
     "record_screen",
     "screen",
+    "thin_market_notes",
 ]

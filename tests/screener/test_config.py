@@ -140,6 +140,13 @@ def test_every_problem_is_reported_at_once():
     assert "top_n" in str(info.value) and "score_precision" in str(info.value)
 
 
+def test_min_eligible_below_min_per_market_is_reported_alongside_a_bad_top_n():
+    with pytest.raises(ScreenerConfigError) as info:
+        config(top_n=0, min_per_market=15, min_eligible_per_market=12)
+    assert "top_n must be >= 1" in str(info.value)
+    assert "min_eligible_per_market 12 is below min_per_market 15" in str(info.value)
+
+
 def test_the_minimum_per_market_is_reported_alongside_unrelated_errors():
     with pytest.raises(ScreenerConfigError) as info:
         config(base_currency="gbp", min_per_market=3)
