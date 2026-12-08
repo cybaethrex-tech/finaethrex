@@ -26,6 +26,9 @@ from finaethrex.screener.models import COMPONENTS
 CURRENCY_RE = re.compile(r"[A-Z]{3}")
 PENCE_CURRENCY = "GBX"
 MAX_SCORE_PRECISION = 12
+# The lowest min_eligible_per_market the config may set: percentiles over fewer shares
+# than this are too coarse to rank a market on.
+MIN_ELIGIBLE_FLOOR = 10
 
 
 class ScreenerConfigError(ValueError):
@@ -69,6 +72,7 @@ class ScreenerConfig:
     base_currency: str
     top_n: int
     min_per_market: int  # at least this many from each market (all if it has fewer)
+    min_eligible_per_market: int  # a market with fewer eligible is thin: not ranked
     score_precision: int
     max_bad_data_pct: Decimal
     eligibility: Eligibility
@@ -116,6 +120,17 @@ class ScreenerConfig:
             errors.append(
                 f"min_per_market {self.min_per_market} for each of {len(MARKETS)} markets "
                 f"is more than top_n {self.top_n}"
+            )
+        before = len(errors)
+        need_int(self, "min_eligible_per_market", MIN_ELIGIBLE_FLOOR)
+        if (
+            len(errors) == before
+            and counts_valid
+            and self.min_eligible_per_market < self.min_per_market
+        ):
+            errors.append(
+                f"min_eligible_per_market {self.min_eligible_per_market} is below "
+                f"min_per_market {self.min_per_market}"
             )
         need_int(self, "score_precision", 0, MAX_SCORE_PRECISION)
         need_decimal(self, "max_bad_data_pct", Decimal(0), Decimal(100))
@@ -194,6 +209,7 @@ class ScreenerConfig:
                 "base_currency",
                 "top_n",
                 "min_per_market",
+                "min_eligible_per_market",
                 "score_precision",
                 "max_bad_data_pct",
                 "eligibility",
@@ -210,6 +226,7 @@ class ScreenerConfig:
             base_currency=top["base_currency"],
             top_n=top["top_n"],
             min_per_market=top["min_per_market"],
+            min_eligible_per_market=top["min_eligible_per_market"],
             score_precision=top["score_precision"],
             max_bad_data_pct=_decimal(top["max_bad_data_pct"]),
             eligibility=_table(Eligibility, top["eligibility"], "eligibility"),

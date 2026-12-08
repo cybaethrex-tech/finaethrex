@@ -63,12 +63,14 @@ def test_the_stored_result_carries_the_markets_and_each_place(store, result):
             "selected": 5,
             "by_minimum": 0,
             "displaced": 0,
+            "thin": False,
         }
     }
     for row in stored["scored"]:
         assert row["market_rank"] == row["rank"]
         assert row["selected_by"] == ("score" if row["rank"] <= 5 else None)
         assert row["displaced"] is False
+        assert row["not_ranked_reason"] is None
 
 
 def test_quality_missing_flag_reaches_the_candidate(store, result):

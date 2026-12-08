@@ -33,6 +33,10 @@ Steps:
    (descending), ties broken by symbol, across every market. Each market keeps its best
    ``min_per_market`` and the rest of the ``top_n`` places go by that ranking
    (``ranking.select``; design: docs/design/screening-per-market.md, section 5).
+   A market with fewer than ``min_eligible_per_market`` eligible is thin: its shares
+   are scored but not ranked or selected (``not_ranked_reason = "thin_market"``), and
+   its places go to the other markets. Held positions are reviewed regardless: the
+   packs step adds them as held candidates, apart from this selection.
 """
 
 from __future__ import annotations
@@ -55,6 +59,7 @@ from finaethrex.screener.models import (
     Fundamentals,
     Instrument,
     MarketSummary,
+    NotRankedReason,
     QualityMissing,
     RawValues,
     ScoredInstrument,
@@ -315,7 +320,8 @@ def screen(
     measured = {m.eligible.symbol: m for m in (_measure(item, config) for item in eligible)}
     scored = _score(measured, config)
     markets = {
-        market: _summary(market, view.as_of, instruments, scored) for market, view in views.items()
+        market: _summary(market, view.as_of, instruments, scored, config.min_eligible_per_market)
+        for market, view in views.items()
     }
     return ScreenResult(
         as_of=as_of,
@@ -327,12 +333,17 @@ def screen(
         excluded=tuple(sorted(excluded, key=lambda x: x.symbol)),
         weights={c: _round(w, places) for c, w in config.weights.normalised().items()},
         min_per_market=config.min_per_market,
+        min_eligible_per_market=config.min_eligible_per_market,
         markets=markets,
     )
 
 
 def _summary(
-    market: str, as_of: date, universe: list[Instrument], scored: tuple[ScoredInstrument, ...]
+    market: str,
+    as_of: date,
+    universe: list[Instrument],
+    scored: tuple[ScoredInstrument, ...],
+    min_eligible: int,
 ) -> MarketSummary:
     own = [s for s in scored if s.market == market]
     return MarketSummary(
@@ -342,6 +353,7 @@ def _summary(
         selected=sum(1 for s in own if s.selected),
         by_minimum=sum(1 for s in own if s.selected_by == SelectedBy.MARKET_MINIMUM),
         displaced=sum(1 for s in own if s.displaced),
+        thin=len(own) < min_eligible,
     )
 
 
@@ -362,8 +374,10 @@ def _score(measured: dict[str, _Measured], config: ScreenerConfig) -> tuple[Scor
         {symbol: (m.eligible.market, combined) for combined, symbol, _, m in rows},
         config.top_n,
         config.min_per_market,
+        config.min_eligible_per_market,
     )
-    rows.sort(key=lambda r: placed[r[1]].rank)
+    # Ranked rows in rank order, then the thin markets' rows by score and symbol.
+    rows.sort(key=lambda r: (placed[r[1]].thin, placed[r[1]].rank or 0, -r[0], r[1]))
     out = []
     for combined, symbol, components, m in rows:
         p = placed[symbol]
@@ -402,6 +416,7 @@ def _score(measured: dict[str, _Measured], config: ScreenerConfig) -> tuple[Scor
                 market_rank=p.market_rank,
                 selected_by=p.selected_by,
                 displaced=p.displaced,
+                not_ranked_reason=NotRankedReason.THIN_MARKET if p.thin else None,
             )
         )
     return tuple(out)

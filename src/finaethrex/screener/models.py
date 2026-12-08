@@ -121,6 +121,12 @@ class SelectedBy(StrEnum):
     MARKET_MINIMUM = "market_minimum"  # outside it, selected to meet min_per_market
 
 
+class NotRankedReason(StrEnum):
+    """Why a scored instrument has no rank."""
+
+    THIN_MARKET = "thin_market"  # its market had fewer than min_eligible_per_market eligible
+
+
 @dataclass(frozen=True)
 class Exclusion:
     symbol: str
@@ -174,16 +180,17 @@ class RawValues:
 class ScoredInstrument:
     symbol: str
     currency: str
-    rank: int  # 1 is best, by combined score across every eligible instrument
+    rank: int | None  # 1 is best, by combined score across the ranked markets; None: thin
     selected: bool  # selected for the analyst (the top N with the minimum per market)
     combined: float
     components: dict[str, float]  # percentile in [0, 1] for each of COMPONENTS
     raw: RawValues
     quality_missing: QualityMissing | None = None
     market: str = field(kw_only=True)  # the instrument's, as the data layer set it
-    market_rank: int = field(kw_only=True)  # 1 is best within its own market
+    market_rank: int | None = field(kw_only=True)  # 1 is best within its market; None: thin
     selected_by: SelectedBy | None = field(kw_only=True)  # None: not selected
     displaced: bool = field(kw_only=True)  # in the plain top N, out for another market's minimum
+    not_ranked_reason: NotRankedReason | None = field(kw_only=True)  # None: ranked
 
     @property
     def flags(self) -> tuple[str, ...]:
@@ -199,6 +206,9 @@ class ScoredInstrument:
             "selected": self.selected,
             "selected_by": None if self.selected_by is None else self.selected_by.value,
             "displaced": self.displaced,
+            "not_ranked_reason": (
+                None if self.not_ranked_reason is None else self.not_ranked_reason.value
+            ),
             "combined": self.combined,
             "components": dict(self.components),
             "raw": self.raw.to_dict(),
@@ -213,7 +223,8 @@ class ScoredInstrument:
 class MarketSummary:
     """One market's part of a screen: its data date and how many were screened, were
     eligible, were selected, were selected only to meet the minimum, and were displaced
-    from the plain top N by another market's minimum."""
+    from the plain top N by another market's minimum. ``thin``: fewer than
+    ``min_eligible_per_market`` were eligible, so none was ranked or selected."""
 
     as_of: date
     universe: int
@@ -221,6 +232,7 @@ class MarketSummary:
     selected: int
     by_minimum: int
     displaced: int
+    thin: bool
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -230,6 +242,7 @@ class MarketSummary:
             "selected": self.selected,
             "by_minimum": self.by_minimum,
             "displaced": self.displaced,
+            "thin": self.thin,
         }
 
 
@@ -239,13 +252,16 @@ class ScreenResult:
     config_hash: str
     universe_size: int
     top_n: int
-    scored: tuple[ScoredInstrument, ...]  # every eligible instrument, best first
+    # Every eligible instrument: the ranked ones in rank order, then those of thin
+    # markets by combined score and symbol.
+    scored: tuple[ScoredInstrument, ...]
     excluded: tuple[Exclusion, ...]  # sorted by symbol
     weights: dict[str, float] = field(default_factory=dict)
     # The canonical config (ScreenerConfig.canonical()), so the decision can be rebuilt
     # from the log: hashing it gives config_hash.
     config: dict[str, Any] = field(default_factory=dict)
     min_per_market: int = field(kw_only=True)
+    min_eligible_per_market: int = field(kw_only=True)
     # London and every other market in the universe, by code.
     markets: dict[str, MarketSummary] = field(kw_only=True)
 
@@ -262,6 +278,7 @@ class ScreenResult:
             "excluded_count": len(self.excluded),
             "top_n": self.top_n,
             "min_per_market": self.min_per_market,
+            "min_eligible_per_market": self.min_eligible_per_market,
             "markets": {m: summary.to_dict() for m, summary in self.markets.items()},
             "weights": dict(self.weights),
             "scored": [s.to_dict() for s in self.scored],

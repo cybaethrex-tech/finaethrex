@@ -8,6 +8,7 @@ percentiles within each market, over that market's eligible instruments only.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -40,16 +41,23 @@ def percentiles(keys: Mapping[str, Any], *, higher_is_better: bool) -> dict[str,
 
 @dataclass(frozen=True)
 class Placement:
-    rank: int  # 1-based, by (-combined, symbol) across every market
-    market_rank: int  # the same order, within the instrument's own market
+    rank: int | None  # 1-based, by (-combined, symbol) across the ranked markets
+    market_rank: int | None  # the same order, within the instrument's own market
     selected_by: SelectedBy | None  # None: not selected
     displaced: bool  # in the plain top N, but not selected
+    thin: bool  # its market had too few eligible: not ranked (rank None), not selected
 
 
 def select(
-    entries: Mapping[str, tuple[str, float]], top_n: int, min_per_market: int
+    entries: Mapping[str, tuple[str, float]],
+    top_n: int,
+    min_per_market: int,
+    min_eligible: int,
 ) -> dict[str, Placement]:
     """Place each symbol, given its ``(market, combined score)``.
+
+    A market with fewer than ``min_eligible`` entries is thin: none of its symbols is
+    ranked or selected, and it reserves nothing. The rest are placed as follows.
 
     The order is (-score, symbol) everywhere: symbols are unique across markets, so it
     is total and does not depend on input order. Each market keeps its best
@@ -60,7 +68,14 @@ def select(
     """
     if min_per_market * len(MARKETS) > top_n:
         raise ValueError(f"min_per_market {min_per_market} times the markets exceeds top_n {top_n}")
-    order = sorted(entries, key=lambda s: (-entries[s][1], s))
+    counts = Counter(market for market, _ in entries.values())
+    thin = {market for market, n in counts.items() if n < min_eligible}
+    out = {
+        symbol: Placement(None, None, None, displaced=False, thin=True)
+        for symbol, (market, _) in entries.items()
+        if market in thin
+    }
+    order = sorted((s for s in entries if s not in out), key=lambda s: (-entries[s][1], s))
     market_rank: dict[str, int] = {}
     per_market: dict[str, int] = {}
     reserved: set[str] = set()
@@ -73,7 +88,6 @@ def select(
     fill = top_n - len(reserved)
     chosen = set(reserved) | set([s for s in order if s not in reserved][: max(fill, 0)])
     top = set(order[:top_n])
-    out = {}
     for i, symbol in enumerate(order):
         if symbol not in chosen:
             by = None
@@ -84,5 +98,6 @@ def select(
             market_rank=market_rank[symbol],
             selected_by=by,
             displaced=symbol in top and symbol not in chosen,
+            thin=False,
         )
     return out
