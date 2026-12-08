@@ -1,18 +1,58 @@
 # Design: autopilot
 
 Status: design only. Nothing here is built until the owner approves it.
-Written 2026-12-08 against `main` at `b93e657`.
+Written 2026-12-08 against `main` at `b93e657`, aligned with the broker design
+(`docs/design/broker.md`, PR #39) and the owner's decisions on it.
 
 Goal (owner's brief): an optional mode in which the platform enters and exits positions
 on its own, with no per-trade approval, inside limits a person sets in advance.
 
-This design depends on the broker design (`docs/design/broker.md`, written in parallel).
-Where it says "see broker design" it means one of the things that design must provide:
-the Broker interface and its practice implementation, idempotent submission with a
-client order id stored before sending, the order states (pending, accepted, partially
-filled, filled, rejected, cancelled), resting stop and take-profit orders at the broker,
-and reconciliation on start-up and on a schedule. Anything autopilot needs beyond that
-is listed in [What autopilot needs from the broker](#what-autopilot-needs-from-the-broker).
+## How this fits the broker design
+
+The broker design is cited as "broker §n". Autopilot takes these from it as given:
+
+* Only the **broker worker** (broker §4) holds the Trading 212 key and talks to the
+  broker. Autopilot never calls the broker. It writes decisions and approvals to the
+  store; the worker sends them through its normal send step (broker §6.2): fresh
+  reconciliation, send-time price check, send verdict, order row and `order_legs` row
+  committed before the request, then `place`.
+* Trading 212's place-order endpoints are "not idempotent" and take no client reference
+  (broker §3.1). Our client leg id stays in our store only. An unclear result is
+  `unknown`, never resent, and either matched by reconciliation or recorded `lost`
+  (broker §10.1).
+* At most one unfinished entry or exit leg per symbol (broker §6.2 step 1).
+* A price check before every entry (broker §6.5, `risk/price_check.py`
+  `check_entry_price`): a current quote from a named source (Yahoo through `yfinance`,
+  for the practice account only; about 20 minutes delayed for London), refused if it
+  is stale, more than `max_entry_price_move_pct` (proposed 2) from the reference price
+  in either direction, or at or below the stop. Each check is a `price_checks` row.
+* No bracket or one-cancels-other orders. A GTC stop is placed for each entry fill as it
+  arrives, as an additional stop for the newly filled quantity; a stop is never
+  cancelled and replaced to grow it. The target is placed once the entry order is
+  finished, resting at the broker if the demo check shows a stop and a limit sell can
+  both be pending on the same shares (broker decision 4, option A), otherwise watched by
+  the worker (option B). The worker keeps the total of pending stops never below the
+  shares held (broker §7.4). An exit cancels the resting legs first (broker §7.5).
+* One placing queue for stops, exits, targets and entries, in that priority, under
+  Trading 212's 1 request per 2 s limit on stop and limit orders; and only one entry
+  unfinished at a time, across all symbols (broker §6.2 step 1, §7.3).
+* Reconciliation every 300 s; sends refused if the last clean one is older than 120 s
+  (broker §9.1, decision 11). `BrokerAccountProvider` gives the gate real cash,
+  positions, start-of-day equity and `pnl_today` (broker §9.2).
+* One practice account, used only by the platform; an order placed by hand in the
+  Trading 212 app is a reconciliation mismatch and halts (broker decision 8, accepted).
+* `broker_halts` / `broker_halt_clears` (broker §9.4) are the one halt model. Autopilot
+  adds its own halts to the same tables (section 4).
+* Clock skew over 5 s halts sends (broker §10.6, decision 7).
+* Paper only, on the Trading 212 demo. Live is a later PR, blocked until the owner
+  confirms the API terms allow automated trading (broker decisions 2 and 12).
+* Orders execute only in the account's primary currency, and whether a GBP account can
+  buy US shares through the API is not confirmed (broker §3.1, §3.3 item 13). Until it is,
+  **autopilot covers London only**: the mandate's `markets` accepts only `LSE`.
+
+What autopilot needs that the broker design does not yet give is listed in
+[What autopilot needs from the broker](#what-autopilot-needs-from-the-broker). Each item
+is a change to the broker design.
 
 ## Contents
 
@@ -44,23 +84,24 @@ The design keeps every one of these and adds to them. Nothing below is loosened.
 | Sizing | `src/finaethrex/risk/sizing.py` `size_position()` | The only place a quantity is set. Whole shares. |
 | Proposer | `src/finaethrex/proposer/proposer.py`, `pricing.py` | Agreed "buy" with confidence ≥ `min_confidence` (0.6, `config/proposer.toml`) becomes a limit entry: limit = reference × 1.005 rounded up, stop = limit − 2 × ATR(14) rounded down, target = limit + 2 × (limit − stop) rounded down. Agreed "sell" on a held position becomes a full exit. Whole batch gated once. |
 | Analyst | `src/finaethrex/analyst/analyst.py` | Two independent calls per symbol. A verdict counts only if both are valid and agree; confidence is the lower of the two. Mode `new` gives buy/avoid, mode `review` hold/sell. A failed review flags the position for a human and is never auto-sold. |
-| Store | `src/finaethrex/store/migrations/0001`–`0010`, `store/store.py` | Append-only tables with triggers. `orders.approval_id` is `NOT NULL UNIQUE`; `orders_need_approval` requires an `approve` decision; `orders_send_verdict_passed` requires a PASS send verdict with a matching `order_hash`. `fills_close_within_entry` stops closing legs exceeding the entry. |
+| Store | `src/finaethrex/store/migrations/0001`–`0010`, `store/store.py` | Append-only tables with triggers. `orders.approval_id` is `NOT NULL UNIQUE`; `orders_need_approval` requires an `approve` decision; `orders_send_verdict_passed` requires a PASS send verdict with a matching `order_hash`. |
 | Approval expiry | migrations `0006_pipeline.sql`, `0007_proposal_expiry.sql` | A proposal from an analysis is approvable only while its run is the latest that succeeded. Rule and manual exits are exempt. |
 | Approve flow | `src/finaethrex/api/decisions.py` `approve()` | Re-runs the gate behind every approved-but-unsent order, stores the verdict, approves only on a fresh PASS. Exits are always re-checked. |
-| Account | `src/finaethrex/account.py` `SnapshotAccountProvider` | Latest snapshot; `pnl_today` is taken as 0. The broker supplies a live provider later. |
+| Account | `src/finaethrex/account.py` `SnapshotAccountProvider` | Latest snapshot; `pnl_today` taken as 0. Replaced by `BrokerAccountProvider` once the broker is connected (broker §9.2). |
 | Trading mode | `src/finaethrex/trading_mode.py`, `config/trading.toml` | Live only if `live_trading = true` in the file AND `LIVE_TRADING_ENABLED=true` (exactly) in the environment. `Store(allow_live=...)` refuses live orders otherwise (`store.py` `add_order`). |
 | Login | `src/finaethrex/api/security.py`, `api/login_account.py` | Session, CSRF, same-origin check; username, scrypt password and TOTP code. |
-| Broker | `src/finaethrex/broker/__init__.py` | Empty. See broker design. |
+| Broker | `src/finaethrex/broker/__init__.py` | Empty today. Broker PRs B0–B6 (broker §17) add the worker and migration `0011_broker.sql` (`order_legs`, `leg_broker_ids`, `leg_events`, `reconciliations`, `broker_halts`, `broker_halt_clears`), and `0012_approval_lapses.sql` (broker decision 13). |
 
 Two facts shape the design:
 
 * The `orders` table cannot hold an order without an approval row. Rather than rebuild
   that table (SQLite cannot drop a `NOT NULL`), autopilot writes its own kind of
-  approval row, marked `actor = 'autopilot'`, which the database only accepts when it
+  approval row, marked `actor = 'autopilot'`, which the database accepts only when it
   points at an autopilot decision record and, for an entry, a valid mandate. A human
-  approval stays `actor = 'user'`. Section 2 gives the triggers.
-* `SnapshotAccountProvider` cannot see today's P&L. Autopilot never runs on it: every
-  stage past shadow needs the broker's live account provider (see broker design).
+  approval stays `actor = 'user'`. The worker then sends it like any approval. Section
+  2.5 gives the triggers.
+* An autopilot approval that the worker does not send by the end of its market day
+  lapses, like any other (`approval_lapses`, broker decision 13).
 
 ## 1. The mandate
 
@@ -79,8 +120,8 @@ also be revoked (a row in `mandate_revocations`). Nothing is ever updated or del
 | `signed_at` | UTC timestamp | When it was signed. |
 | `expires_at` | UTC timestamp | After this, no automatic entry. |
 | `capital` | decimal, base currency (GBP) | Capital allocated to autopilot (the "sleeve"). |
-| `markets` | JSON array, subset of `["LSE","US"]` | Markets allowed (keys of `markets.MARKETS`). |
-| `instruments` | JSON array, subset of `["equity"]` | Instruments allowed. Only `equity` is accepted: the gate has no option model. |
+| `markets` | JSON array | Markets allowed. Only `["LSE"]` until US trading through a GBP account is confirmed. |
+| `instruments` | JSON array, subset of `["equity"]` | Only `equity`: the gate has no option model. |
 | `max_positions` | integer | Most autopilot positions open at once. |
 | `max_loss_per_trade_pct` | decimal | Loss at the stop for one trade, % of `capital`. |
 | `max_loss_day_pct` | decimal | Loss in one market day, % of sleeve equity at the start of the day. |
@@ -89,9 +130,9 @@ also be revoked (a row in `mandate_revocations`). Nothing is ever updated or del
 | `max_trades_day` | integer | Most automatic entries sent in one market day. |
 | `max_trades_week` | integer | Most automatic entries sent in one market week. |
 | `min_confidence` | decimal 0–1 | Agreed confidence must be strictly above this. |
-| `price_band_pct` | decimal | How far the quote at send time may be from the reference price. |
-| `max_fill_slippage_pct` | decimal | Fill this far from the expected price trips a breaker (4.8). |
-| `max_losing_streak` | integer | N losing trades in a row trips a breaker (4.4). |
+| `price_band_pct` | decimal | Tolerance for the broker's send-time price check on autopilot entries (2.2 E8). |
+| `max_fill_slippage_pct` | decimal | A fill this far from its expected price trips a breaker (4, `FILL_SLIPPAGE`). |
+| `max_losing_streak` | integer | N losing trades in a row trips a breaker. |
 | `trail_activation_r`, `trail_atr_multiple` | decimal | Trailing stop (3.3). |
 | `time_stop_days`, `time_stop_min_r` | integer, decimal | Time stop (3.4). |
 | `benchmark_symbol` | text | The index fund the paper record is measured against (6.4). |
@@ -106,15 +147,15 @@ same way the gate's `placed_today` and `placed_this_week` do.
 ### 1.2 Hard ceilings in code
 
 Every limit has a hard bound in a new `src/finaethrex/risk/mandate.py`
-(`MANDATE_BOUNDS`), in the same style as `risk/config.py` `HARD_BOUNDS`. The same
-numbers are repeated as `CHECK` constraints on the `mandates` table, and a test checks
-that a value one step past each bound is refused by both. A mandate outside the bounds
-cannot be signed, and one already stored that falls outside them (because a bound was
-tightened later) is treated as invalid.
+(`MANDATE_BOUNDS`), in the style of `risk/config.py` `HARD_BOUNDS`. The same numbers are
+repeated as `CHECK` constraints on `mandates`, and a test checks that a value one step
+past each bound is refused by both. A mandate outside the bounds cannot be signed, and
+one already stored that falls outside them (because a bound was tightened later) is
+invalid.
 
 | Field | Suggested first value | Hard bound in code | Also must be |
 |---|---|---|---|
-| `capital` | £2,000 (paper) | > 0 and ≤ 50% of account equity at signing; live: ≤ `MAX_LIVE_CAPITAL` (decision 4, suggest £1,000) | — |
+| `capital` | £2,000 (paper) | > 0 and ≤ 50% of account equity at signing; live: ≤ `MAX_LIVE_CAPITAL` (decision 4) | — |
 | `max_positions` | 3 | 1–5 | ≤ `max_open_positions` |
 | `max_loss_per_trade_pct` | 1.0 | > 0, ≤ 1.5 | loss in GBP ≤ the gate's per-trade loss in GBP |
 | `max_loss_day_pct` | 2 | > 0, ≤ 3 | — |
@@ -123,7 +164,7 @@ tightened later) is treated as invalid.
 | `max_trades_day` | 2 | 1–3 | ≤ `max_trades_week` |
 | `max_trades_week` | 3 | 1–5 | ≤ `max_new_trades_per_week` |
 | `min_confidence` | 0.75 | ≥ 0.70, ≤ 0.95 | ≥ proposer `min_confidence` + 0.10 |
-| `price_band_pct` | 1.0 | > 0, ≤ 2.0 | ≤ proposer `max_entry_slippage_pct` × 4 |
+| `price_band_pct` | 1.0 | > 0, ≤ 2.0 | ≤ `max_entry_price_move_pct` (broker §6.5) |
 | `max_fill_slippage_pct` | 0.5 | > 0, ≤ 2.0 | — |
 | `max_losing_streak` | 3 | 1–5 | — |
 | `trail_activation_r` | 1.0 | 0.5–3 | — |
@@ -133,20 +174,20 @@ tightened later) is treated as invalid.
 | `expires_at − signed_at` | 30 days | > 0, ≤ 90 days | — |
 
 The "also must be" column is checked at signing and again at every use, against the
-risk limits and proposer config in force at that moment. If the owner tightens
+limits and configs in force at that moment. If the owner tightens
 `config/risk_limits.toml` below a mandate's limit, the mandate becomes invalid until
-re-signed; it is never silently applied at the looser value.
+re-signed; it is never applied at the looser value.
 
 ### 1.3 Signing
 
 * Done on a dashboard page, `/autopilot/mandate` (decision 2 offers a CLI instead). The
   form shows each field with its bound and the previous version beside it.
-* Signing needs a logged-in session (as now) plus, in the same form, the password and a
-  fresh TOTP code (`login_account.Account.check`): a step-up, so a stolen session
-  cookie cannot sign. A code used to sign cannot be reused (the existing one-use rule).
+* Signing needs a logged-in session plus, in the same form, the password and a fresh
+  TOTP code (`login_account.Account.check`): a step-up, so a stolen session cookie
+  cannot sign. A code cannot be reused (the existing one-use rule).
 * The server computes `mandate_hash` and `signature` and writes the row in one
   transaction. `signed_by` comes from the session, never the form.
-* Revoking needs only the session and a reason (making things safer must be easy).
+* Revoking needs only the session and a reason: making things safer must be easy.
 
 ### 1.4 Valid mandate
 
@@ -159,50 +200,56 @@ mandate or the reasons there is none. A mandate is valid at `now` when all hold:
 4. Its `signature` verifies with `FINAETHREX_MANDATE_KEY`, and `mandate_hash` matches
    its fields. (SQLite has no SHA-256, so the database cannot check this; code does.)
 5. Every field is inside `MANDATE_BOUNDS` and the "also must be" column today.
-6. The drawdown floor has never been reached under it (4.3). A floor breach ends the
-   mandate for good; a new version must be signed.
+6. The drawdown floor has never been reached under it (section 4). A floor breach ends
+   the mandate for good; a new version must be signed.
 
 No valid mandate, or an expired one, means no automatic entry. Exits continue under the
 last mandate that was valid (section 3).
 
-What the signature does and does not protect: it stops a row written into the database
-by any route other than the signing code (a bug, a restored backup, someone with the
-file but not the environment). It does not stop someone who controls both the server's
-environment and the database. That is the same trust boundary as the live keys.
+What the signature protects: a row written into the database by any route other than
+the signing code (a bug, a restored backup, someone with the file but not the
+environment). It does not stop someone who controls both the server's environment and
+the database. That is the same trust boundary as the live keys.
 
 ## 2. Entries
 
 ### 2.1 When autopilot looks
 
 A scheduled job, `python -m finaethrex.autopilot tick`, runs every minute (a systemd
-timer, like the existing service in `docs/deploy-demo.md`). Overlapping ticks are
-refused by an exclusive file lock. Entries are only considered inside an entry window
-per market, in that market's zone: LSE 08:15–16:00 `Europe/London`, US 09:45–15:45
-`America/New_York`, on trading days of the screener's calendar
-(`screener/calendar.py`). The first and last minutes are left out to avoid the opening
-and closing auctions.
+timer, like the service in `docs/deploy-demo.md`). It holds no broker key and reads
+broker state only from the store (the reconciliation snapshots, legs and fills the
+worker writes). Overlapping ticks are refused by an exclusive file lock. Entries are
+considered only inside an entry window, on trading days of the screener's calendar
+(`screener/calendar.py`): LSE 08:30–16:00 `Europe/London`, leaving out the opening and
+closing auctions. (With a London quote about 20 minutes delayed, the broker's price
+check refuses any entry in roughly the first 20 minutes anyway, broker §6.5.) (US 09:45–15:45 `America/New_York` once US trading is confirmed.)
+The worker's own rule that entries are sent only in the symbol's regular session (broker
+decision 6) also applies.
 
 ### 2.2 The entry rule
 
-An entry proposal P is sent automatically only if every one of these holds, checked in
-this order, each result written to the decision record:
+An entry proposal P is sent automatically only if every one of these holds, each result
+written to the decision record. E1–E7 and E9–E10 are checked by the tick before it
+writes an approval; E8 and E11 by the worker at send.
 
 | # | Check | Exact rule |
 |---|---|---|
 | E1 | Stage | Effective stage (6.1) is `paper` or `live`. In `shadow` the decision is recorded with action `record_only` and nothing else happens. |
-| E2 | No halt, no kill | No uncleared row in `autopilot_halts`, and the kill file (5.1) does not exist. |
+| E2 | No halt | No uncleared row in `broker_halts`, whatever its source (section 4). |
 | E3 | Valid mandate | 1.4 holds at `now`. |
-| E4 | Current proposal | P is `source = 'analysis'`, `intent = 'entry'`, from the latest run that succeeded (`store.latest_succeeded_run_id()`), not yet decided, and its latest stored verdict is a PASS. |
+| E4 | Current proposal | P is `source = 'analysis'`, `intent = 'entry'`, from the latest run that succeeded (`store.latest_succeeded_run_id()`), not yet decided, its latest stored verdict is a PASS, and its symbol has no unfinished leg. |
 | E5 | Both analyst calls agree | P's analysis row is `kind = 'outcome'`, `outcome = 'agreed'`, `verdict = 'buy'` (already required by trigger `proposals_need_an_agreed_verdict`, checked again). |
 | E6 | Confidence | The outcome's `confidence` (the lower of the two calls) is strictly greater than the mandate's `min_confidence`. |
 | E7 | Reference not stale | P's `reference_date` is no more than proposer `max_reference_age_trading_days` (2) trading days before today. |
-| E8 | Price band | A broker quote for the symbol, at most 60 s old by the broker's own timestamp: `abs(quote − reference_price) / reference_price × 100 ≤ price_band_pct`, and `quote ≤ entry_price` (the limit). No quote, or an old one, fails. |
+| E8 | Price band, at send | The broker's price check (broker §6.5, `check_entry_price`): a quote from the current session, no older than `max_quote_age_seconds`, refused if it differs from P's `reference_price` by more than the tolerance in either direction, or is at or below the stop. For an autopilot entry the tolerance is the mandate's `price_band_pct`, which is never wider than `max_entry_price_move_pct`. One mechanism, not a second check of our own; its `price_checks` row is linked from the decision. |
 | E9 | Fits the mandate | `risk.mandate.check_entry(order, mandate, book, now)` returns no reasons (2.3). |
-| E10 | Fresh gate PASS | The gate is re-run exactly as `api/decisions.py` `_gate()` does: behind every approved-but-unsent order, against the broker's live account state, at `now`. The verdict is stored. It must be a PASS. |
-| E11 | Send-time PASS | Immediately before sending, the broker module re-runs the gate and uses `Verdict.permits()` as for any order (see broker design). |
+| E10 | Fresh gate PASS | The gate re-run exactly as `api/decisions.py` `_gate()` does, behind every approved-but-unsent order, against `BrokerAccountProvider` at `now`. The verdict is stored and must be a PASS. |
+| E11 | Send verdict | The worker's own gate run and `Verdict.permits()` at send (broker §6.2 steps 4–5), as for every order. |
 
-If any check fails, the decision is recorded with action `skip` and every failed check's
-reason, and P stays undecided: the user can still approve it by hand.
+If E1–E7 or E9–E10 fail, the decision is recorded with action `skip` and every reason,
+and P stays undecided: the user can still approve it by hand. If E8 or E11 fails at
+the worker, the worker records the refusal as for any order and the approval lapses at
+the end of the day (`approval_lapses`); the decision record links to it.
 
 The gate is never bypassed or loosened. E10 and E11 are the same gate with the same
 limits as a manual approval. The mandate only adds checks.
@@ -210,25 +257,25 @@ limits as a manual approval. The mandate only adds checks.
 ### 2.3 Fitting the mandate
 
 The autopilot "book" is every position whose entry order has an `actor = 'autopilot'`
-approval. Values are in GBP, valued as `risk/fx.py` values them (`value_min` for what
-is held, `paid_max` for what an entry costs). `check_entry` returns a reason for each
-of these that fails:
+approval. Values are in GBP, valued as `risk/fx.py` values them. `check_entry` returns a
+reason for each of these that fails:
 
 * Market of the symbol is in `markets`; instrument is in `instruments`.
-* Symbol is not held at all (by autopilot or by hand). See decision 7.
+* Symbol is not held at all, by autopilot or through a user approval (decision 7).
 * `open autopilot positions + 1 ≤ max_positions`.
 * `cost of open autopilot positions at entry + paid_max(entry) × qty ≤ capital`.
 * `risk = risk_per_share(entry, stop) × qty ≤ capital × max_loss_per_trade_pct / 100`.
 * Automatic entries sent today + 1 ≤ `max_trades_day`; this week + 1 ≤ `max_trades_week`.
-* Day budget: `loss today + open risk of today's automatic entries + risk ≤ SOD sleeve equity × max_loss_day_pct / 100`.
-  "Loss today" is realised plus unrealised loss of the book since the start of the day
-  (0 if it made money). The same form as the gate's `DAILY_LOSS`.
+* Day budget: `loss today + open risk of today's automatic entries + risk ≤ SOD sleeve equity × max_loss_day_pct / 100`,
+  where "loss today" is realised plus unrealised loss of the book since the start of the
+  day (0 if it made money). The same form as the gate's `DAILY_LOSS`.
 * Week budget: the same with the week's figures and `max_loss_week_pct`.
-* Floor: `sleeve equity − open risk of every autopilot position at its current stop − risk ≥ floor`.
-  So if every stop is hit at its price, the floor still holds; only a gap can take the
-  book through it (8.5).
+* Floor: `sleeve equity − open risk of every autopilot position at its current stops − risk ≥ floor`.
+  If every stop is hit at its price the floor still holds; only a gap can cross it (8.5).
 
-Sleeve equity = `capital + realised P&L of closed autopilot trades (after fees) + unrealised P&L of open autopilot positions at the broker's price`.
+Sleeve equity = `capital + realised P&L of closed autopilot trades (after recorded fees and taxes) + unrealised P&L of open autopilot positions`,
+marked at the prices in the latest clean reconciliation snapshot (at most 300 s old,
+broker §9.1).
 
 ### 2.4 Sizing
 
@@ -237,26 +284,26 @@ The proposer sizes entries against the whole account. The mandate is stricter, s
 mandate's per-trade loss and capital left in GBP. With caps, the result is
 `min(result without caps, most shares whose risk fits the cap, most shares whose cost fits the capital left)`.
 Caps can only make the number smaller; a property test checks that. The proposer passes
-caps when a mandate is valid at its run's time, so every proposal is already sized to
-fit; a manual approval of such a proposal is a smaller trade, never a larger one.
-Sizing stays in the risk module; the LLM never sees or sets it.
+caps when a mandate is valid at its run's time, so a manual approval of such a proposal
+is a smaller trade, never a larger one. The LLM never sees or sets size.
 
 ### 2.5 The database guarantee
 
-New migration (number set when written; after the broker's own migrations):
+New migration, numbered after the broker's (`0013` if `0012_approval_lapses.sql` is
+built):
 
 ```sql
--- autopilot_decisions: every automatic decision, entry or exit, sent or not.
+-- autopilot_decisions: every automatic decision, entry, exit or stop move, sent or not.
 CREATE TABLE autopilot_decisions (
     id               INTEGER PRIMARY KEY,
     mandate_id       INTEGER NOT NULL REFERENCES mandates (id),
     proposal_id      INTEGER NOT NULL REFERENCES proposals (id),
     risk_verdict_id  INTEGER,                  -- E10's verdict; NULL when skipped before it
     stage            TEXT NOT NULL CHECK (stage IN ('shadow', 'paper', 'live')),
-    kind             TEXT NOT NULL CHECK (kind IN ('entry', 'exit')),
+    kind             TEXT NOT NULL CHECK (kind IN ('entry', 'exit', 'stop_move')),
     action           TEXT NOT NULL CHECK (action IN ('send', 'skip', 'record_only')),
     exit_rule        TEXT CHECK (exit_rule IS NULL OR exit_rule IN
-                         ('review_sell', 'time_stop', 'forced', 'surplus', 'close_all')),
+                         ('review_sell', 'time_stop', 'forced', 'close_all', 'unprotected')),
     inputs_json      TEXT NOT NULL CHECK (json_valid(inputs_json)),   -- every check, value and limit
     reasons_json     TEXT NOT NULL CHECK (json_valid(reasons_json) AND json_type(reasons_json) = 'array'),
     created_at       TEXT NOT NULL,            -- same GLOB as every timestamp
@@ -282,202 +329,251 @@ Triggers (each with its own message, in the style of `0001_initial.sql`):
    `kind` equal to the proposal's `intent`, and `created_at ≤ NEW.created_at`.
 3. `approvals_autopilot_entry_mandate_valid`: for an entry, at `NEW.created_at` the
    decision's mandate is the highest version signed by then, `signed_at ≤ t < expires_at`,
-   not revoked by then, its `stage` is not `shadow`, and there is no uncleared halt.
+   not revoked by then, its `stage` is not `shadow`, and no `broker_halts` row (any
+   source) is without a `broker_halt_clears` row.
 4. `approvals_autopilot_exit_has_mandate`: for an exit, the mandate exists. Nothing
    else: an exit is never blocked by an expired or revoked mandate, or by a halt.
 5. `orders_autopilot_entry_mandate_valid_at_send`: when the approval is an autopilot
-   entry, rule 3 again at `NEW.sent_at`, so a halt or revocation between approval and
-   send stops the order.
+   entry, rule 3 again at `NEW.sent_at`. The worker writes the order row in the same
+   transaction as the send verdict, just before the request (broker §6.2 step 5), so a
+   halt, kill or revocation between approval and send stops the order here.
 6. `orders_autopilot_live_needs_live_mandate`: an order with `mode = 'live'` whose
    approval is an autopilot one needs a mandate with `stage = 'live'` and a decision
    with `stage = 'live'`.
-7. Append-only triggers on `mandates`, `mandate_revocations`, `autopilot_decisions`,
-   `autopilot_halts`, `autopilot_halt_clears`.
+7. Append-only triggers on `mandates`, `mandate_revocations`, `autopilot_decisions`.
 
-Together with the existing `orders_need_approval`, `orders_send_verdict_passed` and
+With the existing `orders_need_approval`, `orders_send_verdict_passed` and
 `approvals_approve_needs_pass`, the database then refuses any order that has neither a
 user approval nor an autopilot approval backed by a decision record, a PASS verdict and
 (for an entry) a valid, unhalted, non-shadow mandate.
 
 What the database cannot tell: whether an `actor = 'user'` row was written by a person.
 That stays a code rule: only `api/decisions.py` `approve()` (behind session and CSRF)
-calls `Store.add_approval`, and autopilot calls only a new
+calls `Store.add_approval`; autopilot calls only a new
 `Store.add_autopilot_approval(decision_id, ...)`. An import-boundary test
 (`tests/test_import_boundaries.py`) checks the autopilot package never imports
-`finaethrex.api` and never calls `add_approval`.
+`finaethrex.api` or the broker client, and never calls `add_approval`.
 
 ## 3. Exits
 
 Exits are never blocked: not by a halt, the kill switch, an expired or revoked mandate,
-or a mandate limit. Every exit still passes the risk gate, which never blocks a valid
-exit of a held position (it blocks exits only when the account itself is structurally
-invalid, `gate.py` `_InvalidAccount`; then autopilot raises a critical alert and the
-resting stop at the broker is still in place). Each exit made by autopilot is a
-`source = 'rule'` proposal with the rule as its reason (allowed today by
-`proposals.source`), or the analyst's own `source = 'analysis'` sell, plus an exit
-decision record and an autopilot approval.
+or a mandate limit. Every exit still passes the gate, which never blocks a valid exit of
+a held position (it blocks exits only when the account itself is structurally invalid,
+`gate.py` `_InvalidAccount`; then autopilot raises a critical alert, and the resting
+stops are still at the broker). The worker sends approved exits even while a halt is
+open, cancelling the symbol's resting legs first (broker §7.5, §9.4). Exits are never
+price-checked (broker §6.5).
 
-At most one exit per position is pending at a time (`api/queries.py` `pending_exit`).
-When two rules fire together, the first in this order wins: forced (3.6), review sell
-(3.5), time stop (3.4), trailing stop raise (3.3).
+Each autopilot exit is a `source = 'rule'` proposal with the rule as its reason (already
+allowed by `proposals.source`), or the analyst's own `source = 'analysis'` sell, plus an
+exit decision record and an autopilot approval. At most one exit per position is pending
+(`api/queries.py` `pending_exit`, and broker §6.2's one unfinished leg per symbol). When
+two rules fire together the first of these wins: forced (3.6), review sell (3.5), time
+stop (3.4), stop move (3.3).
 
 ### 3.1 Notation
 
-For a position: `F` = average entry fill price; `S0` = initial stop (the proposal's
-stop); `R = F − S0` (risk per share at fill); `ATR` = 14-day ATR as
-`proposer/bars.py` `average_true_range` computes it, on daily bars up to the day being
-evaluated; `H` = highest daily close since the entry fill day, inclusive; `S` = the
-stop resting at the broker now. All prices in the share's own currency, rounded to the
-proposer's `price_precision`.
+For a position: `F` = average entry fill price; `S0` = the proposal's stop; `R = F − S0`;
+`ATR` = 14-day ATR as `proposer/bars.py` `average_true_range` computes it, on daily bars
+up to the day evaluated; `H` = highest daily close since the entry fill day, inclusive;
+`S` = the stop resting at the broker now. Prices in the share's own currency, rounded to
+the proposer's `price_precision`.
 
 ### 3.2 Resting stop and target
 
-When an entry fills (wholly or partly), autopilot places at the broker, for the filled
-quantity, a resting stop at `S0` and a resting take-profit at the proposal's target,
-linked so that one filling cancels the other (see broker design for how, and what
-happens where the broker cannot link them). They work when our system is down. Rules:
+The worker places them, not autopilot (broker §7.1, §7.2, owner's decisions): a GTC stop
+at `S0` for each entry fill as it arrives, and the target once the entry order is
+finished (option A resting at the broker, or option B watched by the worker), kept
+consistent by the worker as stops and target fill (broker §7.4). While the worker and
+Trading 212 are up, a newly filled share waits about 4 seconds for its stop (broker
+§7.3). A position can have several stop legs, one per fill, until autopilot
+consolidates them (3.3). If an entry fills at or below its stop, the worker's own rule
+applies (broker §6.5: the stop sells at once, `filled_through_stop`, broker halt).
 
-* Placed within 60 s of the fill event; retried every 15 s.
-* If not confirmed at the broker within 5 minutes of the fill, autopilot exits the
-  position at market (a forced exit, 3.6) and raises `BROKER_ERROR`. An unprotected
-  position is not kept.
-* As more of a partial fill arrives, the resting quantities are raised to match
-  (8.3). They are never larger than the held quantity.
-* Reconciliation (see broker design) checks every minute in market hours that each
-  autopilot position has both orders for its full quantity; a missing one is replaced.
+**Unprotected rule** (a backstop to broker §7.3's 4-second bound, for when something
+goes wrong). For autopilot positions, measured from each entry fill's
+`filled_at` to the `accepted` event of the stop leg covering it (`leg_events`): if more
+than 5 minutes pass within the market's regular hours, autopilot approves a market exit
+of the uncovered quantity (exit rule `unprotected`). A rejected stop already raises a
+broker halt (broker §10.4); for an autopilot position autopilot also exits it at once
+rather than wait for a person. Both need the worker running. If the worker is down
+nothing can be sent or placed; on start it places missing stops before anything else
+(broker §9.3), and the 5 minutes count from then.
 
-### 3.3 Trailing stop
+### 3.3 Consolidating and moving the stop
 
-Evaluated once per trading day, after the market's close, on that day's bar:
+Stops trigger only "during regular trading hours" (broker §3.1). So every change to an
+autopilot position's stops is made **outside regular hours**, when no stop could have
+triggered anyway, and only through cancel-then-place (`REPLACING`/`REPLACED` are not
+used, broker §8.2).
 
-```
-active   = H ≥ F + trail_activation_r × R
-candidate = round_down(H − trail_atr_multiple × ATR)
-raise if  active
-      and candidate ≥ S + 0.1 × ATR                (no churn on tiny moves)
-      and candidate ≤ last_close × (1 − 0.005)     (never at or above the market)
-      and the day's bar is not suspect (8.7)
-new S = candidate
-```
+* **Consolidate.** After the entry order is finished, at the next stop-change slot,
+  the per-fill stops are replaced by one stop for the whole position at the same price
+  `S0` (decision 9: the alternative is to keep and move each per-fill stop).
+* **Trail.** Evaluated after each close on that day's bar:
 
-The stop only ever rises. The raise is done by replacing the resting stop (see
-"What autopilot needs from the broker"); the old stop stays until the new one is
-confirmed. A raise is not an order that adds risk, so it does not go through the gate;
-instead a pure function `risk.exits.check_stop_change(side, old, new, last_close)`
-allows only a move that reduces risk (up for a long) and below the market, and every
-raise is logged as a decision with its inputs. The take-profit is left where it is
-(decision 9).
+  ```
+  active    = H ≥ F + trail_activation_r × R
+  candidate = round_down(H − trail_atr_multiple × ATR)
+  move if     active
+          and candidate ≥ S + 0.1 × ATR              (minimum step: no churn)
+          and candidate ≤ last_close × (1 − 0.005)   (never at or above the market)
+          and the day's bar is not suspect (8.7)
+  new S = candidate
+  ```
 
-With the suggested values (activation 1R, 2.5 × ATR) and the proposer's stop of
-2 × ATR, the trail starts roughly when the price has gained 2 ATR, at about half an ATR
-below the entry, and rises from there.
+  The stop only rises. At most one move per position per day. With the suggested values
+  and the proposer's 2 × ATR stop, the trail starts when the price has gained about 2
+  ATR, at about half an ATR below the entry.
+
+* **Stop-change slot.** LSE: 17:00–07:30 `Europe/London` on the evening after the close
+  (and before the next open). Procedure, per position: request cancel of each existing
+  stop leg (cancel: 50 / min); wait until the worker records each as `cancelled` (polls
+  the order at 1 / s), or `filled`, in which case stop and re-read the position; then
+  place one stop for the held quantity at the new price (stop placement: 1 request per
+  2 s, broker §3.2). With at most 5 positions that is at most 5 placements, 10 s apart
+  as a margin: under a minute in all. The window without a stop is the seconds between
+  the cancel and the new stop's acceptance, and it falls outside regular hours, when
+  the old stop could not have fired. Stop-change requests go into the worker's queue
+  at stop priority (broker §7.3); entries are sent only in the session, so nothing
+  competes with them in the slot. This briefly breaks broker §7.4's rule that pending
+  stops never total less than the shares held; the broker change (gap 2) allows that
+  only inside the slot and only for a recorded stop change. Consolidation also keeps
+  a position well under the broker's `max_stops_per_position` (10, broker §7.3) and
+  the 50 pending orders per ticker. A target resting under option A is not touched.
+  Whether Trading 212 accepts cancels and GTC stop
+  placements outside regular hours is **not confirmed**: it must be added to the B0
+  demo checks. If it does not, the change is made in the first minutes after the open,
+  and the window (one poll cycle, normally under 5 s) is in market hours: say so on the
+  dashboard and count it in F5 (6.3).
+* **Checks.** A pure function `risk.exits.check_stop_change(side, old, new, last_close)`
+  allows only a move that keeps or reduces risk (same price or up, for a long) and stays
+  below the market. The new stop leg's price may then differ from the proposal's stop;
+  this needs a broker design change (gap 2). Every move or consolidation is a decision
+  record of kind `stop_move` with its inputs.
+* **Failure.** If the new stop is not accepted 15 minutes before the open, a critical
+  alert; if still none at the open, the unprotected rule (3.2) exits the position.
+
+The target stays where it is (decision 10). The stop and target are never changed for a
+position bought through a user approval.
 
 ### 3.4 Time stop
 
-Evaluated after each close: if the position has been held for at least
-`time_stop_days` trading days (counted on the market's calendar from the fill day,
-which is day 0) and `last_close < F + time_stop_min_r × R`, it is exited at market at
-the next session's open window. A trade that has gone nowhere in four weeks frees its
-capital.
+After each close: if the position has been held at least `time_stop_days` trading days
+(on the market's calendar, fill day = day 0) and `last_close < F + time_stop_min_r × R`,
+it is exited at market in the next entry window (exit rule `time_stop`).
 
 ### 3.5 Weekly review returning sell
 
-The weekly run already reviews every held position (`analyses.mode = 'review'`). An
+The weekly run already reviews every held position (`analyses.mode = 'review'`), and an
 agreed "sell" already becomes an exit proposal (`proposer.py` step 2). Autopilot
-approves and sends it at the next entry window (exit rule `review_sell`), cancelling the
-resting stop and target first (see broker design). A review that fails or disagrees
-does not sell (the analyst's fail-closed rule stays): the position keeps its stops,
-the dashboard flags it, and breaker 4.6 halts entries.
+approves it in the next entry window (exit rule `review_sell`). A review that fails or
+disagrees does not sell (the analyst's fail-closed rule stays): the position keeps its
+stops, the dashboard flags it, and the `ANALYST` breaker halts entries.
 
 ### 3.6 Forced exit of everything
 
-All autopilot positions are exited at market, each through the gate, when:
-
-* the drawdown floor is reached (4.3), or
-* the owner confirms "close all" (5.2), or
-* reconciliation finds an autopilot position without a resting stop for 5 minutes (3.2,
-  that position only).
-
-The daily and weekly loss limits halt entries but do not force exits (decision 8):
-the positions keep their stops, and selling everything at a bad moment of one day
-locks the loss in. If the owner prefers, those two can be added to the list above.
+All autopilot positions are exited at market, each through the gate, when the drawdown
+floor is reached (section 4) or the owner confirms "close all" (5.2). The daily and
+weekly loss limits halt entries but do not force exits (decision 8): the positions keep
+their stops, and selling everything at a bad moment of one day locks the loss in.
 
 Expiry or revocation of the mandate stops entries only. Open positions keep running
-under 3.2–3.5 until they exit (decision 10).
+under 3.2–3.5 until they exit (decision 11).
 
 ## 4. Circuit breakers
 
-A breaker writes a row to `autopilot_halts` (`code`, `detail_json`, `raised_at`). While
-any halt is uncleared, no entry is sent (checked in code at E2 and in the database by
-triggers 3 and 5). Exits continue. Each halt sends an alert (7.2).
+There is one halt model: `broker_halts` and `broker_halt_clears` from broker §9.4, with
+two columns added (gap 1): `source` (`broker` or `autopilot`) and `code`.
 
-| # | Code | Trips when (checked every tick and after each fill) |
+* A **broker** halt stops every new entry, manual or automatic, as broker §9.4 says.
+* An **autopilot** halt stops automatic entries only. A user can still approve an entry
+  by hand, and the worker sends it.
+* Neither stops exits, stop placement or following open orders.
+* Both are cleared the same way, with the same form and table (below).
+
+The broker side owns everything about the broker connection; autopilot does not repeat
+those checks, it reacts to them (E2, trigger 3, trigger 5).
+
+| Owner | Code | Trips when |
 |---|---|---|
-| 4.1 | `DAILY_LOSS` | `SOD sleeve equity − sleeve equity ≥ SOD sleeve equity × max_loss_day_pct / 100`. |
-| 4.2 | `WEEKLY_LOSS` | The same against the start of the market week and `max_loss_week_pct`. |
-| 4.3 | `DRAWDOWN_FLOOR` | `sleeve equity ≤ floor`. Also forces exit of everything (3.6) and ends the mandate (1.4 rule 6). |
-| 4.4 | `LOSING_STREAK` | The last `max_losing_streak` closed autopilot trades each lost money after fees and costs. |
-| 4.5 | `STALE_DATA` | Any of: the latest pipeline run failed (`run_failures` row) after the latest success; the latest succeeded run's as_of is more than 2 trading days old on a trading day; a held autopilot position is marked stale (`Position.stale`); an FX rate the book needs is stale or missing (`risk/fx.py`); a suspect bar (8.7); no fresh broker quote for any held position for 15 minutes in market hours. |
-| 4.6 | `ANALYST` | Any of: the run failed at the analyst step; more than 20% of the run's subjects ended `failed`, `invalid_pack` or `budget_exhausted`; more than 40% of mode-`new` subjects ended `disagreed`; any held autopilot position's review was not agreed. |
-| 4.7 | `BROKER_ERROR` | An autopilot order rejected or timed out; an order in an unknown state after reconciliation; a reconciliation mismatch of positions, quantity or cash; a resting order that could not be placed or replaced. |
-| 4.8 | `FILL_SLIPPAGE` | An entry fill price differs from the E8 quote by more than `max_fill_slippage_pct`; or a stop fill is more than `max_fill_slippage_pct` below the stop (a gap, 8.5). |
-| 4.9 | `CLOCK` | The clock check fails (8.6). |
-| 4.10 | `ALERTS_DOWN` | An alert has been undelivered for 30 minutes (7.2). Trading without telling the owner is not allowed. |
-| 4.11 | `KILL_SWITCH` | The kill switch (5.1). |
-| 4.12 | `MANDATE_BREACH` | Reconciliation finds a mandate limit exceeded that the pre-trade checks should have stopped (more positions or capital than allowed). Excess is not sold automatically except the duplicate case in 8.2. |
+| broker | reconciliation mismatch | broker §9.2: positions, unknown pending order (including any order placed by hand in the app, broker decision 8), negative cash, a broker-side duplicate (broker §10.2), a split. |
+| broker | reconciliation failed | three times running (broker §9.4). |
+| broker | unexpected status | e.g. `REPLACING` (broker §8.2). |
+| broker | rejected stop | broker §10.4. Autopilot also exits the position (3.2). |
+| broker | clock skew | over 5 s (broker §10.6). Replaces the clock breaker in the first draft. |
+| broker | key refused | 401/403 (broker §10.5). |
+| broker | ambiguous unknown | two matches for an `unknown` leg (broker §10.1). |
+| broker | filled through stop | an entry filled at or below its stop (broker §6.5). |
+| broker | too many stops | a position reaches `max_stops_per_position` (broker §7.3). |
+| autopilot | `DAILY_LOSS` | `SOD sleeve equity − sleeve equity ≥ SOD sleeve equity × max_loss_day_pct / 100`. |
+| autopilot | `WEEKLY_LOSS` | The same against the start of the market week and `max_loss_week_pct`. |
+| autopilot | `DRAWDOWN_FLOOR` | `sleeve equity ≤ floor`. Also forces exit of everything (3.6) and ends the mandate. |
+| autopilot | `LOSING_STREAK` | The last `max_losing_streak` closed autopilot trades each lost money after recorded costs. |
+| autopilot | `STALE_DATA` | The latest pipeline run failed (`run_failures`) after the latest success; the latest succeeded run's as_of is more than 2 trading days old on a trading day; a held autopilot position is marked stale (`Position.stale`); an FX rate the book needs is stale or missing (`risk/fx.py`); a suspect bar (8.7). |
+| autopilot | `ANALYST` | The run failed at the analyst step; more than 20% of subjects ended `failed`, `invalid_pack` or `budget_exhausted`; more than 40% of mode-`new` subjects ended `disagreed`; any held autopilot position's review was not agreed (decision 12). |
+| autopilot | `ORDER_FAILED` | An autopilot entry or exit leg ended `rejected` or `lost`. (The broker halts on rejected stops, not on rejected entries.) |
+| autopilot | `FILL_SLIPPAGE` | An entry fill differs from the send-time check's price by more than `max_fill_slippage_pct`, or a stop fill is that far below its stop (a gap, 8.5). |
+| autopilot | `ALERTS_DOWN` | An alert undelivered for 30 minutes (7.2). |
+| autopilot | `KILL_SWITCH` | The kill switch (5.1). |
+| autopilot | `MANDATE_BREACH` | The book exceeds a mandate limit the pre-trade checks should have stopped (more positions or capital than allowed). |
 
-The 20% and 40% in 4.6 are a first guess (decision 11).
+Loss breakers are evaluated on each new clean reconciliation snapshot (at most every
+300 s, and before each send) and after each recorded fill. The tick checks the others
+every minute. Each halt sends an alert (7.2).
 
 ### Clearing a halt
 
-A halt needs a person to clear it, with a recorded reason. A clear is a row in
-`autopilot_halt_clears` (`halt_id` unique, `cleared_by`, `reason` non-empty after
-trimming, `cleared_at ≥ raised_at`). It is made from the dashboard (session, CSRF, the
-reason field) or by the command `python -m finaethrex.autopilot clear-halt ID --reason ...`
-(run by whoever has a shell on the server; `cleared_by` is then `cli:<unix user>`).
-Before writing the row, code re-checks the condition: a halt whose condition still holds
-(a loss limit still exceeded today, stale data still stale) is refused with the reason.
-`DRAWDOWN_FLOOR` cannot be cleared under the same mandate: a new mandate must be signed.
+A halt needs a person to clear it, with a recorded reason: a `broker_halt_clears` row
+(`halt_id`, `reason` non-empty after trimming, `cleared_at`, the signed-in user). From
+the dashboard (session, CSRF, reason field), or by the command
+`python -m finaethrex.autopilot clear-halt ID --reason ...` (then the user is
+`cli:<unix user>`). Before writing the row, code re-checks the condition: an autopilot
+halt whose condition still holds (a loss limit still exceeded today, data still stale)
+is refused with the reason; a broker halt still needs a clean reconciliation before
+sends resume (broker §9.4). `DRAWDOWN_FLOOR` cannot be cleared under the same mandate:
+a new mandate must be signed.
 
 ## 5. Kill switch
 
 ### 5.1 Stop all entries
 
 One button on the dashboard (`/autopilot`, "Stop autopilot") and one command
-(`python -m finaethrex.autopilot kill --reason "..."`). Each does, in this order:
+(`python -m finaethrex.autopilot kill --reason "..."`). Each:
 
-1. Writes the kill file, at the absolute path in `FINAETHREX_AUTOPILOT_KILL_FILE`
-   (autopilot refuses to start without it). Writing a file needs no database, data,
-   analyst or broker: it works when the pipeline is broken.
-2. Inserts a `KILL_SWITCH` halt row (if the database is reachable; if not, the file is
-   enough and the alert says so).
-3. Cancels every unfilled autopilot entry order at the broker (see broker design).
-   Resting stops and targets are left in place: they protect positions.
-4. Sends an alert.
+1. Writes a `KILL_SWITCH` halt (source `autopilot`) in `broker_halts`. From then the
+   tick writes no entry approvals and the database refuses an autopilot entry order
+   (trigger 5), at the worker's send transaction, whatever state the tick or the
+   pipeline is in.
+2. Records a cancel request for every unfilled autopilot entry leg (gap 3); the worker
+   cancels them. Resting stops and targets stay: they protect positions.
+3. Sends an alert.
 
-Every tick checks the kill file at E2 and again immediately before the broker call; the
-database refuses an autopilot entry while the halt row exists. The button needs only a
-session and CSRF, no TOTP: stopping must be quick. Clearing the kill is a halt clear
-(section 4) that also removes the file: `clear-kill --reason`.
+Why a database row is enough: the worker writes the order row before every request
+(broker §6.2), so if the database cannot be written, nothing can be sent at all. The
+first draft's separate kill file is dropped.
 
-The kill command imports only `trading_mode`, `store`, `broker` and the standard
-library. An import-boundary test checks it does not import `data`, `screener`,
-`analyst`, `proposer` or `pipeline`, so a fault in any of those cannot stop it. If the
-dashboard itself is down, the command works from a shell; if the server is down,
-nothing is sending entries anyway, and the resting stops are at the broker. The last
-resort is the broker's own app.
+The button needs only a session and CSRF, no TOTP: stopping must be quick. The kill
+command imports only `store` and the standard library; an import-boundary test checks it
+does not import `data`, `screener`, `analyst`, `proposer`, `pipeline` or `broker`, so a
+fault in any of them cannot stop it. If the dashboard is down, the command works from a
+shell. If the worker is down, nothing is being sent and the resting stops are at the
+broker. The last resort is the Trading 212 app (which halts the platform, broker
+decision 8; that is the intended effect).
+
+Clearing the kill is a halt clear (section 4).
 
 ### 5.2 Close every position
 
 A separate, confirmed action: the dashboard button "Close all autopilot positions"
 needs the password, a fresh TOTP code and the typed words `CLOSE ALL`; the command
-`close-all` asks for the typed words on the terminal. It first does 5.1 if not done.
-Then, for each autopilot position, from the broker's position list (not the snapshot):
-cancel its resting stop and target, wait for the broker to confirm the cancel (up to
-10 s), then send a market sell of the held quantity through the gate as a rule exit
-(exit rule `close_all`). A cancel that is not confirmed is retried; the position is not
-sold while a resting order might also sell it. Results are alerted per position.
-Positions bought by hand are not touched (decision 7).
+`close-all` asks for the typed words on the terminal. It does 5.1 first if not done.
+Then, for each autopilot position in the latest clean reconciliation, it writes a rule
+exit (exit rule `close_all`) with a decision and an autopilot approval. The worker sends
+each one as any exit: cancel the stops and target, wait for confirmation, then a market
+sell of what is still held (broker §7.5). Positions bought through a user approval are
+not touched. Results are alerted per position. Needs the worker running; if it is not,
+the alert says so.
 
 ## 6. Staged rollout
 
@@ -492,33 +588,35 @@ every decision record.
 | Stage | Needs | Does |
 |---|---|---|
 | off | — | Nothing. The default. |
-| shadow | a valid mandate (any stage) | Runs every entry and exit check, records decisions with action `record_only`, sends nothing. Keeps a shadow ledger: a recorded entry is assumed filled at the next day's open if that is at or below the limit, and then follows 3.2–3.4 on daily bars. |
-| paper | mandate stage ≥ paper; `TradingMode.live` is false; the broker is the practice account (see broker design); a shadow record of at least 4 succeeded weekly runs with no `BROKER_ERROR`/`CLOCK` halts (decision 5) | Sends to the practice account. Orders have `mode = 'paper'`. |
-| live | all of 6.2 | Sends to the live account. Orders have `mode = 'live'`. |
+| shadow | a valid mandate (any stage) | Runs every check it can without the worker (not E8, E11), records decisions with action `record_only`, sends nothing. Keeps a shadow ledger: an entry is assumed filled at the next day's open if that is at or below the limit and above the stop, then follows 3.3–3.4 on daily bars. |
+| paper | mandate stage ≥ paper; `TradingMode.live` false; the worker running against the Trading 212 demo (broker §11); a shadow record of at least 4 succeeded weekly runs with no broker halts (decision 5) | Approves entries and exits; the worker sends them to the demo account with `mode = 'paper'`. |
+| live | all of 6.2 | The same against the live account, `mode = 'live'`. |
 
 If `TradingMode.live` is true and the effective stage is `paper`, autopilot refuses to
 run: it never sends practice-intended orders into a live account.
 
 ### 6.2 Live autopilot needs all of
 
-1. `live_trading = true` in `config/trading.toml` (existing key 1).
-2. `LIVE_TRADING_ENABLED=true` in the environment (existing key 2).
-3. `AUTOPILOT_LIVE_ENABLED=true` in the environment, exactly `true` like key 2 (new key 3).
-4. `stage = "live"` in `config/autopilot.toml`.
-5. A valid mandate with `stage = 'live'`, `capital ≤ MAX_LIVE_CAPITAL`, and every limit no
-   looser than the mandate the paper record was earned under.
-6. A paper record that passes 6.3, computed from the database at each live entry, and
+1. The broker's live PR merged (broker decision 2), and the owner's written confirmation
+   that Trading 212's API terms allow automated trading (broker decision 12).
+2. `live_trading = true` in `config/trading.toml` (existing key 1).
+3. `LIVE_TRADING_ENABLED=true` in the environment (existing key 2).
+4. `AUTOPILOT_LIVE_ENABLED=true` in the environment, exactly `true` like key 2 (new key 3).
+5. `stage = "live"` in `config/autopilot.toml`.
+6. A valid mandate with `stage = 'live'`, `capital ≤ MAX_LIVE_CAPITAL`, and every limit
+   no looser than the mandate the paper record was earned under.
+7. A paper record that passes 6.3, computed from the database at each live entry, with
    its result written into the decision record.
 
 Any one missing means no live entry. The dashboard shows which.
 
 ### 6.3 The minimum paper record
 
-Computed by `autopilot/record.py` from the stored orders, fills and snapshots of the
-paper stage. Only trades made under the same configuration count: the proposer config
-hash, the analyst config hash and model, the risk limits hash and the mandate's exit
-fields must all match the ones live autopilot would use. A change to any of them starts
-the record again.
+Computed by `autopilot/record.py` from the stored orders, legs, fills and snapshots of
+the paper stage. Only trades made under the same configuration count: proposer config
+hash, analyst config hash and model, risk limits hash, and the mandate's exit fields
+must all match what live autopilot would use. A change to any of them starts the record
+again.
 
 **Not yet** (keep paper running) unless both:
 
@@ -534,33 +632,38 @@ the record again.
 | F2 | Too deep a drawdown | Peak-to-trough fall of daily sleeve equity > 6% of `capital`, or the drawdown floor was reached at any time. |
 | F3 | Losing per trade | Mean R multiple of closed trades after costs ≤ 0, or profit factor (gross profit / gross loss, after costs) < 1.2. |
 | F4 | One lucky trade | One trade made more than 40% of gross profit. |
-| F5 | Operations | Any duplicate order, any unexplained reconciliation mismatch, any autopilot position without a resting stop for more than 5 minutes in market hours, or fewer than 99% of alerts delivered within 5 minutes. |
-| F6 | Too many halts from faults | More than 3 `BROKER_ERROR` or `CLOCK` halts in the period. |
+| F5 | Operations | Any duplicate or `lost` order not explained, any reconciliation mismatch not explained, any autopilot position with a fill not covered by an accepted stop for more than 5 minutes in market hours, or fewer than 99% of alerts delivered within 5 minutes. |
+| F6 | Too many halts from faults | More than 3 broker halts or `ORDER_FAILED` halts in the period. |
 
-After F1–F6 fail, the fault is fixed, and the record restarts from zero.
+After F1–F6 fail, the fault is fixed and the record restarts from zero.
 
-Passing is not proof of an edge. Thirty trades are too few to tell skill from luck;
-the bar is set to catch clear failure, not to confirm success. The live mandate's
-`MAX_LIVE_CAPITAL` ceiling exists for that reason.
+Passing is not proof of an edge. Thirty trades are too few to tell skill from luck; the
+bar catches clear failure, it does not confirm success. That is why the first live
+mandate has the `MAX_LIVE_CAPITAL` ceiling.
 
 ### 6.4 The comparison with an index fund
 
-* `Ra` = autopilot return on capital over the period:
-  `(sleeve equity at end − capital) / capital`, after:
-  broker fees as filled; FX conversion cost `fx_conversion_cost_pct` (0.25 in
-  `config/risk_limits.toml`) on each conversion; stamp duty reserve tax of 0.5% on each
-  UK share purchase — gov.uk: "You usually pay a tax or duty of 0.5% on the transaction"
-  (https://www.gov.uk/tax-buy-shares, read 2026-12-08) — added in the calculation
-  because a practice account may not charge it (not confirmed); and an assumed extra
-  0.10% adverse slippage on each paper fill, because practice fills may be kinder than
-  real ones (not confirmed; decision 6).
-* `Rb` = the return of putting all of `capital` into the mandate's `benchmark_symbol`
-  at the close of the first day and selling at the close of the last day, with
-  dividends reinvested (adjusted close, as the importer already stores `adj_close`),
-  less the fund's ongoing charge pro rata. The charge is taken from the fund's factsheet
-  when the mandate is signed and recorded with it (no figure given here: not confirmed).
-* The comparison uses the full capital for the fund, though autopilot is often partly in
-  cash. That is the honest question: would buying the index fund have done better?
+* `Ra` = `(sleeve equity at end − capital) / capital` over the period, after costs:
+  * Recorded costs from each fill wherever the broker gives them: the fill's taxes
+    (e.g. `STAMP_DUTY_RESERVE_TAX`) and `CURRENCY_CONVERSION_FEE`, summed into
+    `fills.fee` with the items kept in `fill_costs` (broker §3.1, §8). Which of these
+    the demo records is not confirmed (broker §3.3 item 16).
+  * Where a demo fill records no stamp duty, 0.5% is added on each UK share purchase —
+    gov.uk: "You usually pay a tax or duty of 0.5% on the transaction"
+    (https://www.gov.uk/tax-buy-shares, read 2026-12-08). Whether the demo account
+    charges it is not confirmed.
+  * Where a conversion fee is not recorded, `fx_conversion_cost_pct` from
+    `config/risk_limits.toml`, which a person sets from the broker's measured
+    conversion cost report (`python -m finaethrex.broker costs`).
+  * An assumed extra 0.10% adverse slippage on each paper fill, because demo fills may be
+    kinder than real ones (broker §3.3 item 9; decision 6).
+* `Rb` = the return of putting all of `capital` into `benchmark_symbol` at the close of
+  the first day and selling at the close of the last, with dividends reinvested (the
+  importer's `adj_close`), less the fund's ongoing charge pro rata and the same purchase
+  costs. The charge is taken from the fund's factsheet when the mandate is signed and
+  recorded with it (no figure here: not confirmed).
+* The fund gets the full capital though autopilot is often partly in cash. That is the
+  honest question: would simply buying the index fund have done better?
 * The benchmark's daily prices must be in the data directory; the record refuses to
   compute without them.
 
@@ -568,32 +671,32 @@ the bar is set to catch clear failure, not to confirm success. The live mandate'
 
 ### 7.1 Daily summary
 
-After the US close each trading day (22:30 `Europe/London`), and on demand
+After the London close each trading day (17:30 `Europe/London`), and on demand
 (`python -m finaethrex.autopilot summary --date ...`), a plain-text summary built only
 from the database:
 
-* Stage, mandate version and expiry, kill switch state, open halts.
-* Every decision of the day, entry and exit, sent or skipped, with each check's value
-  and limit (from `inputs_json`) and the reasons.
-* Orders, fills (price, fee, slippage against the quote), resting orders placed or
-  raised.
+* Stage, mandate version and expiry, open halts by source and code.
+* Every decision of the day (entry, exit, stop move; sent, skipped or refused at the
+  worker) with each check's value and limit (from `inputs_json`) and the reasons.
+* Orders, legs, fills (price, recorded costs, slippage), stops placed, consolidated or
+  moved.
 * Limits used: positions, trades today and this week, loss today, this week and in
   total against each limit, capital used.
-* Paper record progress (6.3) in paper stage.
+* Paper record progress (6.3) in the paper stage.
 
 The same summary is shown on the dashboard and sent through the alert channel.
 
 ### 7.2 Alerts
 
-Sent for every: entry sent, entry filled or partly filled, exit sent and filled, stop
-placed or raised, halt raised or cleared, kill, close all, broker error, reconciliation
-mismatch, and a heartbeat each trading day at 07:30 London. Each alert is first written
-to an append-only `alerts` table, then sent; attempts go to `alert_attempts`. Unsent
-alerts are retried every minute. Thirty minutes undelivered trips `ALERTS_DOWN` (4.10).
-Missing a heartbeat tells the owner the server itself is down.
+Sent for every: entry approved, entry filled or partly filled, exit approved and filled,
+stop placed, consolidated or moved, halt raised or cleared (both sources), kill, close
+all, rejected or lost leg, and a heartbeat each trading day at 07:30 London. Each alert
+is first written to an append-only `alerts` table, then sent; attempts go to
+`alert_attempts`. Unsent alerts are retried every minute. Thirty minutes undelivered
+trips `ALERTS_DOWN`. A missed heartbeat tells the owner the server itself is down.
 
-Alerts carry symbol, side, quantity, price and the reason; never a key, token or
-account number.
+Alerts carry symbol, side, quantity, price and the reason; never a key, token or account
+number.
 
 **Channel options** (no paid service assumed; no third-party figure here is confirmed):
 
@@ -602,24 +705,25 @@ account number.
 | Email over SMTP from the owner's own mailbox (app password in env) | Free with an existing mailbox; a durable record; no new account | Slower; can land in spam; not a loud phone alert |
 | ntfy, self-hosted on the same server behind Caddy (open source) | Push to phone; free; content stays on our server | Down when the server is down (the heartbeat covers that); one more service to run |
 | ntfy public server with a long random topic | Push to phone; nothing to host | Anyone who learns the topic reads it; depends on a free public service; limits not confirmed |
-| Telegram bot | Push to phone; free; easy | Message content passes through Telegram; a bot token to protect |
+| Telegram bot | Push to phone; free; easy | Content passes through Telegram; a bot token to protect |
 | Dashboard only | Nothing new | Not an alert: nobody is told |
 
 **Proposal:** email for everything (the record), plus self-hosted ntfy push for halts,
-errors, kill, close all and a missed heartbeat. Both credentials from environment
-variables. The sender is an interface (`AlertSender`) with a fake for tests, so the
-channel can change without touching trading code (decision 12).
+errors, kill, close all and a missed heartbeat. Credentials from environment variables.
+The sender is an interface (`AlertSender`) with a fake for tests (decision 13).
 
 ### 7.3 Dashboard page
 
 `/autopilot`, read-only except the controls named here:
 
-* Stage, why it is that stage (which key or check is missing), mandate version, signer,
-  signed and expiry times, days left.
-* Each limit with its used amount and the bound: positions, trades today/week, loss
-  today/week/total against the floor, capital used.
-* Open halts with code, detail and time, each with a clear form (reason required).
+* Stage, and why (which key or check is missing), mandate version, signer, signed and
+  expiry times, days left.
+* Each limit with its used amount and bound.
+* Open halts from both sources, each with the clear form (reason required). The broker
+  design's halt view (PR B6) and this page share the same form.
 * "Stop autopilot" (5.1) and "Close all autopilot positions" (5.2).
+* Each autopilot position's stop legs, their prices and quantities, and whether every
+  filled share is covered.
 * The last 50 decisions with their reasons; links to the existing decision trace.
 * Paper record progress against R1, R2 and F1–F6.
 * `/autopilot/mandate`: the signing form (1.3) and revoke.
@@ -628,13 +732,13 @@ channel can change without touching trading code (decision 12).
 
 | # | Case | What happens |
 |---|---|---|
-| 8.1 | Server stops mid-order | The order row and its client order id are written before the broker call (existing `orders` rule, and see broker design). On start-up, reconciliation asks the broker for every order without a final state. Found: its state and fills are recorded. Not found after 2 minutes: recorded as never reached the broker. An entry is never resent (one order per approval); the proposal is left as it is and a later run may propose again. A missing exit is re-proposed as a rule exit and sent. A filled entry without resting orders gets them at once (3.2). Any order whose state cannot be settled raises `BROKER_ERROR`. |
-| 8.2 | Order sent twice | Prevented by `orders.approval_id UNIQUE`, `orders.client_order_id UNIQUE` and the broker's duplicate check on the client order id (see broker design). If reconciliation still finds more shares than recorded for an autopilot symbol, it raises `BROKER_ERROR` and sells the surplus quantity as a rule exit (`surplus`): reducing to the recorded position only lowers risk. |
-| 8.3 | Partial fill | Entry orders are limit orders good for the day. Resting stop and target cover the filled quantity and grow with each fill. At the end of the day the unfilled rest is cancelled. Limits counted pre-trade on the full quantity, so a partial fill uses less than allowed. It counts as one trade. A partial exit is followed by a new exit of the rest at the next tick. |
-| 8.4 | Broker rejects an order | Recorded as `rejected` with the broker's reason; `BROKER_ERROR` halt. An entry is not retried. An exit is retried as a new rule exit through the gate, up to 3 times 30 s apart; then a critical alert and the owner acts (the resting stop is still there unless it was what was rejected, in which case 3.2's 5-minute rule exits at market). |
-| 8.5 | Market gaps through a stop | The resting stop becomes a market order and fills below the stop. The loss is more than planned. `FILL_SLIPPAGE` trips if the fill is more than `max_fill_slippage_pct` below the stop; the loss feeds 4.1–4.3. Stop-limit orders are not used: they may not fill at all in a gap. The design accepts that the drawdown floor can only be crossed by a gap; F2 then refuses live. |
-| 8.6 | Clock is wrong | All times come from the injected `Clock` (`api/clock.py`), as the gate requires. Each tick compares it with the broker's server time (see "needs") and the system's NTP status. Skew over 5 s, NTP not synchronised, or `now` earlier than the latest autopilot record: `CLOCK` halt, no entry. Existing triggers already refuse an order earlier than its verdict or approval. Exits continue on the broker's resting orders. |
-| 8.7 | Data source returns bad prices | The importer's checks (`data/importer/checks.py`) drop bad bars. At send time, E8 compares a live broker quote with the reference: a bad reference or quote fails the band, so no entry. For exits, a daily bar is suspect when its close moved more than 4 × ATR from the previous close, or differs from the broker's closing quote by more than 2%: the trailing stop is not raised on it, the time stop waits a day, and `STALE_DATA` trips. A stop is never lowered, so a bad low price cannot loosen protection. |
+| 8.1 | Server stops mid-order | Handled by the worker as broker §10.1: the order and leg rows are committed before the request; on start the worker reconciles, follows legs with a result, and treats legs without one as `unknown`: matched to exactly one broker order by ticker, side, quantity, kind and price, or `lost` after 300 s, or a broker halt on two matches. Nothing is resent. A `lost` autopilot entry raises `ORDER_FAILED` and is not retried (the next weekly run may propose it again). A `lost` autopilot exit raises `ORDER_FAILED` and autopilot approves a new rule exit at once, since exits are never left undone. If the tick stops after writing a decision but before its approval, the decision stays `send` with no approval and the proposal stays undecided; the next tick re-checks from the start. Missing stops are placed first on start (broker §9.3). |
+| 8.2 | Order sent twice | Our side cannot: `orders.approval_id UNIQUE`, one approval per autopilot decision (`approvals_one_per_decision`), `order_legs_one_entry`, one unfinished leg per symbol, the worker lock, and no resend after `unknown` (broker §10.2). Trading 212 has no client order id and is "not idempotent", so a duplicate made on its side is found by reconciliation as an unknown pending order or a position mismatch, and the broker halts; a person cancels or sells the extra. Autopilot does not sell it automatically: the halt stops autopilot entries, and alerts. |
+| 8.3 | Partial fill | The worker places a stop for each newly filled quantity as it arrives, never growing an existing one, and the target once the entry order finishes (broker §7.1, §7.2, owner's decision). If the demo shows `filledQuantity` only at the end, stops follow then (broker §3.3 item 15). The entry is a DAY limit (broker §6.3); the unfilled rest expires at the end of the day or is cancelled by the kill switch. Limits were counted on the full quantity, so a partial fill uses less. It counts as one trade. After the entry finishes, the per-fill stops are consolidated at the next stop-change slot (3.3). After a partial exit the worker re-places a stop for the shares still held (broker §7.5), and autopilot approves a new exit of the rest. |
+| 8.4 | Broker rejects an order | A final `rejected` leg event with the broker's reason, not retried (broker §10.4). An autopilot entry: `ORDER_FAILED`. An autopilot exit: `ORDER_FAILED`, and a new rule exit through the gate, up to 3 times 30 s apart; then a critical alert and the owner acts. A rejected stop: broker halt, and autopilot exits the position (3.2). |
+| 8.5 | Market gaps through a stop | The stop triggers on the bid and becomes a market order (broker §3.1, §7.1): it fills below the stop and the loss is more than planned. `FILL_SLIPPAGE` trips if the fill is more than `max_fill_slippage_pct` below the stop; the loss feeds the loss breakers. Stop-limit orders are not used: they may not fill at all in a gap. The drawdown floor can only be crossed by a gap; F2 then refuses live. |
+| 8.6 | Clock is wrong | Every time comes from an injected clock, as the gate requires. The worker halts sends on skew over 5 s against the broker's time, or refuses to start without time sync (broker §10.6). Existing triggers refuse an order earlier than its verdict or approval, and `approvals_autopilot_decision_fits` refuses an approval earlier than its decision. Mandate expiry is judged by the same clock, so a skew over 5 s cannot extend a mandate by more than 5 s before sends stop. |
+| 8.7 | Data source returns bad prices | The importer's checks (`data/importer/checks.py`) drop bad bars. At send, the broker's price check (E8) refuses an entry whose current price is too far from the reference either way, or at or below the stop: a bad reference or a bad current price means no entry. For exits, a daily bar is suspect when its close moved more than 4 × ATR from the previous close, or differs by more than 2% from the broker's price in the next clean reconciliation snapshot: the stop is not moved on it, the time stop waits a day, and `STALE_DATA` trips. A stop is never lowered, so a bad low cannot loosen protection. |
 
 ## 9. The CLAUDE.md conflict
 
@@ -653,31 +757,37 @@ assume the change is accepted. Proposed wording for the owner to decide:
 >   Live autopilot also requires the AUTOPILOT_LIVE_ENABLED key and a passing paper record.
 
 The other rules stand as written. "The LLM never sets position size, stops or limits"
-holds: the mandate is set by a person, the size by `risk/sizing.py`, the trailing and
-time stops by rule in the risk module (`risk/exits.py`), and the analyst's only input
-is its verdict and confidence, as now.
+holds: the mandate is set by a person, the size by `risk/sizing.py`, stop moves and the
+time stop by rule in the risk module (`risk/exits.py`), and the analyst's only input is
+its verdict and confidence, as now.
 
 ## What autopilot needs from the broker
 
-Beyond the shared list in the broker design:
+Everything else autopilot needs (the worker, the send step, legs and states, unknown and
+lost handling, reconciliation, `BrokerAccountProvider`, per-fill costs, clock checks,
+the send-time price check, halts) is in the broker design. These are the gaps. Each is a
+**change to the broker design**, and the PRs that carry it are marked in the PR plan.
 
-1. A quote for one symbol with the broker's own timestamp (E8). If the broker has none,
-   automatic entry is not possible: E8 fails closed.
-2. A live account provider: cash, positions with average price, `pnl_today` and start-of-
-   day equity. `SnapshotAccountProvider` takes `pnl_today` as 0 and is not enough.
-3. Replacing a resting stop at a higher price without a moment unprotected: an amend, or
-   place-new-then-cancel-old with the broker's guarantee that both cannot fill.
-4. Cancel every open entry order for the kill switch, and cancel one position's resting
-   orders with a confirmation (5.2).
-5. Day time-in-force for entry limit orders, or a cancel at the close.
-6. Per-fill price, quantity, fee and time, to measure slippage and costs.
-7. The broker's server time (8.6).
-8. A way to tell autopilot positions from manual ones if both share one account: either
-   our order records alone (this design) or a tag on the order.
-9. Polling (or events) at least once a minute in market hours within the broker's rate
-   limits, for reconciliation and fills.
-
-Where the chosen broker cannot do one of these, the design says what stays off.
+1. **Halt source and code.** `broker_halts` gets `source` (`broker` | `autopilot`) and
+   `code`. The worker refuses new entries on any open broker-source halt (as now) and
+   refuses **autopilot** entries on any open halt of either source (trigger 5 enforces
+   this in the database too). Best added to `0011_broker.sql` before B2 is written;
+   otherwise an `ALTER TABLE ... ADD COLUMN source ... DEFAULT 'broker'` in autopilot's
+   migration.
+2. **Stop changes.** A request record (`stop_changes`: `order_id`, new price,
+   `autopilot_decision_id`, created_at) that the worker carries out as cancel-then-place
+   in the stop-change slot (3.3), spacing placements by the 1 per 2 s limit. A stop leg
+   may then carry a price other than the proposal's stop, but only from such a request,
+   never lower than the price it replaces (a trigger), and its quantity is the held
+   quantity, replacing all per-fill stop legs of that order. Inside the slot only, the
+   worker may let pending stops fall below the shares held between the cancels and the
+   new stop's acceptance (an exception to broker §7.4).
+3. **Cancel request for an unfilled entry leg**, written by the kill switch and carried
+   out by the worker (cancel: 50 / min).
+4. **A per-order tolerance on the send-time price check**, so an autopilot entry uses the
+   mandate's `price_band_pct` when it is tighter than the broker's own.
+5. **Demo checks for B0**: whether cancels and GTC stop placements are accepted outside
+   regular hours (3.3).
 
 ## Decisions needed from the owner
 
@@ -685,26 +795,38 @@ Where the chosen broker cannot do one of these, the design says what stays off.
    is not built).
 2. Where the mandate is signed: dashboard form with password + TOTP step-up (proposed),
    or a TOML file signed by a command.
-3. The suggested first values and hard bounds in 1.2, especially the 50% of equity cap
+3. The suggested first values and hard bounds in 1.2, especially the 50%-of-equity cap
    on `capital` and `max_total_loss_pct` 8 (bound 15).
 4. `MAX_LIVE_CAPITAL` for the first live mandate (suggested £1,000).
 5. Minimum shadow record before paper (suggested 4 succeeded weekly runs).
 6. The paper record: 3 months / 63 trading days / 30 closed trades; F1–F6 thresholds;
    the assumed 0.10% paper slippage per fill.
-7. Manual and autopilot positions in the same account: autopilot never enters a held
-   symbol, and the approve flow refuses a manual entry in a symbol autopilot holds
-   (proposed); or a separate broker account for autopilot.
-8. Daily and weekly loss limits: halt entries only (proposed), or also close everything.
-9. Keep the take-profit when the trailing stop is active (proposed), or drop it to let
-   winners run.
-10. On mandate expiry or revocation: let open positions run to their exits (proposed), or
+7. Positions in the one practice account (consistent with broker decision 8, accepted:
+   the account is used only by the platform, and a manual order in the app halts it).
+   Within the platform, entries come either from autopilot or through the dashboard
+   approve flow. Proposed: autopilot never enters a symbol already held, and the approve
+   flow refuses a user's entry in a symbol autopilot holds, so every position belongs to
+   exactly one of the two.
+8. Daily and weekly loss limits: halt automatic entries only (proposed), or also close
+   everything.
+9. Several stops per position (owner's broker decision on partial fills): consolidate them
+   into one stop outside regular hours once the entry is finished, then move that one
+   (proposed); or keep each per-fill stop and move each separately (more requests, the
+   same window per stop). Both assume the demo accepts several pending stops on one
+   instrument (broker §3.3 item 14); if it does not, the broker's partial-fill decision
+   is reopened and this one with it.
+10. Keep the target where it is when the stop trails (proposed), or drop it to let
+    winners run.
+11. On mandate expiry or revocation: let open positions run to their exits (proposed), or
     close them.
-11. Analyst breaker thresholds: 20% failed, 40% disagreed.
-12. Alert channel: email plus self-hosted ntfy (proposed), or one of the other options.
-13. The benchmark index fund for the paper record (one fund, or one per market).
-14. Entry windows: LSE 08:15–16:00, US 09:45–15:45 local time.
-15. Whether the third key `AUTOPILOT_LIVE_ENABLED` is an environment variable only
-    (proposed) or also a file key, like the existing pair.
+12. Analyst breaker thresholds: 20% failed, 40% disagreed.
+13. Alert channel: email plus self-hosted ntfy (proposed), or one of the other options.
+14. The benchmark index fund for the paper record (a London fund while autopilot is
+    London only).
+15. Whether `AUTOPILOT_LIVE_ENABLED` is an environment variable only (proposed) or also a
+    file key, like the existing pair.
+16. The broker design changes listed in "What autopilot needs from the broker", items
+    1–5.
 
 ## Guarded files per PR
 
@@ -716,33 +838,35 @@ check and is not merged by the agent.
 | PR | Files | Guarded? |
 |---|---|---|
 | A1 | `CLAUDE.md` | No code; owner decides (decision 1) |
-| A2 | `store/migrations/00NN_mandates.sql`, `store/store.py`, `store/models.py`, `tests/store/test_mandates.py` | Yes: store |
-| A3 | `store/migrations/00NN_autopilot_approvals.sql`, `store/store.py` (`add_autopilot_approval`), `tests/store/test_autopilot_approvals.py` | Yes: store, triggers, approve path |
-| A4 | `risk/mandate.py`, `risk/sizing.py`, `risk/__init__.py`, `tests/risk/test_mandate.py`, `tests/risk/test_sizing_caps.py` | Yes: risk, sizing |
-| A5 | `risk/exits.py`, `tests/risk/test_exits.py` | Yes: risk |
-| A6 | `proposer/proposer.py` (pass caps), `tests/proposer/...` | Yes: proposer |
+| A2 | `store/migrations/00NN_mandates.sql` (`mandates`, `mandate_revocations`), `store/store.py`, `store/models.py`, tests | Yes: store |
+| A3 | `store/migrations/00NN_autopilot.sql` (`autopilot_decisions`, `approvals.actor`, triggers 1–6, and the `broker_halts` columns if not in 0011), `store/store.py` (`add_autopilot_approval`), tests | Yes: store, triggers, approve path |
+| A4 | `risk/mandate.py`, `risk/sizing.py`, `risk/__init__.py`, tests | Yes: risk, sizing |
+| A5 | `risk/exits.py`, tests | Yes: risk |
+| A6 | `proposer/proposer.py` (pass caps), tests | Yes: proposer |
 | A7 | `autopilot/config.py`, `autopilot/stage.py`, `autopilot/breakers.py`, `config/autopilot.toml`, tests | Yes: PAPER/LIVE mode (stage) |
 | A8 | `autopilot/engine.py` (shadow), `autopilot/__main__.py` (`tick`, `status`), `autopilot/ledger.py`, tests | No (writes decisions only) |
-| A9 | `autopilot/kill.py`, `__main__.py` (`kill`, `clear-kill`, `clear-halt`), `api/app.py` routes, `api/templates/autopilot.html`, `tests/test_import_boundaries.py`, tests | Yes: controls that stop orders; dashboard POST routes |
-| A10 | `api/mandate.py` (sign/revoke with step-up), `api/login_account.py` (step-up helper), templates, tests | Yes: login/sessions |
+| A9 | `autopilot/kill.py`, `__main__.py` (`kill`, `clear-halt`), `api/app.py` routes, `api/templates/autopilot.html`, `tests/test_import_boundaries.py`, tests | Yes: controls that stop orders; dashboard POST routes |
+| A10 | `api/mandate.py` (sign, revoke, step-up), `api/login_account.py` (step-up helper), templates, tests | Yes: login/sessions |
 | A11 | `autopilot/alerts.py`, `autopilot/summary.py`, migration for `alerts`, tests | Yes: store (new tables only) |
-| A12 | `autopilot/engine.py` paper entries, `broker/` send call | Yes: broker order sending, approve path |
-| A13 | `autopilot/exits.py` (resting orders, trailing, time stop, review sells, close all, surplus) | Yes: broker order sending |
+| B7 | Broker hooks (gaps 1–4): `broker/send.py`, `broker/protective.py`, a store migration for `stop_changes` and entry cancel requests, tests | Yes: broker order sending, store |
+| A12 | `autopilot/engine.py` paper entries (approvals for the worker) | Yes: approve path |
+| A13 | `autopilot/exits.py` (unprotected rule, consolidation, trailing, time stop, review sells, close all) | Yes: exits and stop requests reach broker sending |
 | A14 | `autopilot/record.py`, `autopilot/stage.py` live checks, `trading_mode.py` (third key) | Yes: PAPER/LIVE mode |
-| A15 | `api/decisions.py` (refuse manual entry in an autopilot-held symbol, decision 7) | Yes: approve flow |
+| A15 | `api/decisions.py` (refuse a user's entry in an autopilot-held symbol, decision 7) | Yes: approve flow |
 
 ## Tests
 
-All offline, on fixtures in `tests/fixtures/` and in-memory databases, with a fake
-broker and a fake alert sender. The clock is always injected.
+All offline, on fixtures in `tests/fixtures/` and in-memory databases, with the broker
+design's `FakeBroker` (broker §5) and a fake alert sender. The clock is always injected.
 
 Store and triggers (A2, A3, A11):
-* Each mandate bound: the value at the bound is accepted, one step past is refused, in
-  code and by the `CHECK`.
+* Each mandate bound: at the bound accepted, one step past refused, in code and by the
+  `CHECK`.
 * An order with an `actor = 'autopilot'` approval and no decision, a `skip` or
   `record_only` decision, a decision for another proposal, a shadow-stage decision, an
-  expired, superseded or revoked mandate, or an uncleared halt: refused, each with its
-  own message. The same at `sent_at` after a halt raised between approval and send.
+  expired, superseded or revoked mandate, or an open halt of either source: refused,
+  each with its own message. The same at `sent_at` after a halt is raised between
+  approval and send.
 * An autopilot exit under an expired, revoked or halted mandate: accepted.
 * A live order backed by a paper-stage mandate: refused.
 * Every new table refuses UPDATE, DELETE and INSERT OR REPLACE.
@@ -750,55 +874,64 @@ Store and triggers (A2, A3, A11):
 
 Risk (A4, A5):
 * `check_entry`: one test per reason in 2.3, plus the budget arithmetic at the edge.
-* Sizing with caps is never larger than without (property test over random inputs) and
-  passes the gate's checks for the same inputs.
+* Sizing with caps is never larger than without (property test) and passes the gate's
+  checks for the same inputs.
 * Signature: a changed field or wrong key fails verification.
-* Trailing stop: not active below the activation; never lowered; never at or above the
-  market; no raise under 0.1 × ATR; suspect bar skipped. Time stop at day N−1, N, N+1.
+* Stop move: not active below the activation; never lowered; never at or above the
+  market; no move under 0.1 × ATR; suspect bar skipped. Time stop at day N−1, N, N+1.
 
-Autopilot (A7–A9, A12–A14):
-* Each entry check E1–E11 failing alone gives `skip` with that reason, and nothing sent.
-* Shadow sends nothing, ever, whatever else is set.
+Autopilot (A7–A9, A12–A14), with the broker worker and `FakeBroker`:
+* Each of E1–E7, E9, E10 failing alone gives `skip` with that reason and no approval;
+  E8 refused at the worker gives a refusal linked to the decision and a lapse at day end.
+* Shadow writes no approval, ever, whatever else is set.
 * Paper refuses to run when `TradingMode.live` is true.
-* Live: each of the six requirements in 6.2 missing alone means no live entry.
-* Each breaker trips at its threshold and not one step before; a cleared halt whose
-  condition holds is refused; `DRAWDOWN_FLOOR` cannot be cleared.
-* Kill file present: no entry even with the database locked; kill command works with
-  `data`, `analyst`, `proposer` and `pipeline` made unimportable (import-boundary test).
-* Close all: cancels before selling; does not sell while a cancel is unconfirmed;
-  leaves manual positions alone.
-* Failure cases 8.1–8.7 each have a scenario test with the fake broker: crash after the
-  order row, duplicate fill report, partial fills, rejection, gap fill, clock skew and
-  backwards step, bad bar.
-* Paper record: R1/R2 "not yet"; each of F1–F6 on its own gives "do not go live"; a
-  config hash change restarts the record.
+* Live: each of the seven requirements in 6.2 missing alone means no live entry.
+* Each autopilot breaker trips at its threshold and not one step before; an autopilot
+  halt blocks autopilot entries but not a user's; a broker halt blocks both; a cleared
+  halt whose condition holds is refused; `DRAWDOWN_FLOOR` cannot be cleared.
+* Kill: the order is refused at the worker's send transaction after the kill; the kill
+  command works with `data`, `analyst`, `proposer`, `pipeline` and `broker` made
+  unimportable.
+* Close all: an exit per autopilot position; user-approved positions untouched.
+* Stops: three partial fills give three stops, consolidated into one outside hours at the
+  same price; a trailing move cancels then places, never lowers, waits 2 s between
+  placements; a fill on a stop during consolidation stops the procedure; the unprotected
+  rule exits after 5 minutes and not before.
+* Failure cases 8.1–8.7 each have a scenario test: crash between decision and approval;
+  `unknown` then found, then `lost` (entry not retried, exit re-proposed); broker-side
+  duplicate halts; partial fills; rejection of entry, exit and stop; gap fill; clock
+  skew; bad bar.
+* Paper record: R1/R2 "not yet"; each of F1–F6 alone gives "do not go live"; recorded
+  stamp duty and conversion fees are used when present and the fallbacks only when not;
+  a config hash change restarts the record.
 
 Alerts and summary (A11): every event kind produces one alert; a failing sender retries
 and trips `ALERTS_DOWN` at 30 minutes; the summary lists every decision of the day.
 
 ## PR plan
 
-Each PR is under about 600 lines including tests. Broker PRs (see broker design) come
-first; nothing here sends an order until they are merged. "Stop" means stop at green CI
-for the independent check, no merge by the agent.
+Each PR under about 600 lines including tests, one at a time. "Stop" means stop at green
+CI for the independent check, no merge by the agent. Nothing here approves a paper order
+until broker PRs B0–B6 (broker §17) are merged.
 
-| # | PR | Depends on | Approx. lines | Stop for independent check |
+| # | PR | Depends on | Approx. lines | Stop |
 |---|---|---|---|---|
 | A1 | CLAUDE.md wording (only if decision 1 is yes) | owner | 10 | Owner merges |
-| A2 | Mandate, revocation and halt tables, Store methods | broker store PRs | 450 | Stop |
-| A3 | Autopilot decisions, approval actor, order triggers | A2 | 500 | Stop |
+| A2 | Mandate and revocation tables, Store methods | B2 (`0011`), B4 (`0012`) | 400 | Stop |
+| A3 | Autopilot decisions, approval actor, order triggers, halt columns if needed | A2 | 500 | Stop |
 | A4 | `risk/mandate.py` bounds, validity, signature, `check_entry`; sizing caps | A2 | 550 | Stop |
-| A5 | `risk/exits.py` trailing and time stop rules | — | 300 | Stop |
+| A5 | `risk/exits.py` stop-move and time-stop rules | — | 300 | Stop |
 | A6 | Proposer passes mandate caps to sizing | A4 | 200 | Stop |
-| A7 | Autopilot config, stage resolution, breakers (pure) | A3, A4 | 550 | Stop |
+| A7 | Autopilot config, stage resolution, breakers (pure) | A3, A4, B3 | 550 | Stop |
 | A8 | Shadow engine, tick and status commands, shadow ledger | A7 | 550 | No |
-| A9 | Kill switch, halt clearing, `/autopilot` page (read-only plus kill and clear) | A7 | 550 | Stop |
+| A9 | Kill switch, halt clearing, `/autopilot` page | A7, B6 | 500 | Stop |
 | A10 | Mandate signing and revoke page with step-up | A4, A9 | 450 | Stop |
 | A11 | Alerts, daily summary, heartbeat | A8 | 500 | Stop (new tables) |
-| A12 | Paper entries through the broker | A8–A11, broker PRs | 500 | Stop |
-| A13 | Exits: resting orders, trailing, time stop, review sells, close all, surplus | A5, A12 | 600 | Stop |
-| A14 | Paper record and live stage with the third key | A13 | 500 | Stop |
-| A15 | Approve flow refuses manual entry in an autopilot-held symbol | A3 | 150 | Stop |
+| B7 | Broker hooks for autopilot (gaps 1–4), in the broker module | B5, A3 | 450 | Stop |
+| A12 | Paper entries: approvals the worker sends | A8–A11, B4–B6, B7 | 450 | Stop |
+| A13 | Exits: unprotected rule, consolidation, trailing, time stop, review sells, close all | A5, A12, B7 | 600 | Stop |
+| A14 | Paper record and live stage with the third key | A13, broker live PR | 500 | Stop |
+| A15 | Approve flow refuses a user's entry in an autopilot-held symbol | A3 | 150 | Stop |
 
 Shadow mode (A8) can run for its 4 weeks while A9–A13 are written. Live (A14) is built
-last and stays off until the paper record passes.
+last and stays off until the paper record passes and the API terms are confirmed.
