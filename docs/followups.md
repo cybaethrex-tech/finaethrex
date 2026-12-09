@@ -440,3 +440,9 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - The sign-in write runs outside `with lock:`, against the app's rule that one request at a time touches the store. Move it inside.
 - Attempts on a disabled account are recorded with no username (the book does not find disabled accounts). Record the name when it names any account, enabled or not.
 - Retention: the table is append-only with no pruning. Decide how long sign-ins are kept.
+- The "about 16,000 rows a day" bound in 0014's comment holds for refusals and for accounts (one-use codes), not for the shared token: a token holder can sign in in a loop. Limit token sign-ins, or correct the comment.
+- `sign_ins` is not in `tests/store/test_append_only.py`'s `APPEND_ONLY`, so INSERT OR REPLACE and UPSERT are not tested for it. Add it, with a row in the `full` fixture.
+- `test_the_read_only_demo_still_records_sign_ins` asserts only `status_code` (always truthy). Assert the redirect to "/".
+- `test_an_unknown_result_is_refused` also accepts ValueError. Expect StoreError only.
+- `Store.sign_ins(limit)` accepts 0 or a negative limit (SQLite reads -1 as no limit). Refuse `limit < 1`.
+- `SignIn` and `SignInResult` sit at the top of `store.__all__`. Sort them.
