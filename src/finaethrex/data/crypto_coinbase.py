@@ -23,7 +23,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from finaethrex.data.crypto import Candle, FetchError, Snapshot
+from finaethrex.data.crypto import Candle, DataUse, FetchError, Snapshot
 
 BASE_URL = "https://api.exchange.coinbase.com"
 # Polite and anonymous: says what is calling, nothing about who.
@@ -54,6 +54,16 @@ def http_get(url: str) -> Any:
 class CoinbaseSource:
     name = "Coinbase Exchange public market data"
     listed_on = "Coinbase"
+    # Owner, 9 Dec 2026: no Coinbase market data goes to the screen, the analyst or the
+    # server. Its Market Data Terms (coinbase.com/legal/market_data) bar, without written
+    # consent, display outside our organisation and "any other purpose related to the
+    # research, development, or operation of artificial intelligence technologies".
+    use = DataUse.VIEW_ONLY
+    use_note = (
+        "view only, not for analysis: Coinbase's Market Data Terms forbid using it for "
+        "anything related to operating AI, or showing it outside our organisation, "
+        "without Coinbase's written consent"
+    )
 
     def __init__(
         self,

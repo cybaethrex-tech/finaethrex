@@ -9,6 +9,7 @@ Rated important by review, but outside the lines of the final fix round and outs
 guarded areas (approve, reject, manual exit, login and sessions, the risk gate, sizing,
 paper/live mode), so they did not block the merge. Fix these before other follow-ups.
 
+- [ ] From review round 4 of PR #81 (display only; the server runs without `--crypto`): the local Crypto pages can show a pair as screenable when the analysis gate leaves it out because another licensed source wrote its file. `CryptoSection.load` drops the name `source_marking` returns, and `coin_view` checks only `coin.use`. Keep the name on `CryptoSection`, treat `coin.source != name` as view only in `coin_view` (and so in the Trading page's list), with a page test using a second licensed source.
 - [x] Done in the release-folder deploy (`scripts/deploy.py`, docs/deploy-demo.md §3 and §9; code only, the check is over SSH: `systemctl is-active`, `/login` 200, the release's VERSION): From the 8 Dec 2026 deploy: a deploy must never delete the running code before the new code is installed. `docs/deploy-demo.md` step 3 ran `rm -rf /opt/finaethrex/app` first, so a failed install left nothing to run (the site was down about a minute that day). Use release folders (`/opt/finaethrex/releases/<sha>`), install there, check it, switch a symlink, restart, check `/healthz`, and keep the previous release for a one-command rollback.
 - If database steps are added back to the deploy tool (the owner cut them from PR #62; data is replaced by hand, docs/deploy-demo.md §4), three findings from the last review of #62 must be handled first: (1) the undo of a database swap could pair a database with another file's -wal (a set-aside file moved back beside a -wal/-shm left at the live name), which SQLite would apply to the wrong file; (2) recovery renamed database files even when `systemctl stop` had failed, so files were moved under a running service; (3) a backup's -wal that is a symlink was followed when copying it in, so a link could pull in another file as the -wal.
 - News history deeper than the latest 10 headlines: the free source gives only each company's 10 latest headlines, so on 8 Dec 2026 five large US companies (AAPL, LLY, JNJ, COST, PANW) had no news on or before the run date (7 Dec) and got no analysis. Keep news across imports or use the paid provider's history.
@@ -374,3 +375,14 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - "Sample data" also names the invented `sample_data/` set; the imported prices are real but delayed. Confirm the wording.
 - Tests: assert `login(client).status_code == 303` before reading the live-mode home page, and assert status 200 for each footer path (an error page also carries the footer).
 
+
+## From the reviews of PR #81 (crypto sources say what their licence allows)
+
+- The Trading page's "AI analyst" step still names Coinbase's terms when the configured source is licensed for analysis. Base it on `section.for_analysis` and `config.source`, as the screen step is.
+- `api/crypto.py`: the comment about the future-time slack was left above `CryptoSection` when `FUTURE_SLACK` moved to `data/crypto.py`. Move or delete it.
+- The dashboard builds the configured source (`source_marking`) to read its marking. A paid source's factory may read keys or call out. Read the marking from the class or a registry entry, or require side-effect-free factories.
+- A source whose factory fails to start (say a missing key in the dashboard's environment) is shown as "view only, not for analysis" with nothing in the log. Keep `source_marking`'s note on `CryptoSection`, log the exception, and show the note.
+- The Trading page calls a pair whose file holds another source's figures "view only and never screened", though the next good fetch makes it screenable. Word those as "left out until fetched again from <source>".
+- `tests/api/test_crypto_pages.py` (about line 73): with Coinbase view only every coin carries the badge, so `"View only" in text` no longer checks the config's `view_only`. Assert the badge per pair, with a licensed source.
+- The gate tells sources apart by the display `name` in each file, which need not be unique across registry keys. Write the config's source key into each file and compare that, or check names are unique.
+- A configured source with no string `name` makes every pair "fetched from X, not the configured source", which fetching again cannot fix. Refuse once with a clear reason instead.
