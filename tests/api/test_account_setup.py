@@ -634,3 +634,35 @@ def test_enable_refuses_an_entry_that_changed_after_it_was_read(store, invited, 
     monkeypatch.undo()
     assert status == 2 and "changed meanwhile" in out
     assert rows(invited)["dora"]["state"] == "pending"
+
+
+def test_add_never_overwrites_a_setup_finished_while_it_waited(store, invited):
+    """Review of #88: ``add`` reads the entry, then waits minutes (confirmation, password,
+    QR scan). If the person finishes setup on the site meanwhile, add must refuse rather
+    than replace their password and key unasked."""
+    with client_for(store, invited) as c:
+        sign_in(c, "dora", TEMP)
+    dora = next(e for e in read_entries(invited) if e.user == "dora")
+    answers = iter(["dora"])
+
+    def read(prompt):
+        if "Type dora" in prompt:  # the owner is at the prompt: the person finishes now
+            assert complete_setup(invited, "dora", dora.invite_hash, HASH, KEY, NOW)
+            return next(answers)
+        return code("carol")
+
+    from finaethrex.api.accounts import main as accounts_main
+    from tests.api.test_accounts import SECRETS
+
+    out: list[str] = []
+    status = accounts_main(
+        ["--file", str(invited), "add", "--user", "dora"],
+        getpass=lambda prompt: PASSWORD,
+        read=read,
+        now=lambda: NOW,
+        make_secret=lambda: SECRETS["carol"],
+        out=out.append,
+    )
+    assert status == 2 and "changed meanwhile" in "\n".join(out)
+    row = rows(invited)["dora"]
+    assert row["state"] == "awaiting" and row["totp_secret"] == KEY  # the person's setup kept

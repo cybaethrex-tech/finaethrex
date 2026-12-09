@@ -661,6 +661,12 @@ def _add(path, user, found, getpass, read, now, make_secret, out) -> int:
 
             def change(current: list[Entry]) -> tuple[list[Entry], str]:
                 old = next((e for e in current if e.user == user), None)
+                if old != found:  # e.g. the person finished setup on the site meanwhile
+                    raise _Refused(
+                        f"The entry for {user} changed meanwhile (another command, or "
+                        "setup finished on the site). Nothing was written: run list, "
+                        "then add again if it is still wanted."
+                    )
                 saved = f"Saved {user} to {path}. No restart is needed."
                 if old is None:
                     return [*current, Entry(user, True, hashed, secret)], saved
@@ -675,6 +681,9 @@ def _add(path, user, found, getpass, read, now, make_secret, out) -> int:
 
             try:
                 out(_update(path, change))
+            except _Refused as exc:
+                out(str(exc))
+                return 2
             except CredentialsError as exc:
                 out(f"{exc}. Nothing was written.")
                 return 2

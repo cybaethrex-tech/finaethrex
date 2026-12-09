@@ -472,7 +472,7 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `invite`'s database check uses `connect()`, which switches the file to WAL and creates `schema_migrations` in whatever file `--db` names, and leaves the connection open if that fails. Open read-only (`mode=ro`) and close on every path.
 - One open invite makes the accounts file version 2, which earlier releases refuse, so everyone is locked out on an older release. Have `invite` say so, or keep invites in a separate file.
 - `add` over an invite warns that "the old key stops working and its sessions end"; a pending account has neither. Say it ends the invite and makes an enabled account.
-- `add` can turn an invite made meanwhile (after its first read) into an enabled account without asking. Refuse when the entry changed, as `invite` does.
+- ~~`add` can turn an invite made meanwhile (after its first read) into an enabled account without asking.~~ Fixed after #88 (it could also overwrite a setup finished on the site): `add` refuses when the entry changed.
 - ~~`enable` on an awaiting account asks for no typed name, and neither it nor `list` shows when setup was finished.~~ Done in part B: both show the setup time; `enable` asks for the name and refuses if the entry changed since it was read.
 - docs/deploy-demo.md still says `list` shows "names and enabled/disabled only". Name the new states.
 - `normalize_temporary` drops only "-" and " ". A pasted en dash, non-breaking space or tab makes the right password fail. Drop all whitespace and Unicode dashes.
@@ -482,3 +482,5 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 ## From the check of PR #88 (invites, part B; guarded)
 
 - On the setup page, a submission that fails the password rules is not counted as a failure, yet the "not the temporary password" rule costs one scrypt check each time. Count it towards the limits, or check that rule last and only once the cheap rules pass. (Owner, 9 Dec 2026.)
+- `enable` (and `delete`) on a *pending* account: if the person finishes setup between the read and the lock, `enable` approves a setup the owner never saw (no prompt, no setup time), and `delete` says "Cancelled the invite" for an awaiting account. Refuse when `old.state == AWAITING and old != found`; word `delete`'s message by the state it removed. Window: milliseconds. (Review of #88.)
+- setup.html repeats the key in a `data-key` attribute that nothing but the tests reads. Drop it and have the tests read the grouped key. (Review of #88.)
