@@ -492,3 +492,10 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - §2 table header still reads "Proposed threshold" in a section headed "confirmed 9 Dec 2026"; change to "Threshold".
 - §3: "After-costs figures carry 'placeholder spreads'" also covers the informational "with cited spreads" line; say "that use the placeholders".
 - §2 early stop: say "On an early stop, the runner writes a stop file…" so the timing is explicit.
+
+## From the review of the crypto screen (C2)
+
+- `screen_crypto` given a naive `now` raises a bare TypeError inside the gate; check for an aware time first and raise a clear ValueError. The command always passes an aware time.
+- The floor's error message says "above 0" but not the upper bound (10^15); name both.
+- The command prints "£": on a non-UTF-8 stdout (cron with LANG=C) that raises UnicodeEncodeError. Write "GBP" or set the stream's encoding.
+- `read_coin` does not check that candles run oldest first (the screen now refuses such a pair); refuse such a file where it is read, for every reader.
