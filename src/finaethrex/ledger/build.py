@@ -240,16 +240,23 @@ def pound_figures(
 def proposal_outcome(
     setup: LedgerSetup, store: Any, data: Any, proposal: Any, today: date
 ) -> Outcome | None:
-    """What ``proposal`` would have done by the data's last day; None for an exit or a
-    proposal without prices (nothing to simulate)."""
+    """What ``proposal`` would have done by the data's last day; None only for an exit
+    (nothing to simulate). An entry that cannot be simulated gets its reason, so None
+    never stands for one: the card reads None as the ledger being off."""
     o = proposal.order
-    priced = (o.entry_price, o.stop, o.target, proposal.reference_price, proposal.reference_date)
-    if str(o.intent) != "entry" or str(o.side) != "buy" or any(v is None for v in priced):
+    if str(o.intent) != "entry":
         return None
     currency, market = str(o.currency), proposal.market
 
     def skip(reason: str) -> Outcome:
         return Outcome(currency, o.qty, reason=reason)
+
+    if str(o.side) != "buy":
+        return skip("only buy entries are simulated")
+    if proposal.reference_price is None or proposal.reference_date is None:
+        return skip("no stored reference price or date: written before the proposer kept them")
+    if any(v is None for v in (o.entry_price, o.stop, o.target)):
+        return skip("no stored entry price, stop or target")
 
     run = store.get_run(proposal.run_id)
     if run.finished_at is None:

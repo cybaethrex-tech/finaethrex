@@ -304,3 +304,11 @@ def test_a_stale_or_missing_rate_gives_no_pound_figure():
     assert p.before is None and "weekdays old" in p.reason
     p = pound_figures(10, FILLED, Costs(Decimal(0), Decimal(0)), (), "GBPUSD", max_age=3)
     assert p.before is None and "no GBPUSD rate" in p.reason
+
+
+def test_an_entry_without_its_stored_prices_says_so_rather_than_nothing(store, data):
+    """An entry written before reference prices were stored is not the ledger being off:
+    it gets its own reason, so the page never says the ledger is not set up."""
+    old = replace(acme(store), reference_price=None, reference_date=None)
+    out = proposal_outcome(setup(data), store, data, old, TODAY)
+    assert out.result is None and "no stored reference price" in out.reason
