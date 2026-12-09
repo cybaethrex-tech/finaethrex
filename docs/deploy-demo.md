@@ -387,12 +387,17 @@ short:
   choose their own password and authenticator key.
 - The account then *awaits approval* until `$A enable --user dora`. `delete` cancels.
 
-While an invite is open or awaiting approval, the accounts file is version 2, which
-releases before 9 Dec 2026's invites cannot read. See "Going back" in section 9.
+While any account is pending (open, expired or used invite) or awaiting approval, the
+accounts file is version 2, which releases before 9 Dec 2026's invites cannot read. See
+"Going back" in section 9.
 
-**Before the first invite, once.** The site writes the accounts file when someone
-finishes setup, the one write the read-only demo makes. Everything else stays
-read-only. Set it up as follows:
+**Before the first invite, once.** For invites, the read-only demo writes the accounts
+file, at two moments only:
+- signing in with a temporary password marks that invite used;
+- finishing setup turns it into an account awaiting approval.
+
+Everything else stays read-only. Without write access, an invited person's temporary
+password is refused as if it were wrong. Set it up as follows:
 
 1. The accounts file must be in use (above): `$A list` shows your own account, and
    `/etc/finaethrex/env` has `FINAETHREX_DASHBOARD_ACCOUNTS` and none of the three
@@ -404,18 +409,24 @@ read-only. Set it up as follows:
    sudo ls -la /opt/finaethrex/accounts    # drwx------ finaethrex finaethrex, -rw------- for each file
    ```
 
-   If anything is owned by root (a command run without `sudo -u finaethrex`), fix it:
-   `sudo chown -R finaethrex:finaethrex /opt/finaethrex/accounts`, then `sudo chmod 700`
-   on the folder and `sudo chmod 600` on the files in it.
+   If anything is owned by root (a command run without `sudo -u finaethrex`), fix it.
+   Name each file: a `*` would be expanded by your own shell, which cannot read the
+   folder.
+
+   ```bash
+   sudo chown -R finaethrex:finaethrex /opt/finaethrex/accounts
+   sudo chmod 700 /opt/finaethrex/accounts
+   sudo chmod 600 /opt/finaethrex/accounts/accounts.json /opt/finaethrex/accounts/.accounts.lock
+   ```
 3. In the unit (section 6), add the folder to `ReadWritePaths`, then
    `sudo systemctl daemon-reload && sudo systemctl restart finaethrex`.
 4. Check the journal has no warning about it:
-   `journalctl -u finaethrex --since -5min | grep "cannot write the accounts folder"`
-   must print nothing. Also check `/login` answers 200 (section 8).
+   `journalctl -u finaethrex --since -5min | grep "the service cannot write"` must print
+   nothing. Also check `/login` answers 200 (section 8).
 
-The service can then write only that folder and `/opt/finaethrex/data`, as before. The
-site's code writes only one change there: a named pending invite becomes awaiting
-approval. It never adds, enables, deletes or changes any other account.
+The service can then write only that folder and `/opt/finaethrex/data`. The site's code
+makes only the two changes above, each to the one named pending invite. It never adds,
+enables, deletes or changes any other account.
 
 `add` on an existing name gives it a new password and key after you type the name
 again (a lost phone); its old sessions end. Five wrong sign-ins for one username in five
@@ -456,7 +467,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/opt/finaethrex/data /opt/finaethrex/accounts
+ReadWritePaths=/opt/finaethrex/data -/opt/finaethrex/accounts
 
 [Install]
 WantedBy=multi-user.target
@@ -464,8 +475,10 @@ WantedBy=multi-user.target
 
 `/opt/finaethrex/app` is a link to the live release (section 3), so the unit does not
 change from one release to the next. `/opt/finaethrex/accounts` in `ReadWritePaths` is
-for invites: an invited person's setup is saved there (section 5). Without it, signing
-in works, but setup cannot be saved, and the journal says so at start.
+for invites (section 5). The `-` before it lets the unit start on a server without that
+folder (the single-account setup); without the `-`, systemd refuses to start it. Without
+the entry, accounts still sign in, but invited people cannot, and the journal says so at
+start.
 
 **The Crypto section on the demo: `--crypto-public`.** Add it to the `ExecStart` line to
 show the Crypto menu link, `/crypto` with a card for each coin in `config/crypto.toml`,
@@ -554,19 +567,23 @@ releases, the live release's newest migration and the database's, and changes no
 **Going back past the invites release (migration 15, 9 Dec 2026).** Two things stop the
 older release, so do them first:
 
-1. **The accounts file.** An older release refuses a version 2 file and does not start.
-   The site went down this way for two minutes on 9 Dec 2026, for a missing file. Run
-   `$A list`. For every `pending` or `awaiting approval` account, run either
-   `$A enable --user NAME` or `$A delete --user NAME`, until `list` shows only
-   `enabled` and `disabled`. The file is then version 1 again: check with
-   `sudo -u finaethrex head -c 20 /opt/finaethrex/accounts/accounts.json`.
+1. **The accounts file.** An older release refuses a version 2 file, and the service
+   does not start. Run `$A list`, then:
+   - for every `pending` account, run `$A delete --user NAME` (`enable` refuses them);
+   - for every `awaiting approval` account, run `$A enable --user NAME` only if you
+     would approve it anyway, else `$A delete --user NAME`.
+
+   Repeat until `list` shows only `enabled` and `disabled`. The file is then version 1
+   again: check with `sudo -u finaethrex head -c 20 /opt/finaethrex/accounts/accounts.json`.
 2. **The database.** `rollback` refuses, because the older release does not know
    migration 15. Put back the backup taken just before the deploy (as above). The
    sign-in record's rows since then are lost with it. To keep them, first print them
    with the command in section 5 and save the output.
 
-Then run `rollback`. The extra `ReadWritePaths` entry can stay: it is harmless to the
-older release.
+Then run `rollback`. Putting the database back leaves the service stopped and turned
+off at boot, so afterwards run `sudo systemctl enable finaethrex` and check `/login`
+(section 8). The extra `ReadWritePaths` entry can stay: it is harmless to the older
+release.
 
 ## 10. Teardown
 

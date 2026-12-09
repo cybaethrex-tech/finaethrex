@@ -54,8 +54,9 @@ Tell them:
      code. Or they can tap **Enter a setup key** and type the key the page shows as
      text;
    - type the 6-digit code the app shows, then **Finish setup**.
-3. The page then says: *"Your account is set up. It is now awaiting approval. You
-   cannot sign in yet."*
+3. The page then says *"Your account is set up"*, then *"It is now awaiting approval.
+   You cannot sign in yet: the owner has to approve the account first, and will let you
+   know when it is ready."*
 
 If they close the page or take longer than 15 minutes, nothing is saved. Their
 temporary password is already used up, so invite them again (step 6).
@@ -66,7 +67,7 @@ temporary password is already used up, so invite them again (step 6).
 $A list
 ```
 
-| `list` shows | Meaning | What to do |
+| `list` line starts with | Meaning | What to do |
 |---|---|---|
 | `pending: invite expires <time>` | Sent, not used yet | Wait |
 | `pending: invite expired <time>` | Not used within 48 hours | Invite again, or delete |
@@ -112,11 +113,12 @@ code from the app. From then on it is an ordinary account: `disable`, `enable` a
 ## If something goes wrong
 
 - **"Wrong username, password or code"**: the temporary password is wrong, expired, or
-  already used. The site does not say which. Check `list`.
+  already used. The site does not say which. Check `list`. If `list` shows the invite
+  still open, the service may not be able to write the accounts file: see the last item.
 - **Five wrong tries** lock that username for 15 minutes, and that browser's address
   for 5. Other accounts are not affected.
 - **They lost their phone after approval**: run `$A add --user dora` with them at your
   screen, or `delete` and invite them again.
-- **The journal says `the service cannot write the accounts folder`**: the server setup
-  in `deploy-demo.md`, section 5, is missing. Until it is done, setup on the site
-  cannot be saved.
+- **The journal says `the service cannot write …`**: the server setup in
+  `deploy-demo.md`, section 5, "Before the first invite", is missing or was undone.
+  Until it is fixed, invited people cannot sign in with their temporary password.

@@ -9,6 +9,7 @@ the file again when it changes, so a disabled account is out at its next request
 
 import json
 import logging
+import os
 import re
 from datetime import timedelta
 
@@ -433,6 +434,7 @@ def test_a_single_environment_account_cannot_be_locked_by_others(accounts):
     assert sessions.login(form("alice"), "owner").user == "alice"
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write whatever the modes say")
 def test_main_warns_when_the_service_cannot_write_the_accounts_folder(
     monkeypatch, tmp_path, accounts, caplog
 ):
@@ -456,3 +458,19 @@ def test_main_says_nothing_when_the_accounts_folder_is_writable(
     with caplog.at_level(logging.WARNING):
         run_main(monkeypatch, tmp_path, {ACCOUNTS_ENV: str(accounts)})
     assert "cannot write" not in caplog.text
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write whatever the modes say")
+def test_main_warns_when_the_service_cannot_write_the_lock_file(
+    monkeypatch, tmp_path, accounts, caplog
+):
+    """A lock file left owned by someone else (a command run without sudo -u) blocks
+    every write as surely as the folder: warn about it too."""
+    lock = accounts.parent / ".accounts.lock"
+    lock.chmod(0o400)
+    try:
+        with caplog.at_level(logging.WARNING):
+            run_main(monkeypatch, tmp_path, {ACCOUNTS_ENV: str(accounts)})
+    finally:
+        lock.chmod(0o600)
+    assert "cannot write" in caplog.text and ".accounts.lock" in caplog.text
