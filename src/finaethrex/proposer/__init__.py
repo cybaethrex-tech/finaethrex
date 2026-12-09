@@ -32,11 +32,19 @@ from finaethrex.proposer.models import (
     SkipReason,
 )
 from finaethrex.proposer.pricing import EntryPrices, limit_price, stop_price, target_price
-from finaethrex.proposer.proposer import capacity, price_entry, propose
+from finaethrex.proposer.proposer import (
+    CalendarNotCovered,
+    PricingSkipped,
+    capacity,
+    price_entry,
+    propose,
+)
 
 __all__ = [
     "BadBars",
+    "CalendarNotCovered",
     "EntryPrices",
+    "PricingSkipped",
     "Proposed",
     "ProposerConfig",
     "ProposerConfigError",

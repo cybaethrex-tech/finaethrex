@@ -54,15 +54,23 @@ from finaethrex.screener import Bar, TradingCalendar
 from finaethrex.store import Analysis, RunStatus, Store
 
 
-class _CalendarNotCovered(ProposerInputError):
+class CalendarNotCovered(ProposerInputError):
     """A market's holiday list does not cover a year that must be counted."""
 
 
-class _Skipped(Exception):
+class PricingSkipped(Exception):
+    """An entry that cannot be priced, with the skip reason and its detail. Public so
+    that code outside the proposer can call :func:`price_entry` (the outcome ledger)."""
+
     def __init__(self, reason: SkipReason, detail: str) -> None:
         super().__init__(detail)
         self.reason = reason
         self.detail = detail
+
+
+# The names used inside this module.
+_CalendarNotCovered = CalendarNotCovered
+_Skipped = PricingSkipped
 
 
 @dataclass(frozen=True)
@@ -107,7 +115,7 @@ def price_entry(
     market: str = BASE_MARKET,
 ) -> EntryPrices:
     """Price one entry from its bars, already cut at ``as_of``: the date of the market
-    whose ``calendar`` this is. Raises _Skipped."""
+    whose ``calendar`` this is. Raises PricingSkipped (or CalendarNotCovered)."""
     need = config.atr_period + 1
     if len(known) < need:
         raise _Skipped(
