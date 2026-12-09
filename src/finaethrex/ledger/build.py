@@ -43,7 +43,7 @@ from finaethrex.ledger.models import (
     Unavailable,
 )
 from finaethrex.ledger.sim import benchmark_window, simulate
-from finaethrex.markets import MARKETS
+from finaethrex.markets import MARKETS, MarketError, check_listing
 from finaethrex.screener.calendar import TradingCalendar
 
 # When each market's regular session opens, in its own zone: a proposal can first be
@@ -294,6 +294,22 @@ def proposal_outcome(
     if any(v is None for v in (o.entry_price, o.stop, o.target)):
         return skip("no stored entry price, stop or target")
 
+    if market is None:
+        # Written before proposals stored their market (migration 0011): work it out at
+        # read time as the platform does elsewhere (data/packs.py own_markets): the
+        # owner's correction first, then the data source's listing; and it must fit the
+        # symbol and currency. Only read: the row is not changed.
+        try:
+            market = store.market_corrections().get(o.symbol) or data.market(o.symbol)
+        except (ValueError, KeyError):
+            return skip(
+                f"its market was not stored, and the data does not list {o.symbol}, "
+                "so it cannot be worked out"
+            )
+        try:
+            check_listing(o.symbol, market, currency, o.symbol)
+        except MarketError as exc:
+            return skip(f"its market was not stored, and {market} does not fit: {exc}")
     run = store.get_run(proposal.run_id)
     if run.finished_at is None:
         return skip(

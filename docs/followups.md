@@ -342,7 +342,7 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - Stamp duty is added to every London buy, including ETFs, AIM shares and non-UK companies (often the dollar lines), which HMRC does not charge; limit it, or say in the cost notes that it is assumed on every London buy (`ledger/costs.py`).
 - A London line in dollars measures SOFR on the London calendar, so a window edge on a US holiday shows "no level" instead of the cash figure; use the benchmark's own calendar (`ledger/build.py` `benchmark_lines`).
 - The symbol page reloads the benchmarks directory and the market's whole universe once per proposal under the dashboard's lock; load them once per request (`ledger/build.py` `symbol_outcomes`).
-- Proposals from before migration 0011 have market None and say "no trading calendar for market None"; treat None as LSE or say they predate market tracking.
+- [x] Done in PR "ledger card: market at read time": Proposals from before migration 0011 have market None and say "no trading calendar for market None"; treat None as LSE or say they predate market tracking.
 - The proposal page calls `data_source()` twice (rec card, then ledger), so the two cards can use different snapshots; call it once and pass it in (`api/app.py`).
 - The converted row is always labelled "In pounds" and formatted as GBP, though it uses `limits.base_currency`; pass the base currency to the template.
 - `rules_hash` does not cover the `[costs]` table, so results made under different cost settings look alike by hash; hash the costs too before results are stored (`ledger/config.py`).
@@ -356,3 +356,12 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - With `public_only`, a SOFR manifest entry with a mistyped role or a lower-case currency is skipped silently, so the page says "no USD cash benchmark" instead of naming the bad entry; check those fields first.
 - With `public_only`, a stray CSV named after any skipped symbol passes in either folder; skip a file only in its own role's folder.
 - Nothing refuses `--private-benchmarks` together with `--read-only` (the demo); refuse or warn on the pair.
+
+## From the reviews of PR #78 (ledger card: market at read time)
+
+- When the market is worked out at read time, the card does not say so; add a note ("market not stored; taken from the owner's correction or the data source's listing").
+- Any data source failure reads "the data does not list SYMBOL"; catch `UnknownSymbol` for that wording and show other `DataError`s' own text.
+- A correction that does not fit gives no result, where `apply_holding_markets` falls back to the data source's listing; fall back the same way, or say why it differs.
+- The skip reason names the symbol twice (`check_listing` is given the symbol as `where`); pass a context word.
+- `store.market_corrections()` is read once per market-less proposal under the dashboard's lock; read it once per request.
+- The test's check that "the store still holds what it held" cannot fail; read the row back by id after the call.
