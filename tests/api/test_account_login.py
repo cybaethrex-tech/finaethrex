@@ -242,7 +242,10 @@ def test_failures_count_toward_the_lockout(store, clock):
             log_in(client, **{**good(clock), "password": "wrong password!"})
         clock.set(clock.now() + timedelta(seconds=30))  # a fresh code
         assert log_in(client, **good(clock)).headers["location"] == "/login?result=login_failed"
+        # The visitor's 5-minute lockout is over, but the account's own lasts 15 minutes.
         clock.set(clock.now() + timedelta(minutes=6))
+        assert log_in(client, **good(clock)).headers["location"] == "/login?result=login_failed"
+        clock.set(clock.now() + timedelta(minutes=10))
         assert log_in(client, **good(clock)).headers["location"] == "/"
 
 

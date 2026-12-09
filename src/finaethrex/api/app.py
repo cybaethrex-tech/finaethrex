@@ -33,11 +33,12 @@ from finaethrex.account import AccountProvider
 from finaethrex.api import crypto as crypto_view
 from finaethrex.api import crypto_trading, decisions, holdings, pages, queries, workspace
 from finaethrex.api import format as fmt
+from finaethrex.api.accounts import AccountBook
 from finaethrex.api.clock import Clock
 from finaethrex.api.decisions import BadText, Result, clean_text
 from finaethrex.api.glossary import GLOSSARY
 from finaethrex.api.listing import Listings
-from finaethrex.api.login_account import Account
+from finaethrex.api.login_account import Account, SingleAccount
 from finaethrex.api.login_art import market_art
 from finaethrex.api.security import (
     CLIENT_HEADER,
@@ -226,7 +227,7 @@ def create_app(
     db_path: str | None = None,
     public_url: str | None = None,
     read_only: bool = False,
-    login_account: Account | None = None,
+    login_account: Account | SingleAccount | AccountBook | None = None,
     market_calendars: Mapping[str, TradingCalendar] | None = None,
     crypto: crypto_view.CryptoSection | None = None,
     ledger: LedgerSetup | None = None,

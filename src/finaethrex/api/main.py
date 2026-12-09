@@ -18,11 +18,18 @@ from zoneinfo import ZoneInfo
 from fastapi import FastAPI
 
 from finaethrex.account import SnapshotAccountProvider
+from finaethrex.api.accounts import ACCOUNTS_ENV, AccountBook
 from finaethrex.api.app import create_app
 from finaethrex.api.clock import Clock, SystemClock
 from finaethrex.api.crypto import CryptoSection
 from finaethrex.api.data_source import DashboardDataSource
-from finaethrex.api.login_account import account_from_env
+from finaethrex.api.login_account import (
+    PASSWORD_ENV,
+    TOTP_ENV,
+    USER_ENV,
+    CredentialsError,
+    account_from_env,
+)
 from finaethrex.api.security import (
     TOKEN_ENV,
     DashboardConfigError,
@@ -63,6 +70,14 @@ def build(
 ) -> FastAPI:
     """Check the settings, open the store and build the app. Raises on a bad setting."""
     login_account = account_from_env(environ)
+    accounts_file = (environ.get(ACCOUNTS_ENV) or "").strip()
+    if accounts_file:
+        if login_account is not None:
+            raise CredentialsError(
+                f"{ACCOUNTS_ENV} and {USER_ENV} are both set: use one way to set accounts "
+                f"(remove the {USER_ENV}, {PASSWORD_ENV} and {TOTP_ENV} lines)"
+            )
+        login_account = AccountBook.load(Path(accounts_file))
     token = token_from_env(environ)
     if login_account is not None and token is not None:
         logger.warning("%s is ignored: an account is configured", TOKEN_ENV)

@@ -182,6 +182,9 @@ finaethrex-dashboard --db finaethrex.db # http://127.0.0.1:8000
 # Or one account: username, password and a Google Authenticator code. Writes three
 # settings into the environment file the dashboard is started with; the token is then ignored.
 python -m finaethrex.api.enrol --user admin --env-file /etc/finaethrex/env
+# Or several accounts, each with its own password, key, lockout and sessions, in one
+# private file: finaethrex-accounts --file accounts.json add --user alice, then start the
+# dashboard with FINAETHREX_DASHBOARD_ACCOUNTS=accounts.json (docs/deploy-demo.md §5).
 python scripts/dashboard_demo.py --db /tmp/finaethrex-demo.db   # seeded demo run
 ```
 
