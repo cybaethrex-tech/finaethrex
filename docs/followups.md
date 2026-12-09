@@ -443,3 +443,5 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - The `--crypto-public` help and the deploy note say a non-displayable source "is never read". That holds only while it is the configured source. Say "never shown".
 - docs/deploy-demo.md: limit "never copy crypto data files" to files that do not allow display, and say how a licensed source's files reach the server.
 - In public mode with a licensed source, the Trading steps still describe Coinbase's free candles and terms. Build that wording from the configured source.
+- When a licensed source's first fetch of a coin fails, its file gets `public_display` False and the card says the terms forbid display, when it should say there is no price yet. Pass the source's own marking in that branch.
+- In public mode with a licensed source, the Prices subtitle still says "the exchange's free public market data". Build it from the configured source.

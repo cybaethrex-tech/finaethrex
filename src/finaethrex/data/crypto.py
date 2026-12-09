@@ -247,7 +247,9 @@ def refresh(source: CryptoSource, folder: Path, pair: str, now: datetime) -> Coi
                 now,
                 reason,
                 old.use,
-                old.public_display,
+                # The reason is the failing source's text, and may quote its figures: the
+                # file may be shown only if that source allows display too.
+                old.public_display and source_allows_display(source),
             )
     try:
         write_coin(folder, coin)

@@ -248,3 +248,41 @@ def test_a_file_written_before_the_record_counts_as_not_allowed(tmp_path):
     del body["public_display"]
     path.write_text(json.dumps(body))
     assert read_coin(out, "BTC-GBP").public_display is False
+
+
+def test_an_error_from_a_source_that_may_not_be_shown_hides_the_kept_figures(store, tmp_path):
+    """The error text of a failed fetch can quote the failing source's own figures, so
+    kept licensed figures stop being shown once such a source's error is recorded."""
+    from finaethrex.data.crypto import FetchError, read_coin
+
+    class QuotingFailure:
+        name = "Coinbase Exchange public market data"
+        listed_on = "Coinbase"
+        use = DataUse.VIEW_ONLY
+        public_display = False
+
+        def fetch(self, pair, now):
+            raise FetchError("a candle has the wrong shape: ['1733702400', '71234.5']")
+
+    out = tmp_path / "crypto"
+    refresh(Licensed(), out, "BTC-GBP", NOW)
+    refresh(QuotingFailure(), out, "BTC-GBP", NOW + timedelta(minutes=5))
+    assert read_coin(out, "BTC-GBP").public_display is False
+    crypto = section(tmp_path, out, sources={"coinbase": Licensed})
+    with client_for(store, crypto) as c:
+        for path in ("/crypto", "/crypto/trading", "/crypto/BTC-GBP"):
+            body = main_part(c.get(path).text)
+            assert "71234.5" not in body and "1733702400" not in body, path
+
+
+def test_a_failed_fetch_by_a_source_that_allows_display_keeps_the_figures_shown(tmp_path):
+    from finaethrex.data.crypto import read_coin
+
+    class Failing(Licensed):
+        def fetch(self, pair, now):
+            raise RuntimeError("down")
+
+    out = tmp_path / "crypto"
+    refresh(Licensed(), out, "BTC-GBP", NOW)
+    refresh(Failing(), out, "BTC-GBP", NOW)
+    assert read_coin(out, "BTC-GBP").public_display is True
