@@ -10,6 +10,7 @@ nothing is computed that the approve flow reads. Computed on each request.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -49,6 +50,9 @@ OPENS = {"LSE": time(8, 0), "US": time(9, 30)}
 MAX_SEARCH_DAYS = 31
 HUNDRED = Decimal(100)
 ONE = Decimal(1)
+
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -343,10 +347,19 @@ def proposal_outcome(
 def symbol_outcomes(
     setup: LedgerSetup, store: Any, data: Any, proposals: Iterable[Any], today: date
 ) -> dict[int, Outcome]:
-    """Each entry proposal's outcome, by proposal id."""
+    """Each entry proposal's outcome, by proposal id. The card is display only and sits
+    on the page where orders are approved, so any error in one proposal's simulation
+    becomes that proposal's reason (and is logged); it never takes the page down."""
     found = {}
     for p in proposals:
-        out = proposal_outcome(setup, store, data, p, today)
+        try:
+            out = proposal_outcome(setup, store, data, p, today)
+        except Exception as exc:  # noqa: BLE001 - display only: see the docstring
+            log.exception("outcome ledger: proposal #%s could not be simulated", p.id)
+            if str(p.order.intent) != "entry":
+                continue
+            reason = f"could not be simulated ({type(exc).__name__}: {exc})"
+            out = Outcome(str(p.order.currency), p.order.qty, reason=reason)
         if out is not None:
             found[p.id] = out
     return found

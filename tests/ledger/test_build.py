@@ -312,3 +312,13 @@ def test_an_entry_without_its_stored_prices_says_so_rather_than_nothing(store, d
     old = replace(acme(store), reference_price=None, reference_date=None)
     out = proposal_outcome(setup(data), store, data, old, TODAY)
     assert out.result is None and "no stored reference price" in out.reason
+
+
+def test_any_error_in_one_simulation_becomes_its_reason_not_a_failed_page(store, data):
+    """The card sits on the page where orders are approved: an error from the store or
+    anywhere else in one proposal's simulation must give that proposal a reason, never
+    take the page down (a run that cannot be read raises StoreError, not ValueError)."""
+    lost = replace(acme(store), run_id=None)
+    outcomes = symbol_outcomes(setup(data), store, data, [lost], TODAY)
+    assert outcomes[lost.id].result is None
+    assert "could not be simulated" in outcomes[lost.id].reason
