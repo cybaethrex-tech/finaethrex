@@ -6,6 +6,102 @@ own pages unless marked otherwise. Some sites block automated reading (Financial
 Prep returned 403; the Finnhub and Interactive Brokers pricing pages did not load), so those
 cells say "n/c" (not confirmed). Re-check every figure before signing anything.
 
+## Shortlist: display on our own website (read 2026-12-09)
+
+Asked for on 9 Dec 2026: three providers whose own terms **explicitly** allow showing their
+prices on our own website, with monthly cost, markets and the exact licence wording, so the
+owner can choose this week. Research only: no sign-ups, API calls or purchases. Quotes are
+copied from the URL beside them. **n/c** = not confirmed. No exchange's own fee schedule
+(LSE, Deutsche Börse) was read, so every exchange-fee statement is the provider's claim.
+
+**No provider meets everything on its own published pages.** That would mean display on
+our site, LSE + US + Xetra, and filing dates on fundamentals, with nothing contradicting it.
+Each of the three below has a stated gap; ask the questions at the end of this section in
+writing before signing.
+
+| Provider | Cheapest plan with display on our site | Monthly cost | Markets and delay | History, corporate actions, fundamentals |
+|---|---|---|---|---|
+| **Twelve Data** | Venture (business) | $149 monthly, or $124 a month billed annually. Plus "additional approval" for non-US prices (cost n/c); US external display looks like an add-on "From $2,400/year" | LSE, Xetra and Euronext end-of-day; Tokyo and Hong Kong listed, delay n/c; US: plan says "Real-time US stocks", exchanges page says "Data add-on" | History depth n/c; splits and dividends yes; statements yes but **no filing date** (only `fiscal_date`) |
+| **Eulerpool** | Builder | $99 a month; the pricing page shows annual only, $990 a year | "90+ exchanges", "85,000+ stocks across 130 countries"; no exchange list published, so **LSE, Xetra and US are n/c**; paid plans real-time | "100+ years" of prices (claimed); filings access "No" on Builder (Startup, $4,990 a year, has it); splits, dividends and filing dates n/c |
+| **EODData** | Commercial data feed (quote-based) | No list price. Their example: "US$750 per month for AMEX, NASDAQ, NYSE and OTCBB"; LSE and Frankfurt n/c | End-of-day only: LSE, NYSE, Nasdaq, AMEX, Euronext, "Frankfurt Exchange (FRA)" (Xetra not named); no Tokyo or Hong Kong | Up to 30 years, bought separately; splits and symbol changes; fundamentals are snapshot ratios only, **no filing dates** |
+
+### Twelve Data: the licence wording
+
+From https://twelvedata.com/pricing-business.md (the text copy of the business pricing page):
+
+> "This page lists the business plans: Venture, Enterprise and Enterprise+. They are licensed for commercial use, including showing the data to customers, clients, users of your app or website or the public, subject to exchange licensing. Price data for regions outside the United States needs additional approval for commercial use. Redistribution needs a separate agreement with Twelve Data."
+
+The Venture plan card says "External display data access".
+
+**Contradicted by its own help page**
+(https://support.twelvedata.com/en/articles/5332349-commercial-and-personal-usage): business
+plans "allow the use of data for commercial display and internal usage, subject to exchange
+licensing requirements", yet "These plans do not permit: redistribution of data / commercial
+display of data to third parties"; and "The Venture plan permits: public display of derived
+analytics for non-real-time dashboards". Terms of Use (https://twelvedata.com/terms) 2.2(e):
+"Redistribute or provide external display of Data only if and as expressly authorized by a
+Redistribution…"; 3.1: access may require "(c) Payment of exchange fees or professional
+subscriber rates".
+
+### Eulerpool: the licence wording
+
+From https://eulerpool.com/financial-data-api/licensing:
+
+> "Display to your end users (charts, tables, apps)" (Builder plan)
+>
+> "Yes, from the Builder plan ($99/month) upward." (FAQ: displaying data in a product)
+>
+> "Displaying data inside your product UI is NOT redistribution — that is licensed from Builder up."
+>
+> "Plain-language summary, not legal advice — the Terms of Service and your order form govern."
+
+On exchange fees, from https://eulerpool.com/financial-data-api: "Every paid plan is
+real-time, and exchange fees for delayed/EOD display to non-professionals are included."
+That covers delayed and end-of-day display to non-professionals only. The Terms of Service
+were seen only as a search snippet and say nothing on display. No exchange list or data
+origin is published, and real-time on 90+ exchanges at $99 is unusually cheap: get LSE,
+Xetra and US coverage and the fee position in writing.
+
+### EODData: the licence wording
+
+From https://eoddata.com/products/datafeed.aspx:
+
+> "EODData can provide you with end of day stock prices and charts for your application or website."
+>
+> "If you plan to re-publish or re-distribute our data in any form (eg: chart) then a commercial license is required."
+>
+> "Pricing for a commercial feed is dependent on the exchanges required. For example; The cost would be US$750 per month for AMEX, NASDAQ, NYSE and OTCBB."
+
+From https://eoddata.com/products/default.aspx: "If you are wanting to display the data on a
+website … then you will need a commercial license." The licence agreement itself is not
+published (the terms page did not render). End-of-day only, which usually avoids exchange
+display fees (n/c). Its fundamentals are too thin for the publication lag.
+
+### Clear display rights, but US only
+
+If US coverage alone were acceptable:
+
+- **Intrinio Startup:** "$333/mo to start", "6 mo at $333, 6 mo at $666, $999 thereafter" (billed quarterly); "Commercial Use and Display Rights", "No exchange fees or paperwork" (https://intrinio.com/pricing); "Commercial display is supported under the Startup Plan, subject to the applicable license." (https://help.intrinio.com/licensing-data-usage-requirements).
+- **Massive (formerly Polygon) Stocks Business:** $2,499 a month, "No Exchange Fees or Approvals"; covers "A web app, mobile app or dashboard where other people see prices, charts or derived figures" (https://massive.com/knowledge-base/article/which-plan-do-i-need-to-show-massive-data-in-my-app). Financials are $699 a month extra.
+
+### Rejected this round, with the reason
+
+- **EODHD:** the £499 internal tier says "Displaying it or sharing it with people outside your company is not permitted."; Enterprise (£2,499) and Custom (from £499) have no display wording (https://eodhd.com/commercial-pricing). Still the best research data, but display needs a negotiated contract.
+- **Financial Modeling Prep:** "Displaying or redistributing data sourced from FMP requires a specific Data Display and Licensing Agreement with FMP." Enterprise only, no published price.
+- **Tiingo:** "you may not display or share the data with another person or organization" at $50 a month; a "$250/Month for Start-ups" redistribution add-on covers US and Chinese shares only.
+- **Alpha Vantage:** commercial use means "please contact us at: premium@alphavantage.co"; premium page names US data only.
+- **Finnhub:** "You hereby agree to not redistribute or share access to data or derived results from the data obtained from Finnhub with anyone or any 3rd party without written approval from Finnhub".
+- **Marketstack:** "Commercial Use" only, no display wording found.
+- **Finage:** "Redistribution of the information displayed on or provided by Finage is strictly prohibited".
+- **Barchart OnDemand:** pages did not load (bot challenge); not assessed.
+
+### Ask in writing before choosing
+
+1. Twelve Data: does Venture cover public display of LSE and Xetra end-of-day prices, given that its help page contradicts its pricing page; and what does the "additional approval" for non-US prices cost?
+2. Eulerpool: the exchange list (LSE, Xetra, NYSE, Nasdaq), where the data comes from, splits and dividends, and filing dates.
+3. EODData: the licence text, and the price for LSE and Frankfurt.
+4. All three: do LSE or Deutsche Börse fees apply to public end-of-day display?
+
 ## Requirements
 
 The owner's, verbatim: "current quotes whose terms allow use for trading decisions, sector
