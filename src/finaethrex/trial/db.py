@@ -1,0 +1,161 @@
+"""The trial database: a copy of the real one, marked so the trial can only ever run on it.
+
+The copy is made with SQLite's backup API (a plain file copy could miss rows still in
+the write-ahead log) and is the whole database, unchanged: the store forbids deleting
+snapshots, orders, approvals and fills. The trial's account never reads those rows.
+
+A trial database carries two marks, and the trial refuses a database without both:
+
+- ``PRAGMA application_id`` set to :data:`TRIAL_APPLICATION_ID`. Nothing in the store
+  reads or sets it; a real database has 0.
+- A marker file beside it (``<name>.trial.json``) recording when and from what the copy
+  was made, its hash at creation (for audit only: every trial run writes to it after),
+  and the last run id copied from the real database. Runs after that one are the
+  trial's own.
+
+A stop file beside it (``<name>.trial-stopped``) means the trial stopped early: the
+runner refuses every paid run while it exists. Only the owner removes it, by hand.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from finaethrex.store import Store, connect
+
+# "FTRL" in ASCII: a finaethrex trial database. A real database has 0.
+TRIAL_APPLICATION_ID = 0x4654524C
+MARKER_KIND = "finaethrex-trial"
+MARKER_SUFFIX = ".trial.json"
+STOP_SUFFIX = ".trial-stopped"
+
+
+class TrialRefused(RuntimeError):
+    """The trial will not run: nothing was written."""
+
+
+@dataclass(frozen=True)
+class Marker:
+    created_at: str
+    source: str
+    sha256_at_creation: str
+    last_copied_run_id: int  # runs after this one are the trial's own
+
+
+def marker_path(db: Path) -> Path:
+    return db.with_name(db.name + MARKER_SUFFIX)
+
+
+def stop_path(db: Path) -> Path:
+    return db.with_name(db.name + STOP_SUFFIX)
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def application_id(conn: sqlite3.Connection) -> int:
+    return conn.execute("PRAGMA application_id").fetchone()[0]
+
+
+def create_trial_db(real: Path, dest: Path, *, now: datetime) -> Marker:
+    """Copy ``real`` to ``dest`` and mark the copy as a trial database. Refuses to
+    overwrite anything, and refuses a source that is itself a trial database."""
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    real, dest = Path(real), Path(dest)
+    if not real.is_file():
+        raise TrialRefused(f"no database at {real}")
+    for path in (dest, marker_path(dest), stop_path(dest)):
+        if path.exists():
+            raise TrialRefused(f"{path} exists: a trial database is never overwritten")
+    source = sqlite3.connect(f"file:{real}?mode=ro", uri=True)
+    try:
+        if application_id(source) == TRIAL_APPLICATION_ID:
+            raise TrialRefused(f"{real} is itself a trial database")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        target = sqlite3.connect(dest)
+        try:
+            source.backup(target)
+            target.execute(f"PRAGMA application_id = {TRIAL_APPLICATION_ID}")
+            target.commit()
+            last = target.execute("SELECT COALESCE(MAX(id), 0) FROM runs").fetchone()[0]
+        finally:
+            target.close()
+    finally:
+        source.close()
+    dest.chmod(0o600)
+    marker = Marker(
+        created_at=now.astimezone(UTC).isoformat(),
+        source=str(real.resolve()),
+        sha256_at_creation=_sha256(dest),
+        last_copied_run_id=last,
+    )
+    data = {"kind": MARKER_KIND, **marker.__dict__}
+    fd = os.open(marker_path(dest), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+        f.write("\n")
+    return marker
+
+
+def read_marker(db: Path) -> Marker:
+    path = marker_path(db)
+    try:
+        data = json.loads(path.read_text())
+    except FileNotFoundError:
+        raise TrialRefused(
+            f"{db} has no trial marker ({path.name}): not a trial database"
+        ) from None
+    except (OSError, ValueError) as exc:
+        raise TrialRefused(f"{path} cannot be read: {exc}") from exc
+    if not isinstance(data, dict) or data.get("kind") != MARKER_KIND:
+        raise TrialRefused(f"{path} is not a trial marker")
+    try:
+        marker = Marker(
+            created_at=data["created_at"],
+            source=data["source"],
+            sha256_at_creation=data["sha256_at_creation"],
+            last_copied_run_id=data["last_copied_run_id"],
+        )
+    except KeyError as exc:
+        raise TrialRefused(f"{path} lacks {exc}") from exc
+    if type(marker.last_copied_run_id) is not int or marker.last_copied_run_id < 0:
+        raise TrialRefused(f"{path}: last_copied_run_id must be a whole number")
+    return marker
+
+
+def open_trial_db(db: Path) -> tuple[Store, Marker]:
+    """The trial database's store and marker. Refuses (TrialRefused) any database not
+    created as a trial database, before anything is written to it."""
+    db = Path(db)
+    if not db.is_file():
+        raise TrialRefused(f"no database at {db}")
+    marker = read_marker(db)
+    probe = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        found = application_id(probe)
+    finally:
+        probe.close()
+    if found != TRIAL_APPLICATION_ID:
+        raise TrialRefused(f"{db} is not marked as a trial database (application_id {found})")
+    return Store(connect(str(db))), marker
+
+
+def check_not_stopped(db: Path) -> None:
+    stop = stop_path(Path(db))
+    if stop.exists():
+        raise TrialRefused(
+            f"the trial stopped early ({stop.name} exists): no paid run until the owner "
+            "removes it by hand"
+        )

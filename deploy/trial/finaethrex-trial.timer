@@ -1,0 +1,13 @@
+# 06:30 London time, Tuesday to Saturday: Monday to Friday's sessions in London (closed
+# 16:30) and New York (closed 21:00 London, 20:00 in the clock-change weeks) are complete.
+# A missed run (the machine was off) runs once when it next wakes.
+[Unit]
+Description=Finaethrex paper trial: daily at 06:30 London time, Tuesday to Saturday
+
+[Timer]
+OnCalendar=Tue..Sat *-*-* 06:30:00 Europe/London
+Persistent=true
+Unit=finaethrex-trial.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,83 @@
+# Installing the paper trial's daily run
+
+The trial runs on your machine, not the server (docs/trial.md). Do not install the
+timer until the simulator (T3) has passed your independent check and is merged: until
+then every run is refused ("no simulated account").
+
+Paths below assume the repository is at `~/finaethrex-platform`, as the unit file does.
+
+## 1. The API key file (once)
+
+The key lives in one file only you can read. It is never typed on a command line, put
+in the environment, written to the unit files or logged.
+
+```bash
+install -d -m 700 ~/.config/finaethrex
+( umask 077; cat > ~/.config/finaethrex/anthropic.key )
+```
+
+Paste the key, press Enter, then Ctrl-D. Then check it:
+
+```bash
+chmod 600 ~/.config/finaethrex/anthropic.key
+stat -c '%a %U' ~/.config/finaethrex/anthropic.key    # must print: 600 <your user>
+```
+
+The trial refuses a key file that others can read, that is a link, or that holds
+anything but the key on one line. Its messages never show the key.
+
+## 2. The trial database (once)
+
+```bash
+cd ~/finaethrex-platform && source .venv/bin/activate
+python -m finaethrex.trial create --real finaethrex-real.db \
+    --db ~/finaethrex-trial/finaethrex-trial.db
+```
+
+This copies the real database with SQLite's backup API and marks the copy as a trial
+database. The real database is only read. The copy is never overwritten: to start a new
+trial, use a new path.
+
+## 3. The timer (06:30 London time, Tuesday to Saturday)
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp deploy/trial/finaethrex-trial.service deploy/trial/finaethrex-trial.timer \
+    ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now finaethrex-trial.timer
+loginctl enable-linger "$USER"   # optional: run even when you are not logged in
+```
+
+Check it:
+
+```bash
+systemctl --user list-timers finaethrex-trial.timer     # the next run time
+python -m finaethrex.trial status --db ~/finaethrex-trial/finaethrex-trial.db
+journalctl --user -u finaethrex-trial.service -n 50     # the last run's output
+```
+
+The machine must be on (or wake) for a run. A missed run happens once when it next
+starts; several missed runs become one.
+
+## 4. Stopping it
+
+- **Stop the daily runs:** `systemctl --user disable --now finaethrex-trial.timer`
+- **Stop a run in progress:** `systemctl --user stop finaethrex-trial.service`
+- **Remove it completely:**
+
+  ```bash
+  systemctl --user disable --now finaethrex-trial.timer
+  rm ~/.config/systemd/user/finaethrex-trial.service ~/.config/systemd/user/finaethrex-trial.timer
+  systemctl --user daemon-reload
+  ```
+
+The runner stops by itself, without the timer being touched, when:
+
+- **4 paid runs have been made or $12 has been spent.** It refuses every further paid
+  run until you approve more in `config/trial.toml`, in a reviewed change.
+- **The trial stops early** (a 15% fall from the high, or a rule breach). A stop file
+  `finaethrex-trial.db.trial-stopped` appears beside the database. Every run is
+  refused while it exists; only you remove it, by hand.
+
+Deleting the key file also stops every live run.

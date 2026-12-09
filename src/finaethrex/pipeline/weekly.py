@@ -298,8 +298,10 @@ class WeeklyRun:
         as_of: date,
         analyst: str,
         clock: Callable[[], datetime],
+        max_cost: Decimal | None = None,
     ) -> None:
         self.store = store
+        self.max_cost = max_cost  # the analyst's optional cost cap (analyst.run_analyst)
         self.provider = provider
         self.llm = llm
         self.configs = configs
@@ -459,6 +461,7 @@ class WeeklyRun:
             self.llm,
             self.analyst_config,
             clock=self.clock,
+            max_cost=self.max_cost,
         )
 
     def snapshot(self) -> None:
@@ -601,6 +604,7 @@ def run_weekly(
     data_dir: str,
     rerun: bool = False,
     clock: Callable[[], datetime],
+    max_cost: Decimal | None = None,
 ) -> WeeklyResult:
     """Run one weekly cycle. Raises PipelineRefused (nothing written) or StepFailed (the
     run is recorded as failed). Returns the result of a run that succeeded."""
@@ -615,7 +619,15 @@ def run_weekly(
     if isinstance(as_of, datetime) or not isinstance(as_of, date):
         raise PipelineRefused("as_of must be a date")
     weekly = WeeklyRun(
-        store, provider, llm, configs, account, as_of=as_of, analyst=analyst, clock=clock
+        store,
+        provider,
+        llm,
+        configs,
+        account,
+        as_of=as_of,
+        analyst=analyst,
+        clock=clock,
+        max_cost=max_cost,
     )
     weekly.start(data_dir=data_dir, rerun=rerun)
     return weekly.execute()
