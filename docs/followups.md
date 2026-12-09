@@ -392,3 +392,6 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - CoinGecko's GBP prices are converted from USD at Open Exchange Rates, but the crypto design accepts only GBP-quoted pairs so there is no second currency. Note the mismatch in the recommendation, or put it to the owner.
 - "Ask in writing" questions 4 (which exchanges feed CoinGecko, and whether upstream licences pass restrictions on) and 7 (whether AI output citing prices is a "derived work") are in neither email. Add them or mark them as asked separately.
 - The High-priority #81 item: the owner's note sits mid-sentence and the next sentence starts lowercase. Move the note to the end.
+- The CoinGecko email asks to store history "for as long as we subscribe", but "Ask in writing" question 1 says "indefinitely" and question 3 asks about Basic and the 24-hour refresh. Make them agree.
+- The Kaiko table row says display to customers is allowed; the quoted terms and the recommendation say our website needs consent. Use one wording.
+- "Amberdata now belongs to Kaiko" and "CC Data is now CoinDesk Data" carry no source or **Unconfirmed** mark. (The Basic $29 billed yearly price was checked on the page on 9 Dec: correct.)
