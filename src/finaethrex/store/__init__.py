@@ -40,11 +40,15 @@ from finaethrex.store.models import (
     RunFailure,
     RunStatus,
     ScreenRun,
+    SignIn,
+    SignInResult,
     Trace,
 )
 from finaethrex.store.store import Store, StoreError, trace
 
 __all__ = [
+    "SignIn",
+    "SignInResult",
     "AccountSnapshot",
     "Analysis",
     "AnalystRun",

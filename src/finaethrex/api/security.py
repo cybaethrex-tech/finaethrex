@@ -218,6 +218,9 @@ class Sessions:
         self._recent: deque[datetime] = deque()  # every failure, all visitors
         self._next_attempt: datetime | None = None
         self.last_refusal = "failed"
+        self.last_result: str = "refused"
+        self.last_user: str | None = None
+        self.last_checked = False
 
     @property
     def enabled(self) -> bool:
@@ -275,11 +278,18 @@ class Sessions:
         now = self._clock.now()
         self._forget_old(now)
         self.last_refusal = "failed"
+        # For the sign-in record (store 0014): how this attempt ended, and the account's
+        # username when it named one (never what was typed for an unknown username).
+        # ``last_checked``: whether the details were checked at all. A locked address or
+        # the global slowdown refuses without checking, at no cost to the sender, so those
+        # are not recorded (else anyone could grow the append-only record without limit).
+        self.last_result, self.last_user, self.last_checked = "refused", None, False
         if not self.enabled or self.locked(visitor):
             return None
         if self._slowed(now):
             self.last_refusal = "slowed"
             return None
+        self.last_checked = True
         account = None
         if self._book is not None:
             user, password, code = form.get("username"), form.get("password"), form.get("code")
@@ -294,6 +304,8 @@ class Sessions:
         if not right:
             if account is not None:
                 locked = self._account_locked(account.user)
+                self.last_user = account.user
+                self.last_result = "account_locked" if locked else "refused"
                 logger.info(
                     "sign-in refused: %s%s", account.user, " (account locked)" if locked else ""
                 )
@@ -318,7 +330,9 @@ class Sessions:
                 del self._failures[visitor]
             return None
         self._failures.pop(visitor, None)
+        self.last_result = "signed_in"
         if account is not None:
+            self.last_user = account.user
             self._account_failures.pop(account.user, None)
             logger.info("sign-in: signed in: %s", account.user)
         session = Session(
