@@ -17,6 +17,14 @@ class RunStatus(StrEnum):
     FAILED = "failed"
 
 
+class SignInResult(StrEnum):
+    """How a sign-in attempt ended (0014)."""
+
+    SIGNED_IN = "signed_in"
+    REFUSED = "refused"  # a wrong username, password or code
+    ACCOUNT_LOCKED = "account_locked"  # too many failures for this account
+
+
 class ApprovalDecision(StrEnum):
     APPROVE = "approve"
     REJECT = "reject"
@@ -333,3 +341,13 @@ class Trace:
     order: OrderRecord | None
     order_events: tuple[OrderEvent, ...]
     fills: tuple[Fill, ...]
+
+
+@dataclass(frozen=True)
+class SignIn:
+    """One sign-in attempt (0014). ``username`` only when it names an account."""
+
+    id: int
+    at: datetime
+    username: str | None
+    result: SignInResult

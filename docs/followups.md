@@ -433,6 +433,22 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `test_a_candidate_with_no_bars_says_so` only checks that there is a reason. Assert the expected one.
 - `_last_close_seen` says real rows hold `{"$decimal": …}`, but the store already decodes it to a Decimal, so that branch never runs for real rows. Fix the docstring and test the real path with a candidate written and read back through the store.
 
+## From the reviews of PR #85 (sign-in record; guarded)
+
+- docs/deploy-demo.md §5: the closing code fence of the sign-ins command has text after it ("``` With"), so the rest of the page renders as code. Put the fence on its own line.
+- Attempts on a disabled account are recorded with no username (the book does not find disabled accounts). Record the name when it names any account, enabled or not.
+- Retention: the table is append-only with no pruning. Decide how long sign-ins are kept.
+- The "about 16,000 rows a day" bound in 0014's comment holds for refusals and for accounts (one-use codes), not for the shared token: a token holder can sign in in a loop. Limit token sign-ins, or correct the comment.
+- `sign_ins` is not in `tests/store/test_append_only.py`'s `APPEND_ONLY`, so INSERT OR REPLACE and UPSERT are not tested for it. Add it, with a row in the `full` fixture.
+- `test_the_read_only_demo_still_records_sign_ins` asserts only `status_code` (always truthy). Assert the redirect to "/".
+- `test_an_unknown_result_is_refused` also accepts ValueError. Expect StoreError only.
+- `Store.sign_ins(limit)` accepts 0 or a negative limit (SQLite reads -1 as no limit). Refuse `limit < 1`.
+- `SignIn` and `SignInResult` sit at the top of `store.__all__`. Sort them.
+- When a sign-in can't be recorded, the log line says only "StoreError", so a busy database cannot be told from a bad value or a full disk. Log the cause's kind, plus the result.
+- The 250 ms wait still blocks the event loop while the pipeline writes. Accept it and say so, or run the write in the thread pool while holding the lock.
+- docs/deploy-demo.md §5 should say the table can miss a sign-in made while the pipeline writes; the journal has them all.
+- The busy-database test compares the restored timeout with the literal 5000. Use `BUSY_TIMEOUT_MS`.
+
 ## From the reviews of PR #86 (Crypto section on the public demo)
 
 - In public mode the Trading subtitle still says it is read from the fetched coin files, and each hidden card links as "daily prices and details". Change both wording when the coins are hidden.
