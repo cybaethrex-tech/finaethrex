@@ -42,7 +42,9 @@ MOMENTUM_LOOKBACK, MOMENTUM_SKIP = 180, 7
 TREND_SHORT, TREND_LONG = 50, 200
 VOLATILITY_WINDOW = 30
 VOLUME_WINDOW = 30  # the liquidity floor's window (owner, 9 Dec 2026)
-HISTORY_DAYS = max(MOMENTUM_LOOKBACK, TREND_LONG, VOLATILITY_WINDOW + 1, VOLUME_WINDOW)
+# Closes needed: momentum's start is MOMENTUM_LOOKBACK days before the last day, so one
+# more close than days; volatility needs one more close than returns.
+HISTORY_DAYS = max(MOMENTUM_LOOKBACK + 1, TREND_LONG, VOLATILITY_WINDOW + 1, VOLUME_WINDOW)
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,9 @@ def screen_crypto(
 
 
 def _screen_pair(pair: str, bars: Sequence[Candle], yesterday: date, floor: Decimal) -> PairScreen:
+    if any(a.day >= b.day for a, b in zip(bars, bars[1:], strict=False)):
+        # The file's own order is not trusted: swapped days would give wrong scores.
+        return PairScreen(pair, False, "its candles are not in day order, oldest first")
     if not bars or bars[-1].day != yesterday:
         last = bars[-1].day.isoformat() if bars else "none"
         return PairScreen(
@@ -110,12 +115,16 @@ def _screen_pair(pair: str, bars: Sequence[Candle], yesterday: date, floor: Deci
             last_day=bars[-1].day,
         )
     closes = [b.close for b in window]
+    # The owner's floor is the average (9 Dec 2026), not the design's median: one very
+    # busy day counts in full.
     traded = [b.close * b.volume for b in window[-VOLUME_WINDOW:]]
     average = sum(traded, Decimal(0)) / VOLUME_WINDOW
     scores = {
         "last_day": window[-1].day,
         "avg_daily_volume_gbp": average,
-        "momentum": momentum_return(closes, MOMENTUM_LOOKBACK, MOMENTUM_SKIP),
+        # momentum_return counts closes: the close MOMENTUM_LOOKBACK days before the last
+        # day is the (MOMENTUM_LOOKBACK + 1)th from the end.
+        "momentum": momentum_return(closes, MOMENTUM_LOOKBACK + 1, MOMENTUM_SKIP),
         "trend_50": ratio_minus_one(closes[-1], sma(closes, TREND_SHORT)),
         "trend_200": ratio_minus_one(closes[-1], sma(closes, TREND_LONG)),
         "volatility_30d": realised_volatility(closes, VOLATILITY_WINDOW, DAYS_PER_YEAR),

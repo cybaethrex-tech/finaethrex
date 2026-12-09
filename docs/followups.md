@@ -486,3 +486,10 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `delete` says "Cancelled the invite" for an awaiting account, race or not; and a setup finished while the owner types the name is deleted under that message. Word the message by the state removed, and refuse when the entry changed since it was read. (Review of #88.)
 - The route-walk test covers routes and middleware, not other ways to answer a request (an exception handler serving content, a lifespan hook). None exists today. (Review round 2 of the #88 follow-up.)
 - setup.html repeats the key in a `data-key` attribute that nothing but the tests reads. Drop it and have the tests read the grouped key. (Review of #88.)
+
+## From the review of the crypto screen (C2)
+
+- `screen_crypto` given a naive `now` raises a bare TypeError inside the gate; check for an aware time first and raise a clear ValueError. The command always passes an aware time.
+- The floor's error message says "above 0" but not the upper bound (10^15); name both.
+- The command prints "£": on a non-UTF-8 stdout (cron with LANG=C) that raises UnicodeEncodeError. Write "GBP" or set the stream's encoding.
+- `read_coin` does not check that candles run oldest first (the screen now refuses such a pair); refuse such a file where it is read, for every reader.

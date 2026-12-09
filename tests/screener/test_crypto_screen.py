@@ -101,8 +101,8 @@ def test_the_scores_match_hand_worked_numbers(tmp_path):
     (btc,) = screen_crypto(folder, config, SOURCES_WITH_LICENSED, NOW).pairs
     assert btc.eligible and btc.reason is None
     assert btc.last_day == LAST_DAY
-    # Momentum: the close 7 days before the last (292) over the close 180 days ago (120).
-    assert btc.momentum == pytest.approx(292 / 120 - 1)
+    # Momentum: the close 7 days before the last (292) over the close 180 days before it (119).
+    assert btc.momentum == pytest.approx(292 / 119 - 1)
     # Trend: the last close (299) against the 50-day average (274.5) and 200-day (199.5).
     assert btc.trend_50 == pytest.approx(299 / 274.5 - 1)
     assert btc.trend_200 == pytest.approx(299 / 199.5 - 1)
@@ -306,3 +306,20 @@ def test_the_command_prints_eligibility_and_scores(tmp_path, capsys):
     btc, eth = (line for line in out.splitlines() if line.startswith(("BTC", "ETH")))
     assert "eligible" in btc and "momentum" in btc
     assert "excluded" in eth and "below the floor" in eth
+
+
+def test_candles_out_of_order_are_excluded_not_scored(tmp_path):
+    """Review of C2: two swapped days pass a first/last/count check but give wrong scores."""
+    bars = list(candles(rising(), Decimal(1_000_000)))
+    bars[20], bars[100] = bars[100], bars[20]
+    config, folder = setup(tmp_path, {"BTC-GBP": tuple(bars)})
+    (btc,) = screen_crypto(folder, config, SOURCES_WITH_LICENSED, NOW).pairs
+    assert not btc.eligible and "order" in btc.reason
+    assert btc.momentum is None
+
+
+def test_momentum_runs_from_exactly_180_days_before_the_last_day(tmp_path):
+    config, folder = setup(tmp_path, {"BTC-GBP": candles(rising(), Decimal(1_000_000))})
+    (btc,) = screen_crypto(folder, config, SOURCES_WITH_LICENSED, NOW).pairs
+    # The last day's close is 299; 180 days before it, 119; 7 days before it, 292.
+    assert btc.momentum == pytest.approx(292 / 119 - 1)
