@@ -388,7 +388,8 @@ short:
 - The account then *awaits approval* until `$A enable --user dora`. `delete` cancels.
 
 While any account is pending (open, expired or used invite) or awaiting approval, the
-accounts file is version 2, which releases before 9 Dec 2026's invites cannot read. See
+accounts file is version 2, which releases from before the invites release (9 Dec 2026)
+cannot read. See
 "Going back" in section 9.
 
 **Before the first invite, once.** For invites, the read-only demo writes the accounts

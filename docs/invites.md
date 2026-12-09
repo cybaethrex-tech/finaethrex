@@ -49,7 +49,8 @@ Tell them:
    The temporary password stops working at that moment.
 2. The setup page opens. It shows nothing from the dashboard. Within 15 minutes they:
    - choose their own password, typed twice. It must be at least 12 characters, not
-     the temporary password, and not contain their username;
+     the temporary password, and not their username (nor contain it, for names of four or
+     more characters);
    - in Google Authenticator, tap **+** then **Scan a QR code** and scan the page's QR
      code. Or they can tap **Enter a setup key** and type the key the page shows as
      text;
@@ -58,8 +59,10 @@ Tell them:
    You cannot sign in yet: the owner has to approve the account first, and will let you
    know when it is ready."*
 
-If they close the page or take longer than 15 minutes, nothing is saved. Their
-temporary password is already used up, so invite them again (step 6).
+If they press **Leave without saving**, or do not finish within 15 minutes, nothing is
+saved. Their temporary password is already used up, so invite them again (step 6). If
+they only closed the tab, they can open the address again in the same browser within
+the 15 minutes and carry on.
 
 ## 4. See that it is waiting
 
@@ -77,7 +80,8 @@ $A list
 
 The database's sign-in record shows each step. The command is in `deploy-demo.md`,
 section 5. The rows are `invited`, `setup_started`, then `setup_completed`. A wrong code
-on the setup page shows as `setup_refused`.
+on the setup page shows as `setup_refused`. So does a setup that could not be saved
+because the invite was cancelled or replaced meanwhile.
 
 ## 5. Approve it
 
@@ -115,8 +119,8 @@ code from the app. From then on it is an ordinary account: `disable`, `enable` a
 - **"Wrong username, password or code"**: the temporary password is wrong, expired, or
   already used. The site does not say which. Check `list`. If `list` shows the invite
   still open, the service may not be able to write the accounts file: see the last item.
-- **Five wrong tries** lock that username for 15 minutes, and that browser's address
-  for 5. Other accounts are not affected.
+- **Five wrong tries** lock that username for 15 minutes, and the address they
+  are signing in from for 5. Other accounts are not affected.
 - **They lost their phone after approval**: run `$A add --user dora` with them at your
   screen, or `delete` and invite them again.
 - **The journal says `the service cannot write …`**: the server setup in
