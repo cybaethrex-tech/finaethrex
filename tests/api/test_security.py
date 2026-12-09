@@ -13,6 +13,7 @@ POST_ROUTES = {
     "/proposals/{pid}/approve",
     "/proposals/{pid}/reject",
     "/attention/exit",
+    "/setup",  # an invited person's own account setup (setup-only sessions)
 }
 
 
@@ -49,7 +50,8 @@ def test_a_post_without_a_session_is_refused(anon, store):
     assert store.conn.total_changes == before
 
 
-@pytest.mark.parametrize("path", sorted(POST_ROUTES - {"/login"}))
+# /setup: refused outright to a normal session; its CSRF check is in test_account_setup.
+@pytest.mark.parametrize("path", sorted(POST_ROUTES - {"/login", "/setup"}))
 def test_every_post_needs_the_csrf_token(client, store, path):
     url = concrete(path, store)
     before = store.conn.total_changes

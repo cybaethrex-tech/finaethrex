@@ -26,6 +26,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
+from markupsafe import Markup
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -33,12 +34,22 @@ from finaethrex.account import AccountProvider
 from finaethrex.api import crypto as crypto_view
 from finaethrex.api import crypto_trading, decisions, holdings, pages, queries, workspace
 from finaethrex.api import format as fmt
+from finaethrex.api.account_setup import SETUP_PATHS, password_problem, qr_svg
 from finaethrex.api.accounts import AccountBook
 from finaethrex.api.clock import Clock
 from finaethrex.api.decisions import BadText, Result, clean_text
 from finaethrex.api.glossary import GLOSSARY
 from finaethrex.api.listing import Listings
-from finaethrex.api.login_account import Account, SingleAccount
+from finaethrex.api.login_account import (
+    ISSUER,
+    MIN_PASSWORD,
+    Account,
+    SingleAccount,
+    code_step,
+    hash_password,
+    new_secret,
+    otpauth_uri,
+)
 from finaethrex.api.login_art import market_art
 from finaethrex.api.security import (
     CLIENT_HEADER,
@@ -47,6 +58,7 @@ from finaethrex.api.security import (
     SECURITY_HEADERS,
     SESSION_COOKIE,
     SESSION_TTL,
+    SETUP_TTL,
     TOKEN_ENV,
     BadForm,
     DashboardConfigError,
@@ -324,6 +336,9 @@ def create_app(
 
     def render(request: Request, name: str, status: int = 200, **context: Any) -> HTMLResponse:
         session = getattr(request.state, "session", None)
+        csrf_token = session.csrf if session else ""
+        if session is not None and session.setup:
+            session = None  # a setup-only session sees no dashboard: no top bar, no nav
         code = request.query_params.get("result")
         if code == "login_failed" and not deps.sessions.uses_account:
             code = "login_failed_token"
@@ -341,7 +356,7 @@ def create_app(
             shell=shell,
             mode=deps.mode,
             session=session,
-            csrf=session.csrf if session else "",
+            csrf=csrf_token,
             read_only=read_only or not deps.sessions.enabled,
             no_token=not deps.sessions.enabled,
             account_login=deps.sessions.uses_account,
@@ -388,12 +403,24 @@ def create_app(
         request.state.session = session
         path = request.url.path
         public = path in ("/login", "/favicon.ico") or path.startswith("/static/")
+        if (
+            session is not None
+            and session.setup
+            and not (path in SETUP_PATHS or path.startswith("/static/"))
+        ):
+            # A setup-only session opens the setup page and nothing else; no route turns
+            # it into a dashboard session (signing in again included).
+            if request.method in ("GET", "HEAD"):
+                return redirect("/setup")
+            return page_error(request, 403, "Refused: finish setting up your account first.")
         if request.method not in ("GET", "HEAD"):
             if not deps.sessions.enabled:
                 return page_error(
                     request, 403, f"Read-only: {TOKEN_ENV} is not set, so nothing can change."
                 )
-            if read_only and path not in ("/login", "/logout"):
+            # Setup is the one write the demo allows, and only for a setup-only session.
+            setup_post = path == "/setup" and session is not None and session.setup
+            if read_only and path not in ("/login", "/logout") and not setup_post:
                 return page_error(
                     request, 403, "Read-only demo: nothing can be approved, rejected or exited."
                 )
@@ -508,11 +535,11 @@ def create_app(
                     logger.error("sign-in could not be recorded: %s", type(exc).__name__)
         if session is None:
             return redirect("/login", result=f"login_{refusal}")
-        response = redirect("/")
+        response = redirect("/setup" if session.setup else "/")
         response.set_cookie(
             SESSION_COOKIE,
             session.id,
-            max_age=int(SESSION_TTL.total_seconds()),
+            max_age=int((SETUP_TTL if session.setup else SESSION_TTL).total_seconds()),
             httponly=True,
             samesite="strict",
             path="/",
@@ -530,6 +557,84 @@ def create_app(
         response = redirect("/login", result="logged_out")
         response.delete_cookie(SESSION_COOKIE, path="/", **cookie_flags(request))
         return response
+
+    # account setup (invites, part B) ---------------------------------------------------
+
+    def setup_form(request: Request, status: int = 200, problem: str | None = None):
+        """The setup page: a key made here for this session (kept in memory until setup
+        is finished, so a reload shows the same one), as a QR code drawn here and as
+        text. Never logged; the response is no-store like every page."""
+        session = request.state.session
+        if session.setup_secret is None:
+            session.setup_secret = new_secret()
+        key = session.setup_secret
+        return render(
+            request,
+            "setup.html",
+            status=status,
+            title="Set up your account",
+            user=session.user,
+            key=key,
+            grouped_key=" ".join(key[i : i + 4] for i in range(0, len(key), 4)),
+            qr_svg=Markup(qr_svg(otpauth_uri(session.user, key))),
+            issuer=ISSUER,
+            min_password=MIN_PASSWORD,
+            problem=problem,
+            expires=session.expires_at,
+        )
+
+    @app.get("/setup")
+    async def setup_page(request: Request):
+        session = request.state.session
+        if session is None:
+            return redirect("/login")
+        if not session.setup:
+            return redirect("/")
+        return setup_form(request)
+
+    @app.post("/setup")
+    async def setup_save(request: Request):
+        session = request.state.session
+        if session is None or not session.setup or session.setup_secret is None:
+            return page_error(request, 403, "Refused: there is no account setup to finish.")
+        form = await form_or_refusal(request)
+        if isinstance(form, Response):
+            return form
+        with lock:
+            # The limits first: a locked visitor or account gets no work done here at all.
+            refusal = deps.sessions.setup_refusal(session, visitor(request))
+        if refusal is not None:
+            return setup_form(request, 429, MESSAGES[f"login_{refusal}"][1])
+        password = form.get("password") or ""
+        problem = password_problem(
+            session.user, session.setup_invite, password, form.get("password_again") or ""
+        )
+        if problem is not None:
+            return setup_form(request, 400, problem)
+        with lock:
+            now = deps.clock.now()
+            if code_step(session.setup_secret, form.get("code"), now) is None:
+                deps.sessions.setup_failed(session, visitor(request))
+                record(now, session.user, "setup_refused")
+                return setup_form(
+                    request,
+                    400,
+                    "That code is not right. Check the app shows this account, and the "
+                    "phone's time.",
+                )
+            hashed = hash_password(password)
+            done = deps.sessions.finish_setup(session, hashed, session.setup_secret)
+            record(now, session.user, "setup_completed" if done else "setup_refused")
+        response = render(request, "setup_done.html", title="Account set up", done=done)
+        response.delete_cookie(SESSION_COOKIE, path="/", **cookie_flags(request))
+        return response
+
+    def record(at: datetime, user: str | None, result: str) -> None:
+        """A setup step into the sign-in record; never decides anything (as at sign-in)."""
+        try:
+            deps.store.add_sign_in(at, user, result)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("setup could not be recorded: %s", type(exc).__name__)
 
     # pages ----------------------------------------------------------------------------
 

@@ -94,16 +94,27 @@ class Entry:
     invite_hash: str | None = None
     invite_expires_at: datetime | None = None
     invite_used: bool = False
+    # Awaiting only: when the person finished setup on the site.
+    setup_completed_at: datetime | None = None
 
     @classmethod
     def pending(cls, user: str, invite_hash: str, expires_at: datetime) -> Entry:
         return cls(user, False, "", "", PENDING, invite_hash, expires_at.astimezone(UTC))
 
     @classmethod
-    def awaiting(cls, user: str, password_hash: str, totp_secret: str) -> Entry:
+    def awaiting(
+        cls, user: str, password_hash: str, totp_secret: str, completed_at: datetime
+    ) -> Entry:
         """Set up by the person (their own password and key); not enabled until the owner
         runs ``enable``."""
-        return cls(user, False, password_hash, totp_secret, AWAITING)
+        return cls(
+            user,
+            False,
+            password_hash,
+            totp_secret,
+            AWAITING,
+            setup_completed_at=completed_at.astimezone(UTC),
+        )
 
     def invite_used_up(self) -> Entry:
         assert self.state == PENDING
@@ -159,7 +170,7 @@ def read_entries(path: Path) -> list[Entry]:
 
 
 _PENDING_KEYS = {"user", "state", "invite_hash", "invite_expires_at", "invite_used"}
-_AWAITING_KEYS = {"user", "state", "password_hash", "totp_secret"}
+_AWAITING_KEYS = {"user", "state", "password_hash", "totp_secret", "setup_completed_at"}
 
 
 def _entry(row: object, where: str, invites: bool = False) -> Entry:
@@ -206,11 +217,8 @@ def _invite_entry(row: dict, where: str) -> Entry:
             raise CredentialsError(f"{where}: the invite's hash is not a scrypt hash")
         if type(used) is not bool:
             raise CredentialsError(f"{where}: invite_used must be true or false")
-        try:
-            expires = datetime.fromisoformat(until) if isinstance(until, str) else None
-        except ValueError:
-            expires = None
-        if expires is None or expires.utcoffset() is None:
+        expires = _zoned_time(until)
+        if expires is None:
             raise CredentialsError(f"{where}: the invite's expiry is not a time with a zone")
         return replace(Entry.pending(user, hashed, expires), invite_used=used)
     if state == AWAITING and set(row) == _AWAITING_KEYS:
@@ -223,8 +231,19 @@ def _invite_entry(row: dict, where: str) -> Entry:
             },
             where,
         )
-        return Entry.awaiting(user, ready.password_hash, ready.totp_secret)
+        completed = _zoned_time(row["setup_completed_at"])
+        if completed is None:
+            raise CredentialsError(f"{where}: the setup time is not a time with a zone")
+        return Entry.awaiting(user, ready.password_hash, ready.totp_secret, completed)
     raise CredentialsError(f"{where} is not an account or an invite")
+
+
+def _zoned_time(text: object) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(text) if isinstance(text, str) else None
+    except ValueError:
+        return None
+    return when if when is not None and when.utcoffset() is not None else None
 
 
 def _row(e: Entry) -> dict:
@@ -238,11 +257,13 @@ def _row(e: Entry) -> dict:
             "invite_used": e.invite_used,
         }
     if e.state == AWAITING:
+        assert e.setup_completed_at is not None
         return {
             "user": e.user,
             "state": AWAITING,
             "password_hash": e.password_hash,
             "totp_secret": e.totp_secret,
+            "setup_completed_at": e.setup_completed_at.isoformat(),
         }
     return {
         "user": e.user,
@@ -299,6 +320,85 @@ def _update(path: Path, change: Callable[[list[Entry]], tuple[list[Entry], str]]
     return message
 
 
+def _claimable(e: Entry, user: str, invite_hash: str | None) -> bool:
+    """The pending entry the setup session was started with: same name, same invite
+    (not replaced since), its temporary password used to sign in."""
+    return (
+        e.user == user
+        and e.state == PENDING
+        and e.invite_used
+        and isinstance(invite_hash, str)
+        and e.invite_hash == invite_hash
+    )
+
+
+def use_invite(path: Path, entry: Entry, now: datetime) -> bool:
+    """The site's first write: mark this invite used, if the file still holds exactly
+    this unused, unexpired invite. False (and the file unchanged) otherwise, or if the
+    file cannot be written (logged)."""
+
+    def change(current: list[Entry]) -> tuple[list[Entry], str]:
+        old = next((e for e in current if e.user == entry.user), None)
+        if (
+            old is None
+            or old != entry
+            or old.state != PENDING
+            or old.invite_used
+            or old.invite_expires_at is None
+            or old.invite_expires_at <= now
+        ):
+            raise _Refused("the invite is not open")
+        return [old.invite_used_up() if e is old else e for e in current], ""
+
+    return _site_update(path, change)
+
+
+def complete_setup(
+    path: Path,
+    user: str,
+    invite_hash: str | None,
+    password_hash: str,
+    totp_secret: str,
+    at: datetime,
+) -> bool:
+    """The site's one other write (owner, 9 Dec 2026): the named pending account whose
+    invite matches, and whose temporary password was used to sign in, becomes awaiting
+    approval with the person's own password hash and key. Nothing else: it never adds,
+    enables, deletes or changes any other entry, nor this one in any other state. False
+    (the file unchanged) when the entry is not that invite any more."""
+
+    try:  # checked as the file's reader checks it: a bad value would lock everyone out
+        _entry(
+            {"user": user, "enabled": False, "password_hash": password_hash,
+             "totp_secret": totp_secret},
+            "the new setup",
+        )  # fmt: skip
+    except CredentialsError:
+        return False
+
+    def change(current: list[Entry]) -> tuple[list[Entry], str]:
+        old = next((e for e in current if e.user == user), None)
+        if old is None or not _claimable(old, user, invite_hash):
+            raise _Refused("the invite is not open")
+        done = Entry.awaiting(user, password_hash, totp_secret, at)
+        return [done if e is old else e for e in current], ""
+
+    return _site_update(path, change)
+
+
+def _site_update(path: Path, change: Callable[[list[Entry]], tuple[list[Entry], str]]) -> bool:
+    if not Path(path).exists():  # the site never creates the file
+        return False
+    try:
+        _update(path, change)
+    except _Refused:
+        return False
+    except (CredentialsError, OSError) as exc:
+        logger.error("accounts file could not be written: %s", type(exc).__name__)
+        return False
+    return True
+
+
 # the dashboard's view of the file --------------------------------------------------------
 
 
@@ -309,6 +409,7 @@ class AccountBook:
     def __init__(self, path: Path, entries: list[Entry], signature: tuple) -> None:
         self.path = Path(path)
         self._accounts: dict[str, Account] = {}
+        self._invites: dict[str, Entry] = {}
         self._signature: tuple | None = None
         self._take(entries, signature)
 
@@ -333,6 +434,7 @@ class AccountBook:
             else:
                 kept[e.user] = Account(e.user, e.password_hash, e.totp_secret)
         self._accounts = kept
+        self._invites = {e.user: e for e in entries if e.state == PENDING}
         self._signature = signature
 
     def _refresh(self) -> None:
@@ -347,7 +449,7 @@ class AccountBook:
         except CredentialsError as exc:
             if self._signature is not None or self._accounts:
                 logger.error("accounts file: %s; nobody can sign in until it is fixed", exc)
-            self._accounts, self._signature = {}, None
+            self._accounts, self._invites, self._signature = {}, {}, None
             return
         self._take(entries, signature)
 
@@ -360,6 +462,27 @@ class AccountBook:
         """Whether this account object is still the enabled one with its credentials: not
         disabled, deleted or re-enrolled since."""
         return self.find(account.user) is account
+
+    # invites (part B): only the setup flow in security.py calls these.
+
+    def invite(self, user: object) -> Entry | None:
+        """The pending entry with this username (open, used or expired), or None."""
+        self._refresh()
+        return self._invites.get(user) if isinstance(user, str) else None
+
+    def use_invite(self, entry: Entry, now: datetime) -> bool:
+        return use_invite(self.path, entry, now)
+
+    def claim_current(self, user: str, invite_hash: str) -> bool:
+        """Whether a setup session's invite is still the one in the file (not cancelled,
+        replaced or already set up)."""
+        entry = self.invite(user)
+        return entry is not None and _claimable(entry, user, invite_hash)
+
+    def complete_setup(
+        self, user: str, invite_hash: str, password_hash: str, totp_secret: str, at: datetime
+    ) -> bool:
+        return complete_setup(self.path, user, invite_hash, password_hash, totp_secret, at)
 
 
 def _signature(path: Path) -> tuple:
@@ -444,6 +567,13 @@ def main(
         if read(f"Type {user} to delete the account: ").strip() != user:
             out("Not confirmed: nothing was written.")
             return 2
+    if args.command == "enable" and found.state == AWAITING:
+        assert found.setup_completed_at is not None
+        out(f"{user} set up their own password and key on the site at")
+        out(f"{stamp(found.setup_completed_at)}. Approving lets them sign in from now on.")
+        if read(f"Type {user} to approve: ").strip() != user:
+            out("Not confirmed: nothing was written.")
+            return 2
     command = args.command
 
     def change(current: list[Entry]) -> tuple[list[Entry], str]:
@@ -451,6 +581,12 @@ def main(
         old = next((e for e in current if e.user == user), None)
         if old is None:
             raise _Refused(f"There is no account named {user}. Nothing was changed.")
+        if command == "enable" and found.state == AWAITING and old != found:
+            # The setup the owner saw and typed the name for must be the one approved.
+            raise _Refused(
+                f"The entry for {user} changed meanwhile (another command, or a new "
+                "invite). Nothing was written: run list, then enable again if still wanted."
+            )
         if command == "delete":
             if old.state != READY:
                 return [e for e in current if e is not old], f"Cancelled the invite for {user}."
@@ -550,7 +686,10 @@ def _add(path, user, found, getpass, read, now, make_secret, out) -> int:
 
 def _state_line(e: Entry, now: datetime) -> str:
     if e.state == AWAITING:
-        return "awaiting approval: set up by the person; run enable to let it sign in"
+        assert e.setup_completed_at is not None
+        return (
+            f"awaiting approval: set up {stamp(e.setup_completed_at)}; run enable to let it sign in"
+        )
     if e.state == PENDING:
         assert e.invite_expires_at is not None
         if e.invite_used:

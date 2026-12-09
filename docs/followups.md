@@ -473,7 +473,8 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - One open invite makes the accounts file version 2, which earlier releases refuse, so everyone is locked out on an older release. Have `invite` say so, or keep invites in a separate file.
 - `add` over an invite warns that "the old key stops working and its sessions end"; a pending account has neither. Say it ends the invite and makes an enabled account.
 - `add` can turn an invite made meanwhile (after its first read) into an enabled account without asking. Refuse when the entry changed, as `invite` does.
-- `enable` on an awaiting account asks for no typed name, and neither it nor `list` shows when setup was finished. Show the setup time, ask for the name, and refuse if the entry changed since it was read. (Part B records the setup time.)
+- ~~`enable` on an awaiting account asks for no typed name, and neither it nor `list` shows when setup was finished.~~ Done in part B: both show the setup time; `enable` asks for the name and refuses if the entry changed since it was read.
 - docs/deploy-demo.md still says `list` shows "names and enabled/disabled only". Name the new states.
 - `normalize_temporary` drops only "-" and " ". A pasted en dash, non-breaking space or tab makes the right password fail. Drop all whitespace and Unicode dashes.
 - (Before this PR) `invite` and `add` crash with a traceback when the accounts folder cannot be written. Catch `OSError`, say so, and return 2.
+- `tests/store/test_sign_ins_0015.py` imports `NOW` from `tests.api.helpers`, so the store tests cannot run without the web libraries (FastAPI, httpx). Give it its own time constant. (Owner, 9 Dec 2026.)

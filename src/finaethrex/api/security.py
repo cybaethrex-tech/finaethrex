@@ -28,7 +28,7 @@ from urllib.parse import parse_qsl, urlsplit
 from finaethrex.api.clock import Clock
 
 if TYPE_CHECKING:
-    from finaethrex.api.accounts import AccountBook
+    from finaethrex.api.accounts import AccountBook, Entry
     from finaethrex.api.login_account import Account, SingleAccount
 
 logger = logging.getLogger(__name__)
@@ -38,6 +38,9 @@ MIN_TOKEN_LENGTH = 16
 SESSION_COOKIE = "fx_session"
 LOGIN_COOKIE = "fx_login"
 SESSION_TTL = timedelta(hours=12)
+# A setup-only session (an invite's temporary password, owner 9 Dec 2026): it opens
+# /setup and nothing else, and ends when setup is finished or after this long.
+SETUP_TTL = timedelta(minutes=15)
 MAX_FAILURES = 5
 FAILURE_WINDOW = timedelta(minutes=5)
 LOCKOUT = timedelta(minutes=5)
@@ -169,6 +172,15 @@ class Session:
     # The account object it signed in with: once the account is disabled, deleted or
     # given a new password or key, it is no longer current and the session ends.
     account: Account | None = field(default=None, repr=False, compare=False)
+    # Set only for a setup-only session: the invite it was started with (its temporary
+    # password's hash, to tell it from a later invite) and the authenticator key made
+    # for it, kept here in memory only until setup is finished.
+    setup_invite: str | None = field(default=None, repr=False, compare=False)
+    setup_secret: str | None = field(default=None, repr=False, compare=False)
+
+    @property
+    def setup(self) -> bool:
+        return self.setup_invite is not None
 
 
 _DECOY: list[Account] = []
@@ -290,60 +302,133 @@ class Sessions:
             self.last_refusal = "slowed"
             return None
         self.last_checked = True
-        account = None
+        account = invite = None
+        name: str | None = None  # the account's username, when the form named one
         if self._book is not None:
             user, password, code = form.get("username"), form.get("password"), form.get("code")
             account = self._book.find(user)
-            if account is None or self._account_locked(account.user):
+            if account is None:
+                invite = self._book.invite(user)
+            name = account.user if account else invite.user if invite else None
+            if name is None or self._account_locked(name):
                 _decoy().check(user, password, code, now)  # the same work, so the same time
                 right = False
-            else:
+            elif account is not None:
+                # An empty code box is never right here (code_step): it only ever starts
+                # setup, below, for an invite, which has no key to check.
                 right = account.check(user, password, code, now)
+            else:
+                right = self._invite_right(invite, password, now)
         else:
             right = same(form.get("token"), self._token)
         if not right:
-            if account is not None:
-                locked = self._account_locked(account.user)
-                self.last_user = account.user
+            if name is not None:
+                locked = self._account_locked(name)
+                self.last_user = name
                 self.last_result = "account_locked" if locked else "refused"
-                logger.info(
-                    "sign-in refused: %s%s", account.user, " (account locked)" if locked else ""
-                )
-                # Attempts while locked are refused but not counted: the lock would
-                # otherwise come straight back when it ends.
-                tries = self._account_failures.setdefault(account.user, deque())
-                if not locked:
-                    tries.append(now)
-                if len(tries) >= MAX_FAILURES and not locked and self._per_account_lock:
-                    self._account_locked_until[account.user] = now + ACCOUNT_LOCKOUT
-                    del self._account_failures[account.user]
-                    logger.warning("account %s locked after %d failures", account.user, len(tries))
+                logger.info("sign-in refused: %s%s", name, " (account locked)" if locked else "")
             elif self._book is not None:
                 logger.info("sign-in refused: an unknown username")
-            self._recent.append(now)
-            if len(self._recent) == GLOBAL_FAILURES:  # the ceiling is reached: slow from now
-                self._next_attempt = now + SLOWED_INTERVAL
-            times = self._failures.setdefault(visitor, deque())
-            times.append(now)
-            if len(times) >= MAX_FAILURES:
-                self._locked_until[visitor] = now + LOCKOUT
-                del self._failures[visitor]
+            self._count_failure(name, visitor, now)
             return None
         self._failures.pop(visitor, None)
-        self.last_result = "signed_in"
-        if account is not None:
-            self.last_user = account.user
-            self._account_failures.pop(account.user, None)
-            logger.info("sign-in: signed in: %s", account.user)
-        session = Session(
-            id=secrets.token_urlsafe(32),
-            csrf=secrets.token_urlsafe(32),
-            expires_at=now + SESSION_TTL,
-            user=account.user if account is not None else None,
-            account=account,
-        )
+        if name is not None:
+            self.last_user = name
+            self._account_failures.pop(name, None)
+        if invite is not None:
+            # The temporary password is used up now (marked in the file, above): this
+            # session can set up the account and do nothing else.
+            self.last_result = "setup_started"
+            logger.info("sign-in: setup started: %s", name)
+            session = Session(
+                id=secrets.token_urlsafe(32),
+                csrf=secrets.token_urlsafe(32),
+                expires_at=now + SETUP_TTL,
+                user=name,
+                setup_invite=invite.invite_hash,
+            )
+        else:
+            self.last_result = "signed_in"
+            if name is not None:
+                logger.info("sign-in: signed in: %s", name)
+            session = Session(
+                id=secrets.token_urlsafe(32),
+                csrf=secrets.token_urlsafe(32),
+                expires_at=now + SESSION_TTL,
+                user=name,
+                account=account,
+            )
         self._sessions[session.id] = session
         return session
+
+    def _invite_right(self, invite: Entry, password: object, now: datetime) -> bool:
+        """The invite's temporary password, still open (unused, unexpired), and marked
+        used in the file. The hash is checked every time, so an expired or used invite
+        takes as long, and is refused the same way, as a wrong password."""
+        from finaethrex.api.accounts import normalize_temporary
+        from finaethrex.api.login_account import verify_password
+
+        assert invite.invite_hash is not None and invite.invite_expires_at is not None
+        typed = normalize_temporary(password) if isinstance(password, str) else None
+        right = verify_password(typed, invite.invite_hash)
+        if not right or invite.invite_used or invite.invite_expires_at <= now:
+            return False
+        return self._book.use_invite(invite, now)  # False if it changed meanwhile
+
+    def _count_failure(self, name: str | None, visitor: str, now: datetime) -> None:
+        """One failure towards every limit: this account's, this visitor's and everyone's."""
+        if name is not None:
+            locked = self._account_locked(name)
+            # Attempts while locked are refused but not counted: the lock would otherwise
+            # come straight back when it ends.
+            tries = self._account_failures.setdefault(name, deque())
+            if not locked:
+                tries.append(now)
+            if len(tries) >= MAX_FAILURES and not locked and self._per_account_lock:
+                self._account_locked_until[name] = now + ACCOUNT_LOCKOUT
+                del self._account_failures[name]
+                logger.warning("account %s locked after %d failures", name, len(tries))
+        self._recent.append(now)
+        if len(self._recent) == GLOBAL_FAILURES:  # the ceiling is reached: slow from now
+            self._next_attempt = now + SLOWED_INTERVAL
+        times = self._failures.setdefault(visitor, deque())
+        times.append(now)
+        if len(times) >= MAX_FAILURES:
+            self._locked_until[visitor] = now + LOCKOUT
+            del self._failures[visitor]
+
+    # setup (invites, part B) -------------------------------------------------------------
+
+    def setup_refusal(self, session: Session, visitor: str) -> str | None:
+        """Why a setup code may not be checked now ("failed": this visitor or account is
+        locked; "slowed": the global slowdown), or None. The same limits as signing in."""
+        now = self._clock.now()
+        self._forget_old(now)
+        assert session.user is not None
+        if self.locked(visitor) or self._account_locked(session.user):
+            return "failed"
+        if self._slowed(now):
+            return "slowed"
+        return None
+
+    def setup_failed(self, session: Session, visitor: str) -> None:
+        """A wrong code on the setup page: counted like a failed sign-in."""
+        logger.info("setup refused: %s", session.user)
+        self._count_failure(session.user, visitor, self._clock.now())
+
+    def finish_setup(self, session: Session, password_hash: str, totp_secret: str) -> bool:
+        """Write the person's own password and key: the account then awaits approval.
+        The setup session ends whatever the outcome: it cannot be used again."""
+        self._sessions.pop(session.id, None)
+        assert session.user is not None and session.setup_invite is not None
+        if self._book is None:
+            return False
+        done = self._book.complete_setup(
+            session.user, session.setup_invite, password_hash, totp_secret, self._clock.now()
+        )
+        if done:
+            logger.info("setup completed: %s awaits approval", session.user)
+        return done
 
     def get(self, session_id: str | None) -> Session | None:
         if not session_id or not self.enabled:
@@ -357,6 +442,13 @@ class Sessions:
         if session.account is not None and (
             self._book is None or not self._book.current(session.account)
         ):  # disabled, deleted or re-enrolled since it signed in
+            self._sessions.pop(session_id, None)
+            return None
+        if session.setup and (
+            self._book is None
+            or session.user is None
+            or not self._book.claim_current(session.user, session.setup_invite)
+        ):  # the invite was cancelled or replaced since
             self._sessions.pop(session_id, None)
             return None
         return session

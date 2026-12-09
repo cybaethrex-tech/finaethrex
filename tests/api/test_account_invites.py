@@ -81,7 +81,7 @@ def awaiting(path, user="dora"):
     """As part B leaves it: set up by the person, waiting for the owner."""
     entries = read_entries(path)
     secret = SECRETS["carol"]
-    done = Entry.awaiting(user, hash_password(PASSWORD), secret)
+    done = Entry.awaiting(user, hash_password(PASSWORD), secret, NOW)
     write_entries(path, [done if e.user == user else e for e in entries])
 
 
@@ -210,7 +210,7 @@ def test_enable_approves_an_awaiting_account(accounts, db):
     invite(accounts, db, "dora")
     awaiting(accounts)
     assert AccountBook.load(accounts).find("dora") is None  # not before approval
-    status, out = cli(accounts, "enable", "--user", "dora")
+    status, out = cli(accounts, "enable", "--user", "dora", typed=["dora"])
     assert status == 0 and "dora" in out
     row = rows(accounts)["dora"]
     assert row["enabled"] is True and "state" not in row
