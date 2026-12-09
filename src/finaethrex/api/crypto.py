@@ -133,7 +133,9 @@ def coin_view(section: CryptoSection, pair: str, now: datetime, chart: bool = Fa
         return CoinView(pair, base, view_only, None, "unreadable", text)
     if coin is None:
         return CoinView(pair, base, view_only, None, "none", f"No data yet: run {FETCH_COMMAND}.")
-    if section.public and coin.source != section.shows:  # not the licensed source's file
+    # Public mode: only figures fetched under a licence that allowed display, from the
+    # configured source. The file's own record decides, not the source's name alone.
+    if section.public and (not coin.public_display or coin.source != section.shows):
         return CoinView(pair, base, True, None, "hidden", HIDDEN)
     # Figures a view-only source fetched stay view only, whatever the config says now.
     view_only = view_only or coin.use is not DataUse.ANALYSIS

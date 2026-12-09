@@ -191,3 +191,60 @@ def test_the_server_flag_builds_the_public_section(tmp_path, monkeypatch):
     section_for = main.crypto_section(args.config_dir, tmp_path, crypto=False, public=True)
     assert section_for is not None and seen["public"] is True
     assert main.crypto_section(args.config_dir, tmp_path, crypto=False, public=False) is None
+
+
+class SameName(Licensed):
+    """A licensed feed that writes the same name as Coinbase's free one."""
+
+    name = "Coinbase Exchange public market data"
+
+
+def test_coinbase_files_stay_hidden_under_a_licensed_source_with_the_same_name(
+    store, tmp_path, folder
+):
+    assert source().name == SameName.name
+    refresh(SameName(), folder, "BTC-GBP", NOW)  # replaces its free-tier file
+    crypto = section(tmp_path, folder, sources={"coinbase": SameName})
+    with client_for(store, crypto) as c:
+        body = main_part(c.get("/crypto").text)
+        coin = main_part(c.get("/crypto/ETH-GBP").text)
+    assert body.count(SHOWN) == 1  # ETH-GBP: fetched when display was not allowed
+    assert "£1,600.00" in body  # BTC-GBP: fetched under the licence
+    assert SHOWN in coin and "<svg" not in coin and "£" not in coin
+
+
+def test_each_file_records_whether_its_figures_may_be_shown(tmp_path):
+    from finaethrex.data.crypto import read_coin
+
+    out = tmp_path / "crypto"
+    refresh(source(), out, "BTC-GBP", NOW)
+    refresh(Licensed(), out, "ETH-GBP", NOW)
+    assert read_coin(out, "BTC-GBP").public_display is False
+    assert read_coin(out, "ETH-GBP").public_display is True
+
+
+def test_figures_kept_after_a_failed_fetch_keep_their_own_record(tmp_path):
+    from finaethrex.data.crypto import read_coin
+
+    class Failing(Licensed):
+        def fetch(self, pair, now):
+            raise RuntimeError("down")
+
+    out = tmp_path / "crypto"
+    refresh(source(), out, "BTC-GBP", NOW)
+    refresh(Failing(), out, "BTC-GBP", NOW)
+    assert read_coin(out, "BTC-GBP").public_display is False
+
+
+def test_a_file_written_before_the_record_counts_as_not_allowed(tmp_path):
+    import json
+
+    from finaethrex.data.crypto import read_coin
+
+    out = tmp_path / "crypto"
+    refresh(Licensed(), out, "BTC-GBP", NOW)
+    path = out / "BTC-GBP.json"
+    body = json.loads(path.read_text())
+    del body["public_display"]
+    path.write_text(json.dumps(body))
+    assert read_coin(out, "BTC-GBP").public_display is False

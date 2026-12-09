@@ -438,3 +438,8 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - In public mode the Trading subtitle still says it is read from the fetched coin files, and each hidden card links as "daily prices and details". Change both wording when the coins are hidden.
 - In public mode a config that cannot be used keeps the data folder in the section (nothing reads it, since there is no config). Drop it there too.
 - The flag test calls `crypto_section()` directly; nothing checks that `main()` passes `--crypto-public` through `build()`. Test through `main.main([...])`.
+- Under a licensed source, a leftover file's hidden card says "the current source's terms do not allow public display", which is wrong then. Say the figures came from another source.
+- The Prices subtitle depends on the first coin's state. Base it on the section being hidden.
+- The `--crypto-public` help and the deploy note say a non-displayable source "is never read". That holds only while it is the configured source. Say "never shown".
+- docs/deploy-demo.md: limit "never copy crypto data files" to files that do not allow display, and say how a licensed source's files reach the server.
+- In public mode with a licensed source, the Trading steps still describe Coinbase's free candles and terms. Build that wording from the configured source.
