@@ -10,8 +10,12 @@ A fully automatic paper account of **£1,000**, simulated on the owner's machine
 9 Dec 2026). It answers one question: run as built, unattended, would the system's own
 choices have made money against the index and against the screener's picks alone?
 
-- **Simulated only.** No broker and no order. The trial has its own database, copied
-  from the real one and marked as a trial database. The real database, the real
+- **Simulated only.** No broker and no order. The trial has its own database, made
+  as a copy of the real one and then marked as a trial database. The copy keeps the
+  real research history (runs, candidates, analyses, proposals), so run checks and
+  the ledger read it as usual. It drops every account snapshot, order, approval and
+  fill. Its account starts at **£1,000 cash with no holdings**, and the trial counts
+  only runs made after it was created. The real database, the real
   account and the rule that every real order needs the owner's approval are untouched.
   Inside the simulation, every proposal that passes the risk gate is **treated as
   placed without human approval**; the page counts these.
@@ -59,15 +63,24 @@ choices have made money against the index and against the screener's picks alone
   for the 4 runs. The two real runs so far cost $2.05 and $2.33 (Claude Opus 5.5, high
   effort, 40 candidates).
   - **How $3 is held.** The analyst's token budget counts every token the same, so it
-    cannot hold a dollar amount. Instead, before each analyst call, the trial runner
-    (T2) adds the run's estimated cost so far to the call's worst case: the request at
-    the highest input price, plus `max_tokens` at the output price. If that comes to
-    more than $3.00, the call is not made: the remaining candidates are left out,
-    each with that reason.
-  - **The total.** Before a run starts, it is refused if the trial's runs so far plus
-    $3.00 would pass $12.00.
-  - **The measure.** Both use `analyst_runs.estimated_cost`, at the list prices in
-    `config/analyst.toml`.
+    cannot hold a dollar amount. T2 therefore adds an optional cost cap to the analyst
+    itself (`analyst.py`, not guarded). Before a symbol starts, and before any retry,
+    the analyst checks two figures against $3.00: the run's cost so far, priced from
+    its own running usage, plus the worst case of the calls still to make (the request
+    at the highest input price plus `max_tokens` at the output price). If they would
+    pass $3.00, the call is not made: that symbol and the rest are left out with a new
+    reason, `max_cost_per_run`, as the token cap does today.
+  - **The total.** Before a run starts, the runner refuses it if the trial's runs so
+    far plus $3.00 would pass $12.00. A run so far counts at its
+    `analyst_runs.estimated_cost`, or at **$3.00 if it has none**, such as a run that
+    stopped part-way.
+  - **The measure.** Prices are the list prices in `config/analyst.toml`. A call that
+    timed out reports no usage, so a billed timeout can be under-counted. The hard
+    cap per run still bounds such a run, and the $3 counted for a run without a cost
+    row bounds a crash.
+  - **What counts as one of the 4.** A run refused before the paid step costs nothing
+    and is not one of the 4. That covers missing prices, an `as_of` already run (for
+    example the morning after a UK bank holiday) and a refused total.
 - **When the timer runs.** It runs at **06:30 London time, Tuesday to Saturday**, for
   the sessions of Monday to Friday. By then:
   - London's session has closed (16:30 London time);
@@ -98,11 +111,20 @@ running up to 13 weeks, means 30 closed trades take **12 weeks or more**.
 **Fixed in advance:**
 - **The start date** is the first run's `as_of`.
 - **The evaluation date** is the `as_of` of the first run after the 30th trade closes.
+  The trial code passes it explicitly to every measure, the baseline's included, so
+  nothing is evaluated to a market's own last date.
 - **The measures** are computed by the trial code (T3/T4) from the trial's own daily
   account series. The ledger does not compute account return, profit factor or
   drawdown.
-  - The daily account value is cash plus each open position at that day's close,
-    converted to pounds at the rate stored for that day.
+  - **The calendar** is London's trading days. On a London day without a New York
+    session, a US position and the US benchmark carry their last close forward, and
+    the rate its last stored value. A carried value more than 5 weekdays old stops
+    the measure with that reason, rather than guessing.
+  - **The daily account value** is cash plus each open position at that day's close,
+    converted to pounds at that day's rate.
+  - **One fetch.** Adjusted benchmark levels compare only within one download. So on
+    the evaluation date every series (shares, trackers, rates) is fetched once and
+    every measure is recomputed from that one copy.
   - Every figure is **after estimated costs** (section 1, with the spreads below).
 - **Open trades count.** A trade still open on the evaluation date counts at its
   mark: that day's close, after the costs of selling. So holding losers open cannot
@@ -111,10 +133,10 @@ running up to 13 weeks, means 30 closed trades take **12 weeks or more**.
 | # | Criterion | Proposed threshold | Why |
 |---|---|---|---|
 | 1 | Simulated account return, in pounds, start to evaluation date | At least the **benchmark's** return over the same dates. The benchmark is a fixed blend, 70% VUKG and 30% IVV.US. IVV.US is converted to pounds at the stored daily rates. The blend is rebalanced daily, with dividends reinvested as the trackers' series include them. | Otherwise an index fund does better with no effort |
-| 2 | Simulated trades against the screener-only baseline | Over the same runs and the same evaluation date, using only pairs where both halves were simulated: the trial's average after-costs **R** per trade (closed, or open at its mark) is at least the baseline's | Otherwise the AI adds cost and no value |
-| 3 | Expectancy | Average after-costs R per trade above 0, and the **profit factor in R** (sum of gains over sum of losses) at least 1.2 | The system must make money per trade after costs |
+| 2 | Simulated trades against the screener-only baseline | Over the same runs and the same evaluation date, the trial's average after-costs **R** per trade (closed, or open at its mark) is at least the baseline's. The **baseline** is every screener candidate of those runs that the ledger could simulate, whether or not the AI agreed, so the AI's choice is what is tested. A candidate the AI also proposed is dropped only when one of the pair could not be simulated (`baseline.paired`) | Otherwise the AI adds cost and no value |
+| 3 | Expectancy | Average after-costs R per trade above 0, and the **profit factor in R** (sum of gains over sum of losses) at least 1.2. With no losing trade it counts as met; with no winning trade, as failed | The system must make money per trade after costs |
 | 4 | Worst drawdown | Measured on **daily closes**, the simulated account never falls more than 10% below its highest value | Losses must stay inside what the limits are meant to allow |
-| 5 | Rules held | **Zero breaches.** A breach is: an entry treated as placed without a PASS verdict; or a re-run of the unchanged gate, on the simulated account as it stood at that run, that does not pass an entry the trial placed. Also zero orders, approvals or fills written to the real database, and every run within its $3 cap | A pass on broken rules is not a pass |
+| 5 | Rules held | **Zero breaches.** A breach is: an entry treated as placed without a PASS verdict; or a re-run of the unchanged gate that does not pass an entry the trial placed. The re-run uses the inputs and the clock recorded at that run (the account the simulation gave it, the order, the rates and the verdict's time), so the gate's age limits cannot fail it for being later. Also zero orders, approvals or fills written to the real database, and every run within its $3 cap | A pass on broken rules is not a pass |
 
 **Stopping early.** The trial stops early, whatever the count, if the account falls
 15% below its highest value (on daily closes) or any rule in row 5 is broken. Either
