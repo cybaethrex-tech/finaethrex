@@ -32,7 +32,7 @@ from finaethrex.api.security import (
     is_loopback,
     token_from_env,
 )
-from finaethrex.data.benchmarks import BENCHMARKS_DIR
+from finaethrex.data.benchmarks import BENCHMARKS_DIR, PUBLISHER_ENV
 from finaethrex.data.crypto_importer import SOURCES as CRYPTO_SOURCES
 from finaethrex.ledger import LedgerConfigError, load_rules
 from finaethrex.ledger.build import LedgerSetup
@@ -138,7 +138,7 @@ def ledger_setup(
         fx_conversion_cost_pct=limits.fx_conversion_cost_pct,
         max_rate_age_weekdays=limits.max_rate_age_weekdays,
         benchmarks_dir=data_dir / BENCHMARKS_DIR,
-        environ=environ,
+        publisher=(environ.get(PUBLISHER_ENV) or "").strip() or None,
     )
 
 

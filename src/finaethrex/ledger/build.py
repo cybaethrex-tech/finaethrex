@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Context, Decimal, localcontext
 from pathlib import Path
@@ -20,6 +20,7 @@ from typing import Any
 
 from finaethrex.data.benchmarks import (
     BENCHMARKS_DIR,
+    PUBLISHER_ENV,
     cash_for,
     index_for,
     load_benchmarks,
@@ -64,7 +65,13 @@ class LedgerSetup:
     fx_conversion_cost_pct: Decimal  # the risk settings', read only
     max_rate_age_weekdays: int  # the risk settings', read only
     benchmarks_dir: Path
-    environ: Mapping[str, str] = field(default_factory=dict)
+    # The site operator's legal name (FINAETHREX_PUBLISHER), for notices that must name
+    # it (SOFR); None when unset. Only this named value, never the process environment.
+    publisher: str | None = None
+
+    def notice_environ(self) -> Mapping[str, str]:
+        """The one setting the benchmarks reader looks up, built where it is used."""
+        return {} if self.publisher is None else {PUBLISHER_ENV: self.publisher}
 
 
 @dataclass(frozen=True)
@@ -181,9 +188,9 @@ def benchmark_lines(
                 evaluate_to,
                 setup.calendars.get(b.market),
                 max_age=setup.max_rate_age_weekdays,
-                environ=setup.environ,
+                environ=setup.notice_environ(),
             )
-            notice = notice_text(s, setup.environ)  # stored notices may name {publisher}
+            notice = notice_text(s, setup.notice_environ())  # stored notices may name {publisher}
         except DataError as exc:
             lines.append(BenchmarkLine(role, b.name, None, str(exc)))
             continue

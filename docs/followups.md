@@ -332,7 +332,7 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `.pipe-step.is-not-reached .pipe-name` in app.css changes nothing (the parent rule already mutes it); drop it.
 - `crypto_allowed_pairs`' "pairs" unit is never shown and an empty list renders blank; show "None".
 - The trading-mode test imports `seeded_store` inside the function and wraps its connection in a second Store; move the import up and use a fixture.
-- From the reviews of PR #74 (ledger card): `LedgerSetup.environ` holds the whole process environment, API keys included, in a field the dataclass repr prints. Nothing prints it today, but CLAUDE.md forbids keys in logs: store only `FINAETHREX_PUBLISHER`, or mark the field `repr=False` (`ledger/build.py`, `api/main.py`).
+- [x] Done in PR "ledger settings hold only the publisher": From the reviews of PR #74 (ledger card): `LedgerSetup.environ` holds the whole process environment, API keys included, in a field the dataclass repr prints. Nothing prints it today, but CLAUDE.md forbids keys in logs: store only `FINAETHREX_PUBLISHER`, or mark the field `repr=False` (`ledger/build.py`, `api/main.py`).
 
 ## From the reviews of PR #74 (outcome ledger card, L3a)
 
