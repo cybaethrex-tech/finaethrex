@@ -59,6 +59,7 @@ class CoinbaseSource:
     # consent, display outside our organisation and "any other purpose related to the
     # research, development, or operation of artificial intelligence technologies".
     use = DataUse.VIEW_ONLY
+    public_display = False  # the same terms: not on the public demo (--crypto-public)
     use_note = (
         "view only, not for analysis: Coinbase's Market Data Terms forbid using it for "
         "anything related to operating AI, or showing it outside our organisation, "

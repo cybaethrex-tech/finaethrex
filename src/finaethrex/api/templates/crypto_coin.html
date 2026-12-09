@@ -27,11 +27,13 @@
   {% endif %}
   {% endcall %}
 
+  {% if c.state != "hidden" %}
   {% call card("Daily prices", span=12, id="crypto-chart") %}
   {% if c.chart %}{{ chart_frame(c.chart, "crypto-chart-frame") }}
   <p class="chart-note">Each candle is one UTC day (00:00 to 24:00) from {{ c.coin.source }}; the day still in progress at the fetch is left out.</p>
   {% else %}{{ empty("No daily prices to draw.", c.status) }}{% endif %}
   {% endcall %}
+  {% endif %}
 </div>
 {% endif %}
 {% endblock %}

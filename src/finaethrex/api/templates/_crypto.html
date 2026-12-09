@@ -10,6 +10,7 @@
 {%- if c.state == "fresh" -%}{{ badge("ok", "Up to date", "✓") }}
 {%- elif c.state == "stale" -%}{{ badge("warn", "Stale", "!") }}
 {%- elif c.state == "unreadable" -%}{{ badge("block", "Unreadable", "✕") }}
+{%- elif c.state == "hidden" -%}{{ badge("neutral", "Not shown") }}
 {%- else -%}{{ badge("neutral", "No data") }}{%- endif -%}
 {%- if c.view_only %} {{ badge("info", "View only") }}{% endif -%}
 {%- endmacro %}

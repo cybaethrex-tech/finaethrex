@@ -448,3 +448,19 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - The 250 ms wait still blocks the event loop while the pipeline writes. Accept it and say so, or run the write in the thread pool while holding the lock.
 - docs/deploy-demo.md §5 should say the table can miss a sign-in made while the pipeline writes; the journal has them all.
 - The busy-database test compares the restored timeout with the literal 5000. Use `BUSY_TIMEOUT_MS`.
+
+## From the reviews of PR #86 (Crypto section on the public demo)
+
+- In public mode the Trading subtitle still says it is read from the fetched coin files, and each hidden card links as "daily prices and details". Change both wording when the coins are hidden.
+- In public mode a config that cannot be used keeps the data folder in the section (nothing reads it, since there is no config). Drop it there too.
+- The flag test calls `crypto_section()` directly; nothing checks that `main()` passes `--crypto-public` through `build()`. Test through `main.main([...])`.
+- Under a licensed source, a leftover file's hidden card says "the current source's terms do not allow public display", which is wrong then. Say the figures came from another source.
+- The Prices subtitle depends on the first coin's state. Base it on the section being hidden.
+- The `--crypto-public` help and the deploy note say a non-displayable source "is never read". That holds only while it is the configured source. Say "never shown".
+- docs/deploy-demo.md: limit "never copy crypto data files" to files that do not allow display, and say how a licensed source's files reach the server.
+- In public mode with a licensed source, the Trading steps still describe Coinbase's free candles and terms. Build that wording from the configured source.
+- When a licensed source's first fetch of a coin fails, its file gets `public_display` False and the card says the terms forbid display, when it should say there is no price yet. Pass the source's own marking in that branch.
+- In public mode with a licensed source, the Prices subtitle still says "the exchange's free public market data". Build it from the configured source.
+- Once another source's error hides a licensed coin, only a successful licensed fetch shows it again; a later licensed failure keeps it hidden. Record the error's source separately if that matters.
+- The Trading step's "not shown (another source's figures)" can now mean another source's error. Reword it to cover both.
+- The comment on `CoinData.public_display` should say it also turns False when the recorded error came from a source that may not be shown.

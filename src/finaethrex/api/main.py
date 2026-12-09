@@ -67,6 +67,7 @@ def build(
     read_only: bool = False,
     crypto: bool = False,
     private_benchmarks: bool = False,
+    crypto_public: bool = False,
 ) -> FastAPI:
     """Check the settings, open the store and build the app. Raises on a bad setting."""
     login_account = account_from_env(environ)
@@ -124,15 +125,20 @@ def build(
             environ,
             private_benchmarks=private_benchmarks,
         ),
-        # Off unless asked for: Coinbase's terms forbid showing its data to others.
-        crypto=CryptoSection.load(
-            config_dir / "crypto.toml",
-            None if data_dir is None else data_dir / "crypto",
-            CRYPTO_SOURCES,
-        )
-        if crypto
-        else None,
+        crypto=crypto_section(config_dir, data_dir, crypto=crypto, public=crypto_public),
     )
+
+
+def crypto_section(
+    config_dir: Path, data_dir: Path | None, *, crypto: bool, public: bool
+) -> CryptoSection | None:
+    """Off unless asked for. ``crypto``: the owner's own dashboard, every figure shown.
+    ``public`` (wins over ``crypto``): the public demo, which shows a source's figures
+    only if its licence allows public display (Coinbase's terms do not)."""
+    if not (crypto or public):
+        return None
+    folder = None if data_dir is None else data_dir / "crypto"
+    return CryptoSection.load(config_dir / "crypto.toml", folder, CRYPTO_SOURCES, public=public)
 
 
 def ledger_setup(
@@ -209,6 +215,13 @@ def parser() -> argparse.ArgumentParser:
         "data terms forbid showing its data to anyone outside your organisation)",
     )
     parser.add_argument(
+        "--crypto-public",
+        action="store_true",
+        help="show the Crypto section on a public site: the coins and the trading overview, "
+        "but no figure from a source whose terms do not allow public display (Coinbase's "
+        "do not), which is then not even read; wins over --crypto",
+    )
+    parser.add_argument(
         "--private-benchmarks",
         action="store_true",
         help="also show the index trackers and SONIA beside the ledger's trades (local "
@@ -232,6 +245,7 @@ def main(argv: list[str] | None = None) -> int:
             read_only=args.read_only,
             crypto=args.crypto,
             private_benchmarks=args.private_benchmarks,
+            crypto_public=args.crypto_public,
         )
     except (DashboardConfigError, TradingModeError) as exc:
         print(f"dashboard not started: {exc}", file=sys.stderr)

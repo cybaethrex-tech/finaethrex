@@ -181,6 +181,9 @@ class CoinData:
     last_error: str | None  # why the last attempt failed; None if it worked
     # What the snapshot may be used for: the marking of the source that fetched it.
     use: DataUse = DataUse.VIEW_ONLY
+    # Whether the source that fetched the snapshot allowed showing it to the public (the
+    # demo's --crypto-public). Kept with the figures; no record (an older file) is False.
+    public_display: bool = False
 
     @property
     def base(self) -> str:
@@ -214,7 +217,15 @@ def refresh(source: CryptoSource, folder: Path, pair: str, now: datetime) -> Coi
     try:
         snapshot = source.fetch(pair, now)
         coin = CoinData(
-            pair, source.name, source.listed_on, now, snapshot, now, None, source_use(source)
+            pair,
+            source.name,
+            source.listed_on,
+            now,
+            snapshot,
+            now,
+            None,
+            source_use(source),
+            source_allows_display(source),
         )
     except Exception as exc:  # an adapter's surprise must not lose the reason
         reason = (_reason(exc) or "no reason given")[:MAX_ERROR_LEN]
@@ -226,9 +237,19 @@ def refresh(source: CryptoSource, folder: Path, pair: str, now: datetime) -> Coi
             coin = CoinData(
                 pair, source.name, source.listed_on, None, None, now, reason, source_use(source)
             )
-        else:  # the kept figures keep the marking of the source that fetched them
+        else:  # the kept figures keep the markings of the source that fetched them
             coin = CoinData(
-                pair, old.source, old.listed_on, old.fetched_at, old.snapshot, now, reason, old.use
+                pair,
+                old.source,
+                old.listed_on,
+                old.fetched_at,
+                old.snapshot,
+                now,
+                reason,
+                old.use,
+                # The reason is the failing source's text, and may quote its figures: the
+                # file may be shown only if that source allows display too.
+                old.public_display and source_allows_display(source),
             )
     try:
         write_coin(folder, coin)
@@ -262,6 +283,7 @@ def write_coin(folder: Path, coin: CoinData) -> None:
         "last_attempt_at": _time(coin.last_attempt_at),
         "last_error": coin.last_error,
         "use": coin.use.value,
+        "public_display": coin.public_display,
         "snapshot": None
         if s is None
         else {
@@ -374,6 +396,7 @@ def read_coin(folder: Path, pair: str) -> CoinData | None:
             _when(body["last_attempt_at"]),
             error,
             DataUse(body.get("use", DataUse.VIEW_ONLY)),  # no marking: written before it
+            body.get("public_display", False) is True,  # likewise: not allowed
         )
     except (KeyError, TypeError, ValueError, InvalidOperation, OverflowError) as exc:
         raise CryptoFileError(f"{path.name} is not a coin file ({type(exc).__name__})") from None
@@ -445,6 +468,22 @@ def source_marking(
     if not isinstance(written_as, str):
         written_as = None
     return source_use(built), source_note(built), written_as
+
+
+def source_allows_display(source: Any) -> bool:
+    """A built source's public-display marking: only an explicit True allows it."""
+    return getattr(source, "public_display", False) is True
+
+
+def source_public_display(sources: Mapping[str, Callable[[], Any]], name: str) -> bool:
+    """Whether the named source's licence allows showing its figures to people outside
+    our organisation (the public demo). Only an explicit ``public_display = True`` on the
+    built source does; a source that says nothing, or cannot start, does not."""
+    try:
+        built = sources[name]()
+    except Exception:
+        return False
+    return source_allows_display(built)
 
 
 @dataclass(frozen=True)

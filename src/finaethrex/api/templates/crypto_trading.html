@@ -16,6 +16,7 @@
       {%- elif s.status == "needs attention" %}{{ badge("warn", "Needs attention", "!") }}
       {%- elif s.status == "waiting" %}{{ badge("warn", "Waiting", "…") }}
       {%- elif s.status == "not set up" %}{{ badge("block", "Not set up", "✕") }}
+      {%- elif s.status == "not shown" %}{{ badge("neutral", "Not shown") }}
       {%- else %}{{ badge("neutral", "Planned") }}{% endif %}
       <span class="pipe-summary">{{ s.summary }}</span>
       {% if s.planned_part %}<p class="pipe-also">{{ s.planned_part }}: {{ badge("neutral", "Planned") }}</p>{% endif %}
