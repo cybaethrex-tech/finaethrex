@@ -84,6 +84,19 @@ DAY_BASIS = {"GBP": 365, "USD": 360}
 # Cash rates whose source's terms make the notice name the site's publisher (SOFR: the
 # New York Fed). No level of these is given out without a configured publisher.
 NEEDS_PUBLISHER = {"USD"}
+# The benchmarks whose source's terms clearly allow showing them on a public website, as
+# (role, market) for an index tracker and (role, currency) for a cash rate. Read on
+# 9 December 2026:
+# - SOFR (USD cash): the New York Fed's Terms of Use license use, copying and distribution
+#   "for your personal or business purposes", with their notice naming the publisher.
+# - not SONIA: the Bank of England's database is under the Open Government Licence, but
+#   its SONIA page lists "the redistribution of SONIA data to clients" as needing a direct
+#   licence; whether a public page is that is not settled, so it is not shown.
+# - not the index trackers: they come from Yahoo through yfinance, and Yahoo's terms bar
+#   automated collection and say "You must not redistribute information displayed on or
+#   provided by Yahoo Finance."
+# Everything else is shown only on a dashboard started with --private-benchmarks.
+PUBLIC_DISPLAY = frozenset({(CASH, "USD")})
 # A cash rate older than this many weekdays on a session ends its chain: a hole in the
 # published rates, not a weekend or a bank holiday. Separate from FX staleness.
 MAX_RATE_GAP_WEEKDAYS = 4
@@ -221,9 +234,19 @@ def notice_text(item: Series | Benchmark, environ: Mapping[str, str]) -> str | N
 # reading ------------------------------------------------------------------------------
 
 
-def load_benchmarks(root: Path) -> dict[str, Benchmark]:
+def shown_publicly(entry: object) -> bool:
+    """Whether a manifest entry is in :data:`PUBLIC_DISPLAY`, from its raw fields."""
+    if not isinstance(entry, dict):
+        return False
+    key = entry.get("market") if entry.get("role") == INDEX else entry.get("currency")
+    return (entry.get("role"), key) in PUBLIC_DISPLAY
+
+
+def load_benchmarks(root: Path, *, public_only: bool = False) -> dict[str, Benchmark]:
     """Read and check the benchmarks directory ``root``. Raises DataError on the first
-    problem, naming the file."""
+    problem, naming the file. With ``public_only`` (the public demo), an entry not in
+    :data:`PUBLIC_DISPLAY` is skipped before anything of it is checked or read, so a
+    fault in one cannot hide a shown benchmark or put its path on a page."""
     root = Path(root)
     if not root.is_dir():
         raise DataError(f"{root}: not a directory; fetch the benchmarks with {COMMAND}")
@@ -232,7 +255,11 @@ def load_benchmarks(root: Path) -> dict[str, Benchmark]:
     if not isinstance(entries, dict) or not entries:
         raise DataError(f"{root / MANIFEST}: benchmarks must be a non-empty object")
     out: dict[str, Benchmark] = {}
+    skipped: set[str] = set()  # listed but not public: their files are not looked at
     for symbol in sorted(entries):
+        if public_only and not shown_publicly(entries[symbol]):
+            skipped.add(symbol)
+            continue
         where = f"{root / MANIFEST} {symbol}"
         if not SYMBOL_RE.fullmatch(symbol):
             raise DataError(f"{where}: not a valid symbol")
@@ -274,6 +301,8 @@ def load_benchmarks(root: Path) -> dict[str, Benchmark]:
         )
     for folder, role in ((BARS_DIR, INDEX), (CASH_DIR, CASH)):
         for path in sorted((root / folder).glob("*")) if (root / folder).is_dir() else []:
+            if path.suffix == ".csv" and path.stem in skipped:
+                continue
             if path.suffix != ".csv" or path.stem not in out or out[path.stem].role != role:
                 raise DataError(f"{path}: not an {role} benchmark in the manifest")
     return out

@@ -120,7 +120,7 @@ def data(tmp_path):
     return DashboardDataSource(root)
 
 
-def setup(data, environ=None, costs=STAMP_ONLY) -> LedgerSetup:
+def setup(data, environ=None, costs=STAMP_ONLY, private_benchmarks=True) -> LedgerSetup:
     return LedgerSetup(
         rules=RULES,
         costs=costs,
@@ -129,7 +129,8 @@ def setup(data, environ=None, costs=STAMP_ONLY) -> LedgerSetup:
         fx_conversion_cost_pct=Decimal("0.25"),
         max_rate_age_weekdays=3,
         benchmarks_dir=data.root / "benchmarks",
-        publisher=(environ or {}).get("FINAETHREX_PUBLISHER"),
+        publisher=((environ or {}).get("FINAETHREX_PUBLISHER") or "").strip() or None,
+        private_benchmarks=private_benchmarks,
     )
 
 
@@ -322,3 +323,48 @@ def test_any_error_in_one_simulation_becomes_its_reason_not_a_failed_page(store,
     outcomes = symbol_outcomes(setup(data), store, data, [lost], TODAY)
     assert outcomes[lost.id].result is None
     assert "could not be simulated" in outcomes[lost.id].reason
+
+
+# --- what the public demo may show --------------------------------------------------------
+
+
+def test_the_demo_shows_only_benchmarks_whose_terms_allow_a_public_site(store, data):
+    """Off by default (the server): the trackers (Yahoo) and SONIA (Bank of England) are
+    not shown, each with its reason; nothing about them is even read."""
+    out = proposal_outcome(setup(data, private_benchmarks=False), store, data, acme(store), TODAY)
+    tracker, cash = out.benchmarks
+    for line in (tracker, cash):
+        assert line.window is None and line.notice is None
+        assert "not shown on the demo" in line.reason
+    assert out.excess_after is None and out.result is not None  # the trade itself still shows
+
+
+def test_the_demo_still_shows_sofr_with_its_notice(data):
+    env = {"FINAETHREX_PUBLISHER": "Example Operator Ltd"}
+    lines = benchmark_lines(
+        setup(data, env, private_benchmarks=False), "US", "USD", FILLED, date(2026, 12, 1)
+    )
+    tracker, cash = lines
+    assert "not shown on the demo" in tracker.reason
+    assert cash.window is not None and "Example Operator Ltd" in cash.notice
+
+
+def test_on_the_demo_a_missing_benchmarks_folder_does_not_hide_the_reason(data, tmp_path):
+    """The server holds only what it may show: the hidden lines say so, not 'fetch it'."""
+    demo = replace(setup(data, private_benchmarks=False), benchmarks_dir=tmp_path / "none")
+    tracker, cash = benchmark_lines(demo, "LSE", "GBP", FILLED, date(2026, 12, 1))
+    assert "not shown on the demo" in tracker.reason and "not shown on the demo" in cash.reason
+
+
+def test_on_the_demo_a_broken_hidden_benchmark_cannot_hide_sofr_or_leak_its_path(data):
+    """Hidden entries are skipped before anything of theirs is read: a damaged tracker
+    file or a missing SONIA file changes nothing for SOFR, and no path reaches the page."""
+    root = data.root / "benchmarks"
+    (root / "bars" / "VUKG.csv").write_text("not,a,bars,file\n")
+    (root / "cash" / "SONIA.csv").unlink()
+    env = {"FINAETHREX_PUBLISHER": "Example Operator Ltd"}
+    demo = setup(data, env, private_benchmarks=False)
+    tracker, cash = benchmark_lines(demo, "US", "USD", FILLED, date(2026, 12, 1))
+    assert cash.window is not None and cash.reason is None
+    assert "not shown on the demo" in tracker.reason
+    assert "VUKG" not in tracker.reason and str(root) not in tracker.reason

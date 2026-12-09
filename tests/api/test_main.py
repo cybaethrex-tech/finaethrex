@@ -101,6 +101,9 @@ def test_the_ledger_is_set_up_from_the_committed_config(tmp_path):
     # Only the named value it needs, never the whole environment (CLAUDE.md: no keys in
     # logs, and a dataclass repr prints every field).
     assert setup.publisher == "Example Operator Ltd"
+    assert setup.private_benchmarks is False  # the safe default: the public site
+    shown = ledger_setup(config, limits, calendars, tmp_path, env, private_benchmarks=True)
+    assert shown.private_benchmarks is True
     assert not hasattr(setup, "environ")
     assert "sk-not-kept" not in repr(setup) and "SECRET_API_KEY" not in repr(setup)
     assert ledger_setup(config, limits, calendars, tmp_path, {}).publisher is None
@@ -111,3 +114,10 @@ def test_the_ledger_is_set_up_from_the_committed_config(tmp_path):
     assert ledger_setup(config, limits, None, tmp_path, env) is None
     assert ledger_setup(config, limits, calendars, None, env) is None
     assert ledger_setup(tmp_path, limits, calendars, tmp_path, env) is None  # no ledger.toml
+
+
+def test_private_benchmarks_is_off_unless_asked_for():
+    from finaethrex.api.main import parser
+
+    assert parser().parse_args([]).private_benchmarks is False
+    assert parser().parse_args(["--private-benchmarks"]).private_benchmarks is True

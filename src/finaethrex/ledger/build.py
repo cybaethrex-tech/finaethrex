@@ -20,6 +20,7 @@ from typing import Any
 
 from finaethrex.data.benchmarks import (
     BENCHMARKS_DIR,
+    PUBLIC_DISPLAY,
     PUBLISHER_ENV,
     cash_for,
     index_for,
@@ -68,6 +69,9 @@ class LedgerSetup:
     # The site operator's legal name (FINAETHREX_PUBLISHER), for notices that must name
     # it (SOFR); None when unset. Only this named value, never the process environment.
     publisher: str | None = None
+    # Also show benchmarks whose terms allow only private use (a local dashboard started
+    # with --private-benchmarks). Off, as on the public demo: only PUBLIC_DISPLAY.
+    private_benchmarks: bool = False
 
     def notice_environ(self) -> Mapping[str, str]:
         """The one setting the benchmarks reader looks up, built where it is used."""
@@ -164,11 +168,26 @@ def benchmark_lines(
     setup: LedgerSetup, market: str, currency: str, result: TradeResult, evaluate_to: date
 ) -> tuple[BenchmarkLine, ...]:
     """The market's tracker and the cash rate in the trade's currency, over the trade's
-    days; each with its reason when there is no figure, never an estimate."""
+    days; each with its reason when there is no figure, never an estimate. Unless the
+    setup allows private benchmarks, one whose source's terms do not clearly allow a
+    public website is not read at all and says it is not shown on the demo."""
+    keys = {"index": market, "cash": currency}
+    shown = {
+        role
+        for role, _ in ROLES
+        if setup.private_benchmarks or (role, keys[role]) in PUBLIC_DISPLAY
+    }
+    hidden = {
+        role: BenchmarkLine(role, label, None, NOT_ON_DEMO)
+        for role, label in ROLES
+        if role not in shown
+    }
+    if not shown:
+        return tuple(hidden[r] for r, _ in ROLES)
     try:
-        benchmarks = load_benchmarks(setup.benchmarks_dir)
+        benchmarks = load_benchmarks(setup.benchmarks_dir, public_only=not setup.private_benchmarks)
     except DataError as exc:
-        return tuple(BenchmarkLine(r, n, None, str(exc)) for r, n in ROLES)
+        return tuple(hidden.get(r) or BenchmarkLine(r, n, None, str(exc)) for r, n in ROLES)
     calendar = setup.calendars.get(market)
     start = None if calendar is None else _previous_session(calendar, result.entry_date)
     lines = []
@@ -177,6 +196,9 @@ def benchmark_lines(
         lambda: cash_for(benchmarks, currency),
     )
     for (role, label), pick in zip(ROLES, pickers, strict=True):
+        if role in hidden:
+            lines.append(hidden[role])
+            continue
         try:
             b = pick()
         except DataError as exc:
@@ -203,6 +225,9 @@ def benchmark_lines(
 
 
 ROLES = (("index", "the market's index tracker"), ("cash", "the cash rate"))
+NOT_ON_DEMO = (
+    "not shown on the demo: its source's terms do not clearly allow showing it on a public website"
+)
 
 
 def _rate(rates: Iterable[RateRow], pair: str, day: date, max_age: int) -> FxRate | str:

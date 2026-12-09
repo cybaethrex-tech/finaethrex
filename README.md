@@ -193,6 +193,11 @@ counted per visitor, by the address the proxy sets in `X-Real-IP`; many failures
 all visitors slow every login. `--read-only` refuses every change but logging in and
 out, and hides the controls: for a demo. Hosting one: [docs/deploy-demo.md](docs/deploy-demo.md).
 
+The outcome ledger's card compares each trade with an index tracker and a cash rate. By
+default it shows only SOFR, whose terms allow a public website; the trackers (Yahoo) and
+SONIA say they are not shown on the demo. On your own machine add `--private-benchmarks`
+to see all four (`--crypto` likewise shows the Crypto section locally).
+
 Live mode needs both `live_trading = true` in `config/trading.toml` and
 `LIVE_TRADING_ENABLED=true`; anything else is paper. The dashboard only displays it.
 
