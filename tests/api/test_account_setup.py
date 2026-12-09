@@ -47,7 +47,7 @@ KEY_RE = re.compile(r'data-key="([A-Z2-7]+)"')
 CSRF_RE = re.compile(r'name="csrf_token" value="([^"]+)"')
 
 
-def client_for(store, path, *, read_only=False, clock=None):
+def client_for(store, path, *, read_only=False, clock=None, crypto=None):
     app = create_app(
         store,
         limits=LIMITS,
@@ -57,6 +57,7 @@ def client_for(store, path, *, read_only=False, clock=None):
         token=None,
         login_account=AccountBook.load(path),
         read_only=read_only,
+        crypto=crypto,
     )
     return TestClient(
         app, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"},
@@ -252,6 +253,76 @@ def test_a_setup_post_needs_the_session_s_csrf_token_and_this_origin(store, invi
         )  # fmt: skip
         assert foreign.status_code == 403
     assert rows(invited)["dora"]["state"] == "pending"
+
+
+# What a setup-only session may reach (owner, 9 Dec 2026): nothing else, ever.
+EXEMPT = {"/setup", "/logout", "/favicon.ico"}
+METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+# A sample value for each path parameter, so every route is requested for real.
+PARAMS = {"pid": "1", "symbol": "ACME", "pair": "BTC-GBP"}
+
+
+def _every_route(app):
+    """Every path the app answers, from its own route table: a route added later is
+    walked too. Fails on anything the walk does not know how to request."""
+    from starlette.routing import Mount, Route
+
+    paths = []
+    for route in app.routes:
+        if isinstance(route, Mount):
+            assert route.path == "/static", f"an unexpected mount: {route.path}"
+            continue
+        assert isinstance(route, Route), f"a route of an unknown kind: {route!r}"
+        names = re.findall(r"{(\w+)(?::\w+)?}", route.path)
+        unknown = set(names) - set(PARAMS)
+        assert not unknown, f"{route.path}: add a sample value for {unknown} to PARAMS"
+        paths.append(re.sub(r"{(\w+)(?::\w+)?}", lambda m: PARAMS[m.group(1)], route.path))
+    return paths
+
+
+def test_every_route_but_setup_is_closed_to_a_setup_session(store, invited, tmp_path):
+    """Owner's condition on #88: walk every route the app registers (the crypto pages
+    included) with a setup session: GET and HEAD go back to /setup, every other method
+    is refused, whatever the route. Only /setup, /logout, /favicon.ico and /static/ are
+    exempt."""
+    from tests.api.test_crypto_pages import section
+
+    with client_for(store, invited, crypto=section(tmp_path, None)) as c:
+        sign_in(c, "dora", TEMP)
+        _, _, token = setup_page(c)
+        paths = _every_route(c.app)
+        assert {"/crypto", "/crypto/trading", "/crypto/BTC-GBP", "/symbols/ACME"} <= set(paths)
+        assert "/proposals/1/trace" in paths and "/attention/exit" in paths
+        # Not routes, but the guard must close them too.
+        paths += ["/no-such-page", "/proposals/1/export.json", "/staticx", "/setupx"]
+        walked = 0
+        for path in paths:
+            if path in EXEMPT:
+                continue
+            for method in METHODS:
+                response = c.request(method, path, data={"csrf_token": token})
+                walked += 1
+                if method in ("GET", "HEAD"):
+                    assert response.status_code == 303, (method, path, response.status_code)
+                    assert response.headers["location"] == "/setup", (method, path)
+                else:
+                    assert response.status_code == 403, (method, path, response.status_code)
+        assert walked >= 20 * len(METHODS)
+        # Still the same setup session afterwards: nothing above changed it.
+        assert setup_page(c)[2] == token
+    assert store.conn.execute("SELECT count(*) FROM approvals").fetchone()[0] == 0
+    assert rows(invited)["dora"]["state"] == "pending"
+
+
+def test_the_exempt_paths_are_the_only_ones(store, invited):
+    """The guard's own list matches the owner's: widening it fails here."""
+    from finaethrex.api.account_setup import SETUP_PATHS
+
+    assert set(SETUP_PATHS) == EXEMPT
+    with client_for(store, invited) as c:
+        sign_in(c, "dora", TEMP)
+        assert c.get("/static/app.css").status_code == 200
+        assert c.get("/favicon.ico").status_code == 204
 
 
 def test_a_setup_page_shows_no_dashboard_data(store, invited):

@@ -478,3 +478,7 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `normalize_temporary` drops only "-" and " ". A pasted en dash, non-breaking space or tab makes the right password fail. Drop all whitespace and Unicode dashes.
 - (Before this PR) `invite` and `add` crash with a traceback when the accounts folder cannot be written. Catch `OSError`, say so, and return 2.
 - `tests/store/test_sign_ins_0015.py` imports `NOW` from `tests.api.helpers`, so the store tests cannot run without the web libraries (FastAPI, httpx). Give it its own time constant. (Owner, 9 Dec 2026.)
+
+## From the check of PR #88 (invites, part B; guarded)
+
+- On the setup page, a submission that fails the password rules is not counted as a failure, yet the "not the temporary password" rule costs one scrypt check each time. Count it towards the limits, or check that rule last and only once the cheap rules pass. (Owner, 9 Dec 2026.)
