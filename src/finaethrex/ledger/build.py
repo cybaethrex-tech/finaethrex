@@ -273,6 +273,27 @@ def pound_figures(
     return PoundFigures(pair, entry, leave, before, after)
 
 
+def market_at_read_time(
+    store: Any, data: Any, symbol: str, currency: str
+) -> tuple[str | None, str]:
+    """For a row written before markets were stored (migration 0011): work the market out
+    at read time as the platform does elsewhere (data/packs.py own_markets): the owner's
+    correction first, then the data source's listing; and it must fit the symbol and
+    currency. Only read: the row is not changed. (market, "") or (None, the reason)."""
+    try:
+        market = store.market_corrections().get(symbol) or data.market(symbol)
+    except (ValueError, KeyError):
+        return None, (
+            f"its market was not stored, and the data does not list {symbol}, "
+            "so it cannot be worked out"
+        )
+    try:
+        check_listing(symbol, market, currency, symbol)
+    except MarketError as exc:
+        return None, f"its market was not stored, and {market} does not fit: {exc}"
+    return market, ""
+
+
 def proposal_outcome(
     setup: LedgerSetup, store: Any, data: Any, proposal: Any, today: date
 ) -> Outcome | None:
@@ -295,21 +316,9 @@ def proposal_outcome(
         return skip("no stored entry price, stop or target")
 
     if market is None:
-        # Written before proposals stored their market (migration 0011): work it out at
-        # read time as the platform does elsewhere (data/packs.py own_markets): the
-        # owner's correction first, then the data source's listing; and it must fit the
-        # symbol and currency. Only read: the row is not changed.
-        try:
-            market = store.market_corrections().get(o.symbol) or data.market(o.symbol)
-        except (ValueError, KeyError):
-            return skip(
-                f"its market was not stored, and the data does not list {o.symbol}, "
-                "so it cannot be worked out"
-            )
-        try:
-            check_listing(o.symbol, market, currency, o.symbol)
-        except MarketError as exc:
-            return skip(f"its market was not stored, and {market} does not fit: {exc}")
+        market, why = market_at_read_time(store, data, o.symbol, currency)
+        if market is None:
+            return skip(why)
     run = store.get_run(proposal.run_id)
     if run.finished_at is None:
         return skip(
@@ -422,6 +431,7 @@ __all__ = [
     "benchmark_lines",
     "data_end",
     "earliest_fill",
+    "market_at_read_time",
     "pound_figures",
     "proposal_outcome",
     "symbol_outcomes",

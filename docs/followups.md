@@ -9,6 +9,7 @@ Rated important by review, but outside the lines of the final fix round and outs
 guarded areas (approve, reject, manual exit, login and sessions, the risk gate, sizing,
 paper/live mode), so they did not block the merge. Fix these before other follow-ups.
 
+- [ ] From review round 3 of PR #84 (measurement only; nothing shows the baseline yet, L5 will): the baseline's revised-price check compares the screener's last close with the last bar now on or before the data date, but not that this is **the same day** the screener saw. The screener does not record its last bar's date (a bar may be up to `max_stale_trading_days` old). A bar backfilled after the run for a day it lacked, within 1% of the old close, passes, and an "avoid" candidate without a proposal twin would be priced from it. Fix: the screener records `raw.last_close_date`, and the baseline refuses a candidate whose last bar on or before the data date has another date. Before L5 shows the baseline.
 - [ ] From review round 4 of PR #81 (display only; the server runs without `--crypto`). **Owner, 9 Dec 2026: fix before a second crypto source is ever added.** the local Crypto pages can show a pair as screenable when the analysis gate leaves it out because another licensed source wrote its file. `CryptoSection.load` drops the name `source_marking` returns, and `coin_view` checks only `coin.use`. Keep the name on `CryptoSection`, treat `coin.source != name` as view only in `coin_view` (and so in the Trading page's list), with a page test using a second licensed source.
 - [x] Done in the release-folder deploy (`scripts/deploy.py`, docs/deploy-demo.md §3 and §9; code only, the check is over SSH: `systemctl is-active`, `/login` 200, the release's VERSION): From the 8 Dec 2026 deploy: a deploy must never delete the running code before the new code is installed. `docs/deploy-demo.md` step 3 ran `rm -rf /opt/finaethrex/app` first, so a failed install left nothing to run (the site was down about a minute that day). Use release folders (`/opt/finaethrex/releases/<sha>`), install there, check it, switch a symlink, restart, check `/healthz`, and keep the previous release for a one-command rollback.
 - If database steps are added back to the deploy tool (the owner cut them from PR #62; data is replaced by hand, docs/deploy-demo.md §4), three findings from the last review of #62 must be handled first: (1) the undo of a database swap could pair a database with another file's -wal (a set-aside file moved back beside a -wal/-shm left at the live name), which SQLite would apply to the wrong file; (2) recovery renamed database files even when `systemctl stop` had failed, so files were moved under a running service; (3) a backup's -wal that is a symlink was followed when copying it in, so a link could pull in another file as the -wal.
@@ -418,3 +419,16 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - With an environment account, per-account failures are counted but never used. Skip the counting.
 - `write_entries` does not fsync the folder after the rename, so a change can be lost on power loss. Sync the folder.
 - `finaethrex-accounts` crashes under `python -OO` (`__doc__` is None). Use a literal description.
+
+## From the reviews of PR #84 (ledger L3b, screener-only baseline)
+
+- `paired`: when neither a proposal nor its twin was simulated, the proposal's own reason is replaced by its twin's. Keep the proposal's own reason, or both.
+- `_twins` keeps one entry proposal per candidate. A candidate with two entry proposals in a run pairs only the last. Map each candidate to all of them.
+- Entry proposals from candidates not chosen by the screener (for example held symbols) have no twin and stay in the AI side of the comparison. Mark them or document it in L5.
+- `pricing_fields` checks that the fields decode, not that they are in range (`atr_period` 0, bools). Check the ranges `ProposerConfig` checks, with exact types.
+- The baseline cuts bars with `b.date <= as_of`, not `proposer.bars.cut`, so a duplicated or out-of-order bar the proposer would skip as BAD_BARS is priced. Use `cut` and turn `BadBars` into the reason.
+- Whole-run store reads (`get_run`, `get_pipeline_run`, `_twins`) can raise `StoreError` and lose the whole baseline. Make a failure the reason on every entry, as for a missing proposer record.
+- `data_end` is worked out once per candidate, re-reading the market's bars each time. Work it out once per market.
+- `BaselineEntry` drops the cost notes `trade_costs` returns, so placeholder spreads would not be flagged on baseline figures. Add `cost_notes`.
+- `test_a_candidate_with_no_bars_says_so` only checks that there is a reason. Assert the expected one.
+- `_last_close_seen` says real rows hold `{"$decimal": …}`, but the store already decodes it to a Decimal, so that branch never runs for real rows. Fix the docstring and test the real path with a candidate written and read back through the store.
