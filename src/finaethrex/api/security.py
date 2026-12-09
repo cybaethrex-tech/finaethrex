@@ -205,6 +205,10 @@ class Sessions:
         # With accounts, only they log in: the shared token is ignored.
         self._token = None if account is not None else token
         self._book = _Single(account) if isinstance(account, _Account) else account
+        # The per-account lock only with an accounts file. One account set in the
+        # environment is the only way in: others' guesses must not lock it (the visitor
+        # lock still applies to them).
+        self._per_account_lock = self._book is not None and not isinstance(self._book, _Single)
         self._clock = clock
         self._account_failures: dict[str, deque[datetime]] = {}
         self._account_locked_until: dict[str, datetime] = {}
@@ -251,6 +255,9 @@ class Sessions:
             if not times:
                 del self._account_failures[u]
 
+    def _account_locked(self, user: str) -> bool:
+        return self._per_account_lock and user in self._account_locked_until
+
     def _slowed(self, now: datetime) -> bool:
         """Past the ceiling, whether this attempt comes too soon after the last one let
         through; if not, it is let through and the next one must wait."""
@@ -277,7 +284,7 @@ class Sessions:
         if self._book is not None:
             user, password, code = form.get("username"), form.get("password"), form.get("code")
             account = self._book.find(user)
-            if account is None or account.user in self._account_locked_until:
+            if account is None or self._account_locked(account.user):
                 _decoy().check(user, password, code, now)  # the same work, so the same time
                 right = False
             else:
@@ -286,7 +293,7 @@ class Sessions:
             right = same(form.get("token"), self._token)
         if not right:
             if account is not None:
-                locked = account.user in self._account_locked_until
+                locked = self._account_locked(account.user)
                 logger.info(
                     "sign-in refused: %s%s", account.user, " (account locked)" if locked else ""
                 )
@@ -295,7 +302,7 @@ class Sessions:
                 tries = self._account_failures.setdefault(account.user, deque())
                 if not locked:
                     tries.append(now)
-                if len(tries) >= MAX_FAILURES and not locked:
+                if len(tries) >= MAX_FAILURES and not locked and self._per_account_lock:
                     self._account_locked_until[account.user] = now + ACCOUNT_LOCKOUT
                     del self._account_failures[account.user]
                     logger.warning("account %s locked after %d failures", account.user, len(tries))

@@ -418,3 +418,16 @@ def test_attempts_during_a_lockout_do_not_extend_it(accounts):
     assert sessions.login(form("alice", clock.now(), "one typo here"), "x1") is None
     clock.set(clock.now() + timedelta(seconds=30))
     assert sessions.login(form("alice", clock.now()), "x2").user == "alice"
+
+
+def test_a_single_environment_account_cannot_be_locked_by_others(accounts):
+    """With one account set in the environment there is no other way in, so guesses from
+    other addresses must not lock it: only the per-visitor lock applies, as before."""
+    from finaethrex.api.login_account import Account, hash_password
+
+    admin = Account("alice", hash_password(PASSWORD), SECRETS["alice"])
+    clock = FixedClock(NOW)
+    sessions = Sessions(None, clock, admin)
+    for i in range(10):
+        assert sessions.login(form("alice", password="wrong password!"), f"v{i}") is None
+    assert sessions.login(form("alice"), "owner").user == "alice"
