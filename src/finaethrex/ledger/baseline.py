@@ -134,12 +134,12 @@ def baseline_entries(
     out = []
     for c in candidates:
         market = c.market
-        if market is None:
-            market, why = market_at_read_time(store, data, c.symbol, c.currency)
-            if market is None:
-                out.append(skip(c, None, why))
-                continue
         try:
+            if market is None:
+                market, why = market_at_read_time(store, data, c.symbol, c.currency)
+                if market is None:
+                    out.append(skip(c, None, why))
+                    continue
             entry = _one(setup, data, c, market, run, recorded, pipeline, pricing, today)
         except Exception as exc:  # noqa: BLE001 - one entry's error is its reason
             log.exception("outcome ledger: baseline candidate #%s could not be simulated", c.id)
@@ -244,8 +244,15 @@ def _one(
 
 
 def _last_close_seen(c: Any) -> Decimal | None:
+    """The last close the screener saw: stored as {"$decimal": "20.02"} (screener
+    persist), or a plain number in older or hand-made rows."""
     try:
-        value = Decimal(str(c.scores["raw"]["last_close"]))
+        raw = c.scores["raw"]["last_close"]
+        if isinstance(raw, Mapping):
+            raw = raw["$decimal"]
+        if isinstance(raw, bool) or not isinstance(raw, str | int | float | Decimal):
+            return None
+        value = Decimal(str(raw))
     except (KeyError, TypeError, InvalidOperation):
         return None
     return value if value.is_finite() and value > 0 else None
@@ -268,16 +275,30 @@ def paired(entries: tuple[BaselineEntry, ...], outcomes: Mapping[int, Outcome]) 
             out.append(_drop_entry(e, own))
         elif theirs is not None:
             out.append(_drop_entry(e, f"its proposal (#{pid}) was not simulated: {theirs}"))
-        elif twin.terms is not None and twin.terms.reference_date != e.terms.reference_date:
-            why = (
-                f"the reference date differs: {e.terms.reference_date} in the baseline, "
-                f"{twin.terms.reference_date} in proposal #{pid}"
-            )
+        elif (why := _differs(e.terms, twin.terms, pid)) is not None:
             out.append(_drop_entry(e, why))
             kept[pid] = _drop_outcome(twin, why)
         else:
             out.append(e)
     return Paired(tuple(out), kept)
+
+
+def _differs(ours: Terms, theirs: Terms | None, pid: int) -> str | None:
+    """Why the two halves do not start from the same place: a different reference date,
+    or a different first day the order could fill."""
+    if theirs is None:
+        return None
+    if theirs.reference_date != ours.reference_date:
+        return (
+            f"the reference date differs: {ours.reference_date} in the baseline, "
+            f"{theirs.reference_date} in proposal #{pid}"
+        )
+    if theirs.earliest_fill != ours.earliest_fill:
+        return (
+            f"the first day it could fill differs: {ours.earliest_fill} in the baseline, "
+            f"{theirs.earliest_fill} in proposal #{pid}"
+        )
+    return None
 
 
 def _why_not(reason: str | None, result: TradeResult | None) -> str | None:

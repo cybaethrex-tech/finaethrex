@@ -91,6 +91,8 @@ class Store:
         return getattr(self._inner, name)
 
     def get_candidates(self, run_id):
+        if "get_candidates" in self._override:
+            return self._override["get_candidates"](run_id)
         out = []
         for c in self._inner.get_candidates(run_id):
             scores = dict(c.scores)
@@ -377,3 +379,47 @@ def test_an_engine_stop_counts_as_not_simulated_for_the_pair(seeded, tmp_path):
     assert result.proposals[2].reason == (
         "its baseline twin was not simulated: no bar on 2026-11-30"
     )
+
+
+# --- review round 4 -------------------------------------------------------------------------
+
+
+def test_the_last_close_as_the_screener_stores_it_is_read(seeded, tmp_path):
+    """Real candidate rows store Decimals as {"$decimal": "..."} (screener/persist)."""
+    store = Store(seeded)
+    store._last_close = {s: {"$decimal": v} for s, v in store._last_close.items()}
+    acme = entries(store, data_dir(tmp_path))["ACME"]
+    assert acme.reason is None and acme.result is not None
+
+
+def test_an_error_working_out_one_market_is_that_entry_s_reason(seeded, tmp_path):
+    import sqlite3
+
+    inner = Store(seeded)  # the last closes, without the override
+
+    def no_market(run_id):
+        return tuple(
+            replace(c, market=None) if c.symbol == "CALM" else c
+            for c in inner.get_candidates(run_id)
+        )
+
+    def broken():
+        raise sqlite3.OperationalError("database is locked")
+
+    store = Store(seeded, get_candidates=no_market, market_corrections=broken)
+    got = entries(store, data_dir(tmp_path))
+    assert got["CALM"].reason == "could not be simulated (OperationalError: database is locked)"
+    assert got["ACME"].result is not None
+
+
+def test_a_different_first_fill_day_drops_both(seeded, tmp_path):
+    data = data_dir(tmp_path)
+    store = Store(seeded)
+    base = baseline_entries(setup(data), store, data, 1, TODAY)
+    found = outcomes(store, data)
+    moved = replace(found[2].terms, earliest_fill=date(2026, 12, 1))
+    found[2] = replace(found[2], terms=moved)
+    result = paired(base, found)
+    acme = next(e for e in result.baseline if e.symbol == "ACME")
+    assert acme.result is None and result.proposals[2].result is None
+    assert "first day it could fill" in acme.reason
