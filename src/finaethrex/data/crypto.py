@@ -38,6 +38,10 @@ STALE_HOURS_BOUNDS = (1, 720)
 MAX_ERROR_LEN = 300
 # How far ahead of our clock a fetch or trade time may be before it is not believed.
 FUTURE_SLACK = timedelta(minutes=5)
+# The crypto screen's liquidity floor (owner, 9 Dec 2026): the average daily traded value
+# in GBP over the last 30 days. ``[screen] min_avg_daily_volume_gbp`` in crypto.toml.
+DEFAULT_MIN_AVG_DAILY_VOLUME_GBP = Decimal(10_000_000)
+MAX_FLOOR_GBP = 10**15
 
 
 class DataUse(StrEnum):
@@ -91,6 +95,8 @@ class CryptoConfig:
     pairs: tuple[str, ...]
     view_only: tuple[str, ...]  # shown in the Crypto section, never screened
     stale_after_hours: int
+    # The crypto screen's liquidity floor, in whole pounds (screener/crypto.py).
+    min_avg_daily_volume_gbp: Decimal = DEFAULT_MIN_AVG_DAILY_VOLUME_GBP
 
     @property
     def screen_pairs(self) -> tuple[str, ...]:
@@ -110,7 +116,7 @@ def load_crypto_config(path: Path, sources: Collection[str]) -> CryptoConfig:
         raise CryptoConfigError(f"{path} is not UTF-8 text") from None
     except tomllib.TOMLDecodeError as exc:
         raise CryptoConfigError(f"{path} is not valid TOML: {exc}") from None
-    extra = set(raw) - {"source", "pairs", "view_only", "stale_after_hours"}
+    extra = set(raw) - {"source", "pairs", "view_only", "stale_after_hours", "screen"}
     if extra:
         raise CryptoConfigError(f"unknown keys: {', '.join(sorted(extra))}")
     source = raw.get("source")
@@ -127,7 +133,22 @@ def load_crypto_config(path: Path, sources: Collection[str]) -> CryptoConfig:
     lo, hi = STALE_HOURS_BOUNDS
     if type(hours) is not int or not lo <= hours <= hi:
         raise CryptoConfigError(f"stale_after_hours must be a whole number from {lo} to {hi}")
-    return CryptoConfig(source, pairs, view_only, hours)
+    return CryptoConfig(source, pairs, view_only, hours, _screen_floor(raw.get("screen", {})))
+
+
+def _screen_floor(screen: Any) -> Decimal:
+    if not isinstance(screen, dict):
+        raise CryptoConfigError("screen must be a table ([screen])")
+    extra = set(screen) - {"min_avg_daily_volume_gbp"}
+    if extra:
+        raise CryptoConfigError(f"unknown keys in [screen]: {', '.join(sorted(extra))}")
+    floor = screen.get("min_avg_daily_volume_gbp", int(DEFAULT_MIN_AVG_DAILY_VOLUME_GBP))
+    if type(floor) is not int or not 0 < floor <= MAX_FLOOR_GBP:
+        raise CryptoConfigError(
+            "min_avg_daily_volume_gbp must be a whole number of pounds above 0 "
+            f"(default {int(DEFAULT_MIN_AVG_DAILY_VOLUME_GBP):,})"
+        )
+    return Decimal(floor)
 
 
 def _pairs(value: Any, key: str) -> tuple[str, ...]:

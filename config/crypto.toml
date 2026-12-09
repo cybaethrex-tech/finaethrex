@@ -23,3 +23,11 @@ view_only = ["SOL-GBP"]
 # day. A coin whose last good fetch is older than this shows as stale: a day plus 12
 # hours, so a run that is a little late is not flagged but a missed run is. 1 to 720.
 stale_after_hours = 36
+
+# The crypto screen (python -m finaethrex.screener.crypto). It runs only on a source whose
+# licence allows analysis, so never on coinbase.
+[screen]
+# The liquidity floor (owner, 9 Dec 2026): a pair is eligible only if its average daily
+# traded value over the last 30 complete UTC days (close times volume, in GBP) is at
+# least this many pounds.
+min_avg_daily_volume_gbp = 10_000_000
