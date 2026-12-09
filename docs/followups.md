@@ -342,7 +342,7 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - Stamp duty is added to every London buy, including ETFs, AIM shares and non-UK companies (often the dollar lines), which HMRC does not charge; limit it, or say in the cost notes that it is assumed on every London buy (`ledger/costs.py`).
 - A London line in dollars measures SOFR on the London calendar, so a window edge on a US holiday shows "no level" instead of the cash figure; use the benchmark's own calendar (`ledger/build.py` `benchmark_lines`).
 - The symbol page reloads the benchmarks directory and the market's whole universe once per proposal under the dashboard's lock; load them once per request (`ledger/build.py` `symbol_outcomes`).
-- Proposals from before migration 0011 have market None and say "no trading calendar for market None"; treat None as LSE or say they predate market tracking.
+- [x] Done in PR "ledger card: market at read time": Proposals from before migration 0011 have market None and say "no trading calendar for market None"; treat None as LSE or say they predate market tracking.
 - The proposal page calls `data_source()` twice (rec card, then ledger), so the two cards can use different snapshots; call it once and pass it in (`api/app.py`).
 - The converted row is always labelled "In pounds" and formatted as GBP, though it uses `limits.base_currency`; pass the base currency to the template.
 - `rules_hash` does not cover the `[costs]` table, so results made under different cost settings look alike by hash; hash the costs too before results are stored (`ledger/config.py`).

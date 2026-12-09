@@ -368,3 +368,20 @@ def test_on_the_demo_a_broken_hidden_benchmark_cannot_hide_sofr_or_leak_its_path
     assert cash.window is not None and cash.reason is None
     assert "not shown on the demo" in tracker.reason
     assert "VUKG" not in tracker.reason and str(root) not in tracker.reason
+
+
+def test_a_proposal_written_before_markets_were_stored_takes_its_symbol_s_market(store, data):
+    """Rows from before migration 0011 have market None. The card asks the data source
+    for the symbol's market at read time; the stored row is never changed."""
+    old = replace(acme(store), market=None)
+    out = proposal_outcome(setup(data), store, data, old, TODAY)
+    assert out.reason is None and out.result.ended is Ended.TARGET
+    assert out == proposal_outcome(setup(data), store, data, acme(store), TODAY)
+    assert acme(store).market == "LSE"  # the store still holds what it held
+
+
+def test_a_symbol_the_data_does_not_know_says_its_market_is_unknown(store, data):
+    old = replace(acme(store), market=None)
+    old = replace(old, order=replace(old.order, symbol="GONE"))
+    out = proposal_outcome(setup(data), store, data, old, TODAY)
+    assert out.result is None and "market" in out.reason and "None" not in out.reason

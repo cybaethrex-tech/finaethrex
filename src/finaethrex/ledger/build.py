@@ -294,6 +294,16 @@ def proposal_outcome(
     if any(v is None for v in (o.entry_price, o.stop, o.target)):
         return skip("no stored entry price, stop or target")
 
+    if market is None:
+        # Written before proposals stored their market (migration 0011): take the
+        # symbol's market from the data source, at read time. The row is not changed.
+        try:
+            market = data.market(o.symbol)
+        except (ValueError, KeyError):
+            return skip(
+                f"its market was not stored, and the data does not list {o.symbol}, "
+                "so it cannot be worked out"
+            )
     run = store.get_run(proposal.run_id)
     if run.finished_at is None:
         return skip(
