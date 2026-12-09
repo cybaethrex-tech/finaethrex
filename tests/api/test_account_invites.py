@@ -341,3 +341,32 @@ def test_a_version_1_file_cannot_hold_an_invite(tmp_path):
     write_body(path, {"version": 1, "accounts": [pending_row()]})
     with pytest.raises(CredentialsError):
         read_entries(path)
+
+
+@pytest.mark.parametrize("meanwhile", ["invite", "setup"])
+def test_an_invite_made_or_changed_meanwhile_is_not_replaced_unasked(accounts, db, meanwhile):
+    """What the owner confirmed (nothing, here) must be what is replaced: a change made
+    by another command between the first read and the lock refuses this invite."""
+    if meanwhile == "setup":
+        invite(accounts, db, "dora", temp="aaaaa-bbbbb-ccccc-ddddd")
+
+    def other_change_then_temp():
+        if meanwhile == "invite":
+            assert invite(accounts, db, "dora", temp="fffff-ggggg-hhhhh-jjjjj")[0] == 0
+        else:
+            awaiting(accounts)
+        after.append(accounts.read_bytes())
+        return TEMP
+
+    after: list[bytes] = []
+    out: list[str] = []
+    status = accounts_main(
+        ["--file", str(accounts), "invite", "--user", "dora", "--db", str(db)],
+        read=lambda prompt: "dora",
+        now=lambda: NOW,
+        make_temporary=other_change_then_temp,
+        out=out.append,
+    )
+    assert status == 2 and "meanwhile" in "\n".join(out)
+    assert TEMP not in "\n".join(out)
+    assert accounts.read_bytes() == after[0]  # the other command's change stands

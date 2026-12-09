@@ -464,3 +464,11 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - Once another source's error hides a licensed coin, only a successful licensed fetch shows it again; a later licensed failure keeps it hidden. Record the error's source separately if that matters.
 - The Trading step's "not shown (another source's figures)" can now mean another source's error. Reword it to cover both.
 - The comment on `CoinData.public_display` should say it also turns False when the recorded error came from a source that may not be shown.
+
+## From the reviews of PR #87 (invites, part A; guarded)
+
+- If recording `invited` fails after the file is saved, the invite stands with no record (a message only). Record first or undo the invite, and return non-zero.
+- Approving an awaiting account (`enable`) and cancelling an invite (`delete`) are not in the sign-in record. Record them too.
+- `invite`'s database check uses `connect()`, which switches the file to WAL and creates `schema_migrations` in whatever file `--db` names, and leaves the connection open if that fails. Open read-only (`mode=ro`) and close on every path.
+- One open invite makes the accounts file version 2, which earlier releases refuse, so everyone is locked out on an older release. Have `invite` say so, or keep invites in a separate file.
+- `add` over an invite warns that "the old key stops working and its sessions end"; a pending account has neither. Say it ends the invite and makes an enabled account.

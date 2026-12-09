@@ -613,8 +613,11 @@ def _invite(path, db, user, found, read, now, make_temporary, out) -> int:
 
         def change(current: list[Entry]) -> tuple[list[Entry], str]:
             old = next((e for e in current if e.user == user), None)
-            if old is not None and old.state == READY:  # made meanwhile, say by add
-                raise _Refused(f"An account named {user} now exists. Nothing was written.")
+            if old != found:  # what the owner confirmed (or not) must be what is replaced
+                raise _Refused(
+                    f"The entry for {user} changed meanwhile (another command). Nothing "
+                    "was written: run list, then invite again if it is still wanted."
+                )
             if old is None:
                 return [*current, entry], ""
             return [entry if e is old else e for e in current], ""
