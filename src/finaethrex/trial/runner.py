@@ -15,7 +15,10 @@ verdicts, never orders, approvals or fills.
 
 from __future__ import annotations
 
+import fcntl
+import os
 from collections.abc import Callable
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -70,6 +73,56 @@ def run_trial(
     pipeline's own PipelineRefused / StepFailed."""
     if analyst not in ANALYSTS:
         raise TrialRefused(f"analyst must be one of {', '.join(ANALYSTS)}, got {analyst!r}")
+    pricing = configs.analyst.pricing.currency
+    if pricing != trial_config.cost_currency:
+        raise TrialRefused(
+            f"the trial's budget is in {trial_config.cost_currency} but the analyst's "
+            f"prices are in {pricing}"
+        )
+    with _one_run_at_a_time(Path(db)):
+        return _run(
+            Path(db),
+            data_dir=data_dir,
+            configs=configs,
+            trial_config=trial_config,
+            analyst=analyst,
+            client=client,
+            account_factory=account_factory,
+            import_prices=import_prices,
+            clock=clock,
+            as_of=as_of,
+            rerun=rerun,
+        )
+
+
+@contextmanager
+def _one_run_at_a_time(db: Path):
+    lock = db.with_name(db.name + ".trial-lock")
+    fd = os.open(lock, os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise TrialRefused("another trial run is in progress") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def _run(
+    db: Path,
+    *,
+    data_dir: Path,
+    configs: Configs,
+    trial_config: TrialConfig,
+    analyst: str,
+    client: Callable[[], LLMClient],
+    account_factory: AccountFactory | None,
+    import_prices: Callable[[], None],
+    clock: Callable[[], datetime],
+    as_of: date | None,
+    rerun: bool,
+) -> TrialRunResult:
     store, marker = open_trial_db(db)
     try:
         check_not_stopped(db)
@@ -102,6 +155,7 @@ def run_trial(
             rerun=rerun,
             clock=clock,
             max_cost=trial_config.max_cost_per_run if analyst == "live" else None,
+            own_runs_after=marker.last_copied_run_id,
         )
         return TrialRunResult(result, spend, trial_spend(store, marker, trial_config))
     finally:

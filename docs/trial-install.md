@@ -26,6 +26,10 @@ stat -c '%a %U' ~/.config/finaethrex/anthropic.key    # must print: 600 <your us
 The trial refuses a key file that others can read, that is a link, or that holds
 anything but the key on one line. Its messages never show the key.
 
+The key goes only to `https://api.anthropic.com`. A live run is refused while
+`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` or `ANTHROPIC_LOG` is set in the
+environment, since the SDK would read them. `ANTHROPIC_API_KEY` is ignored.
+
 ## 2. The trial database (once)
 
 ```bash

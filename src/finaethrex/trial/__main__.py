@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
+import sqlite3
 import sys
 from collections.abc import Callable
 from datetime import UTC, date, datetime
@@ -28,6 +30,10 @@ from finaethrex.trial.keyfile import KeyFileError, read_key
 from finaethrex.trial.runner import AccountFactory, run_trial
 
 OK, FAILED, REFUSED = 0, 1, 2
+ANTHROPIC_API = "https://api.anthropic.com"
+# Read by the SDK from the environment even when a key is given: another token, another
+# address, or request logging. The trial refuses to run with any of them set.
+SDK_ENVIRONMENT = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_LOG")
 UNIVERSES = ("ftse100", "us")
 
 
@@ -39,15 +45,19 @@ def _date(text: str) -> date:
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="python -m finaethrex.trial")
+    p = argparse.ArgumentParser(prog="python -m finaethrex.trial", allow_abbrev=False)
     sub = p.add_subparsers(dest="command", required=True)
-    c = sub.add_parser("create", help="copy the real database into a new trial database")
+    c = sub.add_parser(
+        "create", allow_abbrev=False, help="copy the real database into a new trial database"
+    )
     c.add_argument("--real", type=Path, required=True)
     c.add_argument("--db", type=Path, required=True)
-    s = sub.add_parser("status", help="the trial's runs and what they cost")
+    s = sub.add_parser("status", allow_abbrev=False, help="the trial's runs and what they cost")
     s.add_argument("--db", type=Path, required=True)
     s.add_argument("--config-dir", type=Path, default=Path("config"))
-    r = sub.add_parser("run", help="one trial run: prices, research, simulated fills")
+    r = sub.add_parser(
+        "run", allow_abbrev=False, help="one trial run: prices, research, simulated fills"
+    )
     r.add_argument("--db", type=Path, required=True)
     r.add_argument("--data", type=Path, required=True, help="the trial's data directory")
     r.add_argument("--analyst", choices=("live", "stub"), required=True)
@@ -77,13 +87,23 @@ def _client_factory(args: argparse.Namespace, configs: Configs):
             return StubClient.from_file(args.data / STUB_FILE)
         if args.key_file is None:
             raise TrialRefused("--analyst live needs --key-file")
+        for name in SDK_ENVIRONMENT:
+            if os.environ.get(name):
+                raise TrialRefused(
+                    f"{name} is set: unset it, so the key goes only to the Anthropic API"
+                )
         key = read_key(args.key_file)
         import anthropic
 
         from finaethrex.analyst.anthropic_client import AnthropicClient
 
         model = configs.analyst.model
-        sdk = anthropic.Anthropic(api_key=key, timeout=float(model.timeout_seconds), max_retries=0)
+        sdk = anthropic.Anthropic(
+            api_key=key,
+            base_url=ANTHROPIC_API,
+            timeout=float(model.timeout_seconds),
+            max_retries=0,
+        )
         return AnthropicClient(model, client=sdk)
 
     return make
@@ -142,7 +162,14 @@ def main(
             as_of=args.as_of,
             rerun=args.rerun,
         )
-    except (TrialRefused, TrialConfigError, KeyFileError, PipelineRefused, OSError) as exc:
+    except (
+        TrialRefused,
+        TrialConfigError,
+        KeyFileError,
+        PipelineRefused,
+        OSError,
+        sqlite3.Error,
+    ) as exc:
         print(f"refused: {exc}", file=err)
         return REFUSED
     except StepFailed as exc:

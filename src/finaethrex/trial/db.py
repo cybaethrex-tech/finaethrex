@@ -64,6 +64,10 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _read_only(path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+
+
 def application_id(conn: sqlite3.Connection) -> int:
     return conn.execute("PRAGMA application_id").fetchone()[0]
 
@@ -79,22 +83,29 @@ def create_trial_db(real: Path, dest: Path, *, now: datetime) -> Marker:
     for path in (dest, marker_path(dest), stop_path(dest)):
         if path.exists():
             raise TrialRefused(f"{path} exists: a trial database is never overwritten")
-    source = sqlite3.connect(f"file:{real}?mode=ro", uri=True)
+    source = _read_only(real)
     try:
         if application_id(source) == TRIAL_APPLICATION_ID:
             raise TrialRefused(f"{real} is itself a trial database")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        target = sqlite3.connect(dest)
+        # Created here, empty and private, or not at all: never another's file.
+        os.close(os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
         try:
-            source.backup(target)
-            target.execute(f"PRAGMA application_id = {TRIAL_APPLICATION_ID}")
-            target.commit()
-            last = target.execute("SELECT COALESCE(MAX(id), 0) FROM runs").fetchone()[0]
-        finally:
-            target.close()
+            target = sqlite3.connect(dest)
+            try:
+                source.backup(target)
+                target.execute(f"PRAGMA application_id = {TRIAL_APPLICATION_ID}")
+                target.commit()
+                last = target.execute("SELECT COALESCE(MAX(id), 0) FROM runs").fetchone()[0]
+            finally:
+                target.close()
+        except BaseException:
+            for leftover in (dest, dest.with_name(dest.name + "-wal")):
+                leftover.unlink(missing_ok=True)
+            dest.with_name(dest.name + "-shm").unlink(missing_ok=True)
+            raise
     finally:
         source.close()
-    dest.chmod(0o600)
     marker = Marker(
         created_at=now.astimezone(UTC).isoformat(),
         source=str(real.resolve()),
@@ -142,14 +153,19 @@ def open_trial_db(db: Path) -> tuple[Store, Marker]:
     if not db.is_file():
         raise TrialRefused(f"no database at {db}")
     marker = read_marker(db)
-    probe = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    path = db.resolve()
+    probe = _read_only(path)  # read-only: nothing is written to a database refused here
     try:
         found = application_id(probe)
     finally:
         probe.close()
     if found != TRIAL_APPLICATION_ID:
         raise TrialRefused(f"{db} is not marked as a trial database (application_id {found})")
-    return Store(connect(str(db))), marker
+    conn = connect(str(path))
+    if application_id(conn) != TRIAL_APPLICATION_ID:  # the same file, still marked
+        conn.close()
+        raise TrialRefused(f"{db} changed while it was opened")
+    return Store(conn), marker
 
 
 def check_not_stopped(db: Path) -> None:

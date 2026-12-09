@@ -269,7 +269,7 @@ def test_after_an_early_stop_every_run_is_refused(trial):
 # the budget ------------------------------------------------------------------------------
 
 
-def add_run(store: Store, *, cost=None, failed_at=None, finish=True):
+def add_run(store: Store, *, cost=None, failed_at=None, finish=True, calls=1):
     clock = Ticker(NOW)
     r = store.start_run(clock())
     if cost is not None:
@@ -280,7 +280,7 @@ def add_run(store: Store, *, cost=None, failed_at=None, finish=True):
             config={},
             subjects=0,
             symbols_called=0,
-            calls=0,
+            calls=calls,
             input_tokens=0,
             output_tokens=0,
             cache_creation_input_tokens=0,
@@ -426,10 +426,53 @@ def test_a_key_file_must_hold_one_key(tmp_path, text):
     assert SECRET not in str(info.value)
 
 
-def test_the_key_never_reaches_the_environment_or_the_command_line():
-    source = (TRIAL_SRC / "__main__.py").read_text()
-    assert "ANTHROPIC_API_KEY" not in source and "os.environ" not in source
-    assert '"--key"' not in source and "--api-key" not in source
+def live_args(tmp_path, key):
+    from finaethrex.trial.__main__ import parser
+
+    return parser().parse_args(
+        ["run", "--db", "x", "--data", "y", "--analyst", "live", "--key-file", str(key)]
+    )
+
+
+def test_the_key_comes_from_the_file_not_the_environment(tmp_path, monkeypatch):
+    from finaethrex.trial.__main__ import ANTHROPIC_API, _client_factory
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-the-wrong-one")
+    for name in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_LOG"):
+        monkeypatch.delenv(name, raising=False)
+    client = _client_factory(live_args(tmp_path, key_file(tmp_path)), CONFIGS)()
+    sdk = client._client
+    assert sdk.api_key == SECRET
+    assert str(sdk.base_url).rstrip("/") == ANTHROPIC_API
+
+
+@pytest.mark.parametrize("name", ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_LOG"])
+def test_sdk_settings_in_the_environment_are_refused_before_the_key_is_read(
+    tmp_path, monkeypatch, name
+):
+    from finaethrex.trial.__main__ import _client_factory
+
+    monkeypatch.setenv(name, "https://elsewhere.example")
+    with pytest.raises(TrialRefused, match=f"{name} is set"):
+        _client_factory(live_args(tmp_path, tmp_path / "absent.key"), CONFIGS)()
+
+
+def test_there_is_no_option_to_give_the_key_itself():
+    from finaethrex.trial.__main__ import parser
+
+    with pytest.raises(SystemExit):
+        parser().parse_args(["run", "--db", "x", "--data", "y", "--analyst", "live", "--key", "k"])
+    # Not taken as an abbreviation of --key-file, either: the key would be read as a
+    # path and shown in the error.
+
+
+def test_the_timer_runs_at_0630_london_tuesday_to_saturday():
+    timer = (ROOT / "deploy" / "trial" / "finaethrex-trial.timer").read_text().splitlines()
+    assert "OnCalendar=Tue..Sat *-*-* 06:30:00 Europe/London" in timer
+    assert "Persistent=true" in timer
+    service = (ROOT / "deploy" / "trial" / "finaethrex-trial.service").read_text()
+    assert "--key-file %h/.config/finaethrex/anthropic.key" in service
+    assert "Restart=no" in service
 
 
 def test_the_timer_units_hold_no_key():
@@ -441,3 +484,97 @@ def test_the_timer_units_hold_no_key():
 
 # windows used by the fake account: imported so a rename breaks this file loudly
 assert day_window and week_window and ZONE
+
+
+# round 1 review --------------------------------------------------------------------------
+
+
+class AlwaysTimesOut:
+    def complete(self, request):
+        from finaethrex.analyst import TransportError
+
+        raise TransportError("read timed out", timeout=True)
+
+
+def test_a_run_whose_calls_all_timed_out_counts_at_the_cap(trial):
+    done = trial_run(trial, analyst="live", client=lambda: AlwaysTimesOut())
+    assert done.result.analyst.estimated_cost == 0  # no usage was reported
+    store, marker = open_trial_db(trial)
+    (only,) = trial_spend(store, marker, CFG).runs
+    assert only.paid and only.cost == Decimal("3.00") and "transport" in only.why
+
+
+def test_a_run_that_made_calls_is_paid_even_at_no_cost(trial):
+    store, marker = open_trial_db(trial)
+    add_run(store, cost="0", calls=2)
+    add_run(store, cost="0", calls=0)
+    assert [r.paid for r in trial_spend(store, marker, CFG).runs] == [True, False]
+
+
+@pytest.mark.parametrize("step", ["snapshot", "proposer"])
+def test_a_run_failing_after_the_analyst_counts_at_its_estimate(trial, step):
+    store, marker = open_trial_db(trial)
+    add_run(store, cost="2.10", failed_at=step)
+    (only,) = trial_spend(store, marker, CFG).runs
+    assert only.cost == Decimal("2.10") and only.paid
+
+
+def test_the_trial_never_reads_the_real_accounts_holdings(trial, monkeypatch):
+    real_markets = {"WNDL": "US"}
+    snap = Store(connect(str(trial))).latest_snapshot()
+    from dataclasses import replace
+
+    copied = replace(snap, markets=real_markets)  # the real account's, run 1
+    monkeypatch.setattr(Store, "latest_snapshot", lambda self: copied)
+    monkeypatch.setattr(Store, "bought_markets", lambda self: real_markets)
+    monkeypatch.setattr(Store, "market_corrections", lambda self: real_markets)
+    result = trial_run(trial).result
+    assert result.stored_markets == {}
+    assert result.bought_markets == {} and result.corrections == {}
+
+
+def test_a_second_run_at_the_same_time_is_refused(trial):
+    import fcntl
+
+    lock = trial.with_name(trial.name + ".trial-lock")
+    fd = os.open(lock, os.O_WRONLY | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        with pytest.raises(TrialRefused, match="another trial run is in progress"):
+            trial_run(trial)
+    finally:
+        os.close(fd)
+
+
+def test_a_budget_in_another_currency_is_refused(trial):
+    with pytest.raises(TrialRefused, match="prices are in USD"):
+        run_trial(
+            trial,
+            data_dir=SAMPLE,
+            configs=CONFIGS,
+            trial_config=replace_cfg(cost_currency="GBP"),
+            analyst="stub",
+            client=lambda: stub_client(),
+            account_factory=FixedAccount,
+            import_prices=lambda: None,
+            clock=Ticker(NOW),
+        )
+
+
+def test_a_failed_copy_leaves_nothing_behind(real, tmp_path, monkeypatch):
+    dest = tmp_path / "t" / "trial.db"
+
+    from finaethrex.trial import db as trial_db
+
+    # Fails after the backup, while marking the copy.
+    monkeypatch.setattr(trial_db, "TRIAL_APPLICATION_ID", "not a number")
+    with pytest.raises(sqlite3.OperationalError):
+        create_trial_db(real, dest, now=NOW)
+    assert list(dest.parent.iterdir()) == []
+
+
+def test_a_database_error_is_a_refusal_not_a_traceback(tmp_path, capsys):
+    bad = tmp_path / "bad.db"
+    bad.write_bytes(b"not a database at all" * 100)
+    code = trial_main(["create", "--real", str(bad), "--db", str(tmp_path / "t.db")])
+    assert code == REFUSED and "refused:" in capsys.readouterr().err
