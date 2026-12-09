@@ -102,6 +102,158 @@ If US coverage alone were acceptable:
 3. EODData: the licence text, and the price for LSE and Frankfurt.
 4. All three: do LSE or Deutsche Börse fees apply to public end-of-day display?
 
+## Crypto price data: shortlist (read 2026-12-09)
+
+Asked for on 9 Dec 2026: the crypto screen and analyst may not run on Coinbase's market
+data (its Market Data Terms bar use related to operating AI, and display outside our
+organisation, without written consent). Candidates for BTC, ETH and SOL in GBP, each with
+the exact licence wording on (a) AI or automated use and (b) display on our own website.
+Research only: no sign-ups or API calls. Quotes are copied from the URL given; the
+reading tool cut some at about 125 characters, so a few are verbatim fragments.
+**Unconfirmed** marks anything from a search snippet or a third-party page.
+
+**Coinbase's authorised redistribution partners** (unconfirmed: coinbase.com returned 403;
+search snippets of https://www.coinbase.com/institutional/market-data list "authorized
+redistribution partners" including Kaiko, Lukka, NinjaTrader, Polygon, Tardis.dev and
+Digital Asset Research, and in another locale Amberdata, Architect, "CC Data", Coin Metrics
+and CoinRoutes). Kaiko's own page confirms its Coinbase licence (below). Amberdata now
+belongs to Kaiko. "CC Data" is now CoinDesk Data.
+
+| Provider | Cheapest plan that fits | Monthly cost | BTC/ETH/SOL in GBP | Daily history | AI or automated use | Display on our website |
+|---|---|---|---|---|---|---|
+| **Kaiko** (Coinbase partner, confirmed on Kaiko's page) | Custom enterprise plan | Contact sales (about $1,000 a month floor, 1-year term: third-party figure, unconfirmed) | Direct prices by pair; GBP quote unconfirmed; USD-to-GBP conversion exists for reference rates | "back to 2010" | Terms **silent**; internal business use only | To customers only, with no download and with credit; a commercial product on derived works needs consent |
+| **CoinDesk Data** (formerly CCData/CryptoCompare; "CC Data" on Coinbase's list, unconfirmed) | Sales-quoted | Contact sales (no public price) | Unconfirmed | Unconfirmed | Terms **silent**; "internal use only" | **No**, without written agreement |
+| **CoinGecko API** (independent) | Analyst (Basic if 2 years of history is enough) | $129 a month ($103.20 billed yearly); Basic $35 ($29 billed yearly) | Any `vs_currency`; GBP is **converted** from USD at Open Exchange Rates, not a GBP pair | Analyst: daily from 2013; Basic: 2 years | Terms **silent** | **Yes** on paid plans, with "Powered by Coingecko" |
+| **CoinMarketCap API** (independent) | Startup | $79 a month ($948 a year) | 93 fiat currencies; GBP unconfirmed | From 2010 | Terms silent; bans "robot or similar automated" access | Only in a product for end users' "personal, non-commercial purposes" |
+| **Kraken** (exchange's own data) | n/a | n/a | Has GBP pairs (not checked) | Not checked | Bans bots without written consent | **No** |
+
+### Kaiko
+
+- Coinbase licence: https://kaiko.com/exchange-agreements lists "CoinBase" under Exchange Licenses; "Established redistribution contracts enable Kaiko clients to use our data".
+- Price: https://www.kaiko.com/about-kaiko/pricing-and-contracts: "Kaiko creates custom data plans for our enterprise clients dependent on: number of assets/instruments, data type…"
+- Terms, https://kaiko.com/terms (no date shown):
+  - "use solely in connection with Client's internal business purposes"
+  - "including the creation of derived works to be used internally by Client solely for its general business purposes"
+  - (b) display: "display to Client's customers in connection with Client's general business purposes", but "any customers shall not have any ability to download, copy, modify, or store the Data"; "any permitted display of the Data by Client shall credit, Supplier or any other source of the Data"
+  - "Client shall be prohibited from providing or redistributing the Data to any third party, including customers" (where it substitutes for a licence); a client-facing product built on derived works needs consent
+  - "Any right not otherwise granted herein shall be prohibited"
+  - (a) AI: **silent**.
+
+### CoinDesk Data (formerly CCData / CryptoCompare)
+
+- https://data.coindesk.com/api-licence-agreement (22 April 2026): "for your own internal use only and for no other purpose whatsoever"; "must not be used in connection with any commercial product or service"
+- (b) display: "Except as otherwise agreed in writing by CoinDesk Data, you shall not" use Licenced Data "for Display purposes"
+- (a) AI: **silent**.
+
+### CoinGecko API
+
+- Pricing, https://www.coingecko.com/en/api/pricing: Basic $35, 2 years; Analyst $129, "13 years historical data"; paid plans allow commercial use with "Data provided by Coingecko" and a link; Enterprise adds a "Commercial redistribution license".
+- Terms, https://www.coingecko.com/en/api_terms ("Latest Version: 5 Sept 2025"):
+  - 3.1: "a limited, non-exclusive, non-assignable, non-transferable and irrevocable license to use the Coingecko API"
+  - 4.1.6: "You are entitled to charge for your services and products that incorporate or integrates our Coingecko API." But "you are not permitted to sell, rent, lease, sub-license, re-distribute or syndicate access to the Coingecko API"
+  - (b) display, 4.3: "displaying prominently the message "Powered by Coingecko" in a legible font"
+  - **Storage, a risk for our saved history:** 6.1: "We do not encourage caching or storage of Data. However, if you must cache or store Data:-"; 6.1.1: "You should refresh the cache at least every 24 hours"; 6.2: "you are not allowed to duplicate, reproduce, copy, store," "derive from or translate any Data" (except as expressly permitted); 6.1.4: delete stored data when access ends
+  - (a) AI: **silent**.
+- GBP: https://www.coingecko.com/en/methodology: fiat prices apply "the corresponding /USD exchange rate from Open Exchange Rates". Prices are a VWAP across unnamed "reputable exchanges"; Coinbase is likely one input (unconfirmed), but the output is an aggregate.
+
+### CoinMarketCap API
+
+- https://coinmarketcap.com/api/pricing/: Startup $79 a month, history from 2010; one product, "up to 100k users".
+- https://coinmarketcap.com/legal/pro-api-terms-commercial/: "licence to use, reproduce, display, adapt, perform and store the Content solely on Your Product provided solely to end users of Your Product who are utilizing Your Product for their own personal, non-commercial purposes"; bans "download or store Content (unless expressly authorized by CMC)" and "any data mining, crawling, "scraping", robot or similar automated" access. (a) AI: silent. **A poor fit for a company's own research tool.**
+
+### Kraken
+
+- https://www.kraken.com/gb/legal/global-terms (2 Dec 2026), section 9 bans "otherwise commercially exploit or make available to any third party Our Content in any way" and "create, use, operate, or employ any bots, robots, parsers, spiders, scripts, programs, routines". The same problem as Coinbase.
+
+### Recommendation
+
+**Owner's decision, 9 Dec 2026: no purchase yet.** The emails below ask CoinGecko and
+Kaiko in writing first; the owner sends them.
+
+1. **CoinGecko Analyst** ($129 a month, or $103.20 billed yearly) is the only self-serve
+   option whose terms allow commercial use and display on our own site (with attribution).
+   It covers BTC, ETH and SOL in GBP (converted) from 2013. Before paying, get in writing
+   that clause 6 lets us keep daily history and compute scores, and that sending the data
+   to an LLM is allowed: the terms say nothing on AI.
+2. **Kaiko**, if a Coinbase-licensed source is wanted and the quote is affordable:
+   enterprise-priced, internal use only, display needs consent.
+3. Avoid CoinDesk Data (internal only, no display), CoinMarketCap (personal,
+   non-commercial end users, no storing) and Kraken (written consent needed).
+
+The importer stays pluggable: a new source is one adapter marked `analysis` in
+`data/crypto.py` (`DataUse`), and the screen and analyst read only through
+`analysis_coins`.
+
+### Ask in writing
+
+1. CoinGecko: may we store daily GBP prices for BTC, ETH and SOL indefinitely in our own database and compute scores from them, given 6.1.1 and 6.2?
+2. CoinGecko: may we pass the data, or values derived from it, to a third-party LLM (the Anthropic API) for analysis? Nothing is used for training.
+3. CoinGecko: on Basic or Analyst, may we show daily prices and charts on our company website with "Powered by Coingecko"? Must stored history still be refreshed every 24 hours?
+4. CoinGecko: which exchanges feed BTC, ETH and SOL, and does any upstream licence (for example Coinbase's) pass restrictions to customers?
+5. Kaiko: minimum price and term for daily BTC, ETH and SOL in GBP; is LLM processing within "internal business purposes"; what do public display rights cost?
+6. Kaiko: does Coinbase's licence to Kaiko pass any restriction (benchmarks, AI) to Kaiko's clients?
+7. Any provider: is an AI analyst's output that cites prices a "derived work", and may we show it to users?
+
+### Emails to send (the owner sends them)
+
+Fill in the bracketed parts. They name no figures from either provider and ask only
+what the terms leave open.
+
+**To CoinGecko** (API sales, via the contact form on https://www.coingecko.com/en/api/pricing):
+
+> Subject: Licence questions before subscribing to the Analyst plan
+>
+> Hello,
+>
+> We are [company name], a company registered in England and Wales. We are building an
+> internal research tool and are considering the CoinGecko API Analyst plan for daily
+> prices of BTC, ETH and SOL in GBP. Before subscribing we would like your written
+> answers to three questions, as your API Terms of Service (version of 5 September 2025)
+> do not settle them:
+>
+> 1. May we use the data as input to an AI model (for example sending prices, or values
+>    derived from them, to a third-party large language model through its API) and to an
+>    automated trading system, for our own internal use only? The data would not be used
+>    to train any model.
+> 2. May we show prices and charts from the data on our own website, to logged-in users
+>    only, with "Powered by Coingecko" displayed as clause 4.3 requires?
+> 3. May we store the daily price history in our own database for as long as we
+>    subscribe, and compute our own scores from it, given clauses 6.1.1 and 6.2 on
+>    caching, storing and deriving from the data? If stored history must be deleted when
+>    the subscription ends (6.1.4), please confirm that is the only condition.
+>
+> If any of these needs a different plan or a separate agreement, please tell us which,
+> and its price.
+>
+> Kind regards,
+> [name], [role], [company name]
+
+**To Kaiko** (sales, via https://www.kaiko.com/about-kaiko/pricing-and-contracts):
+
+> Subject: Pricing and licence questions: daily BTC, ETH and SOL prices in GBP
+>
+> Hello,
+>
+> We are [company name], a company registered in England and Wales, building an
+> internal research tool. We need daily prices for BTC, ETH and SOL quoted in GBP
+> (Direct Price or a GBP reference rate), with several years of history. Please send the
+> minimum price and term for that, and your written answers to three questions about
+> your standard data licence (https://kaiko.com/terms):
+>
+> 1. May we use the data as input to an AI model (for example sending prices, or values
+>    derived from them, to a third-party large language model through its API) and to an
+>    automated trading system, for our own internal use only? The data would not be used
+>    to train any model. Does Coinbase's licence to Kaiko pass any restriction on AI use or
+>    benchmarks on to Kaiko's clients?
+> 2. May we show prices and charts from the data on our own website, to logged-in users
+>    only, with credit to Kaiko and the source exchange? If that needs extra rights, what
+>    do they cost?
+> 3. May we store the daily price history in our own database for the length of the
+>    contract, and compute our own scores from it?
+>
+> Kind regards,
+> [name], [role], [company name]
+
 ## Requirements
 
 The owner's, verbatim: "current quotes whose terms allow use for trading decisions, sector
