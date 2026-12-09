@@ -385,3 +385,20 @@ def test_a_symbol_the_data_does_not_know_says_its_market_is_unknown(store, data)
     old = replace(old, order=replace(old.order, symbol="GONE"))
     out = proposal_outcome(setup(data), store, data, old, TODAY)
     assert out.result is None and "market" in out.reason and "None" not in out.reason
+
+
+def test_a_market_correction_comes_before_the_data_source_and_must_fit(store, data):
+    """As everywhere else (data/packs.py own_markets): the owner's correction first,
+    then the data source's listing; and the market must fit the symbol and currency
+    (check_listing), or the card gives the reason instead of a confident wrong result."""
+
+    class Corrected:
+        def __getattr__(self, name):
+            return getattr(store, name)
+
+        def market_corrections(self):
+            return {"ACME": "US"}  # data lists ACME in LSE; ACME cannot be a US line
+
+    old = replace(acme(store), market=None)
+    out = proposal_outcome(setup(data), Corrected(), data, old, TODAY)
+    assert out.result is None and "US" in out.reason and "must end in .US" in out.reason
