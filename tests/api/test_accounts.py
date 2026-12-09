@@ -370,3 +370,51 @@ def test_main_refuses_an_accounts_file_and_an_environment_account_together(
 def test_main_refuses_a_missing_accounts_file(monkeypatch, tmp_path, capsys):
     status, started = run_main(monkeypatch, tmp_path, {ACCOUNTS_ENV: str(tmp_path / "none")})
     assert status == 2 and not started
+
+
+# review fixes ----------------------------------------------------------------------------
+
+
+def test_a_slow_add_does_not_undo_a_change_made_meanwhile(accounts):
+    """add waits minutes for the QR scan; a disable written meanwhile must survive."""
+    new = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+
+    def scan_then_type_code(prompt):
+        if "6-digit" in prompt:
+            assert cli(accounts, "disable", "--user", "bob")[0] == 0  # another admin
+            return code("dave", secret=new)
+        raise AssertionError(prompt)
+
+    status = accounts_main(
+        ["--file", str(accounts), "add", "--user", "dave"],
+        getpass=lambda prompt: PASSWORD,
+        read=scan_then_type_code,
+        now=lambda: NOW,
+        make_secret=lambda: new,
+        out=lambda line: None,
+    )
+    assert status == 0
+    states = {a["user"]: a["enabled"] for a in json.loads(accounts.read_text())["accounts"]}
+    assert states == {"alice": True, "bob": False, "carol": True, "dave": True}
+
+
+def test_re_enrolling_a_disabled_account_keeps_it_disabled(accounts):
+    cli(accounts, "disable", "--user", "alice")
+    new = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+    status, out = cli(accounts, "add", "--user", "alice", typed=["alice"], secret=new)
+    assert status == 0 and "still disabled" in out
+    assert AccountBook.load(accounts).find("alice") is None
+
+
+def test_attempts_during_a_lockout_do_not_extend_it(accounts):
+    clock = FixedClock(NOW)
+    sessions = Sessions(None, clock, AccountBook.load(accounts))
+    for i in range(5):
+        sessions.login(form("alice", password="wrong password!"), f"v{i}")
+    for minute in (11, 12, 13, 14):  # right details, while locked: refused, not counted
+        clock.set(NOW + timedelta(minutes=minute))
+        assert sessions.login(form("alice", clock.now()), f"w{minute}") is None
+    clock.set(NOW + ACCOUNT_LOCKOUT + timedelta(seconds=30))
+    assert sessions.login(form("alice", clock.now(), "one typo here"), "x1") is None
+    clock.set(clock.now() + timedelta(seconds=30))
+    assert sessions.login(form("alice", clock.now()), "x2").user == "alice"

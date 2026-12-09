@@ -395,3 +395,13 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - The CoinGecko email asks to store history "for as long as we subscribe", but "Ask in writing" question 1 says "indefinitely" and question 3 asks about Basic and the 24-hour refresh. Make them agree.
 - The Kaiko table row says display to customers is allowed; the quoted terms and the recommendation say our website needs consent. Use one wording.
 - "Amberdata now belongs to Kaiko" and "CC Data is now CoinDesk Data" carry no source or **Unconfirmed** mark. (The Basic $29 billed yearly price was checked on the page on 9 Dec: correct.)
+
+## From the reviews of PR #83 (several sign-in accounts; guarded)
+
+- Owner to confirm the trade-off: per-account lockout (owner, 9 Dec) also lets anyone who knows a username keep that account locked out, with five wrong tries every 15 minutes from rotating addresses. Options: lock only when failures come from more than one visitor, or let a visitor who recently signed in pass.
+- A used code can be used again within its 90-second window if the account is disabled and re-enabled, or the file is briefly broken, because the rebuilt account forgets its last code. Keep the last step per username in the book.
+- Running `finaethrex-accounts` as root (without `-u finaethrex`) leaves a root-owned file the dashboard cannot read, so nobody can sign in. Refuse when the user differs from the file's owner, or keep the old owner.
+- `grep sign-in` misses the "account … locked" line, and a disabled account's attempts are logged as "an unknown username". Prefix the lock line with "sign-in:" and log disabled accounts by name.
+- A broken accounts file is read and parsed again on every request. Remember the broken file's signature too.
+- The decoy account is built on the first refusal (an extra scrypt), so that one refusal is slower. Build it when Sessions starts.
+- Approvals, rejections and exits do not record which account made them (`Session.user` is not used yet). Do it with the sign-ins in the decision log (store, guarded).

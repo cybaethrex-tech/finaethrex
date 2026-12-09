@@ -290,8 +290,11 @@ class Sessions:
                 logger.info(
                     "sign-in refused: %s%s", account.user, " (account locked)" if locked else ""
                 )
+                # Attempts while locked are refused but not counted: the lock would
+                # otherwise come straight back when it ends.
                 tries = self._account_failures.setdefault(account.user, deque())
-                tries.append(now)
+                if not locked:
+                    tries.append(now)
                 if len(tries) >= MAX_FAILURES and not locked:
                     self._account_locked_until[account.user] = now + ACCOUNT_LOCKOUT
                     del self._account_failures[account.user]

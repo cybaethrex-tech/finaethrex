@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import binascii
+import fcntl
 import getpass as _getpass
 import io
 import json
@@ -31,7 +32,8 @@ import os
 import stat
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -157,6 +159,32 @@ def write_entries(path: Path, entries: list[Entry]) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+class _Refused(Exception):
+    pass
+
+
+@contextmanager
+def _locked(path: Path) -> Iterator[None]:
+    """One command at a time changes the file (a lock file beside it)."""
+    fd = os.open(Path(path).parent / ".accounts.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _update(path: Path, change: Callable[[list[Entry]], tuple[list[Entry], str]]) -> str:
+    """Read the file afresh under the lock, apply one change, write it back: a change
+    another command made meanwhile (say while add waited for a QR scan) is kept. Raises
+    _Refused with the reason when the change does not apply."""
+    with _locked(path):
+        entries = read_entries(path) if Path(path).exists() else []
+        new, message = change(entries)
+        write_entries(path, new)
+    return message
 
 
 # the dashboard's view of the file --------------------------------------------------------
@@ -286,7 +314,7 @@ def main(
     user = args.user
     found = next((e for e in entries if e.user == user), None)
     if args.command == "add":
-        return _add(path, entries, user, found, getpass, read, now, make_secret, out)
+        return _add(path, user, found, getpass, read, now, make_secret, out)
     if found is None:
         out(f"There is no account named {user}. Nothing was changed.")
         return 2
@@ -294,19 +322,30 @@ def main(
         if read(f"Type {user} to delete the account: ").strip() != user:
             out("Not confirmed: nothing was written.")
             return 2
-        write_entries(path, [e for e in entries if e.user != user])
-        out(f"Deleted {user}. Its sessions end at their next request.")
-        return 0
-    enabled = args.command == "enable"
-    write_entries(path, [replace(e, enabled=enabled) if e is found else e for e in entries])
-    if enabled:
-        out(f"Enabled {user}.")
-    else:
-        out(f"Disabled {user}. Its sessions end at their next request.")
+    command = args.command
+
+    def change(current: list[Entry]) -> tuple[list[Entry], str]:
+        if not any(e.user == user for e in current):
+            raise _Refused(f"There is no account named {user}. Nothing was changed.")
+        if command == "delete":
+            return [e for e in current if e.user != user], (
+                f"Deleted {user}. Its sessions end at their next request."
+            )
+        enabled = command == "enable"
+        kept = [replace(e, enabled=enabled) if e.user == user else e for e in current]
+        if enabled:
+            return kept, f"Enabled {user}."
+        return kept, f"Disabled {user}. Its sessions end at their next request."
+
+    try:
+        out(_update(path, change))
+    except (_Refused, CredentialsError) as exc:
+        out(str(exc))
+        return 2
     return 0
 
 
-def _add(path, entries, user, found, getpass, read, now, make_secret, out) -> int:
+def _add(path, user, found, getpass, read, now, make_secret, out) -> int:
     if not USER_RE.fullmatch(user):
         out("The username must be lowercase letters, digits, '.', '_' or '-', up to 64.")
         return 2
@@ -342,13 +381,23 @@ def _add(path, entries, user, found, getpass, read, now, make_secret, out) -> in
     for _ in range(TRIES):
         code = read("Enter the 6-digit code the app shows now: ")
         if account.check(user, password, code, now()):
-            entry = Entry(user, True, hashed, secret)
-            if found is None:
-                kept = [*entries, entry]
-            else:
-                kept = [entry if e is found else e for e in entries]
-            write_entries(path, kept)
-            out(f"Saved {user} to {path}. No restart is needed.")
+
+            def change(current: list[Entry]) -> tuple[list[Entry], str]:
+                old = next((e for e in current if e.user == user), None)
+                saved = f"Saved {user} to {path}. No restart is needed."
+                if old is None:
+                    return [*current, Entry(user, True, hashed, secret)], saved
+                # A new password and key do not change whether the account may sign in.
+                entry = Entry(user, old.enabled, hashed, secret)
+                if not old.enabled:
+                    saved += f" {user} is still disabled: enable it with the enable command."
+                return [entry if e is old else e for e in current], saved
+
+            try:
+                out(_update(path, change))
+            except CredentialsError as exc:
+                out(f"{exc}. Nothing was written.")
+                return 2
             return 0
         out("That code is not right. Check the QR code or key, and the phone's time.")
     out(f"No right code in {TRIES} tries: nothing was written.")
