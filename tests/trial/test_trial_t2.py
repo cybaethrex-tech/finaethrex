@@ -578,3 +578,135 @@ def test_a_database_error_is_a_refusal_not_a_traceback(tmp_path, capsys):
     bad.write_bytes(b"not a database at all" * 100)
     code = trial_main(["create", "--real", str(bad), "--db", str(tmp_path / "t.db")])
     assert code == REFUSED and "refused:" in capsys.readouterr().err
+
+
+# the owner's check (9 Dec 2026): the real database as before; half a mark is refused ----
+
+
+def dump(path: Path) -> list:
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        tables = [
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+            )
+        ]
+        return [(t, conn.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall()) for t in tables]
+    finally:
+        conn.close()
+
+
+def real_db(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = connect(str(path))
+    migrate(conn, NOW)
+    run(Store(conn))  # the pipeline exactly as the real database runs it
+    conn.close()
+    return path
+
+
+def _universe_before_t2(self) -> None:
+    """The pipeline's universe step as it was on main before T2, verbatim."""
+    from finaethrex.pipeline.weekly import apply_holding_markets, own_markets
+
+    if self.preloaded is not None:
+        universe = self.preloaded
+    else:
+        universe = self.provider.universe(self.as_of, market_dates=self.market_dates)
+    previous = self.store.latest_snapshot()
+    self.result.corrections = self.store.market_corrections()
+    self.result.stored_markets = {} if previous is None else dict(previous.markets)
+    self.result.bought_markets = self.store.bought_markets()
+    own = own_markets(
+        set(self.result.stored_markets) | set(self.result.bought_markets),
+        self.result.stored_markets,
+        self.result.corrections,
+        self.result.bought_markets,
+    )
+    self.result.universe, notes = apply_holding_markets(universe, own)
+    self.result.notes += notes
+
+
+def test_a_real_database_runs_exactly_as_before(tmp_path, monkeypatch):
+    """Two runs on a real database, one with the pipeline as it is now and one with its
+    universe step as it was before T2, write the same rows in every table. A second run
+    on each reads the first run's snapshot, so the holdings path is compared too. The
+    real pipeline never sets the trial option, and the database stays unmarked."""
+    from finaethrex.pipeline import weekly
+
+    seen = []
+    original = weekly.WeeklyRun.__init__
+
+    def spy(self, *a, **kw):
+        seen.append(kw.get("own_runs_after"))
+        original(self, *a, **kw)
+
+    def two_runs(path: Path) -> Path:
+        real_db(path)
+        store = Store(connect(str(path)))
+        run(store, rerun=True, clock=Ticker(NOW))
+        store.conn.close()
+        return path
+
+    monkeypatch.setattr(weekly.WeeklyRun, "__init__", spy)
+    now = two_runs(tmp_path / "now" / "real.db")
+    assert seen == [None, None]
+    monkeypatch.setattr(weekly.WeeklyRun, "universe", _universe_before_t2)
+    before = two_runs(tmp_path / "before" / "real.db")
+    assert dump(now) == dump(before)
+    for path in (now, before):
+        conn = sqlite3.connect(path)
+        assert conn.execute("PRAGMA application_id").fetchone()[0] == 0
+        conn.close()
+        assert not marker_path(path).exists()
+
+
+def test_a_real_database_still_reads_its_own_holdings(tmp_path, monkeypatch):
+    """On a real database the latest snapshot, the fills and the market corrections are
+    read as before; only a trial database leaves the copied ones out."""
+    path = real_db(tmp_path / "real.db")
+    store = Store(connect(str(path)))
+    from dataclasses import replace
+
+    held = {"WNDL": "US"}
+    snap = replace(store.latest_snapshot(), markets=held)
+    monkeypatch.setattr(Store, "latest_snapshot", lambda self: snap)
+    monkeypatch.setattr(Store, "bought_markets", lambda self: held)
+    monkeypatch.setattr(Store, "market_corrections", lambda self: held)
+    result = run(store, rerun=True, clock=Ticker(NOW))
+    assert result.stored_markets == held
+    assert result.bought_markets == held and result.corrections == held
+
+
+def test_the_real_pipeline_command_never_passes_the_trial_option():
+    source = (ROOT / "src" / "finaethrex" / "pipeline" / "__main__.py").read_text()
+    assert "own_runs_after" not in source
+
+
+def half_marked(trial: Path, keep: str) -> Path:
+    if keep == "id only":
+        marker_path(trial).unlink()
+    else:  # the marker only: the ID set back to a real database's
+        conn = sqlite3.connect(trial)
+        conn.execute("PRAGMA application_id = 0")
+        conn.commit()
+        conn.close()
+    return trial
+
+
+@pytest.mark.parametrize("keep", ["id only", "marker only"])
+def test_half_a_trial_mark_is_refused_not_guessed(trial, keep, capsys):
+    db = half_marked(trial, keep)
+    before = sha(db)
+    expected = "no trial marker" if keep == "id only" else "not marked as a trial database"
+    with pytest.raises(TrialRefused, match=expected):
+        open_trial_db(db)
+    with pytest.raises(TrialRefused, match=expected):
+        trial_run(db)
+    code = trial_main(["run", "--db", str(db), "--data", str(SAMPLE), "--analyst", "stub"])
+    assert code == REFUSED and expected in capsys.readouterr().err
+    code = trial_main(["status", "--db", str(db)])
+    assert code == REFUSED
+    assert sha(db) == before  # nothing written, nothing repaired
+    assert marker_path(db).exists() is (keep == "marker only")
