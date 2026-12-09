@@ -447,6 +447,17 @@ def source_marking(
     return source_use(built), source_note(built), written_as
 
 
+def source_public_display(sources: Mapping[str, Callable[[], Any]], name: str) -> bool:
+    """Whether the named source's licence allows showing its figures to people outside
+    our organisation (the public demo). Only an explicit ``public_display = True`` on the
+    built source does; a source that says nothing, or cannot start, does not."""
+    try:
+        built = sources[name]()
+    except Exception:
+        return False
+    return getattr(built, "public_display", False) is True
+
+
 @dataclass(frozen=True)
 class AnalysisCoins:
     coins: dict[str, CoinData]  # pair -> figures fit to screen and analyse

@@ -28,6 +28,7 @@ from finaethrex.data.crypto import (
     load_crypto_config,
     read_coin,
     source_marking,
+    source_public_display,
 )
 from finaethrex.screener.models import Bar
 
@@ -37,7 +38,8 @@ FETCH_COMMAND = "python -m finaethrex.data.crypto_importer --out market_data"
 # Bar.volume is a whole number; a coin's volume is fractional. The chart only draws
 # volume relative to the largest day, so it is scaled to whole hundred-millionths.
 VOLUME_SCALE = 10**8
-# A time this far ahead of the clock is wrong, not early: its age cannot be known.
+# On the public demo, in place of every figure of a source whose terms do not allow it.
+HIDDEN = "Prices are not shown on the demo: the current source's terms do not allow public display."
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,9 @@ class CryptoSection:
     problem: str | None = None  # why there is no config
     # The configured source's marking. View only (the default) means no pair is screened.
     use: DataUse = DataUse.VIEW_ONLY
+    # Public mode (--crypto-public) with a source whose terms do not allow public display:
+    # why no figure is shown. Then ``folder`` is None and no coin file is ever read.
+    hidden: str | None = None
 
     @property
     def for_analysis(self) -> bool:
@@ -54,12 +59,21 @@ class CryptoSection:
 
     @classmethod
     def load(
-        cls, path: Path, folder: Path | None, sources: Mapping[str, Callable[[], Any]]
+        cls,
+        path: Path,
+        folder: Path | None,
+        sources: Mapping[str, Callable[[], Any]],
+        public: bool = False,
     ) -> CryptoSection:
-        """Display only: a bad config costs the section, never the dashboard."""
+        """Display only: a bad config costs the section, never the dashboard.
+
+        ``public``: the pages are shown to people outside our organisation, so a source
+        whose licence does not allow that is not read at all (its folder is dropped)."""
         try:
             config = load_crypto_config(path, sources)
             use, _note, _name = source_marking(sources, config.source)
+            if public and not source_public_display(sources, config.source):
+                return cls(None, config, None, use, HIDDEN)
             return cls(folder, config, None, use)
         except CryptoConfigError as exc:
             logger.warning("crypto section: %s", exc)
@@ -180,6 +194,12 @@ def page(section: CryptoSection | None, now: datetime) -> CryptoPage:
         problem = None if section is None else section.problem
         return CryptoPage((), problem or "No crypto data yet: crypto is not set up here.", None)
     hours = section.config.stale_after_hours
+    if section.hidden is not None:  # nothing is read: one card per coin, saying why
+        config = section.config
+        coins = tuple(
+            CoinView(p, p.split("-")[0], True, None, "hidden", section.hidden) for p in config.pairs
+        )
+        return CryptoPage(coins, None, hours)
     if section.folder is None or not section.folder.is_dir():
         where = "" if section.folder is None else f" in {section.folder.name}/"
         return CryptoPage((), f"No crypto data yet{where}: run {FETCH_COMMAND}.", hours)
@@ -199,4 +219,6 @@ def detail(section: CryptoSection | None, pair: str, now: datetime) -> CryptoPag
     whole = page(section, now)
     if whole.problem is not None:
         return whole
+    if section.hidden is not None:
+        return CryptoPage(tuple(c for c in whole.coins if c.pair == pair), None, None)
     return CryptoPage((coin_view(section, pair, now, chart=True),), None, whole.stale_after_hours)

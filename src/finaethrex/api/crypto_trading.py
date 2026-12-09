@@ -51,7 +51,8 @@ NOT_SET = "Not set for crypto yet"
 @dataclass(frozen=True)
 class Step:
     name: str
-    status: str  # "working", "needs attention", "not set up", "planned" or "waiting"
+    status: str  # "working", "needs attention", "not set up", "not shown", "planned"
+    # or "waiting"
     summary: str
     planned_part: str | None = None  # a part of a working step that is not built yet
 
@@ -111,6 +112,8 @@ def _prices_step(section: CryptoSection | None, prices: CryptoPage) -> Step:
     if section is None or section.config is None or prices.problem is not None:
         text = prices.problem or "Crypto is not set up here."
         return Step(name, "not set up", text, SCHEDULE)
+    if section.hidden is not None:
+        return Step(name, "not shown", section.hidden, SCHEDULE)
     states = [c.state for c in prices.coins]
     fresh = states.count("fresh")
     summary = (

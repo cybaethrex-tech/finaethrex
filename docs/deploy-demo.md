@@ -418,6 +418,16 @@ WantedBy=multi-user.target
 `/opt/finaethrex/app` is a link to the live release (section 3), so the unit does not
 change from one release to the next.
 
+**The Crypto section on the demo: `--crypto-public`.** Add it to the `ExecStart` line to
+show the Crypto menu link, `/crypto` with a card for each coin in `config/crypto.toml`,
+and `/crypto/trading` with its six steps. A source whose terms do not allow public
+display (Coinbase's do not) is never read: each card says "Prices are not shown on the
+demo: the current source's terms do not allow public display". Never copy crypto data
+files to the server, and never use `--crypto` here: it shows every figure. A source whose
+licence allows display (`public_display = True`) shows its prices on the same pages with
+no other change. After editing the unit: `sudo systemctl daemon-reload && sudo systemctl
+restart finaethrex`.
+
 ```bash
 sudo systemctl daemon-reload && sudo systemctl enable --now finaethrex
 systemctl status finaethrex --no-pager

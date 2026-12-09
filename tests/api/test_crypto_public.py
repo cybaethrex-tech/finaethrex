@@ -1,0 +1,166 @@
+"""The Crypto section on the public demo (--crypto-public).
+
+The pages and their six steps are shown, but a source whose terms do not allow public
+display (Coinbase's do not) is never read: no price, chart, volume or figure derived
+from them can appear, even if its files were on the server. A source whose licence
+allows display shows its prices on the same pages with no further change.
+"""
+
+from datetime import timedelta
+
+import pytest
+from markupsafe import escape
+
+from finaethrex.api import FixedClock
+from finaethrex.api import crypto as crypto_view
+from finaethrex.api.crypto import HIDDEN, CryptoSection
+from finaethrex.data.crypto import DataUse, refresh
+from finaethrex.data.crypto_importer import SOURCES
+from tests.api.helpers import login, make_client
+from tests.api.test_crypto_pages import CONFIG_TEXT, main_part
+from tests.data.test_crypto_importer import NOW, source
+
+PAIRS = ("BTC-GBP", "ETH-GBP", "SOL-GBP")
+SHOWN = str(escape(HIDDEN))  # as the page writes it
+# Figures the fixtures' Coinbase-shaped files hold (see test_crypto_pages), and the
+# words that would only appear beside them.
+FIGURES = ("£", "+6.67%", "123.4568", "1,600", "1600", "Listed on", "<svg", "chart-frame")
+
+
+@pytest.fixture
+def folder(tmp_path):
+    """Coinbase files present, as if copied to the server by mistake."""
+    out = tmp_path / "market_data" / "crypto"
+    refresh(source(), out, "BTC-GBP", NOW)
+    refresh(source(), out, "ETH-GBP", NOW)
+    return out
+
+
+def section(tmp_path, folder, sources=SOURCES, public=True):
+    config = tmp_path / "crypto.toml"
+    config.write_text(CONFIG_TEXT)
+    return CryptoSection.load(config, folder, sources, public=public)
+
+
+def client_for(store, crypto):
+    client = make_client(store, FixedClock(NOW + timedelta(hours=1)), crypto=crypto)
+    assert login(client).status_code == 303
+    return client
+
+
+@pytest.fixture
+def never_read(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("a coin file was read in public mode")
+
+    monkeypatch.setattr(crypto_view, "read_coin", refuse)
+
+
+@pytest.mark.parametrize("files", [True, False], ids=["files present", "no data at all"])
+def test_every_page_renders_and_no_coinbase_figure_appears(
+    store, tmp_path, folder, never_read, files
+):
+    crypto = section(tmp_path, folder if files else None)
+    with client_for(store, crypto) as c:
+        pages = {p: c.get(p) for p in ("/", "/crypto", "/crypto/trading", "/crypto/BTC-GBP")}
+    assert all(r.status_code == 200 for r in pages.values())
+    assert 'href="/crypto"' in pages["/"].text  # the menu link
+    overview = main_part(pages["/crypto"].text)
+    for pair in PAIRS:
+        assert f'id="coin-{pair.lower()}"' in overview  # a card for each coin
+    assert overview.count(SHOWN) == len(PAIRS)
+    for path, response in pages.items():
+        if path == "/":
+            continue
+        body = main_part(response.text)
+        for figure in FIGURES:
+            assert figure not in body, (path, figure)
+    assert SHOWN in main_part(pages["/crypto/BTC-GBP"].text)
+
+
+def test_the_trading_overview_shows_its_six_steps_and_why_prices_are_not_shown(
+    store, tmp_path, folder, never_read
+):
+    with client_for(store, section(tmp_path, folder)) as c:
+        body = main_part(c.get("/crypto/trading").text)
+    for step in (
+        "Daily prices",
+        "Weekly screen",
+        "AI analyst",
+        "Risk gate",
+        "Owner approval",
+        "Paper order",
+    ):
+        assert step in body, step
+    assert "Not shown" in body and SHOWN in body
+    assert "up to date" not in body  # no freshness count: the files are not looked at
+
+
+def test_the_section_reads_no_folder_in_public_mode(tmp_path, folder):
+    crypto = section(tmp_path, folder)
+    assert crypto.folder is None and crypto.hidden == HIDDEN
+    assert all(c.status == HIDDEN and c.coin is None for c in crypto_view.page(crypto, NOW).coins)
+
+
+class Licensed:
+    """A source whose licence allows public display (a later, paid one)."""
+
+    name = "Licensed test source"
+    use = DataUse.VIEW_ONLY
+    public_display = True
+
+    def __init__(self):
+        self._inner = source()
+
+    def __getattr__(self, attr):
+        return getattr(self._inner, attr)
+
+
+def test_a_source_that_allows_display_shows_its_prices_on_the_same_pages(store, tmp_path, folder):
+    crypto = section(tmp_path, folder, sources={"coinbase": Licensed})
+    assert crypto.hidden is None and crypto.folder == folder
+    with client_for(store, crypto) as c:
+        body = main_part(c.get("/crypto").text)
+    assert "£1,600.00" in body and SHOWN not in body
+
+
+@pytest.mark.parametrize("flag", [True, "yes", 1, None])
+def test_only_an_explicit_true_allows_public_display(tmp_path, folder, flag):
+    class Maybe(Licensed):
+        public_display = flag
+
+    crypto = section(tmp_path, folder, sources={"coinbase": Maybe})
+    assert (crypto.hidden is None) is (flag is True)
+
+
+def test_a_source_that_cannot_start_is_hidden(tmp_path, folder):
+    def broken():
+        raise RuntimeError("no")
+
+    assert section(tmp_path, folder, sources={"coinbase": broken}).hidden == HIDDEN
+
+
+def test_coinbase_does_not_allow_public_display():
+    assert getattr(SOURCES["coinbase"](), "public_display", None) is False
+
+
+def test_the_local_dashboard_is_unchanged(tmp_path, folder):
+    crypto = section(tmp_path, folder, public=False)
+    assert crypto.hidden is None and crypto.folder == folder
+
+
+def test_the_server_flag_builds_the_public_section(tmp_path, monkeypatch):
+    from finaethrex.api import main
+
+    seen = {}
+
+    def load(path, folder, sources, public=False):
+        seen.update(folder=folder, public=public)
+        return CryptoSection(None, None, "x")
+
+    monkeypatch.setattr(main.CryptoSection, "load", staticmethod(load))
+    args = main.parser().parse_args(["--crypto-public", "--db", "x.db"])
+    assert args.crypto_public and not args.crypto
+    section_for = main.crypto_section(args.config_dir, tmp_path, crypto=False, public=True)
+    assert section_for is not None and seen["public"] is True
+    assert main.crypto_section(args.config_dir, tmp_path, crypto=False, public=False) is None
