@@ -408,3 +408,4 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `data_end` is worked out once per candidate, re-reading the market's bars each time. Work it out once per market.
 - `BaselineEntry` drops the cost notes `trade_costs` returns, so placeholder spreads would not be flagged on baseline figures. Add `cost_notes`.
 - `test_a_candidate_with_no_bars_says_so` only checks that there is a reason. Assert the expected one.
+- `_last_close_seen` says real rows hold `{"$decimal": …}`, but the store already decodes it to a Decimal, so that branch never runs for real rows. Fix the docstring and test the real path with a candidate written and read back through the store.
