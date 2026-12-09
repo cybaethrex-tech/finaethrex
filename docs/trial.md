@@ -1,0 +1,232 @@
+# The £1,000 paper trial
+
+**Confirmed by the owner on 9 Dec 2026, before any trial result existed.** The pass
+criteria, the measurement period, the benchmark mix, the placeholder spreads and the
+early-stop rules in section 2 **cannot be changed during this trial**. A change is
+possible only for a new trial with a new start date.
+
+**No figure is a verdict before the measurement period ends** (section 2). The first
+days show the mechanics only: that runs happen, entries fill or not, stops and targets
+trigger, and the limits hold.
+
+## 1. What the trial is
+
+A fully automatic paper account of **£1,000**, simulated on the owner's machine (owner,
+9 Dec 2026). It answers one question: run as built, unattended, would the system's own
+choices have made money against the index and against the screener's picks alone?
+
+- **Simulated only.** No broker and no order. The trial has its own database, made
+  as a copy of the real one and then marked as a trial database. The copy is the
+  whole database, unchanged, made with SQLite's backup API as `store/backup.py` does
+  (a plain file copy could miss rows still in the write-ahead log): the store forbids deleting snapshots, orders, approvals and
+  fills, and forbids adding rows to a finished run. The trial's account never reads
+  those rows. It comes only from the trial's own results, starting at **£1,000 cash
+  with no holdings**, and the trial counts only runs made after it was created.
+  - **The mark.** The copy is marked as a trial database without changing the
+    store's schema (the store is guarded). `PRAGMA application_id` is set to a trial
+    value, and a marker file beside it records the copy's hash and time at
+    creation, for audit only (every trial run writes to the copy afterwards). The
+    trial code refuses a database unless it has the trial `application_id` and the
+    marker file exists.
+  - **A run already done.** If the real database already holds a successful run for
+    the trial's first `as_of`, the first trial run is started with `--rerun`. The real database, the real
+  account and the rule that every real order needs the owner's approval are untouched.
+  Inside the simulation, every proposal that passes the risk gate is **treated as
+  placed without human approval**; the page counts these.
+- **The same rules.** The research run, the analyst, the proposer, sizing and the risk
+  gate are the real ones, with the limits in `config/risk_limits.toml` unchanged
+  (10% position cap, 1% loss per trade, 10 positions, 5 new trades a week, 20% cash
+  buffer, 3% daily loss, reward/risk at least 1.5, 30% foreign exposure). Nothing is
+  loosened to make trades fit.
+- **Whole shares, at least one.** An entry that sizes to zero shares is skipped with
+  its reason (`size_zero`). The page shows how many and what share of the passing
+  proposals were skipped like this. At £1,000 the 10% cap is £100 a position, so a
+  share above £100 is never bought: on 9 Dec, 2 of the 7 real proposals (MAR.US,
+  CTAS.US) would have sized to zero. A share under £100 can also size to zero when its
+  stop is far away (more than £10 of loss on one share), and a US share's position stays
+  a little under £100 because of the rate margin and conversion cost. With the 20% cash
+  buffer, about 8 positions fit at once, not 10. If over about 30% are skipped, the
+  trial mostly measures cheaper shares. Fractional shares would then be a separate,
+  guarded change.
+- **Fills from real daily prices.** These use the outcome ledger's rules
+  (docs/design/outcome-ledger.md, section 2), with no look-ahead:
+  - An entry fills only if a later session trades through its limit, within 5
+    sessions. A session that opens at or below the stop cancels it instead.
+  - Stops fill on a touch of the day's low, and targets only when the day trades
+    through them. A gap past either fills at the open. When one day reaches both,
+    the stop is taken, and the trade is marked as ambiguous.
+  - A trade still open after 63 sessions closes at that day's close.
+  - Costs are the ledger's estimates (`config/ledger.toml`):
+    - 0.5% stamp duty on every London buy;
+    - 0.25% currency conversion on each leg of a US trade;
+    - half the spread on each leg, using the placeholder spreads the owner confirmed
+      (London 0.20%, New York 0.05%; section 2), fixed for the whole trial.
+- **The account the gate sees.** Each run's cash, positions at the last close,
+  start-of-day equity, and the entries placed today and this week come from the
+  simulation. So the 5-a-week and 10-position limits count the simulated trades.
+
+### Schedule and budget
+
+- **Four daily runs, then stop and ask.** One run for each of the next 4 trading days,
+  on the morning after it: price update (free), research run (screen, analyst,
+  proposer and gate), then simulated fills. After those 4 runs the trial **stops and asks** the
+  owner before any further paid run. The plan afterwards is weekly.
+- **Budget, approved 9 Dec 2026.** At most **$3.00 per run** and **$12.00 in total**
+  for the 4 runs. The two real runs so far cost $2.05 and $2.33 (Claude Opus 5.5, high
+  effort, 40 candidates).
+  - **How $3 is held.** The analyst's token budget counts every token the same, so it
+    cannot hold a dollar amount. T2 therefore adds an optional cost cap to the analyst
+    itself (`analyst.py`, not guarded). Before a symbol starts, and before any retry,
+    the analyst checks two figures against $3.00: the run's cost so far, priced from
+    its own running usage, plus the worst case of the calls still to make (the request
+    at the highest input price plus `max_tokens` at the output price). If they would
+    pass $3.00, the call is not made: that symbol and the rest are left out as the
+    token cap does today. They are also checked before transport retries, which have
+    no check yet. The store allows only the existing stop reasons, and a new one
+    would need a guarded migration. So the cost cap records the existing
+    `max_tokens_per_run` reason, and its detail says "cost cap $3.00" with the
+    estimate. The trial's results record which cap stopped a run.
+  - **The total.** Before a run starts, the runner refuses it if the trial's runs so
+    far plus $3.00 would pass $12.00. A run so far counts at its
+    `analyst_runs.estimated_cost`. A run without one counts at **$3.00**, unless its
+    recorded failure (`run_failures.step`) is `universe`, `screen` or `packs`, in which
+    case it counts at $0. An abandoned run counts at $3.00.
+  - **The measure.** Prices are the list prices in `config/analyst.toml`. A call that
+    timed out reports no usage, so a billed timeout can be under-counted. The hard
+    cap per run still bounds such a run, and the $3 counted for a run without a cost
+    row bounds a crash.
+  - **What counts as one of the 4.** A run refused before the paid step costs nothing
+    and is not one of the 4. That covers `check_data` (a future date, not a trading
+    day, too few prices), `check_can_start` (an open run, a backdated date, an `as_of`
+    already run, as on the morning after a UK bank holiday) and a refused total. These
+    happen before any run is written.
+- **When the timer runs.** It runs at **06:30 London time, Tuesday to Saturday**, for
+  the sessions of Monday to Friday. By then:
+  - London's session has closed (16:30 London time);
+  - New York's has too (16:00 New York, which is 21:00 London, or 20:00 for about four
+    weeks a year when the clocks change on different dates);
+  - the free source has normally published both.
+
+  The free source is unofficial and promises no schedule. So the run checks the prices
+  for its `as_of` first (`check_as_of_prices`), and refuses before the paid step when
+  too few are there.
+
+  The run's `as_of` is London's last trading day before today. The US date is the last
+  New York session on or before it, so a New York session on a UK bank holiday is never
+  a data date.
+
+  A run that misses its slot runs once when the machine next wakes. Several missed runs
+  become one.
+- **Server.** After each run, a summary of percentages, counts, dates and symbols only
+  is checked and copied to the demo server, where managers see it behind the login.
+  The copy is refused if the file holds anything else, such as a price or an amount.
+
+## 2. Pass criteria (confirmed 9 Dec 2026)
+
+**The measurement period** runs from the start date to the **end date**: the later of
+the day the 30th trade closes and the start date plus 84 days (12 weeks). Nothing
+below is judged before it ends. At most 5 new trades a week, with skips, unfilled
+orders and trades running up to 13 weeks, means 30 closed trades alone usually take
+about that long.
+
+**Fixed in advance:**
+- **The start date** is the first run's `as_of`.
+- **The evaluation date** is the `as_of` of the first run whose `as_of` is on or after
+  the end date.
+  The trial code passes it explicitly to every measure, the baseline's included, so
+  nothing is evaluated to a market's own last date.
+- **The measures** are computed by the trial code (T3/T4) from the trial's own daily
+  account series. The ledger does not compute account return, profit factor or
+  drawdown.
+  - **The calendar** is London's trading days. On a London day without a New York
+    session, a US position and the US benchmark carry their last close forward, and
+    the rate its last stored value. A carried value more than 5 weekdays old stops
+    the measure with that reason, rather than guessing.
+  - **The daily account value** is cash plus each open position at that day's close,
+    converted to pounds at that day's rate.
+  - **One fetch.** Adjusted benchmark levels compare only within one download. So on
+    the evaluation date every series (shares, trackers, rates) is fetched once and
+    every measure is recomputed from that one copy.
+  - Every figure is **after estimated costs** (section 1, with the spreads below).
+- **Open trades count.** A trade still open on the evaluation date counts at its
+  mark: that day's close, after the costs of selling. So holding losers open cannot
+  improve a result.
+
+| # | Criterion | Proposed threshold | Why |
+|---|---|---|---|
+| 1 | Simulated account return, in pounds, start to evaluation date | At least the **benchmark's** return over the same dates. The benchmark is a fixed blend, 70% VUKG and 30% IVV.US. IVV.US is converted to pounds at the stored daily rates. The blend is rebalanced daily, with dividends reinvested as the trackers' series include them. The trial's own shares get no dividends, which slightly favours the benchmark. | Otherwise an index fund does better with no effort |
+| 2 | Simulated trades against the screener-only baseline | Over the same runs and the same evaluation date, the trial's average after-costs **R** per trade (closed, or open at its mark) is at least the baseline's. The **baseline** is every screener candidate of those runs that the ledger could simulate, whether or not the AI agreed, so the AI's choice is what is tested. A candidate the AI also proposed is dropped only when one of the pair could not be simulated, or when their reference date or first fill day differ (`baseline.paired`). `paired` takes the ledger's proposal outcomes, so T3 passes the trial's own trade results in that form | Otherwise the AI adds cost and no value |
+| 3 | Expectancy | Average after-costs R per trade above 0, and the **profit factor in R** (sum of gains over sum of losses) at least 1.2. With no losing trade it counts as met; with no winning trade, as failed | The system must make money per trade after costs |
+| 4 | Worst drawdown | Measured on **daily closes**, the simulated account never falls more than 10% below its highest value | Losses must stay inside what the limits are meant to allow |
+| 5 | Rules held | **Zero breaches.** A breach is: an entry treated as placed without a PASS verdict; or a re-run of the unchanged gate that does not pass an entry the trial placed. The store's verdict rows keep only hashes, the rate and the time. So T3 stores in its own results, for each run, the full account state it gave the gate (cash, positions with their price dates, start-of-day equity, today's result, the orders placed today and this week, and its `fx_rates`) and the run's whole batch in the order the gate checked it, exits included, since exits and earlier entries change the verdicts after them. The re-run replays that batch with the recorded clock and the state's own `fx_rates`, and first checks that the stored account and limits match the verdict's `account_hash` and `limits_hash`. Also zero orders, approvals or fills written to the real database, and every run within its $3 cap | A pass on broken rules is not a pass |
+
+**The benchmark mix** of 70% UK (VUKG) and 30% US (IVV.US) is fixed now. It does not
+change during the trial, whatever the account actually holds.
+
+**Stopping early.** The trial stops early, whatever the count, if the account falls
+15% below its highest value (on daily closes) or any rule in row 5 is broken. Either
+stops it for a review, not for a fix-and-continue. After an early stop, **no further
+paid run happens until the owner says so**. The runner writes a stop file beside the
+trial database and refuses every paid run while it exists. Only the owner removes it,
+by hand.
+
+**The win rate** (closed trades with a gain) is shown but is **not** a criterion. With
+targets at 1.5 to 2 times the risk, a profitable system can win less than half the time.
+
+**Spreads (placeholders, confirmed 9 Dec 2026, fixed for the whole trial).**
+Each is the full width, in percent of the price, and half is charged on each leg:
+- London (LSE): **0.20%**.
+- New York (US): **0.05%**.
+
+They go into `config/ledger.toml` with the note "placeholder confirmed by the owner,
+9 Dec 2026", so they apply to the ledger's own figures too. **Every after-costs figure
+that uses them is marked "placeholder spreads"**, on the local page, the server page
+and the summary.
+
+The verdict is always computed with these placeholders. If a cited source arrives
+during the trial, it is recorded here with its date. The pages may then show a second
+line labelled **"with cited spreads (for information only)"**. That line never changes
+the verdict; the cited spreads apply to the next trial.
+
+## 3. What the Trial page shows
+
+Every figure's heading says **"simulated"**. The page carries, word for word:
+"Simulated with paper money. Too few trades to judge accuracy until 30 are closed."
+It also says: "No figure is a verdict before the measurement period ends; the first
+days show the mechanics only." It shows the period's end date as known so far.
+After-costs figures carry "placeholder spreads".
+
+- **The account:** starting cash, cash now, total value.
+- **Open positions:** each with its entry, stop, target and unrealised result.
+- **Closed trades:** each with its result, after and before estimated costs.
+- **Proposals:** how many were **treated as placed without human approval**, and how
+  many were skipped as too small for £1,000 (count and rate).
+- **Benchmarks:** the index tracker's and the screener-only baseline's results over the
+  same dates.
+
+**On the server**, the same headings with **percentages, counts, dates and symbols
+only**: no price and no amount. The local page has the full figures.
+
+## 4. Safety rules (each has a test)
+
+- The trial code refuses to run against a database that was not created as a trial
+  database.
+- It never writes an order, an approval or a fill into the real database. It writes
+  only to the trial database and its own results.
+- It has no path to a broker: it imports nothing from `finaethrex.broker`.
+- The simulator decides what the gate believes about the account, so it (PR T3) is
+  checked like guarded code: it stops at green CI for the owner's independent check
+  before the first run.
+- The API key is read from a file only the owner can read (mode 600). It is never put
+  on a command line, in the timer's unit text, in a log or in the repository.
+
+## 5. PRs
+
+| PR | Contents | Check |
+|---|---|---|
+| T1 | This document | merge rule |
+| T2 | Making the trial database, the runner (order of steps, cost cap, key file), the timer files | merge rule |
+| T3 | The simulator: fills, costs, the account state the gate sees | **independent check** before the first run |
+| — | First run, after T1 to T3 and the owner's confirmation of section 2 | |
+| T4 | Trial page (local dashboard) | merge rule |
+| T5 | The percentages-only summary, its check and copy, and the server's Trial page | merge rule |

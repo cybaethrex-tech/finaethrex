@@ -487,6 +487,12 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - The route-walk test covers routes and middleware, not other ways to answer a request (an exception handler serving content, a lifespan hook). None exists today. (Review round 2 of the #88 follow-up.)
 - setup.html repeats the key in a `data-key` attribute that nothing but the tests reads. Drop it and have the tests read the grouped key. (Review of #88.)
 
+## Paper trial T1 (docs/trial.md, #92) — review nits
+
+- §2 table header still reads "Proposed threshold" in a section headed "confirmed 9 Dec 2026"; change to "Threshold".
+- §3: "After-costs figures carry 'placeholder spreads'" also covers the informational "with cited spreads" line; say "that use the placeholders".
+- §2 early stop: say "On an early stop, the runner writes a stop file…" so the timing is explicit.
+
 ## From the review of the crypto screen (C2)
 
 - `screen_crypto` given a naive `now` raises a bare TypeError inside the gate; check for an aware time first and raise a clear ValueError. The command always passes an aware time.
