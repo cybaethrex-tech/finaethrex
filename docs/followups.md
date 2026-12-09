@@ -432,3 +432,11 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `BaselineEntry` drops the cost notes `trade_costs` returns, so placeholder spreads would not be flagged on baseline figures. Add `cost_notes`.
 - `test_a_candidate_with_no_bars_says_so` only checks that there is a reason. Assert the expected one.
 - `_last_close_seen` says real rows hold `{"$decimal": …}`, but the store already decodes it to a Decimal, so that branch never runs for real rows. Fix the docstring and test the real path with a candidate written and read back through the store.
+
+## From the reviews of PR #85 (sign-in record; guarded)
+
+- docs/deploy-demo.md §5: the closing code fence of the sign-ins command has text after it ("``` With"), so the rest of the page renders as code. Put the fence on its own line.
+- The sign-in record is written on the event loop and can wait up to the 5-second busy timeout while the pipeline writes. Run it off the loop, or with a short timeout.
+- The sign-in write runs outside `with lock:`, against the app's rule that one request at a time touches the store. Move it inside.
+- Attempts on a disabled account are recorded with no username (the book does not find disabled accounts). Record the name when it names any account, enabled or not.
+- Retention: the table is append-only with no pruning. Decide how long sign-ins are kept.

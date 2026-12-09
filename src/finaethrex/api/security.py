@@ -220,6 +220,7 @@ class Sessions:
         self.last_refusal = "failed"
         self.last_result: str = "refused"
         self.last_user: str | None = None
+        self.last_checked = False
 
     @property
     def enabled(self) -> bool:
@@ -279,15 +280,16 @@ class Sessions:
         self.last_refusal = "failed"
         # For the sign-in record (store 0014): how this attempt ended, and the account's
         # username when it named one (never what was typed for an unknown username).
-        self.last_result, self.last_user = "refused", None
+        # ``last_checked``: whether the details were checked at all. A locked address or
+        # the global slowdown refuses without checking, at no cost to the sender, so those
+        # are not recorded (else anyone could grow the append-only record without limit).
+        self.last_result, self.last_user, self.last_checked = "refused", None, False
         if not self.enabled or self.locked(visitor):
-            if self.enabled:
-                self.last_result = "visitor_locked"
             return None
         if self._slowed(now):
             self.last_refusal = "slowed"
-            self.last_result = "slowed"
             return None
+        self.last_checked = True
         account = None
         if self._book is not None:
             user, password, code = form.get("username"), form.get("password"), form.get("code")

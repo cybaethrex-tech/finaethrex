@@ -23,8 +23,6 @@ class SignInResult(StrEnum):
     SIGNED_IN = "signed_in"
     REFUSED = "refused"  # a wrong username, password or code
     ACCOUNT_LOCKED = "account_locked"  # too many failures for this account
-    VISITOR_LOCKED = "visitor_locked"  # too many failures from this address
-    SLOWED = "slowed"  # too many failures from everyone: one attempt per interval
 
 
 class ApprovalDecision(StrEnum):

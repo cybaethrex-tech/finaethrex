@@ -97,13 +97,25 @@ def test_signing_in_and_refusals_are_recorded_by_username(store, accounts):  # n
     assert code("bob") not in text
 
 
-def test_a_locked_account_and_a_locked_visitor_are_recorded_as_such(store, accounts):  # noqa: F811
+def test_attempts_refused_before_any_check_are_not_recorded(store, accounts):  # noqa: F811
+    """A locked address or the global slowdown refuses without checking anything, at no
+    cost to the sender; recording those would let anyone grow the append-only table
+    without limit. Only checked attempts are kept (bounded by those same limits)."""
     with client_for(store, AccountBook.load(accounts)) as c:
-        for _ in range(6):
+        for _ in range(40):
             sign_in(c, username="carol", password="wrong password!", code=code("carol"))
-    got = results(store)
-    assert got[:5] == [("carol", SignInResult.REFUSED)] * 5
-    assert got[5][1] == SignInResult.VISITOR_LOCKED  # the same address, locked first
+    assert results(store) == [("carol", SignInResult.REFUSED)] * 5
+
+
+def test_an_attempt_on_a_locked_account_is_recorded_as_such(accounts, store):  # noqa: F811
+    from finaethrex.api.security import Sessions
+
+    sessions = Sessions(None, FixedClock(NOW), AccountBook.load(accounts))
+    for i in range(6):
+        form = {"username": "carol", "password": "wrong password!", "code": code("carol")}
+        sessions.login(form, f"v{i}")
+        last = (sessions.last_user, sessions.last_result, sessions.last_checked)
+    assert last == ("carol", "account_locked", True)
 
 
 def test_the_read_only_demo_still_records_sign_ins(store, accounts):  # noqa: F811

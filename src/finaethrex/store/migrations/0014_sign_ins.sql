@@ -3,6 +3,9 @@
 -- is part of the decision log. Never a password, a code or a key. The username is kept
 -- only when it names an account (an unknown one may be a password typed into the wrong
 -- box), so it is NULL for an unknown username and for the shared token. Append-only.
+-- Only attempts whose details were checked: a locked address or the global slowdown
+-- refuses without checking and is not recorded, so the table grows no faster than those
+-- limits allow (about 16,000 rows a day at most).
 
 CREATE TABLE sign_ins (
     id        INTEGER PRIMARY KEY,
@@ -12,8 +15,7 @@ CREATE TABLE sign_ins (
               AND length(username) BETWEEN 1 AND 64
               AND username NOT GLOB '*[^a-z0-9._-]*'
               AND substr(username, 1, 1) GLOB '[a-z0-9]')),
-    result    TEXT NOT NULL CHECK (result IN
-              ('signed_in', 'refused', 'account_locked', 'visitor_locked', 'slowed'))
+    result    TEXT NOT NULL CHECK (result IN ('signed_in', 'refused', 'account_locked'))
 );
 
 CREATE INDEX sign_ins_at ON sign_ins (at, id);
