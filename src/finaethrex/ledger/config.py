@@ -1,6 +1,7 @@
 """The ledger's rules, loaded from ``config/ledger.toml``.
 
 Every key is required and unknown keys are refused; nothing falls back to a default.
+The ``[costs]`` table beside the rules is read and checked by :mod:`.costs`.
 The hash of the rules goes with every set of results, so a result can be traced to the
 rules that made it.
 """
@@ -17,6 +18,8 @@ from typing import Any
 
 from finaethrex.ledger.models import CONTEXT, Rules
 
+COSTS_TABLE = "costs"
+
 
 class LedgerConfigError(ValueError):
     """The ledger config is missing, incomplete or invalid."""
@@ -26,7 +29,8 @@ def rules_from_mapping(data: Any) -> Rules:
     if not isinstance(data, dict):
         raise LedgerConfigError("ledger config must be a table of key = value pairs")
     expected = {f.name for f in fields(Rules)}
-    missing, unknown = sorted(expected - set(data)), sorted(set(data) - expected)
+    given = set(data) - {COSTS_TABLE}
+    missing, unknown = sorted(expected - given), sorted(given - expected)
     errors = []
     if missing:
         errors.append(f"missing keys: {', '.join(missing)}")
@@ -34,7 +38,7 @@ def rules_from_mapping(data: Any) -> Rules:
         errors.append(f"unknown keys: {', '.join(unknown)}")
     if errors:
         raise LedgerConfigError("; ".join(errors))
-    values = dict(data)
+    values = {k: v for k, v in data.items() if k != COSTS_TABLE}
     pct = values["price_revision_pct"]
     if isinstance(pct, int) and not isinstance(pct, bool):
         values["price_revision_pct"] = Decimal(pct)
@@ -46,6 +50,11 @@ def rules_from_mapping(data: Any) -> Rules:
 
 def load_rules(path: str | Path) -> Rules:
     """Load and check the ledger rules from a TOML file."""
+    return rules_from_mapping(read_config(path))
+
+
+def read_config(path: str | Path) -> Any:
+    """The parsed TOML file, decimals kept exact; every failure a LedgerConfigError."""
     try:
         with open(path, "rb") as fh:
             data = tomllib.load(fh, parse_float=Decimal)
@@ -57,7 +66,7 @@ def load_rules(path: str | Path) -> Rules:
         raise LedgerConfigError(f"ledger config is not UTF-8 text: {path}") from exc
     except OSError as exc:
         raise LedgerConfigError(f"ledger config cannot be read: {path}: {exc.strerror}") from exc
-    return rules_from_mapping(data)
+    return data
 
 
 def _text(value: Any) -> str:

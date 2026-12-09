@@ -2,6 +2,7 @@
 {% from "_ui.html" import badge, card, empty, equity_note, help, missing, pnl, symbol, term, verdict_badge %}
 {% from "_charts.html" import chart_frame, chart_missing, score %}
 {% from "_flags.html" import listed_in %}
+{% from "_ledger.html" import short as if_placed %}
 {% block crumbs %}<p class="crumbs"><a href="/research">Research</a> / {{ sv.symbol }}</p>{% endblock %}
 {% block heading %}{{ sv.symbol }}{% if sv.name %} <span class="muted">· {{ sv.name }}</span>{% endif %}{% endblock %}
 {% block subtitle %}<p class="page-listed">{{ listed_in(sv.symbol) }}</p><p class="subtitle">Its prices, the screener's scores across runs, every verdict from the analyst, every proposal, and the position if held.</p>{% endblock %}
@@ -64,12 +65,13 @@
   {% if sv.proposals %}
   <div class="table-scroll"><table class="data">
     <caption class="sr-only">Every proposal for {{ sv.symbol }} and its outcome</caption>
-    <thead><tr><th scope="col">Proposal</th><th scope="col">Made</th><th scope="col">Order</th><th scope="col">Risk gate</th><th scope="col">Outcome</th></tr></thead>
+    <thead><tr><th scope="col">Proposal</th><th scope="col">Made</th><th scope="col">Order</th><th scope="col">Risk gate</th><th scope="col">Outcome</th><th scope="col">If placed<span class="cell-sub">simulated on daily prices</span></th></tr></thead>
     <tbody>{% for v, tab in sv.proposals | reverse %}{% set o = v.proposal.order %}
     <tr><td><a href="/proposals/{{ v.proposal.id }}">#{{ v.proposal.id }}</a></td><td class="num">{{ v.proposal.created_at | stamp }}</td>
     <td>{{ o.side }} {{ o.qty | number }}{% if o.entry_price is not none %} at {{ o.entry_price | money(o.currency) }}{% endif %} ({{ v.proposal.source.value }})</td>
     <td>{% if v.latest %}{{ verdict_badge(v.latest.decision.value) }}{% else %}—{% endif %}</td>
-    <td>{{ {"awaiting": "waiting for your decision", "approved": "approved", "rejected": "rejected", "blocked": "cannot be approved", "expired": "expired"}[tab] }}{% if v.order %}, sent {{ v.order.sent_at | stamp }}{% endif %} · <a href="/proposals/{{ v.proposal.id }}/trace">trace</a></td></tr>
+    <td>{{ {"awaiting": "waiting for your decision", "approved": "approved", "rejected": "rejected", "blocked": "cannot be approved", "expired": "expired"}[tab] }}{% if v.order %}, sent {{ v.order.sent_at | stamp }}{% endif %} · <a href="/proposals/{{ v.proposal.id }}/trace">trace</a></td>
+    <td>{% if v.proposal.order.intent != "entry" %}—{% elif outcomes is none %}not set up{% else %}{{ if_placed(outcomes.get(v.proposal.id)) }}{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table></div>
   {% else %}{{ empty("No proposal has been made for it.") }}{% endif %}

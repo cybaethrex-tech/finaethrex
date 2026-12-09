@@ -58,6 +58,8 @@ from finaethrex.api.security import (
 )
 from finaethrex.api.world_markets import world_markets
 from finaethrex.data import DataProvider
+from finaethrex.ledger.build import LedgerSetup, symbol_outcomes
+from finaethrex.markets import BASE_MARKET, MARKETS
 from finaethrex.risk import RiskLimits
 from finaethrex.risk.gate import SYMBOL_RE
 from finaethrex.screener.calendar import TradingCalendar
@@ -227,6 +229,7 @@ def create_app(
     login_account: Account | None = None,
     market_calendars: Mapping[str, TradingCalendar] | None = None,
     crypto: crypto_view.CryptoSection | None = None,
+    ledger: LedgerSetup | None = None,
 ) -> FastAPI:
     """Build the app around an open store. The caller owns the connection.
 
@@ -241,6 +244,9 @@ def create_app(
     page's OPEN or CLOSED for London and New York, and let a Research heatmap's day or
     week span a holiday; display only. Without them those
     cards show their usual hours, as the others do.
+
+    ``ledger``: what the outcome ledger's cards need (proposal and symbol pages);
+    display only. Without it the cards say the ledger is not set up.
 
     ``crypto``: the read-only Crypto section's config and folder of fetched prices;
     display only, read from files. None (the default) turns the section off: no route,
@@ -295,6 +301,14 @@ def create_app(
         if refresh is not None:
             refresh()
         return deps.data
+
+    def if_placed(proposals) -> dict[int, Any] | None:
+        """Each entry proposal's simulated outcome by id; None when the ledger is off."""
+        source = data_source()
+        if ledger is None or source is None:
+            return None
+        today = deps.clock.now().astimezone(MARKETS[BASE_MARKET].zone).date()
+        return symbol_outcomes(ledger, deps.store, source, proposals, today)
 
     def data_quality():
         """The data directory's quality report, or None without a data directory."""
@@ -584,6 +598,7 @@ def create_app(
             card = pages.rec_card(deps.store, data_source(), view)
             account_line = deps.account.describe()
             flags = queries.run_flags(deps.store, view.proposal.run_id)
+            outcomes = if_placed([view.proposal])
         return render(
             request,
             "proposal.html",
@@ -591,6 +606,8 @@ def create_app(
             card=card,
             account_line=account_line,
             flags=flags,
+            outcome=None if outcomes is None else outcomes.get(pid),
+            ledger_rules=None if ledger is None else ledger.rules,
         )
 
     @app.get("/proposals/{pid}/trace")
@@ -684,9 +701,10 @@ def create_app(
             return page_error(request, 404, "No such symbol.")
         with lock:
             sv = pages.symbol_view(deps.store, data_source(), symbol)
+            outcomes = None if sv is None else if_placed(v.proposal for v, _ in sv.proposals)
         if sv is None:
             return page_error(request, 404, f"Nothing is recorded for {symbol}.")
-        return render(request, "symbol.html", title=symbol, sv=sv)
+        return render(request, "symbol.html", title=symbol, sv=sv, outcomes=outcomes)
 
     # The Crypto section exists only when the dashboard is started with it (local use:
     # Coinbase's terms forbid showing its data to anyone else). Off, there is no route.

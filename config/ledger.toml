@@ -16,3 +16,16 @@ max_holding_sessions = 63
 # so a larger difference means the prices were revised (likely a split), and the
 # simulation stops with that reason. The levels are never scaled to fit.
 price_revision_pct = 1
+
+# Estimated costs (docs/design/outcome-ledger.md, section 3), until the risk gate has its
+# own (audit item 5); then this table is deleted. Every ledger figure is shown after these
+# estimated costs first, then before costs.
+[costs]
+# UK stamp duty (SDRT) on an electronic purchase of UK shares: 0.5% of the price.
+# Source: HMRC, https://www.gov.uk/tax-buy-shares. Applied to every London buy.
+uk_stamp_duty_pct = 0.5
+
+# The spread per market, as its full width in percent of the price, half charged on each
+# leg. Set a market only with a cited source, or a placeholder the owner has confirmed.
+# None is set yet: a market not listed has no spread in the estimate, and the page says so.
+[costs.spread_pct]

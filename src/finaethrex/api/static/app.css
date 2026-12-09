@@ -963,3 +963,8 @@ table.data.movers-table th, table.data.movers-table td { padding-left: var(--s2)
 .pipe-step.is-warn { border-top-color: var(--gold); }
 .pipe-step.is-not-reached .pipe-name { color: var(--text-muted); }
 .pipe-also { margin: var(--s1) 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); color: var(--text-muted); }
+
+/* The outcome ledger's "If it had been placed" card (templates/_ledger.html). */
+.ledger-grid { margin-top: var(--s4); }
+.ledger-outcome { margin: 0 0 var(--s2); }
+.ledger-benchmarks { list-style: none; display: grid; gap: var(--s1); margin: var(--s2) 0; }
