@@ -17,6 +17,13 @@ Authenticator, and saves nothing until a code from the app is right. Adding an e
 name replaces its password and key after you type the name again (a lost phone). Also
 ``disable``, ``enable``, ``delete`` (asks for the name again) and ``list``. Nothing here
 prints or logs a password, a hash or a key, except the new key on the enrolling screen.
+
+``invite --user NAME --db DATABASE`` makes a *pending* account instead, for someone who
+is not at your screen: it prints a temporary password once (kept only as a scrypt hash;
+it works once and expires after ``INVITE_TTL``), and no authenticator key exists yet.
+The person signs in with it and chooses their own password and key on the site; the
+account then *awaits approval* and signs in only after ``enable``. ``delete`` cancels an
+invite. The file is written as version 2 only while an invite is open, version 1 else.
 """
 
 from __future__ import annotations
@@ -29,15 +36,17 @@ import io
 import json
 import logging
 import os
+import secrets
 import stat
 import sys
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from finaethrex.api.format import stamp
 from finaethrex.api.login_account import (
     ISSUER,
     MIN_PASSWORD,
@@ -53,9 +62,22 @@ from finaethrex.api.login_account import (
 )
 
 ACCOUNTS_ENV = "FINAETHREX_DASHBOARD_ACCOUNTS"
-VERSION = 1
+VERSION = 1  # a file with no open invite: what earlier releases read
+VERSION_INVITES = 2  # a file holding a pending or awaiting-approval account
 TRIES = 3
 MAX_FILE_BYTES = 1024 * 1024
+
+# How long an invite's temporary password works (owner, 9 Dec 2026).
+INVITE_TTL = timedelta(hours=48)
+# The temporary password: 20 characters in four groups, with no look-alikes (0/o, 1/i/l),
+# so about 99 random bits: it can be stolen, never guessed.
+TEMP_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
+TEMP_GROUPS, TEMP_GROUP_LEN = 4, 5
+# The sign-in record's migration that knows the invite results.
+RECORD_MIGRATION = 15
+
+# An account's state in the file. ``ready``: an ordinary account, enabled or disabled.
+READY, PENDING, AWAITING = "ready", "pending", "awaiting"
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +86,41 @@ logger = logging.getLogger(__name__)
 class Entry:
     user: str
     enabled: bool
-    password_hash: str
-    totp_secret: str
+    password_hash: str  # "" while pending: no password chosen yet
+    totp_secret: str  # "" while pending: no key exists yet
+    state: str = READY
+    # Pending only: the temporary password's scrypt hash, when it stops working, and
+    # whether it has been used (it works once).
+    invite_hash: str | None = None
+    invite_expires_at: datetime | None = None
+    invite_used: bool = False
+
+    @classmethod
+    def pending(cls, user: str, invite_hash: str, expires_at: datetime) -> Entry:
+        return cls(user, False, "", "", PENDING, invite_hash, expires_at.astimezone(UTC))
+
+    @classmethod
+    def awaiting(cls, user: str, password_hash: str, totp_secret: str) -> Entry:
+        """Set up by the person (their own password and key); not enabled until the owner
+        runs ``enable``."""
+        return cls(user, False, password_hash, totp_secret, AWAITING)
+
+    def invite_used_up(self) -> Entry:
+        assert self.state == PENDING
+        return replace(self, invite_used=True)
+
+
+def new_temporary_password() -> str:
+    groups = (
+        "".join(secrets.choice(TEMP_ALPHABET) for _ in range(TEMP_GROUP_LEN))
+        for _ in range(TEMP_GROUPS)
+    )
+    return "-".join(groups)
+
+
+def normalize_temporary(text: str) -> str:
+    """As typed: dashes and spaces left out, any case. The hash is of this form."""
+    return "".join(ch for ch in text.lower() if ch not in "- ")
 
 
 # the file --------------------------------------------------------------------------------
@@ -88,21 +143,28 @@ def read_entries(path: Path) -> list[Entry]:
         body = json.loads(Path(path).read_text())
     except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         raise CredentialsError(f"the accounts file {path} is not an accounts file") from None
-    if not isinstance(body, dict) or body.get("version") != VERSION:
-        raise CredentialsError(f"the accounts file {path} is not version {VERSION}")
+    version = body.get("version") if isinstance(body, dict) else None
+    if version not in (VERSION, VERSION_INVITES) or type(version) is not int:
+        raise CredentialsError(f"the accounts file {path} is not version {VERSION} or 2")
     rows = body.get("accounts")
     if not isinstance(rows, list):
         raise CredentialsError(f"the accounts file {path} has no account list")
     entries: list[Entry] = []
     for i, row in enumerate(rows, 1):
-        entries.append(_entry(row, f"account {i} in {path}"))
+        entries.append(_entry(row, f"account {i} in {path}", invites=version == VERSION_INVITES))
     names = [e.user for e in entries]
     if len(set(names)) != len(names):
         raise CredentialsError(f"the accounts file {path} names an account twice")
     return entries
 
 
-def _entry(row: object, where: str) -> Entry:
+_PENDING_KEYS = {"user", "state", "invite_hash", "invite_expires_at", "invite_used"}
+_AWAITING_KEYS = {"user", "state", "password_hash", "totp_secret"}
+
+
+def _entry(row: object, where: str, invites: bool = False) -> Entry:
+    if invites and isinstance(row, dict) and "state" in row:
+        return _invite_entry(row, where)
     if not isinstance(row, dict) or set(row) != {
         "user",
         "enabled",
@@ -133,19 +195,69 @@ def _entry(row: object, where: str) -> Entry:
     return Entry(user, enabled, hashed, secret)
 
 
+def _invite_entry(row: dict, where: str) -> Entry:
+    """A pending or awaiting-approval account (version 2 only)."""
+    state, user = row.get("state"), row.get("user")
+    if not isinstance(user, str) or not USER_RE.fullmatch(user):
+        raise CredentialsError(f"{where}: the username is not valid")
+    if state == PENDING and set(row) == _PENDING_KEYS:
+        hashed, until, used = row["invite_hash"], row["invite_expires_at"], row["invite_used"]
+        if not isinstance(hashed, str) or _parse_hash(hashed) is None:
+            raise CredentialsError(f"{where}: the invite's hash is not a scrypt hash")
+        if type(used) is not bool:
+            raise CredentialsError(f"{where}: invite_used must be true or false")
+        try:
+            expires = datetime.fromisoformat(until) if isinstance(until, str) else None
+        except ValueError:
+            expires = None
+        if expires is None or expires.utcoffset() is None:
+            raise CredentialsError(f"{where}: the invite's expiry is not a time with a zone")
+        return replace(Entry.pending(user, hashed, expires), invite_used=used)
+    if state == AWAITING and set(row) == _AWAITING_KEYS:
+        ready = _entry(
+            {
+                "user": user,
+                "enabled": False,
+                "password_hash": row["password_hash"],
+                "totp_secret": row["totp_secret"],
+            },
+            where,
+        )
+        return Entry.awaiting(user, ready.password_hash, ready.totp_secret)
+    raise CredentialsError(f"{where} is not an account or an invite")
+
+
+def _row(e: Entry) -> dict:
+    if e.state == PENDING:
+        assert e.invite_hash is not None and e.invite_expires_at is not None
+        return {
+            "user": e.user,
+            "state": PENDING,
+            "invite_hash": e.invite_hash,
+            "invite_expires_at": e.invite_expires_at.isoformat(),
+            "invite_used": e.invite_used,
+        }
+    if e.state == AWAITING:
+        return {
+            "user": e.user,
+            "state": AWAITING,
+            "password_hash": e.password_hash,
+            "totp_secret": e.totp_secret,
+        }
+    return {
+        "user": e.user,
+        "enabled": e.enabled,
+        "password_hash": e.password_hash,
+        "totp_secret": e.totp_secret,
+    }
+
+
 def write_entries(path: Path, entries: list[Entry]) -> None:
     """Swap the file in whole, mode 600: a reader sees the old file or the new one."""
+    invites = any(e.state != READY for e in entries)
     body = {
-        "version": VERSION,
-        "accounts": [
-            {
-                "user": e.user,
-                "enabled": e.enabled,
-                "password_hash": e.password_hash,
-                "totp_secret": e.totp_secret,
-            }
-            for e in entries
-        ],
+        "version": VERSION_INVITES if invites else VERSION,
+        "accounts": [_row(e) for e in entries],
     }
     path = Path(path)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".accounts-")
@@ -213,7 +325,7 @@ class AccountBook:
     def _take(self, entries: list[Entry], signature: tuple | None) -> None:
         kept: dict[str, Account] = {}
         for e in entries:
-            if not e.enabled:
+            if e.state != READY or not e.enabled:  # pending and awaiting never sign in
                 continue
             old = self._accounts.get(e.user)
             if old is not None and old.same_credentials(e.password_hash, e.totp_secret):
@@ -279,6 +391,7 @@ def main(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     make_secret: Callable[[], str] = new_secret,
     out: Callable[[str], None] = print,
+    make_temporary: Callable[[], str] = new_temporary_password,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -292,7 +405,14 @@ def main(
         ("delete", "remove an account; its sessions end"),
     ):
         commands.add_parser(name, help=text).add_argument("--user", required=True)
-    commands.add_parser("list", help="the accounts and whether each is enabled")
+    inviting = commands.add_parser(
+        "invite", help="a pending account with a one-time temporary password; no key yet"
+    )
+    inviting.add_argument("--user", required=True)
+    inviting.add_argument(
+        "--db", type=Path, required=True, help="the database, for the sign-in record"
+    )
+    commands.add_parser("list", help="the accounts, their states, and open invites")
     args = parser.parse_args(argv)
 
     path: Path = args.file
@@ -308,13 +428,15 @@ def main(
         if not entries:
             out("No accounts.")
         for e in entries:
-            out(f"{e.user:<24} {'enabled' if e.enabled else 'disabled'}")
+            out(f"{e.user:<24} {_state_line(e, now())}")
         return 0
 
     user = args.user
     found = next((e for e in entries if e.user == user), None)
     if args.command == "add":
         return _add(path, user, found, getpass, read, now, make_secret, out)
+    if args.command == "invite":
+        return _invite(path, args.db, user, found, read, now, make_temporary, out)
     if found is None:
         out(f"There is no account named {user}. Nothing was changed.")
         return 2
@@ -325,14 +447,33 @@ def main(
     command = args.command
 
     def change(current: list[Entry]) -> tuple[list[Entry], str]:
-        if not any(e.user == user for e in current):
+        # Decided on the file as it is now, under the lock, not as it was read above.
+        old = next((e for e in current if e.user == user), None)
+        if old is None:
             raise _Refused(f"There is no account named {user}. Nothing was changed.")
         if command == "delete":
-            return [e for e in current if e.user != user], (
+            if old.state != READY:
+                return [e for e in current if e is not old], f"Cancelled the invite for {user}."
+            return [e for e in current if e is not old], (
                 f"Deleted {user}. Its sessions end at their next request."
             )
+        if old.state == PENDING:
+            raise _Refused(
+                f"{user} has not finished setup: nothing to "
+                f"{command}. To cancel the invite, use delete. Nothing was changed."
+            )
+        if old.state == AWAITING:
+            if command == "disable":
+                raise _Refused(
+                    f"{user} is awaiting approval and cannot sign in yet. To refuse it, "
+                    "use delete. Nothing was changed."
+                )
+            approved = Entry(user, True, old.password_hash, old.totp_secret)
+            return [approved if e is old else e for e in current], (
+                f"Approved and enabled {user}: it can sign in now."
+            )
         enabled = command == "enable"
-        kept = [replace(e, enabled=enabled) if e.user == user else e for e in current]
+        kept = [replace(e, enabled=enabled) if e is old else e for e in current]
         if enabled:
             return kept, f"Enabled {user}."
         return kept, f"Disabled {user}. Its sessions end at their next request."
@@ -387,6 +528,9 @@ def _add(path, user, found, getpass, read, now, make_secret, out) -> int:
                 saved = f"Saved {user} to {path}. No restart is needed."
                 if old is None:
                     return [*current, Entry(user, True, hashed, secret)], saved
+                if old.state != READY:  # set up at the owner's screen: the invite ends
+                    entry = Entry(user, True, hashed, secret)
+                    return [entry if e is old else e for e in current], saved
                 # A new password and key do not change whether the account may sign in.
                 entry = Entry(user, old.enabled, hashed, secret)
                 if not old.enabled:
@@ -402,6 +546,103 @@ def _add(path, user, found, getpass, read, now, make_secret, out) -> int:
         out("That code is not right. Check the QR code or key, and the phone's time.")
     out(f"No right code in {TRIES} tries: nothing was written.")
     return 2
+
+
+def _state_line(e: Entry, now: datetime) -> str:
+    if e.state == AWAITING:
+        return "awaiting approval: set up by the person; run enable to let it sign in"
+    if e.state == PENDING:
+        assert e.invite_expires_at is not None
+        if e.invite_used:
+            return "pending: invite used, setup not finished; invite again or delete"
+        if e.invite_expires_at <= now:
+            return f"pending: invite expired {stamp(e.invite_expires_at)}; invite again or delete"
+        return f"pending: invite expires {stamp(e.invite_expires_at)}"
+    return "enabled" if e.enabled else "disabled"
+
+
+def _record_store(db: Path, out: Callable[[str], None]):
+    """The database's store, for the sign-in record; None (said why) if it cannot take
+    the invite results. Never creates a database."""
+    from finaethrex.store import Store
+    from finaethrex.store.db import applied_versions, connect
+
+    if not Path(db).is_file():
+        out(f"The database {db} does not exist. Nothing was written.")
+        return None
+    try:
+        conn = connect(db)
+        version = max(applied_versions(conn), default=0)
+    except Exception as exc:  # noqa: BLE001 - said, never the database's contents
+        out(f"The database {db} could not be opened ({type(exc).__name__}). Nothing was written.")
+        return None
+    if version < RECORD_MIGRATION:
+        conn.close()
+        out(
+            f"The database is at migration {version}; recording invites needs migration "
+            f"{RECORD_MIGRATION} (deploy this release first). Nothing was written."
+        )
+        return None
+    return Store(conn)
+
+
+def _invite(path, db, user, found, read, now, make_temporary, out) -> int:
+    if not USER_RE.fullmatch(user):
+        out("The username must be lowercase letters, digits, '.', '_' or '-', up to 64.")
+        return 2
+    if found is not None and found.state == READY:
+        out(
+            f"An account named {user} already exists. To give it a new password and key, "
+            "use add; to start again, delete it first. Nothing was written."
+        )
+        return 2
+    store = _record_store(db, out)
+    if store is None:
+        return 2
+    try:
+        if found is not None:
+            out(f"{user} has an open invite ({_state_line(found, now())}).")
+            out("Inviting again replaces it: the old temporary password, and any setup")
+            out("waiting for approval, stop working.")
+            if read(f"Type {user} to go on: ").strip() != user:
+                out("Not confirmed: nothing was written.")
+                return 2
+        temporary = make_temporary()
+        at = now()
+        entry = Entry.pending(user, hash_password(normalize_temporary(temporary)), at + INVITE_TTL)
+
+        def change(current: list[Entry]) -> tuple[list[Entry], str]:
+            old = next((e for e in current if e.user == user), None)
+            if old != found:  # what the owner confirmed (or not) must be what is replaced
+                raise _Refused(
+                    f"The entry for {user} changed meanwhile (another command). Nothing "
+                    "was written: run list, then invite again if it is still wanted."
+                )
+            if old is None:
+                return [*current, entry], ""
+            return [entry if e is old else e for e in current], ""
+
+        try:
+            _update(path, change)
+        except (_Refused, CredentialsError) as exc:
+            out(f"{exc}" if isinstance(exc, _Refused) else f"{exc}. Nothing was written.")
+            return 2
+        expires = stamp(entry.invite_expires_at)
+        out(f"Invited {user}. Their temporary password, shown only now:")
+        out("")
+        out(f"    {temporary}")
+        out("")
+        out(f"It works once, until {expires}. Send the person the site's address, their")
+        out("username and this temporary password, best by two different channels. They")
+        out("sign in with it (leaving the code box empty), choose their own password and")
+        out("scan a QR code. The account then awaits your approval: see list, then enable.")
+        try:
+            store.add_sign_in(at, user, "invited")
+        except Exception as exc:  # noqa: BLE001 - the invite stands; say so
+            out(f"The invite is saved, but it could not be recorded ({type(exc).__name__}).")
+        return 0
+    finally:
+        store.conn.close()
 
 
 def run() -> None:
