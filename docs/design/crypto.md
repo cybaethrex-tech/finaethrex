@@ -639,7 +639,126 @@ reviewed.
 
 ---
 
-## 11. Sources
+## 11. Coinbase Advanced Trade and the market data terms (read 2026-12-09)
+
+> **Not legal advice.** From public pages read on 9 December 2026; a lawyer should
+> review it, and the open points need written answers from Coinbase.
+
+Question (owner, 9 Dec 2026): is placing orders through Coinbase Advanced Trade later
+affected by the Market Data Terms, given that the price check at send time uses
+Coinbase's data?
+
+**How the pages were read.** coinbase.com/legal/\* refuses automated reading (403); those
+pages were read through a third-party reader proxy, which returned their full text, and
+are marked **[proxy]**: open them in a browser and confirm before relying on them.
+docs.cdp.coinbase.com was read directly **[direct]**.
+
+### Which terms govern Advanced Trade and its prices
+
+- The Advanced Trade docs bind users to the Developer Platform terms, not the Market Data
+  Terms [direct]: "By accessing the Coinbase App APIs, you agree to be bound by the Terms of
+  Use." (https://docs.cdp.coinbase.com/coinbase-app/introduction/welcome, linking to
+  https://www.coinbase.com/legal/developer-platform/terms-of-service, "Last modified: June
+  23, 2026" [proxy]). Their scope includes "data, or content obtained from, through or in
+  connection with a Coinbase API".
+- The UK User Agreement (https://www.coinbase.com/legal/user_agreement/uk, "Last updated: 3
+  December 2026" [proxy]) is with CB Payments Ltd and binds Advanced Trade users to the
+  Trading Rules: "By accessing Advanced Trading or the Coinbase API for Advanced Trading,
+  you accept and agree to be bound by the Trading Rules". The Trading Rules
+  (https://www.coinbase.com/legal/trading_rules [proxy]) call that data Market Data: "Market
+  Data is made available through the Web Interface or the Coinbase Advanced Trade or
+  Coinbase Exchange APIs."
+- The Market Data Terms (https://www.coinbase.com/legal/market_data, "Last updated: August
+  7, 2026" [proxy]) define "Market Data" as "all data made available to you by Coinbase",
+  and clause 12 says "In the event of a conflict between these Terms and any agreement(s)
+  between you and Coinbase, these Terms shall control." The only page that binds users to
+  them in so many words is the Exchange docs [direct]: "By accessing the Exchange Market
+  Data API, you agree to be bound by the Market Data Terms of Use."
+
+**Answer: unclear, so plan as if they apply.** The definition is broad enough to cover
+Advanced Trade's ticker and order-book endpoints, and those terms win any conflict.
+
+### Is there a clause allowing their prices to be used for trading on Coinbase?
+
+**None found** in the Market Data Terms, the Developer Platform terms, the UK User
+Agreement or the Trading Rules. The only grant is Market Data Terms §2: "Your use of
+Market Data is exclusively for you or your entity's personal or research purposes and may
+not be used to build an application intended for use by end users other than for you or
+your officers/employees." Nothing bans automated or algorithmic trading as such: the API
+exists for "programmatic trading", and the rules target abuse, manipulation and excessive
+request volume.
+
+### Reading
+
+**A deterministic pre-send check (no AI anywhere in its path) of an order the owner
+approved: plausibly within the terms, moderate confidence.** The company uses the data
+itself, through its own staff, for its own order; nothing is shown outside the company; an
+accept-or-reject check creates no "fair value prices" or "valuations" (§3.3); and §3.5's
+verbs (develop, train, fine-tune, validate, benchmark, improve) are about building
+systems, not running a plain check.
+
+What could break that reading even without AI:
+
+1. **Display (§3.2):** no Coinbase price on any public page. Already the rule.
+2. **Internal valuations (§3.3)**, barred "whether for internal use or otherwise":
+   valuing holdings or the portfolio at Coinbase prices is the riskiest everyday use. Ask.
+3. **Backtesting** a strategy on Coinbase history may be "validate, benchmark … any …
+   algorithm … or other automated system … whether generative or non-generative" (§3.5).
+4. **Storage** (Developer Platform terms §9): do not "collect, cache, aggregate, or store"
+   API data beyond the allowed purposes. Keep only what the audit log needs (the price
+   seen at the check), and build no price history from it.
+
+**If AI is involved:**
+
+- The analyst or any model seeing Coinbase prices, order books or candles is very likely
+  "for any other purpose related to the … operation of artificial intelligence
+  technologies": written consent needed, whoever approves the order.
+- **Scoring the AI's picks with Coinbase prices or fills (the outcome ledger)** is probably
+  "validate, benchmark, or otherwise improve any artificial intelligence … model". The
+  ledger must not use Coinbase data for crypto unless Coinbase consents.
+- The most defensible design: the AI proposes from licensed data (section 2.4, via
+  `analysis_coins`); only deterministic risk code checks against Coinbase prices at send
+  time, and the AI never sees them. Even that is not clearly safe, because §3.5's tail is
+  very broad. Coinbase's own "Coinbase for Agents" product (AI agents that "check prices"
+  and trade) suggests it does not object to AI-assisted trading in principle, but it is
+  not consent for our system.
+
+**Design consequences.** Keep Coinbase prices out of everything AI-facing: the analyst,
+the prompt, the evidence pack and the outcome ledger. The pre-send check reads Coinbase's
+price only in the broker adapter (C11), compares and accepts or rejects, and logs only the
+price it saw. Ask the questions below before C11 starts.
+
+### UK companies
+
+The UK User Agreement is with CB Payments Ltd (England and Wales, company 09708629) and
+covers non-individual customers; Advanced Trading is offered to "eligible users".
+Coinbase Business says it "is currently available in the US and Singapore" (possibly a US
+view of the page). **Unclear** whether a UK-incorporated company can get Advanced Trade
+API access, and with which entity.
+
+### Ask Coinbase in writing (marketdata@coinbase.com and institutional sales)
+
+1. Do the Market Data Terms apply to the authenticated Advanced Trade API (product, ticker, best_bid_ask, product_book) and its public `/api/v3/brokerage/market/*` endpoints, or only the Developer Platform terms and the Trading Rules?
+2. Can a UK-incorporated company open an account with Advanced Trade API access; which entity and which agreement?
+3. Does "you or your entity's personal or research purposes" cover a company using prices for its own trading on Coinbase, checked before sending?
+4. Does an accept-or-reject pre-send check, or marking our own Coinbase holdings to market, create "generic or fair value prices" or "valuations" under §3.3?
+5. Under §3.5: is a deterministic, non-AI pre-trade check allowed; is backtesting a deterministic strategy on Coinbase candles?
+6. If an AI suggests trades from non-Coinbase data, and Coinbase data is used only by deterministic risk code the AI never sees, is that "related to the … operation of artificial intelligence technologies"? If so, what consent is available, on what terms and fee?
+7. May our own fills and order history be used to measure an AI's suggestions; are they "Market Data"?
+8. How long may we keep the price seen at each check in an internal audit log?
+9. Is Coinbase for Agents, or an equivalent consent, available to UK business accounts?
+10. Which law and forum apply to a UK company: California (Market Data and Developer Platform terms) or the UK agreement's?
+
+**Owner's decisions, 9 Dec 2026 (crypto data).** No Coinbase market data goes to the
+analyst, the screen or the server; C1 to C3 do not run on Coinbase data. The local
+`--crypto` pages stay view only. C1 to C3 are built provider-independent: every price
+source declares what its licence allows (`DataUse` in `data/crypto.py`), Coinbase's
+importer is marked "view only, not for analysis", and the screen and analyst read only
+through `analysis_coins`, which refuses a view-only source (PR #81). Candidate licensed
+sources are compared in docs/data-provider-comparison.md. Any part touching the store,
+proposer, risk gate or markets table is guarded and waits for the independent check.
+
+## 12. Sources
 
 All read 8 December 2026.
 
