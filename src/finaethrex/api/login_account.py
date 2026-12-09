@@ -9,7 +9,8 @@ variables, written by ``python -m finaethrex.api.enrol``:
   the password itself.
 * ``FINAETHREX_DASHBOARD_TOTP_SECRET``: the authenticator key, base32.
 
-All three or none. With an account set, only it logs in. A code is accepted from one
+All three or none. With an account set, only it logs in. For several accounts, use an
+accounts file instead (:mod:`finaethrex.api.accounts`). A code is accepted from one
 step either side of now (clock drift) and never twice. Nothing here logs or echoes a
 setting's value.
 """
@@ -145,6 +146,9 @@ class Account:
         self._secret = secret
         self._last_step: int | None = None  # the step of the last code that logged in
 
+    def same_credentials(self, password_hash: str, secret: str) -> bool:
+        return self._hash == password_hash and self._secret == secret
+
     def _code_step(self, code: str | None, now: datetime) -> int | None:
         if not isinstance(code, str):
             return None
@@ -202,3 +206,17 @@ def account_from_env(environ: Mapping[str, str]) -> Account | None:
             f"{TOTP_ENV} must be a base32 key of at least {MIN_SECRET_BYTES * 8} bits"
         )
     return Account(values[USER_ENV], values[PASSWORD_ENV], values[TOTP_ENV])
+
+
+class SingleAccount:
+    """The one account the environment sets, seen the way the dashboard sees an accounts
+    file (:class:`finaethrex.api.accounts.AccountBook`)."""
+
+    def __init__(self, account: Account) -> None:
+        self._account = account
+
+    def find(self, user: object) -> Account | None:
+        return self._account if isinstance(user, str) and user == self._account.user else None
+
+    def current(self, account: Account) -> bool:
+        return account is self._account
