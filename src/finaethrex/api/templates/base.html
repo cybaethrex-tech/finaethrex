@@ -96,7 +96,7 @@
       {% endif %}
       {% block content %}{% endblock %}
     </main>
-    <footer class="footer">Paper trading research tool. Past results do not predict future results. Not financial advice. Prices are delayed sample data for demonstration only.</footer>
+    <footer class="footer">Paper trading research tool. Past results do not predict future results. Not financial advice.{% if not mode.live %} Prices are delayed sample data for demonstration only.{% endif %}</footer>
   </div>
 </div>
 </body>
