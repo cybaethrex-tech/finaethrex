@@ -112,6 +112,8 @@ def coin_view(section: CryptoSection, pair: str, now: datetime, chart: bool = Fa
         return CoinView(pair, base, view_only, None, "unreadable", text)
     if coin is None:
         return CoinView(pair, base, view_only, None, "none", f"No data yet: run {FETCH_COMMAND}.")
+    # Figures a view-only source fetched stay view only, whatever the config says now.
+    view_only = view_only or coin.use is not DataUse.ANALYSIS
     if coin.snapshot is None or coin.fetched_at is None:
         text = (
             f"No price yet: every fetch so far failed. Last attempt "

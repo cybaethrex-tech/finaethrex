@@ -138,6 +138,12 @@ def trading(section: CryptoSection | None, limits: RiskLimits, now: datetime) ->
     config = section.config if section is not None else None
     screen = config.screen_pairs if config is not None else ()
     view_only = config.view_only if config is not None else ()
+    if config is not None and prices.coins:
+        # The page agrees with the gate: a pair shown view only (say its figures came from
+        # a view-only source) is not screened.
+        shown = {c.pair for c in prices.coins if c.view_only}
+        screen = tuple(p for p in screen if p not in shown)
+        view_only = tuple(p for p in config.pairs if p not in screen)
     screened = ", ".join(screen) if screen else "no pair"
     screen_summary = f"Not built. Would rank {screened} once a week" + (
         f"; {', '.join(view_only)} {'is' if len(view_only) == 1 else 'are'} view only "

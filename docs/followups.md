@@ -374,3 +374,10 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - "Sample data" also names the invented `sample_data/` set; the imported prices are real but delayed. Confirm the wording.
 - Tests: assert `login(client).status_code == 303` before reading the live-mode home page, and assert status 200 for each footer path (an error page also carries the footer).
 
+
+## From the reviews of PR #81 (crypto sources say what their licence allows)
+
+- `analysis_coins` accepts an analysis-marked file written by a different source than the one now configured, until it goes stale. Also leave a pair out when `coin.source` is not the configured source's name.
+- The Trading page's "AI analyst" step still names Coinbase's terms when the configured source is licensed for analysis. Base it on `section.for_analysis` and `config.source`, as the screen step is.
+- `api/crypto.py`: the comment about the future-time slack was left above `CryptoSection` when `FUTURE_SLACK` moved to `data/crypto.py`. Move or delete it.
+- The dashboard builds the configured source (`source_marking`) to read its marking. A paid source's factory may read keys or call out. Read the marking from the class or a registry entry, or require side-effect-free factories.

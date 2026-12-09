@@ -262,8 +262,19 @@ def test_allow_options_is_listed_and_crypto_limits_have_units(store, tmp_path, f
     assert all(unit for _key, _label, unit in CRYPTO_LIMITS)
 
 
-def test_two_view_only_pairs_are_view_only(tmp_path, folder):
+def licensed_folder(tmp_path):
+    from tests.data.test_crypto_use import LicensedFixtureSource
+
+    out = tmp_path / "licensed" / "crypto"
+    for pair in ("BTC-GBP", "ETH-GBP"):
+        refresh(LicensedFixtureSource(), out, pair, NOW)
+    return out
+
+
+def test_two_view_only_pairs_are_view_only(tmp_path):
     from tests.data.test_crypto_use import SOURCES_WITH_LICENSED
+
+    folder = licensed_folder(tmp_path)
 
     config = tmp_path / "three.toml"
     config.write_text(
@@ -272,7 +283,7 @@ def test_two_view_only_pairs_are_view_only(tmp_path, folder):
     )
     view = trading(CryptoSection.load(config, folder, SOURCES_WITH_LICENSED), LIMITS, NOW)
     screen = next(s for s in view.steps if s.name == "Weekly screen")
-    assert "ETH-GBP, SOL-GBP are view only and never screened" in screen.summary
+    assert "Would rank BTC-GBP once a week; ETH-GBP, SOL-GBP are view only" in screen.summary
 
 
 def test_a_view_only_source_makes_every_pair_view_only(tmp_path, folder):
@@ -285,8 +296,10 @@ def test_a_view_only_source_makes_every_pair_view_only(tmp_path, folder):
     assert all(c.view_only for c in view.prices.coins)
 
 
-def test_a_source_licensed_for_analysis_would_rank_its_screen_pairs(tmp_path, folder):
+def test_a_source_licensed_for_analysis_would_rank_its_screen_pairs(tmp_path):
     from tests.data.test_crypto_use import LicensedFixtureSource
+
+    folder = licensed_folder(tmp_path)
 
     config = tmp_path / "licensed.toml"
     config.write_text(
@@ -298,3 +311,24 @@ def test_a_source_licensed_for_analysis_would_rank_its_screen_pairs(tmp_path, fo
     screen = next(s for s in view.steps if s.name == "Weekly screen")
     assert "Would rank BTC-GBP, ETH-GBP once a week; SOL-GBP is view only" in screen.summary
     assert [c.view_only for c in view.prices.coins] == [False, False, True]
+
+
+def test_a_file_a_view_only_source_left_stays_view_only_on_the_page(tmp_path):
+    """After switching to a licensed source, a pair whose figures Coinbase fetched is
+    still view only: the page agrees with the gate (analysis_coins leaves it out)."""
+    from tests.data.test_crypto_use import SOURCES_WITH_LICENSED, LicensedFixtureSource
+
+    out = tmp_path / "market_data" / "crypto"
+    refresh(source(), out, "BTC-GBP", NOW)  # Coinbase: view only
+    refresh(LicensedFixtureSource(), out, "ETH-GBP", NOW)
+    config = tmp_path / "licensed.toml"
+    config.write_text(
+        'source = "licensed"\nstale_after_hours = 36\npairs = ["BTC-GBP", "ETH-GBP", '
+        '"SOL-GBP"]\nview_only = ["SOL-GBP"]\n'
+    )
+    view = trading(CryptoSection.load(config, out, SOURCES_WITH_LICENSED), LIMITS, NOW)
+    assert [c.view_only for c in view.prices.coins] == [True, False, True]
+    assert view.screen_pairs == ("ETH-GBP",)
+    assert view.view_only == ("BTC-GBP", "SOL-GBP")
+    screen = next(s for s in view.steps if s.name == "Weekly screen")
+    assert "Would rank ETH-GBP once a week; BTC-GBP, SOL-GBP are view only" in screen.summary
