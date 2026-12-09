@@ -311,8 +311,9 @@ def _locked(path: Path) -> Iterator[None]:
 
 def _update(path: Path, change: Callable[[list[Entry]], tuple[list[Entry], str]]) -> str:
     """Read the file afresh under the lock, apply one change, write it back: a change
-    another command made meanwhile (say while add waited for a QR scan) is kept. Raises
-    _Refused with the reason when the change does not apply."""
+    another command made meanwhile to another account (say while add waited for a QR
+    scan) is kept; ``change`` refuses one made to its own account. Raises _Refused with
+    the reason when the change does not apply."""
     with _locked(path):
         entries = read_entries(path) if Path(path).exists() else []
         new, message = change(entries)

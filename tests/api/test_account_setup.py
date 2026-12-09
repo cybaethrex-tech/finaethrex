@@ -307,6 +307,7 @@ def test_every_route_but_setup_is_closed_to_a_setup_session(store, invited, tmp_
                     assert response.headers["location"] == "/setup", (method, path)
                 else:
                     assert response.status_code == 403, (method, path, response.status_code)
+                    assert "finish setting up" in response.text, (method, path)  # the guard's
         assert walked >= 20 * len(METHODS)
         # Still the same setup session afterwards: nothing above changed it.
         assert setup_page(c)[2] == token
@@ -314,11 +315,34 @@ def test_every_route_but_setup_is_closed_to_a_setup_session(store, invited, tmp_
     assert rows(invited)["dora"]["state"] == "pending"
 
 
-def test_the_exempt_paths_are_the_only_ones(store, invited):
-    """The guard's own list matches the owner's: widening it fails here."""
+# The methods each exempt path has: a new method on one of them fails here.
+EXEMPT_METHODS = {"/setup": {"GET", "POST"}, "/logout": {"POST"}, "/favicon.ico": {"GET"}}
+# What answers a request before the routes, outermost first: the host check, the guard,
+# then the listings retry. One that answered a path itself (a /healthz, say) would never
+# be in the route table.
+MIDDLEWARE = ["TrustedHostMiddleware", "guard", "retry_listings"]
+
+
+def test_the_exempt_paths_are_the_only_ones(store, invited, tmp_path):
+    """The guard's own list matches the owner's: widening it fails here, as does a new
+    method on an exempt path or a middleware that could answer outside the guard."""
+    from starlette.routing import Route
+
     from finaethrex.api.account_setup import SETUP_PATHS
+    from tests.api.test_crypto_pages import section
 
     assert set(SETUP_PATHS) == EXEMPT
+    app = client_for(store, invited, crypto=section(tmp_path, None)).app
+    methods: dict[str, set[str]] = {}
+    for route in app.routes:
+        if isinstance(route, Route) and route.path in EXEMPT:
+            methods.setdefault(route.path, set()).update(route.methods or ())
+    assert methods == EXEMPT_METHODS
+    names = [
+        m.kwargs["dispatch"].__name__ if "dispatch" in m.kwargs else m.cls.__name__
+        for m in app.user_middleware
+    ]
+    assert names == MIDDLEWARE
     with client_for(store, invited) as c:
         sign_in(c, "dora", TEMP)
         assert c.get("/static/app.css").status_code == 200
@@ -666,3 +690,36 @@ def test_add_never_overwrites_a_setup_finished_while_it_waited(store, invited):
     assert status == 2 and "changed meanwhile" in "\n".join(out)
     row = rows(invited)["dora"]
     assert row["state"] == "awaiting" and row["totp_secret"] == KEY  # the person's setup kept
+
+
+@pytest.mark.parametrize("meanwhile", ["created", "disabled"])
+def test_add_refuses_an_account_created_or_changed_while_it_waited(invited, meanwhile):
+    from finaethrex.api.accounts import main as accounts_main
+    from tests.api.test_accounts import SECRETS
+
+    user = "zed" if meanwhile == "created" else "bob"
+
+    def read(prompt):
+        if prompt.startswith("Type"):
+            return user
+        # The owner is scanning the QR code: another command changes the entry now.
+        if meanwhile == "created":
+            assert cli(invited, "add", "--user", "zed", secret=SECRETS["carol"])[0] == 0
+        else:
+            assert cli(invited, "disable", "--user", "bob")[0] == 0
+        return code("carol")
+
+    before_other = rows(invited).get("alice")
+    out: list[str] = []
+    status = accounts_main(
+        ["--file", str(invited), "add", "--user", user],
+        getpass=lambda prompt: PASSWORD,
+        read=read,
+        now=lambda: NOW,
+        make_secret=lambda: SECRETS["carol"],
+        out=out.append,
+    )
+    assert status == 2 and "changed meanwhile" in "\n".join(out)
+    assert rows(invited)["alice"] == before_other
+    if meanwhile == "disabled":
+        assert rows(invited)["bob"]["enabled"] is False  # the disable stands
