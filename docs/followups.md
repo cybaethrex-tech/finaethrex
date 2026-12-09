@@ -377,7 +377,9 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 
 ## From the reviews of PR #81 (crypto sources say what their licence allows)
 
-- `analysis_coins` accepts an analysis-marked file written by a different source than the one now configured, until it goes stale. Also leave a pair out when `coin.source` is not the configured source's name.
 - The Trading page's "AI analyst" step still names Coinbase's terms when the configured source is licensed for analysis. Base it on `section.for_analysis` and `config.source`, as the screen step is.
 - `api/crypto.py`: the comment about the future-time slack was left above `CryptoSection` when `FUTURE_SLACK` moved to `data/crypto.py`. Move or delete it.
 - The dashboard builds the configured source (`source_marking`) to read its marking. A paid source's factory may read keys or call out. Read the marking from the class or a registry entry, or require side-effect-free factories.
+- A source whose factory fails to start (say a missing key in the dashboard's environment) is shown as "view only, not for analysis" with nothing in the log. Keep `source_marking`'s note on `CryptoSection`, log the exception, and show the note.
+- The Trading page calls a pair whose file holds another source's figures "view only and never screened", though the next good fetch makes it screenable. Word those as "left out until fetched again from <source>".
+- `tests/api/test_crypto_pages.py` (about line 73): with Coinbase view only every coin carries the badge, so `"View only" in text` no longer checks the config's `view_only`. Assert the badge per pair, with a licensed source.

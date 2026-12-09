@@ -427,16 +427,24 @@ def source_note(source: Any) -> str:
     return "it does not say its licence allows analysis, so it counts as view only"
 
 
-def source_marking(sources: Mapping[str, Callable[[], Any]], name: str) -> tuple[DataUse, str]:
-    """The marking of the named source, read from the source its factory builds, as the
-    fetcher builds it (a factory such as a lambda carries no marking of its own)."""
+def source_marking(
+    sources: Mapping[str, Callable[[], Any]], name: str
+) -> tuple[DataUse, str, str | None]:
+    """The named source's marking, why, and the name it writes into its files, read from
+    the source its factory builds, as the fetcher builds it (a factory such as a lambda
+    carries no marking of its own)."""
     try:
         built = sources[name]()
     except Exception as exc:
-        return DataUse.VIEW_ONLY, (
-            f"it could not start ({type(exc).__name__}), so it counts as view only"
+        return (
+            DataUse.VIEW_ONLY,
+            f"it could not start ({type(exc).__name__}), so it counts as view only",
+            None,
         )
-    return source_use(built), source_note(built)
+    written_as = getattr(built, "name", None)
+    if not isinstance(written_as, str):
+        written_as = None
+    return source_use(built), source_note(built), written_as
 
 
 @dataclass(frozen=True)
@@ -457,7 +465,7 @@ def analysis_coins(
     reason: no figures, fetched by a view-only source (so switching the config does not
     let old view-only files through), the last fetch failed, or stale by the config's
     ``stale_after_hours``."""
-    use, note = source_marking(sources, config.source)
+    use, note, written_as = source_marking(sources, config.source)
     if use is not DataUse.ANALYSIS:
         raise NotForAnalysis(
             f"the configured crypto source ({config.source}) is not for analysis: {note}"
@@ -470,7 +478,7 @@ def analysis_coins(
         except CryptoFileError as exc:
             left_out[pair] = f"its file could not be read: {exc}"
             continue
-        reason = _unusable(coin, config, now)
+        reason = _unusable(coin, config, now, written_as)
         if reason is None:
             coins[pair] = coin  # type: ignore[assignment]
         else:
@@ -478,13 +486,21 @@ def analysis_coins(
     return AnalysisCoins(coins, left_out)
 
 
-def _unusable(coin: CoinData | None, config: CryptoConfig, now: datetime) -> str | None:
+def _unusable(
+    coin: CoinData | None, config: CryptoConfig, now: datetime, written_as: str | None
+) -> str | None:
     if coin is None or coin.snapshot is None or coin.fetched_at is None:
         return "no figures yet"
     if coin.use is not DataUse.ANALYSIS:
         return (
             f"its figures were fetched from {coin.source}, which is view only, not for "
             "analysis: fetch them again from the configured source"
+        )
+    if coin.source != written_as:
+        # Only the configured source's marking is current: another's licence may have lapsed.
+        return (
+            f"its figures were fetched from {coin.source}, not the configured source "
+            f"({config.source}): fetch them again from it"
         )
     if coin.last_error is not None:
         return f"the last fetch failed: {coin.last_error}"

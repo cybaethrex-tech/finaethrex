@@ -59,7 +59,7 @@ class CryptoSection:
         """Display only: a bad config costs the section, never the dashboard."""
         try:
             config = load_crypto_config(path, sources)
-            use, _note = source_marking(sources, config.source)
+            use, _note, _name = source_marking(sources, config.source)
             return cls(folder, config, None, use)
         except CryptoConfigError as exc:
             logger.warning("crypto section: %s", exc)

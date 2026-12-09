@@ -213,3 +213,19 @@ def test_the_fetcher_prints_the_marking_the_gate_uses(tmp_path, capsys):
         now=lambda: NOW,
     )
     assert "marked analysis" in capsys.readouterr().out
+
+
+def test_figures_another_source_wrote_are_left_out(tmp_path):
+    """A file marked for analysis by source A is not used once the config names source B:
+    A's licence may have lapsed, and only the configured source's marking is current."""
+
+    class OtherLicensed(LicensedFixtureSource):
+        name = "Another licensed provider"
+
+    folder = tmp_path / "crypto"
+    refresh(OtherLicensed(), folder, "BTC-GBP", NOW)
+    cfg = load_crypto_config(config(tmp_path, "licensed"), SOURCES_WITH_LICENSED)
+    got = gate(folder, cfg, SOURCES_WITH_LICENSED)
+    assert got.coins == {}
+    assert "Another licensed provider" in got.left_out["BTC-GBP"]
+    assert "not the configured source" in got.left_out["BTC-GBP"]
