@@ -411,3 +411,10 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - The dashboard starts from an accounts file whose accounts are all disabled. Refuse it at load.
 - The README example writes `accounts.json` into the current directory (often the checkout), and `.gitignore` does not cover it. Point it outside the repo, or ignore `accounts.json` and `.accounts.lock`.
 - Pre-existing: every sign-in runs scrypt on the event loop while holding the lock; the decoy adds more. Run the check in a worker thread.
+- A re-enrolled or re-enabled account keeps its per-account lock (keyed by username) for up to 15 minutes. Clear the lock and count when the book hands out a new account object.
+- docs/deploy-demo.md says other accounts are unaffected by one user's wrong sign-ins, but people sharing an address still share the 5-minute per-visitor lock. Reword.
+- docs/deploy-demo.md's `A="sudo -u …"` then `$A add …` recipe does not word-split in zsh. Use a shell function or write each command out.
+- A permission error reading the accounts file is reported as "is not an accounts file". Report "cannot be read: <reason>".
+- With an environment account, per-account failures are counted but never used. Skip the counting.
+- `write_entries` does not fsync the folder after the rename, so a change can be lost on power loss. Sync the folder.
+- `finaethrex-accounts` crashes under `python -OO` (`__doc__` is None). Use a literal description.
