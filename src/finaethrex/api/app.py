@@ -495,6 +495,11 @@ def create_app(
         with lock:
             session = deps.sessions.login(form, visitor(request))
             refusal = deps.sessions.last_refusal
+            result, user = deps.sessions.last_result, deps.sessions.last_user
+        try:  # the decision log's sign-in record (0014): who signed in, and when
+            deps.store.add_sign_in(deps.clock.now(), user, result)
+        except Exception as exc:  # noqa: BLE001 - a lost record must not lock everyone out
+            logger.error("sign-in could not be recorded: %s", type(exc).__name__)
         if session is None:
             return redirect("/login", result=f"login_{refusal}")
         response = redirect("/")

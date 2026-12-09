@@ -381,7 +381,13 @@ $A delete --user alice   # asks for the name again
 again (a lost phone); its old sessions end. Five wrong sign-ins for one username in five
 minutes lock that account for 15 minutes; other accounts are unaffected. Every sign-in
 and refusal is logged with the username (never a password, code or key; an unknown
-username is logged as such): `journalctl -u finaethrex | grep sign-in`. With
+username is logged as such): `journalctl -u finaethrex | grep sign-in`. The same goes
+into the decision log, the database's append-only `sign_ins` table (time, username when
+it names an account, result); the latest 20:
+
+```bash
+sudo -u finaethrex /opt/finaethrex/app/.venv/bin/python -c "import sqlite3; c = sqlite3.connect('file:/opt/finaethrex/data/finaethrex.db?mode=ro', uri=True); [print(*r) for r in c.execute('SELECT at, username, result FROM sign_ins ORDER BY id DESC LIMIT 20')]"
+``` With
 `--read-only`, every account can view and none can approve, reject or exit anything.
 
 No `ANTHROPIC_API_KEY`, and no `LIVE_TRADING_ENABLED`, on this server.

@@ -10,6 +10,7 @@ Timestamps are always passed in by the caller: the store never reads the clock.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
@@ -67,8 +68,13 @@ from finaethrex.store.models import (
     RunFailure,
     RunStatus,
     ScreenRun,
+    SignIn,
+    SignInResult,
     Trace,
 )
+
+# A dashboard account's username, as the login module accepts it (0014 checks it too).
+_USERNAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 
 # What a holding issue (holding_market_issues) is about: its market (0012) or its
 # currency, when the data source prices it in another (0013).
@@ -1448,6 +1454,34 @@ class Store:
             (_int(run_id, "run_id"), kind),
         )
         return {r["symbol"]: r["detail"] for r in rows}
+
+    def add_sign_in(self, at: datetime, username: str | None, result: SignInResult | str) -> int:
+        """Record one sign-in attempt (0014). ``username`` only when it names an account:
+        never pass what was typed for an unknown one."""
+        if username is not None and (
+            not isinstance(username, str) or not _USERNAME_RE.fullmatch(username)
+        ):
+            raise StoreError("sign_ins: not a valid username")
+        try:
+            result = SignInResult(result)
+        except ValueError:
+            raise StoreError(f"sign_ins: unknown result {result!r}") from None
+        return self._insert(
+            "sign_ins",
+            {"at": self._encode(encode_ts, at, "at"), "username": username, "result": result},
+        )
+
+    def sign_ins(self, limit: int = 100) -> tuple[SignIn, ...]:
+        """The latest sign-in attempts, newest first."""
+        rows = _rows(
+            self.conn,
+            "SELECT * FROM sign_ins ORDER BY at DESC, id DESC LIMIT ?",
+            (_int(limit, "limit"),),
+        )
+        return tuple(
+            SignIn(r["id"], decode_ts(r["at"]), r["username"], SignInResult(r["result"]))
+            for r in rows
+        )
 
     def get_market_corrections(self, symbol: str) -> tuple[MarketCorrection, ...]:
         """A symbol's corrections, in the order they were entered."""
