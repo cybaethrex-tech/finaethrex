@@ -332,3 +332,17 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `.pipe-step.is-not-reached .pipe-name` in app.css changes nothing (the parent rule already mutes it); drop it.
 - `crypto_allowed_pairs`' "pairs" unit is never shown and an empty list renders blank; show "None".
 - The trading-mode test imports `seeded_store` inside the function and wraps its connection in a second Store; move the import up and use a fixture.
+- From the reviews of PR #74 (ledger card): `LedgerSetup.environ` holds the whole process environment, API keys included, in a field the dataclass repr prints. Nothing prints it today, but CLAUDE.md forbids keys in logs: store only `FINAETHREX_PUBLISHER`, or mark the field `repr=False` (`ledger/build.py`, `api/main.py`).
+
+## From the reviews of PR #74 (outcome ledger card, L3a)
+
+- A spread whose half plus stamp duty (and conversion) has more than 15 significant digits passes the load check but makes every card of that market say "Not simulated"; check the real per-market sums at load (`ledger/costs.py`).
+- Stamp duty is added to every London buy, including ETFs, AIM shares and non-UK companies (often the dollar lines), which HMRC does not charge; limit it, or say in the cost notes that it is assumed on every London buy (`ledger/costs.py`).
+- A London line in dollars measures SOFR on the London calendar, so a window edge on a US holiday shows "no level" instead of the cash figure; use the benchmark's own calendar (`ledger/build.py` `benchmark_lines`).
+- The symbol page reloads the benchmarks directory and the market's whole universe once per proposal under the dashboard's lock; load them once per request (`ledger/build.py` `symbol_outcomes`).
+- Proposals from before migration 0011 have market None and say "no trading calendar for market None"; treat None as LSE or say they predate market tracking.
+- The proposal page calls `data_source()` twice (rec card, then ledger), so the two cards can use different snapshots; call it once and pass it in (`api/app.py`).
+- The converted row is always labelled "In pounds" and formatted as GBP, though it uses `limits.base_currency`; pass the base currency to the template.
+- `rules_hash` does not cover the `[costs]` table, so results made under different cost settings look alike by hash; hash the costs too before results are stored (`ledger/config.py`).
+- The card shows on approved and sent entries too, under a heading that suggests the order was never placed; reword or hide it once an order exists (`templates/proposal.html`).
+- `today` is the London date for US proposals too, so a partial US bar written in the London evening could count as a finished session; cut each market at its own last finished session (`api/app.py` `if_placed`).
