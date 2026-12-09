@@ -22,6 +22,7 @@ from finaethrex.data.benchmarks import (
     cash_for,
     index_for,
     load_benchmarks,
+    notice_text,
     series,
 )
 from finaethrex.data.fx import FxRate, RateRow, mark_rate
@@ -178,14 +179,15 @@ def benchmark_lines(
                 max_age=setup.max_rate_age_weekdays,
                 environ=setup.environ,
             )
+            notice = notice_text(s, setup.environ)  # stored notices may name {publisher}
         except DataError as exc:
             lines.append(BenchmarkLine(role, b.name, None, str(exc)))
             continue
         window = benchmark_window(s.points(_point, around=start), calendar, result)
         if isinstance(window, Unavailable):
-            lines.append(BenchmarkLine(role, b.name, None, window.reason, s.notice, s.stale))
+            lines.append(BenchmarkLine(role, b.name, None, window.reason, notice, s.stale))
         else:
-            lines.append(BenchmarkLine(role, b.name, window, None, s.notice, s.stale))
+            lines.append(BenchmarkLine(role, b.name, window, None, notice, s.stale))
     return tuple(lines)
 
 
