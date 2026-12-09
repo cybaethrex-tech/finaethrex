@@ -92,13 +92,22 @@ def test_the_ledger_is_set_up_from_the_committed_config(tmp_path):
     config = Path(__file__).resolve().parents[2] / "config"
     limits = load_limits(config / "risk_limits.toml")
     calendars = {"LSE": TradingCalendar([]), "US": TradingCalendar([])}
-    env = {"FINAETHREX_PUBLISHER": "Example Operator Ltd"}
+    env = {"FINAETHREX_PUBLISHER": " Example Operator Ltd ", "SECRET_API_KEY": "sk-not-kept"}
     setup = ledger_setup(config, limits, calendars, tmp_path, env)
     assert setup.rules.entry_window_sessions == 5
     assert setup.costs.uk_stamp_duty_pct == Decimal("0.5")
     assert setup.fx_conversion_cost_pct == limits.fx_conversion_cost_pct
     assert setup.benchmarks_dir == tmp_path / "benchmarks"
-    assert setup.environ == env
+    # Only the named value it needs, never the whole environment (CLAUDE.md: no keys in
+    # logs, and a dataclass repr prints every field).
+    assert setup.publisher == "Example Operator Ltd"
+    assert not hasattr(setup, "environ")
+    assert "sk-not-kept" not in repr(setup) and "SECRET_API_KEY" not in repr(setup)
+    assert ledger_setup(config, limits, calendars, tmp_path, {}).publisher is None
+    assert (
+        ledger_setup(config, limits, calendars, tmp_path, {"FINAETHREX_PUBLISHER": " "}).publisher
+        is None
+    )
     assert ledger_setup(config, limits, None, tmp_path, env) is None
     assert ledger_setup(config, limits, calendars, None, env) is None
     assert ledger_setup(tmp_path, limits, calendars, tmp_path, env) is None  # no ledger.toml

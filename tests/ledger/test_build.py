@@ -129,7 +129,7 @@ def setup(data, environ=None, costs=STAMP_ONLY) -> LedgerSetup:
         fx_conversion_cost_pct=Decimal("0.25"),
         max_rate_age_weekdays=3,
         benchmarks_dir=data.root / "benchmarks",
-        environ=environ or {},
+        publisher=(environ or {}).get("FINAETHREX_PUBLISHER"),
     )
 
 
