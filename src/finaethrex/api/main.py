@@ -79,6 +79,15 @@ def build(
                 f"(remove the {USER_ENV}, {PASSWORD_ENV} and {TOTP_ENV} lines)"
             )
         login_account = AccountBook.load(Path(accounts_file))
+        folder = Path(accounts_file).parent
+        if not os.access(folder, os.W_OK | os.X_OK):
+            # Signing in still works; an invited person's setup cannot be saved.
+            logger.warning(
+                "the service cannot write the accounts folder %s: invited people cannot "
+                "finish setup on the site. Give it write access (the unit's "
+                "ReadWritePaths, and the folder owned by the service user, mode 700).",
+                folder,
+            )
     token = token_from_env(environ)
     if login_account is not None and token is not None:
         logger.warning("%s is ignored: an account is configured", TOKEN_ENV)

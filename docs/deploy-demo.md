@@ -371,21 +371,51 @@ screen):
 ```bash
 A="sudo -u finaethrex /opt/finaethrex/app/.venv/bin/finaethrex-accounts --file /opt/finaethrex/accounts/accounts.json"
 $A add --user alice      # password twice, a QR code to scan, then one code from the app
-$A list                  # names and enabled/disabled only
+$A list                  # names and states (enabled, disabled, pending, awaiting approval)
 $A disable --user alice  # out at the next request; others untouched
 $A enable --user alice
 $A delete --user alice   # asks for the name again
 ```
 
-**Invites (part A of self-setup; the site's setup page comes in part B, so do not
-invite anyone until that is deployed).** `$A invite --user dora --db
-/opt/finaethrex/data/finaethrex.db` makes a *pending* account and prints a temporary
-password once. It is kept only as a scrypt hash, works once, and expires after 48 hours.
-No authenticator key exists yet. `list` shows when each invite expires, and accounts
-*awaiting approval* after their setup; `enable` approves one; `delete` cancels an invite.
-The invite is written to the sign-in record (`invited`). While an invite is open, the
-accounts file is version 2, which releases before this one cannot read: cancel or finish
-every invite before rolling back past it.
+**Invites: for someone not at your screen.** Follow [invites.md](invites.md), step by
+step: invite, what to send, what they do, how to see it waiting, approve, cancel. In
+short:
+- `$A invite --user dora --db /opt/finaethrex/data/finaethrex.db` makes a *pending*
+  account and prints a temporary password once. The password is kept only as a scrypt
+  hash, works once and expires after 48 hours.
+- The person signs in with it, leaving the code box empty. On the site's setup page they
+  choose their own password and authenticator key.
+- The account then *awaits approval* until `$A enable --user dora`. `delete` cancels.
+
+While an invite is open or awaiting approval, the accounts file is version 2, which
+releases before 9 Dec 2026's invites cannot read. See "Going back" in section 9.
+
+**Before the first invite, once.** The site writes the accounts file when someone
+finishes setup, the one write the read-only demo makes. Everything else stays
+read-only. Set it up as follows:
+
+1. The accounts file must be in use (above): `$A list` shows your own account, and
+   `/etc/finaethrex/env` has `FINAETHREX_DASHBOARD_ACCOUNTS` and none of the three
+   single-account lines.
+2. The folder must belong to the service user, mode 700. The file and its lock file
+   `.accounts.lock` must be mode 600, all owned by `finaethrex`. Check:
+
+   ```bash
+   sudo ls -la /opt/finaethrex/accounts    # drwx------ finaethrex finaethrex, -rw------- for each file
+   ```
+
+   If anything is owned by root (a command run without `sudo -u finaethrex`), fix it:
+   `sudo chown -R finaethrex:finaethrex /opt/finaethrex/accounts`, then `sudo chmod 700`
+   on the folder and `sudo chmod 600` on the files in it.
+3. In the unit (section 6), add the folder to `ReadWritePaths`, then
+   `sudo systemctl daemon-reload && sudo systemctl restart finaethrex`.
+4. Check the journal has no warning about it:
+   `journalctl -u finaethrex --since -5min | grep "cannot write the accounts folder"`
+   must print nothing. Also check `/login` answers 200 (section 8).
+
+The service can then write only that folder and `/opt/finaethrex/data`, as before. The
+site's code writes only one change there: a named pending invite becomes awaiting
+approval. It never adds, enables, deletes or changes any other account.
 
 `add` on an existing name gives it a new password and key after you type the name
 again (a lost phone); its old sessions end. Five wrong sign-ins for one username in five
@@ -397,8 +427,9 @@ it names an account, result); the latest 20:
 
 ```bash
 sudo -u finaethrex /opt/finaethrex/app/.venv/bin/python -c "import sqlite3; c = sqlite3.connect('file:/opt/finaethrex/data/finaethrex.db?mode=ro', uri=True); [print(*r) for r in c.execute('SELECT at, username, result FROM sign_ins ORDER BY id DESC LIMIT 20')]"
-``` With
-`--read-only`, every account can view and none can approve, reject or exit anything.
+```
+
+With `--read-only`, every account can view and none can approve, reject or exit anything.
 
 No `ANTHROPIC_API_KEY`, and no `LIVE_TRADING_ENABLED`, on this server.
 
@@ -425,14 +456,16 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/opt/finaethrex/data
+ReadWritePaths=/opt/finaethrex/data /opt/finaethrex/accounts
 
 [Install]
 WantedBy=multi-user.target
 ```
 
 `/opt/finaethrex/app` is a link to the live release (section 3), so the unit does not
-change from one release to the next.
+change from one release to the next. `/opt/finaethrex/accounts` in `ReadWritePaths` is
+for invites: an invited person's setup is saved there (section 5). Without it, signing
+in works, but setup cannot be saved, and the journal says so at start.
 
 **The Crypto section on the demo: `--crypto-public`.** Add it to the `ExecStart` line to
 show the Crypto menu link, `/crypto` with a card for each coin in `config/crypto.toml`,
@@ -517,6 +550,23 @@ backup was put back for this rollback, which that release would migrate again), 
 the switch back fails its check, it leaves the service stopped. If the switch itself
 fails, nothing is stopped. `status` shows the links, the
 releases, the live release's newest migration and the database's, and changes nothing.
+
+**Going back past the invites release (migration 15, 9 Dec 2026).** Two things stop the
+older release, so do them first:
+
+1. **The accounts file.** An older release refuses a version 2 file and does not start.
+   The site went down this way for two minutes on 9 Dec 2026, for a missing file. Run
+   `$A list`. For every `pending` or `awaiting approval` account, run either
+   `$A enable --user NAME` or `$A delete --user NAME`, until `list` shows only
+   `enabled` and `disabled`. The file is then version 1 again: check with
+   `sudo -u finaethrex head -c 20 /opt/finaethrex/accounts/accounts.json`.
+2. **The database.** `rollback` refuses, because the older release does not know
+   migration 15. Put back the backup taken just before the deploy (as above). The
+   sign-in record's rows since then are lost with it. To keep them, first print them
+   with the command in section 5 and save the output.
+
+Then run `rollback`. The extra `ReadWritePaths` entry can stay: it is harmless to the
+older release.
 
 ## 10. Teardown
 

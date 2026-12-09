@@ -431,3 +431,28 @@ def test_a_single_environment_account_cannot_be_locked_by_others(accounts):
     for i in range(10):
         assert sessions.login(form("alice", password="wrong password!"), f"v{i}") is None
     assert sessions.login(form("alice"), "owner").user == "alice"
+
+
+def test_main_warns_when_the_service_cannot_write_the_accounts_folder(
+    monkeypatch, tmp_path, accounts, caplog
+):
+    """Part C: invited people set up on the site, which writes the accounts file. If the
+    service cannot write its folder (the unit's ReadWritePaths, or its owner), the
+    dashboard still starts, but says so at once rather than at the first invite."""
+    accounts.parent.chmod(0o500)
+    try:
+        with caplog.at_level(logging.WARNING):
+            status, started = run_main(monkeypatch, tmp_path, {ACCOUNTS_ENV: str(accounts)})
+    finally:
+        accounts.parent.chmod(0o700)
+    assert status == 0 and started
+    assert "cannot write" in caplog.text and "ReadWritePaths" in caplog.text
+    assert str(accounts.parent) in caplog.text
+
+
+def test_main_says_nothing_when_the_accounts_folder_is_writable(
+    monkeypatch, tmp_path, accounts, caplog
+):
+    with caplog.at_level(logging.WARNING):
+        run_main(monkeypatch, tmp_path, {ACCOUNTS_ENV: str(accounts)})
+    assert "cannot write" not in caplog.text
