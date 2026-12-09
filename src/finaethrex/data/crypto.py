@@ -24,9 +24,9 @@ import re
 import tempfile
 import time
 import tomllib
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from pathlib import Path
@@ -36,6 +36,8 @@ from typing import Any, Protocol
 PAIR_RE = re.compile(r"[A-Z0-9]{2,10}-GBP")
 STALE_HOURS_BOUNDS = (1, 720)
 MAX_ERROR_LEN = 300
+# How far ahead of our clock a fetch or trade time may be before it is not believed.
+FUTURE_SLACK = timedelta(minutes=5)
 
 
 class DataUse(StrEnum):
@@ -186,10 +188,12 @@ class CoinData:
 
 
 class CryptoSource(Protocol):
+    """An exchange or data provider. It should also set ``use`` (a :class:`DataUse`: what
+    its licence allows) and ``use_note`` (why, naming the licence). Both are optional on
+    purpose: a source that does not say is view only (:func:`source_use`)."""
+
     name: str  # where the prices come from, shown beside every price
     listed_on: str  # the exchange the pair trades on
-    use: DataUse  # what its licence allows; a source that does not say is view only
-    use_note: str  # why, in words, naming the licence
 
     def fetch(self, pair: str, now: datetime) -> Snapshot:
         """The pair's figures now. Raises FetchError with the reason."""
@@ -407,34 +411,91 @@ def _when(value: Any) -> datetime:
 
 
 def source_use(source: Any) -> DataUse:
-    """A source's marking; one that does not say, or says something else, is view only."""
+    """A built source's marking; one that does not say, or says something else, is view
+    only."""
     use = getattr(source, "use", None)
     return use if isinstance(use, DataUse) else DataUse.VIEW_ONLY
 
 
+def source_note(source: Any) -> str:
+    """Why a built source has its marking, in words."""
+    note = getattr(source, "use_note", None)
+    if isinstance(note, str) and note:
+        return note
+    if source_use(source) is DataUse.ANALYSIS:
+        return "its licence allows analysis"
+    return "it does not say its licence allows analysis, so it counts as view only"
+
+
+def source_marking(sources: Mapping[str, Callable[[], Any]], name: str) -> tuple[DataUse, str]:
+    """The marking of the named source, read from the source its factory builds, as the
+    fetcher builds it (a factory such as a lambda carries no marking of its own)."""
+    try:
+        built = sources[name]()
+    except Exception as exc:
+        return DataUse.VIEW_ONLY, (
+            f"it could not start ({type(exc).__name__}), so it counts as view only"
+        )
+    return source_use(built), source_note(built)
+
+
+@dataclass(frozen=True)
+class AnalysisCoins:
+    coins: dict[str, CoinData]  # pair -> figures fit to screen and analyse
+    left_out: dict[str, str]  # pair -> why it was left out
+
+
 def analysis_coins(
-    folder: Path, config: CryptoConfig, sources: Mapping[str, Any]
-) -> dict[str, CoinData]:
+    folder: Path,
+    config: CryptoConfig,
+    sources: Mapping[str, Callable[[], Any]],
+    now: datetime,
+) -> AnalysisCoins:
     """The screen pairs' figures, for the screen and the analyst: the only way they read
     crypto prices. Raises :class:`NotForAnalysis` unless the configured source is marked
-    for analysis and every screen pair's file was written by such a source, so switching
-    the config does not let old view-only files through. A pair with no file or no
-    figures yet is left out."""
-    source = sources[config.source]
-    if source_use(source) is not DataUse.ANALYSIS:
-        note = getattr(source, "use_note", "it does not say its licence allows analysis")
+    for analysis. Each screen pair whose figures cannot be used is left out with the
+    reason: no figures, fetched by a view-only source (so switching the config does not
+    let old view-only files through), the last fetch failed, or stale by the config's
+    ``stale_after_hours``."""
+    use, note = source_marking(sources, config.source)
+    if use is not DataUse.ANALYSIS:
         raise NotForAnalysis(
             f"the configured crypto source ({config.source}) is not for analysis: {note}"
         )
-    out = {}
+    coins: dict[str, CoinData] = {}
+    left_out: dict[str, str] = {}
     for pair in config.screen_pairs:
-        coin = read_coin(folder, pair)
-        if coin is None or coin.snapshot is None:
+        try:
+            coin = read_coin(folder, pair)
+        except CryptoFileError as exc:
+            left_out[pair] = f"its file could not be read: {exc}"
             continue
-        if coin.use is not DataUse.ANALYSIS:
-            raise NotForAnalysis(
-                f"{pair}'s figures were fetched from {coin.source}, which is view only, "
-                "not for analysis: fetch them again from the configured source"
-            )
-        out[pair] = coin
-    return out
+        reason = _unusable(coin, config, now)
+        if reason is None:
+            coins[pair] = coin  # type: ignore[assignment]
+        else:
+            left_out[pair] = reason
+    return AnalysisCoins(coins, left_out)
+
+
+def _unusable(coin: CoinData | None, config: CryptoConfig, now: datetime) -> str | None:
+    if coin is None or coin.snapshot is None or coin.fetched_at is None:
+        return "no figures yet"
+    if coin.use is not DataUse.ANALYSIS:
+        return (
+            f"its figures were fetched from {coin.source}, which is view only, not for "
+            "analysis: fetch them again from the configured source"
+        )
+    if coin.last_error is not None:
+        return f"the last fetch failed: {coin.last_error}"
+    fetched, traded = coin.fetched_at, coin.snapshot.price_time
+    if max(fetched, traded) > now + FUTURE_SLACK:
+        return "its fetch or last trade is dated in the future, so its age is unknown"
+    limit = timedelta(hours=config.stale_after_hours)
+    if now - fetched > limit:
+        return f"stale: fetched {fetched.isoformat()}, older than {config.stale_after_hours} hours"
+    if now - traded > limit:
+        return (
+            f"stale: last trade {traded.isoformat()}, older than {config.stale_after_hours} hours"
+        )
+    return None

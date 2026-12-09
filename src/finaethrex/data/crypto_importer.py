@@ -29,6 +29,8 @@ from finaethrex.data.crypto import (
     CryptoSource,
     load_crypto_config,
     refresh,
+    source_note,
+    source_use,
 )
 from finaethrex.data.crypto_coinbase import CoinbaseSource
 
@@ -62,7 +64,7 @@ def main(
         )
         return 1
     folder = args.out / FOLDER
-    print(f"source: {source.name} ({getattr(source, 'use_note', 'view only')})")
+    print(f"source: {source.name}: marked {source_use(source).value} ({source_note(source)})")
     failed = 0
     for pair in config.pairs:
         try:

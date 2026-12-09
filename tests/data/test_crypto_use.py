@@ -8,6 +8,7 @@ All offline, on the saved fixtures (invented values in Coinbase's response shape
 """
 
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from finaethrex.data.crypto import (
     DataUse,
     NotForAnalysis,
     analysis_coins,
+    load_crypto_config,
     read_coin,
     refresh,
 )
@@ -42,6 +44,14 @@ class LicensedFixtureSource:
 
 
 SOURCES_WITH_LICENSED = {**SOURCES, "licensed": LicensedFixtureSource}
+
+
+def config3(tmp_path: Path, source: str) -> Path:
+    path = tmp_path / "crypto3.toml"
+    path.write_text(
+        f'source = "{source}"\npairs = ["BTC-GBP", "ETH-GBP"]\nstale_after_hours = 36\n'
+    )
+    return path
 
 
 def config(tmp_path: Path, source: str) -> Path:
@@ -97,53 +107,109 @@ def test_a_failed_fetch_keeps_the_marking_of_the_figures_it_keeps(tmp_path):
     assert coin.use is DataUse.VIEW_ONLY  # the kept figures are still Coinbase's
 
 
-def test_the_analysis_gate_refuses_a_view_only_source(tmp_path):
-    from finaethrex.data.crypto import load_crypto_config
+def gate(folder, cfg, sources, now=NOW):
+    return analysis_coins(folder, cfg, sources, now)
 
+
+def test_the_analysis_gate_refuses_a_view_only_source(tmp_path):
     folder = tmp_path / "crypto"
     refresh(CoinbaseSource(get=offline(), pause=0, clock=lambda: NOW), folder, "BTC-GBP", NOW)
     cfg = load_crypto_config(config(tmp_path, "coinbase"), SOURCES)
     with pytest.raises(NotForAnalysis, match="view only, not for analysis"):
-        analysis_coins(folder, cfg, SOURCES)
+        gate(folder, cfg, SOURCES)
 
 
-def test_the_analysis_gate_refuses_files_a_view_only_source_left(tmp_path):
-    """Switching the config to a licensed source does not launder old Coinbase files."""
-    from finaethrex.data.crypto import load_crypto_config
-
+def test_a_file_a_view_only_source_left_is_left_out_not_laundered(tmp_path):
+    """Switching to a licensed source does not let old Coinbase files through, and one
+    left behind (say the new source does not list that pair) blocks only its own pair."""
     folder = tmp_path / "crypto"
     refresh(CoinbaseSource(get=offline(), pause=0, clock=lambda: NOW), folder, "BTC-GBP", NOW)
-    cfg = load_crypto_config(config(tmp_path, "licensed"), SOURCES_WITH_LICENSED)
-    with pytest.raises(NotForAnalysis, match="BTC-GBP"):
-        analysis_coins(folder, cfg, SOURCES_WITH_LICENSED)
+    cfg = load_crypto_config(config3(tmp_path, "licensed"), SOURCES_WITH_LICENSED)
+    refresh(LicensedFixtureSource(), folder, "ETH-GBP", NOW)
+    got = gate(folder, cfg, SOURCES_WITH_LICENSED)
+    assert sorted(got.coins) == ["ETH-GBP"]
+    assert "view only, not for analysis" in got.left_out["BTC-GBP"]
 
 
 def test_the_analysis_gate_gives_a_licensed_source_s_screen_pairs(tmp_path):
-    from finaethrex.data.crypto import load_crypto_config
-
     folder = tmp_path / "crypto"
     for pair in ("BTC-GBP", "ETH-GBP"):
         refresh(LicensedFixtureSource(), folder, pair, NOW)
     cfg = load_crypto_config(config(tmp_path, "licensed"), SOURCES_WITH_LICENSED)
-    coins = analysis_coins(folder, cfg, SOURCES_WITH_LICENSED)
-    assert sorted(coins) == ["BTC-GBP"]  # ETH-GBP is view only in the config
-    assert coins["BTC-GBP"].snapshot.candles
+    got = gate(folder, cfg, SOURCES_WITH_LICENSED)
+    assert sorted(got.coins) == ["BTC-GBP"]  # ETH-GBP is view only in the config
+    assert got.coins["BTC-GBP"].snapshot.candles
+    assert got.left_out == {}
+
+
+def test_the_gate_reads_the_marking_from_the_built_source_not_the_factory(tmp_path):
+    """The registry holds factories, as the fetcher uses them: a lambda has no marking of
+    its own, the source it builds does."""
+    folder = tmp_path / "crypto"
+    refresh(LicensedFixtureSource(), folder, "BTC-GBP", NOW)
+    sources = {**SOURCES, "licensed": lambda: LicensedFixtureSource()}
+    cfg = load_crypto_config(config(tmp_path, "licensed"), sources)
+    assert sorted(gate(folder, cfg, sources).coins) == ["BTC-GBP"]
+
+
+def test_stale_or_failed_figures_are_left_out_with_the_reason(tmp_path):
+    folder = tmp_path / "crypto"
+    refresh(LicensedFixtureSource(), folder, "BTC-GBP", NOW)
+    cfg = load_crypto_config(config(tmp_path, "licensed"), SOURCES_WITH_LICENSED)
+    later = gate(folder, cfg, SOURCES_WITH_LICENSED, NOW + timedelta(hours=40))
+    assert later.coins == {} and "older than 36 hours" in later.left_out["BTC-GBP"]
+
+    class Failing(LicensedFixtureSource):
+        def fetch(self, pair, now):
+            raise RuntimeError("down")
+
+    refresh(Failing(), folder, "BTC-GBP", NOW + timedelta(minutes=1))
+    failed = gate(folder, cfg, SOURCES_WITH_LICENSED, NOW + timedelta(minutes=2))
+    assert failed.coins == {} and "the last fetch failed" in failed.left_out["BTC-GBP"]
+
+
+def test_a_pair_with_no_file_is_left_out_with_the_reason(tmp_path):
+    cfg = load_crypto_config(config(tmp_path, "licensed"), SOURCES_WITH_LICENSED)
+    got = gate(tmp_path / "crypto", cfg, SOURCES_WITH_LICENSED)
+    assert got.coins == {} and "no figures yet" in got.left_out["BTC-GBP"]
 
 
 def test_a_source_that_does_not_say_is_view_only(tmp_path):
-    from finaethrex.data.crypto import load_crypto_config
-
     class Silent:
         name = "Unmarked"
         listed_on = "Somewhere"
 
-    cfg = load_crypto_config(config(tmp_path, "silent"), {**SOURCES, "silent": Silent})
+    sources = {**SOURCES, "silent": Silent}
+    cfg = load_crypto_config(config(tmp_path, "silent"), sources)
     with pytest.raises(NotForAnalysis):
-        analysis_coins(tmp_path / "crypto", cfg, {**SOURCES, "silent": Silent})
+        gate(tmp_path / "crypto", cfg, sources)
+
+
+def test_a_source_that_cannot_start_is_view_only(tmp_path):
+    def broken():
+        raise RuntimeError("no key")
+
+    sources = {**SOURCES, "broken": broken}
+    cfg = load_crypto_config(config(tmp_path, "broken"), sources)
+    with pytest.raises(NotForAnalysis, match="could not start"):
+        gate(tmp_path / "crypto", cfg, sources)
 
 
 def test_the_fetcher_says_how_the_source_may_be_used(tmp_path, capsys):
     cfg = config(tmp_path, "coinbase")
     sources = {"coinbase": lambda: CoinbaseSource(get=offline(), pause=0, clock=lambda: NOW)}
     main(["--out", str(tmp_path), "--config", str(cfg)], sources=sources, now=lambda: NOW)
-    assert "view only, not for analysis" in capsys.readouterr().out
+    assert "marked view_only (view only, not for analysis" in capsys.readouterr().out
+
+
+def test_the_fetcher_prints_the_marking_the_gate_uses(tmp_path, capsys):
+    class NoNote(LicensedFixtureSource):
+        use_note = None
+
+    cfg = config(tmp_path, "licensed")
+    main(
+        ["--out", str(tmp_path), "--config", str(cfg)],
+        sources={"licensed": NoNote},
+        now=lambda: NOW,
+    )
+    assert "marked analysis" in capsys.readouterr().out

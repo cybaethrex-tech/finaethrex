@@ -139,6 +139,19 @@ def trading(section: CryptoSection | None, limits: RiskLimits, now: datetime) ->
     screen = config.screen_pairs if config is not None else ()
     view_only = config.view_only if config is not None else ()
     screened = ", ".join(screen) if screen else "no pair"
+    screen_summary = f"Not built. Would rank {screened} once a week" + (
+        f"; {', '.join(view_only)} {'is' if len(view_only) == 1 else 'are'} view only "
+        "and never screened."
+        if view_only
+        else "."
+    )
+    if section is not None and config is not None and not section.for_analysis:
+        # Owner, 9 Dec 2026: a view-only source's figures are never screened.
+        screen, view_only = (), config.pairs
+        screen_summary = (
+            f"Not built. Nothing would be screened: the configured source ({config.source}) "
+            "is view only, not for analysis."
+        )
     account, crypto = limits_shown(limits)
     set_count = sum(1 for c in crypto if c.value != NOT_SET)
     steps = (
@@ -146,13 +159,7 @@ def trading(section: CryptoSection | None, limits: RiskLimits, now: datetime) ->
         Step(
             "Weekly screen",
             "planned",
-            f"Not built. Would rank {screened} once a week"
-            + (
-                f"; {', '.join(view_only)} {'is' if len(view_only) == 1 else 'are'} view only "
-                "and never screened."
-                if view_only
-                else "."
-            ),
+            screen_summary,
         ),
         Step(
             "AI analyst",

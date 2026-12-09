@@ -9,21 +9,25 @@ the page then says how old the figures are and why.
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from finaethrex.api import charts
 from finaethrex.api import format as fmt
 from finaethrex.data.crypto import (
+    FUTURE_SLACK,
     PAIR_RE,
     CoinData,
     CryptoConfig,
     CryptoConfigError,
     CryptoFileError,
+    DataUse,
     load_crypto_config,
     read_coin,
+    source_marking,
 )
 from finaethrex.screener.models import Bar
 
@@ -34,7 +38,6 @@ FETCH_COMMAND = "python -m finaethrex.data.crypto_importer --out market_data"
 # volume relative to the largest day, so it is scaled to whole hundred-millionths.
 VOLUME_SCALE = 10**8
 # A time this far ahead of the clock is wrong, not early: its age cannot be known.
-FUTURE_SLACK = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -42,12 +45,22 @@ class CryptoSection:
     folder: Path | None  # <data dir>/crypto; None without a data directory
     config: CryptoConfig | None
     problem: str | None = None  # why there is no config
+    # The configured source's marking. View only (the default) means no pair is screened.
+    use: DataUse = DataUse.VIEW_ONLY
+
+    @property
+    def for_analysis(self) -> bool:
+        return self.use is DataUse.ANALYSIS
 
     @classmethod
-    def load(cls, path: Path, folder: Path | None, sources: Collection[str]) -> CryptoSection:
+    def load(
+        cls, path: Path, folder: Path | None, sources: Mapping[str, Callable[[], Any]]
+    ) -> CryptoSection:
         """Display only: a bad config costs the section, never the dashboard."""
         try:
-            return cls(folder, load_crypto_config(path, sources))
+            config = load_crypto_config(path, sources)
+            use, _note = source_marking(sources, config.source)
+            return cls(folder, config, None, use)
         except CryptoConfigError as exc:
             logger.warning("crypto section: %s", exc)
             # The page shows the file's name only; the full path stays in the log.
@@ -90,7 +103,8 @@ def ago(delta: timedelta) -> str:
 def coin_view(section: CryptoSection, pair: str, now: datetime, chart: bool = False) -> CoinView:
     config = section.config
     assert config is not None and section.folder is not None
-    base, view_only = pair.split("-")[0], config.is_view_only(pair)
+    base = pair.split("-")[0]
+    view_only = config.is_view_only(pair) or not section.for_analysis
     try:
         coin = read_coin(section.folder, pair)
     except CryptoFileError as exc:
