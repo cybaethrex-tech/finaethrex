@@ -272,17 +272,19 @@ def proposal_outcome(
         )
         bars = data.bars([o.symbol], today)[o.symbol]
         evaluate_to = data_end(data, market, today)
+        # Inside the try: costs the engine refuses give a reason, never an error, so
+        # this display-only card cannot take down the page where orders are approved.
+        costs, notes = trade_costs(
+            setup.costs,
+            market=market,
+            currency=currency,
+            base_currency=setup.base_currency,
+            fx_conversion_cost_pct=setup.fx_conversion_cost_pct,
+        )
     except (ValueError, KeyError) as exc:  # DataError is a ValueError
         return skip(str(exc))
     if evaluate_to is None:
         return skip(f"no {market} prices in the data")
-    costs, notes = trade_costs(
-        setup.costs,
-        market=market,
-        currency=currency,
-        base_currency=setup.base_currency,
-        fx_conversion_cost_pct=setup.fx_conversion_cost_pct,
-    )
     result = simulate(terms, bars, calendar, setup.rules, costs, evaluate_to)
     out = Outcome(currency, o.qty, None, result, terms, evaluate_to, costs, notes)
     if result.entry_date is None or result.return_before_costs is None:

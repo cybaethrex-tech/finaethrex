@@ -220,6 +220,14 @@ def test_an_unfinished_run_is_not_simulated(store, data):
     assert out.result is None and "has not finished" in out.reason
 
 
+def test_costs_the_engine_refuses_skip_the_trade_without_an_error(store, data):
+    """A display-only card must never take down the proposal page, where orders are
+    approved: costs that add up past the engine's limit give a reason, not an error."""
+    too_much = CostSettings(Decimal(9), {"LSE": Decimal(4)})  # 11% on the buy
+    out = proposal_outcome(setup(data, costs=too_much), store, data, acme(store), TODAY)
+    assert out.result is None and "buy_pct" in out.reason
+
+
 def test_a_market_without_a_calendar_is_not_simulated(store, data):
     no_calendars = replace(setup(data), calendars={})
     out = proposal_outcome(no_calendars, store, data, acme(store), TODAY)

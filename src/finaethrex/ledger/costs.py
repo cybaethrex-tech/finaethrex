@@ -64,6 +64,14 @@ def costs_from_mapping(data: Any) -> CostSettings:
         if market not in MARKETS:
             raise LedgerConfigError(f"[costs.spread_pct] {market}: unknown market")
     spread = {m: _pct(v, f"[costs.spread_pct] {m}") for m, v in sorted(spreads.items())}
+    # Each figure as the engine will get it, so one it would refuse fails here, at load.
+    for name, leg in [("uk_stamp_duty_pct", stamp)] + [
+        (f"[costs.spread_pct] {m}", v / TWO) for m, v in spread.items()
+    ]:
+        try:
+            Costs(buy_pct=leg, sell_pct=leg)
+        except ValueError as exc:
+            raise LedgerConfigError(f"{name}: {exc}") from None
     return CostSettings(stamp, spread)
 
 

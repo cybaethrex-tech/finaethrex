@@ -66,6 +66,10 @@ def test_the_committed_config_has_stamp_duty_and_no_uncited_spread():
         ("[costs]\nuk_stamp_duty_pct = 9\n", "uk_stamp_duty_pct"),
         ("[costs]\nuk_stamp_duty_pct = 0.5\n[costs.spread_pct]\nXX = 0.1\n", "XX"),
         ("[costs]\nuk_stamp_duty_pct = 0.5\n[costs.spread_pct]\nLSE = 7\n", "LSE"),
+        # In range, but half of it has more digits than the engine's Costs accepts: it
+        # must be refused when the config loads, not when a proposal page is opened.
+        ("[costs]\nuk_stamp_duty_pct = 0.5\n[costs.spread_pct]\nLSE = 0.333333333333333\n", "LSE"),
+        ("[costs]\nuk_stamp_duty_pct = 0.5\n[costs.spread_pct]\nLSE = 1e-13\n", "LSE"),
     ],
 )
 def test_the_costs_table_is_strict(tmp_path, text, message):
