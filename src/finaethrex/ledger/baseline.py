@@ -16,6 +16,7 @@ nothing is written anywhere, and nothing here is read by the approve flow.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, replace
 from datetime import date
@@ -36,7 +37,7 @@ from finaethrex.proposer.proposer import CalendarNotCovered, PricingSkipped, pri
 from finaethrex.screener.config import canonical_hash
 from finaethrex.store import StoreError
 
-BASE_MARKET = "LSE"  # its data date is the proposer run's as_of
+log = logging.getLogger(__name__)
 HUNDRED = Decimal(100)
 ONE = Decimal(1)
 
@@ -138,7 +139,11 @@ def baseline_entries(
             if market is None:
                 out.append(skip(c, None, why))
                 continue
-        entry = _one(setup, data, c, market, run, recorded, pipeline, pricing, today)
+        try:
+            entry = _one(setup, data, c, market, run, recorded, pipeline, pricing, today)
+        except Exception as exc:  # noqa: BLE001 - one entry's error is its reason
+            log.exception("outcome ledger: baseline candidate #%s could not be simulated", c.id)
+            entry = skip(c, market, f"could not be simulated ({type(exc).__name__}: {exc})")
         out.append(replace(entry, proposal_id=twins.get(c.id)))
     return tuple(out)
 
@@ -153,14 +158,20 @@ def _twins(store: Any, run_id: int) -> dict[int, int]:
     return found
 
 
-def _data_date(market: str, recorded: Any, pipeline: Any) -> date | None:
-    """The market's data date for the run: the pipeline's record for the market, else
-    the proposer run's as_of for London."""
+def _data_date(market: str, recorded: Any, pipeline: Any) -> date:
+    """The market's data date for the run: the date the proposer recorded using for it
+    (``result["market_dates"]``, the date ``price_entry`` ran at), else the pipeline's
+    record, else the run's as_of, as the proposer falls back (``_market_days``)."""
+    result = recorded.result if isinstance(recorded.result, Mapping) else {}
+    used = result.get("market_dates")
+    if isinstance(used, Mapping) and isinstance(used.get(market), str):
+        try:
+            return date.fromisoformat(used[market])
+        except ValueError:
+            pass
     if pipeline is not None and market in pipeline.market_dates:
         return pipeline.market_dates[market]
-    if market == BASE_MARKET:
-        return recorded.as_of
-    return None
+    return recorded.as_of
 
 
 def _one(
@@ -181,8 +192,6 @@ def _one(
     if calendar is None:
         return skip(f"no trading calendar for market {market}")
     as_of = _data_date(market, recorded, pipeline)
-    if as_of is None:
-        return skip(f"the run recorded no data date for market {market}")
     seen = _last_close_seen(c)
     if seen is None:
         return skip("the candidate did not record the last close the screener saw")
@@ -223,9 +232,9 @@ def _one(
             base_currency=setup.base_currency,
             fx_conversion_cost_pct=setup.fx_conversion_cost_pct,
         )
-    except (ValueError, KeyError) as exc:
+        evaluate_to = data_end(data, market, today)
+    except (ValueError, KeyError) as exc:  # DataError is a ValueError
         return skip(str(exc))
-    evaluate_to = data_end(data, market, today)
     if evaluate_to is None:
         return skip(f"no {market} prices in the data")
     result = simulate(terms, bars, calendar, setup.rules, costs, evaluate_to)

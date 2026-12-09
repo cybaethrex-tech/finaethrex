@@ -395,3 +395,10 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - The CoinGecko email asks to store history "for as long as we subscribe", but "Ask in writing" question 1 says "indefinitely" and question 3 asks about Basic and the 24-hour refresh. Make them agree.
 - The Kaiko table row says display to customers is allowed; the quoted terms and the recommendation say our website needs consent. Use one wording.
 - "Amberdata now belongs to Kaiko" and "CC Data is now CoinDesk Data" carry no source or **Unconfirmed** mark. (The Basic $29 billed yearly price was checked on the page on 9 Dec: correct.)
+
+## From the reviews of PR #84 (ledger L3b, screener-only baseline)
+
+- `paired`: when neither a proposal nor its twin was simulated, the proposal's own reason is replaced by its twin's. Keep the proposal's own reason, or both.
+- `_twins` keeps one entry proposal per candidate. A candidate with two entry proposals in a run pairs only the last. Map each candidate to all of them.
+- Entry proposals from candidates not chosen by the screener (for example held symbols) have no twin and stay in the AI side of the comparison. Mark them or document it in L5.
+- `pricing_fields` checks that the fields decode, not that they are in range (`atr_period` 0, bools). Check the ranges `ProposerConfig` checks, with exact types.

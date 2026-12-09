@@ -299,3 +299,49 @@ def test_a_different_reference_date_drops_both(seeded, tmp_path):
     acme = next(e for e in result.baseline if e.symbol == "ACME")
     assert acme.result is None and result.proposals[2].result is None
     assert "reference date" in acme.reason and "reference date" in result.proposals[2].reason
+
+
+# --- review fixes ---------------------------------------------------------------------------
+
+
+def test_the_data_date_is_the_one_the_proposer_recorded_using(seeded):
+    from finaethrex.ledger.baseline import _data_date
+
+    recorded = seeded.get_proposer_run(1)
+    us = replace(recorded, result={**recorded.result, "market_dates": {"US": "2026-11-25"}})
+    assert _data_date("US", us, None) == date(2026, 11, 25)
+    # Nothing recorded for the market: the proposer used the run's as_of, for any market.
+    bare = replace(recorded, result={})
+    assert _data_date("US", bare, None) == recorded.as_of
+    assert _data_date("LSE", bare, None) == recorded.as_of
+
+
+def test_a_data_error_becomes_the_entry_s_reason_not_a_lost_baseline(seeded, tmp_path):
+    data = data_dir(tmp_path)
+
+    class Broken:
+        def __getattr__(self, name):
+            return getattr(data, name)
+
+        def universe(self, as_of):
+            raise ValueError("the manifest could not be read")
+
+    got = entries(Store(seeded), Broken())
+    assert got["ACME"].result is None
+    assert "the manifest could not be read" in got["ACME"].reason
+
+
+def test_any_error_in_one_entry_becomes_its_reason(seeded, tmp_path, monkeypatch):
+    import finaethrex.ledger.baseline as baseline
+
+    real = baseline.simulate
+
+    def flaky(terms, bars, *rest):
+        if terms.reference_price == Decimal("10.00") and bars[0].close == Decimal("10.00"):
+            raise RuntimeError("boom")
+        return real(terms, bars, *rest)
+
+    monkeypatch.setattr(baseline, "simulate", flaky)
+    got = entries(Store(seeded), data_dir(tmp_path))
+    assert got["ACME"].reason == "could not be simulated (RuntimeError: boom)"
+    assert "ATR is 0" in got["BOLT"].reason  # the others are still there
