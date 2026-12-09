@@ -59,10 +59,8 @@ choices have made money against the index and against the screener's picks alone
   - Costs are the ledger's estimates (`config/ledger.toml`):
     - 0.5% stamp duty on every London buy;
     - 0.25% currency conversion on each leg of a US trade;
-    - half the spread on each leg, but **no spread is set yet**. A spread may be set
-      only from a cited source or a placeholder the owner confirms. Until then every
-      after-costs figure leaves the spread out and is too generous. Section 2 proposes
-      placeholders to confirm before the first run.
+    - half the spread on each leg, using the placeholder spreads the owner confirmed
+      (London 0.20%, New York 0.05%; section 2), fixed for the whole trial.
 - **The account the gate sees.** Each run's cash, positions at the last close,
   start-of-day equity, and the entries placed today and this week come from the
   simulation. So the 5-a-week and 10-position limits count the simulated trades.
