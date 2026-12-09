@@ -146,3 +146,70 @@ def test_a_record_that_cannot_be_written_does_not_stop_the_sign_in(
         assert c.get("/proposals").status_code == 200
         csrf(c, "/proposals")
     assert "sign-in could not be recorded" in caplog.text
+
+
+# --- the record never decides a sign-in ------------------------------------------------------
+
+
+def file_store(tmp_path):
+    from finaethrex.store import Store
+    from finaethrex.store.db import connect, migrate
+
+    path = tmp_path / "finaethrex.db"
+    conn = connect(path, check_same_thread=False)
+    migrate(conn, NOW - timedelta(days=1))
+    return Store(conn), path
+
+
+@pytest.mark.parametrize(
+    ("password", "where"), [(PASSWORD, "/"), ("wrong password!", "/login?result=login_failed")]
+)
+def test_a_busy_database_neither_holds_up_nor_decides_a_sign_in(
+    tmp_path,
+    accounts,  # noqa: F811
+    caplog,
+    password,
+    where,
+):
+    import time
+
+    store, path = file_store(tmp_path)
+    other = sqlite3.connect(path, isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")  # the pipeline holding a write lock
+    try:
+        with caplog.at_level(logging.ERROR), client_for(store, AccountBook.load(accounts)) as c:
+            start = time.monotonic()
+            response = sign_in(c, username="alice", password=password, code=code("alice"))
+            took = time.monotonic() - start
+    finally:
+        other.execute("ROLLBACK")
+        other.close()
+    assert response.headers["location"] == where  # the result is the check's, not the log's
+    assert took < 2  # not the 5-second busy timeout
+    assert "sign-in could not be recorded" in caplog.text
+    assert store.conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000  # restored
+    assert store.sign_ins() == ()
+
+
+def test_the_record_is_written_inside_the_store_lock(store, accounts, monkeypatch):  # noqa: F811
+    import threading
+
+    held = []
+    client = client_for(store, AccountBook.load(accounts))
+    lock = client.app.state.store_lock
+    real = store.add_sign_in
+
+    def check(*args, **kwargs):
+        free = []
+        t = threading.Thread(target=lambda: free.append(lock.acquire(timeout=0)))
+        t.start()
+        t.join()
+        if free[0]:
+            lock.release()
+        held.append(not free[0])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store, "add_sign_in", check)
+    with client as c:
+        sign_in(c, username="alice", password=PASSWORD, code=code("alice"))
+    assert held == [True]

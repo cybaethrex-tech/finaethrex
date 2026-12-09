@@ -319,6 +319,7 @@ def create_app(
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.state.deps = deps
+    app.state.store_lock = lock  # tests check what runs under it
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
     def render(request: Request, name: str, status: int = 200, **context: Any) -> HTMLResponse:
@@ -495,13 +496,16 @@ def create_app(
         with lock:
             session = deps.sessions.login(form, visitor(request))
             refusal = deps.sessions.last_refusal
-            result, user = deps.sessions.last_result, deps.sessions.last_user
-            checked = deps.sessions.last_checked
-        if checked:  # the decision log's sign-in record (0014): who signed in, and when
-            try:
-                deps.store.add_sign_in(deps.clock.now(), user, result)
-            except Exception as exc:  # noqa: BLE001 - a lost record must not lock everyone out
-                logger.error("sign-in could not be recorded: %s", type(exc).__name__)
+            # The decision log's sign-in record (0014), inside the store lock like every
+            # store access. It never decides the sign-in: the result above is final, a
+            # busy database is waited for only briefly, and a failure is only logged.
+            if deps.sessions.last_checked:
+                try:
+                    deps.store.add_sign_in(
+                        deps.clock.now(), deps.sessions.last_user, deps.sessions.last_result
+                    )
+                except Exception as exc:  # noqa: BLE001 - see above
+                    logger.error("sign-in could not be recorded: %s", type(exc).__name__)
         if session is None:
             return redirect("/login", result=f"login_{refusal}")
         response = redirect("/")

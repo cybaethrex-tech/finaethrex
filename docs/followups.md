@@ -436,8 +436,6 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 ## From the reviews of PR #85 (sign-in record; guarded)
 
 - docs/deploy-demo.md §5: the closing code fence of the sign-ins command has text after it ("``` With"), so the rest of the page renders as code. Put the fence on its own line.
-- The sign-in record is written on the event loop and can wait up to the 5-second busy timeout while the pipeline writes. Run it off the loop, or with a short timeout.
-- The sign-in write runs outside `with lock:`, against the app's rule that one request at a time touches the store. Move it inside.
 - Attempts on a disabled account are recorded with no username (the book does not find disabled accounts). Record the name when it names any account, enabled or not.
 - Retention: the table is append-only with no pruning. Decide how long sign-ins are kept.
 - The "about 16,000 rows a day" bound in 0014's comment holds for refusals and for accounts (one-use codes), not for the shared token: a token holder can sign in in a loop. Limit token sign-ins, or correct the comment.

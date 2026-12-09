@@ -73,6 +73,9 @@ from finaethrex.store.models import (
     Trace,
 )
 
+# How long recording a sign-in waits for a busy database (db.py's usual wait is 5000).
+SIGN_IN_BUSY_TIMEOUT_MS = 250
+
 # A dashboard account's username, as the login module accepts it (0014 checks it too).
 _USERNAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 
@@ -1466,10 +1469,17 @@ class Store:
             result = SignInResult(result)
         except ValueError:
             raise StoreError(f"sign_ins: unknown result {result!r}") from None
-        return self._insert(
-            "sign_ins",
-            {"at": self._encode(encode_ts, at, "at"), "username": username, "result": result},
-        )
+        values = {"at": self._encode(encode_ts, at, "at"), "username": username, "result": result}
+        # A sign-in must not wait on the pipeline's writes for the full busy timeout: wait
+        # briefly, then fail (the caller logs it), and restore the connection's timeout.
+        before = int(self.conn.execute("PRAGMA busy_timeout").fetchone()[0])
+        self.conn.execute(f"PRAGMA busy_timeout = {min(before, SIGN_IN_BUSY_TIMEOUT_MS)}")
+        try:
+            return self._insert("sign_ins", values)
+        except sqlite3.OperationalError as exc:
+            raise StoreError(f"sign_ins: {exc}") from exc
+        finally:
+            self.conn.execute(f"PRAGMA busy_timeout = {before}")
 
     def sign_ins(self, limit: int = 100) -> tuple[SignIn, ...]:
         """The latest sign-in attempts, newest first."""
