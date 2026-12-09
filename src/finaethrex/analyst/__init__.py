@@ -19,6 +19,7 @@ from finaethrex.analyst.analyst import (
     estimated_cost,
     held_candidate,
     run_analyst,
+    worst_case_cost,
     worst_case_tokens,
 )
 from finaethrex.analyst.config import AnalystConfig, AnalystConfigError, load_config
@@ -75,5 +76,6 @@ __all__ = [
     "load_config",
     "parse_answer",
     "run_analyst",
+    "worst_case_cost",
     "worst_case_tokens",
 ]
