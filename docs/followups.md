@@ -402,3 +402,6 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `_twins` keeps one entry proposal per candidate. A candidate with two entry proposals in a run pairs only the last. Map each candidate to all of them.
 - Entry proposals from candidates not chosen by the screener (for example held symbols) have no twin and stay in the AI side of the comparison. Mark them or document it in L5.
 - `pricing_fields` checks that the fields decode, not that they are in range (`atr_period` 0, bools). Check the ranges `ProposerConfig` checks, with exact types.
+- The baseline cuts bars with `b.date <= as_of`, not `proposer.bars.cut`, so a duplicated or out-of-order bar the proposer would skip as BAD_BARS is priced. Use `cut` and turn `BadBars` into the reason.
+- Whole-run store reads (`get_run`, `get_pipeline_run`, `_twins`) can raise `StoreError` and lose the whole baseline. Make a failure the reason on every entry, as for a missing proposer record.
+- `data_end` is worked out once per candidate, re-reading the market's bars each time. Work it out once per market.

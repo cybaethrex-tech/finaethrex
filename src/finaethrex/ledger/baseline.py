@@ -31,7 +31,7 @@ from finaethrex.ledger.build import (
     market_at_read_time,
 )
 from finaethrex.ledger.costs import trade_costs
-from finaethrex.ledger.models import CONTEXT, Costs, Terms, TradeResult
+from finaethrex.ledger.models import CONTEXT, Costs, Ended, Terms, TradeResult
 from finaethrex.ledger.sim import simulate
 from finaethrex.proposer.proposer import CalendarNotCovered, PricingSkipped, price_entry
 from finaethrex.screener.config import canonical_hash
@@ -262,11 +262,12 @@ def paired(entries: tuple[BaselineEntry, ...], outcomes: Mapping[int, Outcome]) 
             out.append(e)
             continue
         twin = outcomes[pid]
-        if e.reason is not None:
-            kept[pid] = _drop_outcome(twin, f"its baseline twin was not simulated: {e.reason}")
-            out.append(e)
-        elif twin.reason is not None:
-            out.append(_drop_entry(e, f"its proposal (#{pid}) was not simulated: {twin.reason}"))
+        own, theirs = _why_not(e.reason, e.result), _why_not(twin.reason, twin.result)
+        if own is not None:
+            kept[pid] = _drop_outcome(twin, f"its baseline twin was not simulated: {own}")
+            out.append(_drop_entry(e, own))
+        elif theirs is not None:
+            out.append(_drop_entry(e, f"its proposal (#{pid}) was not simulated: {theirs}"))
         elif twin.terms is not None and twin.terms.reference_date != e.terms.reference_date:
             why = (
                 f"the reference date differs: {e.terms.reference_date} in the baseline, "
@@ -277,6 +278,18 @@ def paired(entries: tuple[BaselineEntry, ...], outcomes: Mapping[int, Outcome]) 
         else:
             out.append(e)
     return Paired(tuple(out), kept)
+
+
+def _why_not(reason: str | None, result: TradeResult | None) -> str | None:
+    """Why one half was not simulated: its own reason, or the engine's when ``simulate``
+    stopped on a data problem (revised prices, a missing bar), or None."""
+    if reason is not None:
+        return reason
+    if result is None:
+        return "it has no result"
+    if result.ended is Ended.NOT_SIMULATED:
+        return result.reason or "the engine did not simulate it"
+    return None
 
 
 def _drop_entry(e: BaselineEntry, reason: str) -> BaselineEntry:

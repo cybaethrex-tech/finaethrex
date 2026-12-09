@@ -345,3 +345,35 @@ def test_any_error_in_one_entry_becomes_its_reason(seeded, tmp_path, monkeypatch
     got = entries(Store(seeded), data_dir(tmp_path))
     assert got["ACME"].reason == "could not be simulated (RuntimeError: boom)"
     assert "ATR is 0" in got["BOLT"].reason  # the others are still there
+
+
+def test_an_engine_stop_counts_as_not_simulated_for_the_pair(seeded, tmp_path):
+    """simulate reports its own stops (revised prices, a missing bar) inside the result;
+    the pair still goes together, in both directions."""
+    from finaethrex.ledger import Ended, TradeResult
+
+    data = data_dir(tmp_path)
+    store = Store(seeded)
+    base = baseline_entries(setup(data), store, data, 1, TODAY)
+    found = outcomes(store, data)
+    stopped = TradeResult(Ended.NOT_SIMULATED, reason="prices were revised (likely split)")
+    found[2] = replace(found[2], result=stopped)
+    result = paired(base, found)
+    acme = next(e for e in result.baseline if e.symbol == "ACME")
+    assert acme.result is None
+    assert acme.reason == (
+        "its proposal (#2) was not simulated: prices were revised (likely split)"
+    )
+
+    found = outcomes(store, data)
+    base = tuple(
+        replace(e, result=TradeResult(Ended.NOT_SIMULATED, reason="no bar on 2026-11-30"))
+        if e.symbol == "ACME"
+        else e
+        for e in baseline_entries(setup(data), store, data, 1, TODAY)
+    )
+    result = paired(base, found)
+    assert result.proposals[2].result is None
+    assert result.proposals[2].reason == (
+        "its baseline twin was not simulated: no bar on 2026-11-30"
+    )
