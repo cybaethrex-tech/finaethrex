@@ -175,7 +175,7 @@ by hand.
 **The win rate** (closed trades with a gain) is shown but is **not** a criterion. With
 targets at 1.5 to 2 times the risk, a profitable system can win less than half the time.
 
-**Spreads (placeholders, confirmed 9 Dec 2026, until a cited source replaces them).**
+**Spreads (placeholders, confirmed 9 Dec 2026, fixed for the whole trial).**
 Each is the full width, in percent of the price, and half is charged on each leg:
 - London (LSE): **0.20%**.
 - New York (US): **0.05%**.
@@ -184,6 +184,11 @@ They go into `config/ledger.toml` with the note "placeholder confirmed by the ow
 9 Dec 2026", so they apply to the ledger's own figures too. **Every after-costs figure
 that uses them is marked "placeholder spreads"**, on the local page, the server page
 and the summary.
+
+The verdict is always computed with these placeholders. If a cited source arrives
+during the trial, it is recorded here with its date. The pages may then show a second
+line labelled **"with cited spreads (for information only)"**. That line never changes
+the verdict; the cited spreads apply to the next trial.
 
 ## 3. What the Trial page shows
 
