@@ -445,3 +445,6 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - In public mode with a licensed source, the Trading steps still describe Coinbase's free candles and terms. Build that wording from the configured source.
 - When a licensed source's first fetch of a coin fails, its file gets `public_display` False and the card says the terms forbid display, when it should say there is no price yet. Pass the source's own marking in that branch.
 - In public mode with a licensed source, the Prices subtitle still says "the exchange's free public market data". Build it from the configured source.
+- Once another source's error hides a licensed coin, only a successful licensed fetch shows it again; a later licensed failure keeps it hidden. Record the error's source separately if that matters.
+- The Trading step's "not shown (another source's figures)" can now mean another source's error. Reword it to cover both.
+- The comment on `CoinData.public_display` should say it also turns False when the recorded error came from a source that may not be shown.
