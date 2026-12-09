@@ -47,7 +47,7 @@ KEY_RE = re.compile(r'data-key="([A-Z2-7]+)"')
 CSRF_RE = re.compile(r'name="csrf_token" value="([^"]+)"')
 
 
-def client_for(store, path, *, read_only=False, clock=None):
+def client_for(store, path, *, read_only=False, clock=None, crypto=None):
     app = create_app(
         store,
         limits=LIMITS,
@@ -57,6 +57,7 @@ def client_for(store, path, *, read_only=False, clock=None):
         token=None,
         login_account=AccountBook.load(path),
         read_only=read_only,
+        crypto=crypto,
     )
     return TestClient(
         app, base_url="http://127.0.0.1", headers={"Origin": "http://127.0.0.1"},
@@ -252,6 +253,100 @@ def test_a_setup_post_needs_the_session_s_csrf_token_and_this_origin(store, invi
         )  # fmt: skip
         assert foreign.status_code == 403
     assert rows(invited)["dora"]["state"] == "pending"
+
+
+# What a setup-only session may reach (owner, 9 Dec 2026): nothing else, ever.
+EXEMPT = {"/setup", "/logout", "/favicon.ico"}
+METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+# A sample value for each path parameter, so every route is requested for real.
+PARAMS = {"pid": "1", "symbol": "ACME", "pair": "BTC-GBP"}
+
+
+def _every_route(app):
+    """Every path the app answers, from its own route table: a route added later is
+    walked too. Fails on anything the walk does not know how to request."""
+    from starlette.routing import Mount, Route
+
+    paths = []
+    for route in app.routes:
+        if isinstance(route, Mount):
+            assert route.path == "/static", f"an unexpected mount: {route.path}"
+            continue
+        assert isinstance(route, Route), f"a route of an unknown kind: {route!r}"
+        names = re.findall(r"{(\w+)(?::\w+)?}", route.path)
+        unknown = set(names) - set(PARAMS)
+        assert not unknown, f"{route.path}: add a sample value for {unknown} to PARAMS"
+        paths.append(re.sub(r"{(\w+)(?::\w+)?}", lambda m: PARAMS[m.group(1)], route.path))
+    return paths
+
+
+def test_every_route_but_setup_is_closed_to_a_setup_session(store, invited, tmp_path):
+    """Owner's condition on #88: walk every route the app registers (the crypto pages
+    included) with a setup session: GET and HEAD go back to /setup, every other method
+    is refused, whatever the route. Only /setup, /logout, /favicon.ico and /static/ are
+    exempt."""
+    from tests.api.test_crypto_pages import section
+
+    with client_for(store, invited, crypto=section(tmp_path, None)) as c:
+        sign_in(c, "dora", TEMP)
+        _, _, token = setup_page(c)
+        paths = _every_route(c.app)
+        assert {"/crypto", "/crypto/trading", "/crypto/BTC-GBP", "/symbols/ACME"} <= set(paths)
+        assert "/proposals/1/trace" in paths and "/attention/exit" in paths
+        # Not routes, but the guard must close them too.
+        paths += ["/no-such-page", "/proposals/1/export.json", "/staticx", "/setupx"]
+        walked = 0
+        for path in paths:
+            if path in EXEMPT:
+                continue
+            for method in METHODS:
+                response = c.request(method, path, data={"csrf_token": token})
+                walked += 1
+                if method in ("GET", "HEAD"):
+                    assert response.status_code == 303, (method, path, response.status_code)
+                    assert response.headers["location"] == "/setup", (method, path)
+                else:
+                    assert response.status_code == 403, (method, path, response.status_code)
+                    assert "finish setting up" in response.text, (method, path)  # the guard's
+        assert walked >= 20 * len(METHODS)
+        # Still the same setup session afterwards: nothing above changed it.
+        assert setup_page(c)[2] == token
+    assert store.conn.execute("SELECT count(*) FROM approvals").fetchone()[0] == 0
+    assert rows(invited)["dora"]["state"] == "pending"
+
+
+# The methods each exempt path has: a new method on one of them fails here.
+EXEMPT_METHODS = {"/setup": {"GET", "POST"}, "/logout": {"POST"}, "/favicon.ico": {"GET"}}
+# What answers a request before the routes, outermost first: the host check, the guard,
+# then the listings retry. One that answered a path itself (a /healthz, say) would never
+# be in the route table.
+MIDDLEWARE = ["TrustedHostMiddleware", "guard", "retry_listings"]
+
+
+def test_the_exempt_paths_are_the_only_ones(store, invited, tmp_path):
+    """The guard's own list matches the owner's: widening it fails here, as does a new
+    method on an exempt path or a middleware that could answer outside the guard."""
+    from starlette.routing import Route
+
+    from finaethrex.api.account_setup import SETUP_PATHS
+    from tests.api.test_crypto_pages import section
+
+    assert set(SETUP_PATHS) == EXEMPT
+    app = client_for(store, invited, crypto=section(tmp_path, None)).app
+    methods: dict[str, set[str]] = {}
+    for route in app.routes:
+        if isinstance(route, Route) and route.path in EXEMPT:
+            methods.setdefault(route.path, set()).update(route.methods or ())
+    assert methods == EXEMPT_METHODS
+    names = [
+        m.kwargs["dispatch"].__name__ if "dispatch" in m.kwargs else m.cls.__name__
+        for m in app.user_middleware
+    ]
+    assert names == MIDDLEWARE
+    with client_for(store, invited) as c:
+        sign_in(c, "dora", TEMP)
+        assert c.get("/static/app.css").status_code == 200
+        assert c.get("/favicon.ico").status_code == 204
 
 
 def test_a_setup_page_shows_no_dashboard_data(store, invited):
@@ -563,3 +658,68 @@ def test_enable_refuses_an_entry_that_changed_after_it_was_read(store, invited, 
     monkeypatch.undo()
     assert status == 2 and "changed meanwhile" in out
     assert rows(invited)["dora"]["state"] == "pending"
+
+
+def test_add_never_overwrites_a_setup_finished_while_it_waited(store, invited):
+    """Review of #88: ``add`` reads the entry, then waits minutes (confirmation, password,
+    QR scan). If the person finishes setup on the site meanwhile, add must refuse rather
+    than replace their password and key unasked."""
+    with client_for(store, invited) as c:
+        sign_in(c, "dora", TEMP)
+    dora = next(e for e in read_entries(invited) if e.user == "dora")
+    answers = iter(["dora"])
+
+    def read(prompt):
+        if "Type dora" in prompt:  # the owner is at the prompt: the person finishes now
+            assert complete_setup(invited, "dora", dora.invite_hash, HASH, KEY, NOW)
+            return next(answers)
+        return code("carol")
+
+    from finaethrex.api.accounts import main as accounts_main
+    from tests.api.test_accounts import SECRETS
+
+    out: list[str] = []
+    status = accounts_main(
+        ["--file", str(invited), "add", "--user", "dora"],
+        getpass=lambda prompt: PASSWORD,
+        read=read,
+        now=lambda: NOW,
+        make_secret=lambda: SECRETS["carol"],
+        out=out.append,
+    )
+    assert status == 2 and "changed meanwhile" in "\n".join(out)
+    row = rows(invited)["dora"]
+    assert row["state"] == "awaiting" and row["totp_secret"] == KEY  # the person's setup kept
+
+
+@pytest.mark.parametrize("meanwhile", ["created", "disabled"])
+def test_add_refuses_an_account_created_or_changed_while_it_waited(invited, meanwhile):
+    from finaethrex.api.accounts import main as accounts_main
+    from tests.api.test_accounts import SECRETS
+
+    user = "zed" if meanwhile == "created" else "bob"
+
+    def read(prompt):
+        if prompt.startswith("Type"):
+            return user
+        # The owner is scanning the QR code: another command changes the entry now.
+        if meanwhile == "created":
+            assert cli(invited, "add", "--user", "zed", secret=SECRETS["carol"])[0] == 0
+        else:
+            assert cli(invited, "disable", "--user", "bob")[0] == 0
+        return code("carol")
+
+    before_other = rows(invited).get("alice")
+    out: list[str] = []
+    status = accounts_main(
+        ["--file", str(invited), "add", "--user", user],
+        getpass=lambda prompt: PASSWORD,
+        read=read,
+        now=lambda: NOW,
+        make_secret=lambda: SECRETS["carol"],
+        out=out.append,
+    )
+    assert status == 2 and "changed meanwhile" in "\n".join(out)
+    assert rows(invited)["alice"] == before_other
+    if meanwhile == "disabled":
+        assert rows(invited)["bob"]["enabled"] is False  # the disable stands
