@@ -33,7 +33,12 @@ OK, FAILED, REFUSED = 0, 1, 2
 ANTHROPIC_API = "https://api.anthropic.com"
 # Read by the SDK from the environment even when a key is given: another token, another
 # address, or request logging. The trial refuses to run with any of them set.
-SDK_ENVIRONMENT = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_LOG")
+SDK_ENVIRONMENT = (
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "ANTHROPIC_LOG",
+)
 UNIVERSES = ("ftse100", "us")
 
 

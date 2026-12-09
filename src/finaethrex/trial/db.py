@@ -90,6 +90,7 @@ def create_trial_db(real: Path, dest: Path, *, now: datetime) -> Marker:
         dest.parent.mkdir(parents=True, exist_ok=True)
         # Created here, empty and private, or not at all: never another's file.
         os.close(os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        made: list[Path] = [dest]
         try:
             target = sqlite3.connect(dest)
             try:
@@ -99,24 +100,28 @@ def create_trial_db(real: Path, dest: Path, *, now: datetime) -> Marker:
                 last = target.execute("SELECT COALESCE(MAX(id), 0) FROM runs").fetchone()[0]
             finally:
                 target.close()
+            marker = Marker(
+                created_at=now.astimezone(UTC).isoformat(),
+                source=str(real.resolve()),
+                sha256_at_creation=_sha256(dest),
+                last_copied_run_id=last,
+            )
+            data = {"kind": MARKER_KIND, **marker.__dict__}
+            fd = os.open(marker_path(dest), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            made.append(marker_path(dest))
+            with os.fdopen(fd, "w") as f:
+                json.dump(data, f, indent=2, sort_keys=True)
+                f.write("\n")
         except BaseException:
-            for leftover in (dest, dest.with_name(dest.name + "-wal")):
-                leftover.unlink(missing_ok=True)
-            dest.with_name(dest.name + "-shm").unlink(missing_ok=True)
+            # Only what this call made: the copy (and SQLite's side files for it, which
+            # cannot predate it: the copy did not exist) and the marker.
+            for path in made:
+                path.unlink(missing_ok=True)
+            for suffix in ("-wal", "-shm", "-journal"):
+                dest.with_name(dest.name + suffix).unlink(missing_ok=True)
             raise
     finally:
         source.close()
-    marker = Marker(
-        created_at=now.astimezone(UTC).isoformat(),
-        source=str(real.resolve()),
-        sha256_at_creation=_sha256(dest),
-        last_copied_run_id=last,
-    )
-    data = {"kind": MARKER_KIND, **marker.__dict__}
-    fd = os.open(marker_path(dest), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f, indent=2, sort_keys=True)
-        f.write("\n")
     return marker
 
 

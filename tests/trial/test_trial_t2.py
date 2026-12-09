@@ -38,7 +38,8 @@ from tests.pipeline.helpers import AS_OF, CONFIGS, SAMPLE, ZONE, Ticker, run, st
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 TRIAL_SRC = ROOT / "src" / "finaethrex" / "trial"
-NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)  # after the copied real run
+NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)  # the day after the copied real run
+SAME_DAY = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)  # the copied run's own day
 CFG = TrialConfig(
     starting_cash=Decimal(1000),
     max_cost_per_run=Decimal("3.00"),
@@ -710,3 +711,58 @@ def test_half_a_trial_mark_is_refused_not_guessed(trial, keep, capsys):
     assert code == REFUSED
     assert sha(db) == before  # nothing written, nothing repaired
     assert marker_path(db).exists() is (keep == "marker only")
+
+
+# round 2 review --------------------------------------------------------------------------
+
+
+def test_no_trial_run_on_the_day_the_real_runs_proposed_entries(trial):
+    before = sha(trial)
+    with pytest.raises(TrialRefused, match=r"proposed entries today \(.*WNDL.*\)"):
+        run_trial(
+            trial,
+            data_dir=SAMPLE,
+            configs=CONFIGS,
+            trial_config=CFG,
+            analyst="stub",
+            client=lambda: stub_client(),
+            account_factory=FixedAccount,
+            import_prices=lambda: None,
+            clock=Ticker(SAME_DAY),
+            as_of=AS_OF,
+            rerun=True,
+        )
+    assert sha(trial) == before
+
+
+def test_the_next_day_the_trial_proposes_what_the_real_run_did(trial):
+    done = trial_run(trial)
+    entries = [p.symbol for p in done.result.proposer.proposals if p.prices is not None]
+    assert "WNDL" in entries  # not skipped as already proposed today
+
+
+def test_a_stub_run_uses_none_of_the_approved_paid_runs(trial):
+    trial_run(trial)
+    store, marker = open_trial_db(trial)
+    (only,) = trial_spend(store, marker, CFG).runs
+    assert not only.paid and only.cost == 0 and "stub" in only.why
+
+
+def test_no_lock_file_is_left_beside_a_refused_database(real):
+    with pytest.raises(TrialRefused):
+        trial_run(real)
+    assert sorted(p.name for p in real.parent.iterdir() if "trial" in p.name) == []
+
+
+def test_a_failed_marker_write_leaves_nothing_behind(real, tmp_path, monkeypatch):
+    from finaethrex.trial import db as trial_db
+
+    dest = tmp_path / "t" / "trial.db"
+
+    def broken(path):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(trial_db, "_sha256", broken)
+    with pytest.raises(OSError, match="disk full"):
+        create_trial_db(real, dest, now=NOW)
+    assert list(dest.parent.iterdir()) == []

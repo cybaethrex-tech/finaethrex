@@ -20,7 +20,7 @@ import os
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Protocol
 
@@ -79,7 +79,9 @@ def run_trial(
             f"the trial's budget is in {trial_config.cost_currency} but the analyst's "
             f"prices are in {pricing}"
         )
-    with _one_run_at_a_time(Path(db)):
+    store, _ = open_trial_db(db)  # refused here, before any lock file is made beside it
+    store.conn.close()
+    with _one_run_at_a_time(Path(db).resolve()):
         return _run(
             Path(db),
             data_dir=data_dir,
@@ -92,6 +94,33 @@ def run_trial(
             clock=clock,
             as_of=as_of,
             rerun=rerun,
+        )
+
+
+def check_no_copied_entries_today(
+    store: Store, marker: Marker, configs: Configs, now: datetime
+) -> None:
+    """The proposer skips a symbol already proposed for entry today, in any run. A
+    real proposal copied in on the day of the copy would quietly remove that symbol
+    from the trial's run, so the trial does not run that day: refused, not guessed."""
+    zone = configs.proposer.zone
+    day = now.astimezone(zone).date()
+    start = datetime.combine(day, time(0), zone).astimezone(UTC)
+    end = datetime.combine(day + timedelta(days=1), time(0), zone).astimezone(UTC)
+    rows = store.conn.execute(
+        "SELECT DISTINCT symbol FROM proposals WHERE intent = 'entry' AND run_id <= ?"
+        " AND created_at >= ? AND created_at < ? ORDER BY symbol",
+        (
+            marker.last_copied_run_id,
+            start.isoformat(timespec="microseconds"),
+            end.isoformat(timespec="microseconds"),
+        ),
+    ).fetchall()
+    if rows:
+        symbols = ", ".join(r[0] for r in rows)
+        raise TrialRefused(
+            f"the copied real runs proposed entries today ({symbols}); the proposer would "
+            "skip them in the trial. Run the trial from tomorrow"
         )
 
 
@@ -126,6 +155,7 @@ def _run(
     store, marker = open_trial_db(db)
     try:
         check_not_stopped(db)
+        check_no_copied_entries_today(store, marker, configs, clock())
         spend = (
             check_budget(store, marker, trial_config)
             if analyst == "live"

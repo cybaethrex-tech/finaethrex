@@ -49,19 +49,22 @@ class Spend:
 
 def trial_spend(store: Store, marker: Marker, config: TrialConfig) -> Spend:
     rows = store.conn.execute(
-        "SELECT r.id, a.estimated_cost, a.cost_currency, f.step, a.calls, "
+        "SELECT r.id, a.estimated_cost, a.cost_currency, f.step, a.calls, p.analyst, "
         "(SELECT COUNT(*) FROM analyses x WHERE x.run_id = r.id AND x.kind = 'call' "
         " AND x.failure_reason IN ('timeout', 'transport_error')) "
         "FROM runs r "
         "LEFT JOIN analyst_runs a ON a.run_id = r.id "
         "LEFT JOIN run_failures f ON f.run_id = r.id "
+        "LEFT JOIN pipeline_runs p ON p.run_id = r.id "
         "WHERE r.id > ? ORDER BY r.id",
         (marker.last_copied_run_id,),
     ).fetchall()
     runs = []
     cap = config.max_cost_per_run
-    for run_id, cost, currency, step, calls, lost in rows:
-        if cost is not None:
+    for run_id, cost, currency, step, calls, analyst, lost in rows:
+        if analyst == "stub":
+            runs.append(RunCost(run_id, Decimal(0), "stub analyst: no paid call", False))
+        elif cost is not None:
             if currency != config.cost_currency:
                 raise TrialRefused(
                     f"run {run_id}'s cost is in {currency}, not {config.cost_currency}"

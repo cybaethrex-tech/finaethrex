@@ -27,7 +27,8 @@ The trial refuses a key file that others can read, that is a link, or that holds
 anything but the key on one line. Its messages never show the key.
 
 The key goes only to `https://api.anthropic.com`. A live run is refused while
-`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` or `ANTHROPIC_LOG` is set in the
+`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS` or
+`ANTHROPIC_LOG` is set in the
 environment, since the SDK would read them. `ANTHROPIC_API_KEY` is ignored.
 
 ## 2. The trial database (once)
@@ -41,6 +42,10 @@ python -m finaethrex.trial create --real finaethrex-real.db \
 This copies the real database with SQLite's backup API and marks the copy as a trial
 database. The real database is only read. The copy is never overwritten: to start a new
 trial, use a new path.
+
+If the real database proposed entries on the day you make the copy, no trial run is
+allowed that day: the proposer would skip those shares as "already proposed today".
+The first trial run is then the next morning's.
 
 ## 3. The timer (06:30 London time, Tuesday to Saturday)
 
