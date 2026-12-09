@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Set up your account · Tradaethrex</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/login.css">
+</head>
+<body class="lg-page su-page">
+{#- Invites, part B: a setup-only session. Nothing from the dashboard is shown here. The
+    key is made on the server for this session, shown only on this page (QR code and
+    text), and saved only once a code from the app is right. No script on this page. #}
+<main class="lg-main su-main" id="main">
+  <div class="lg-card su-card">
+    <h1 class="lg-title">Set up your account</h1>
+    <p class="lg-text">Signed in as <strong>{{ user }}</strong> with your temporary password. It has now been used and will not work again. Finish within 15 minutes.</p>
+    {% if problem %}
+    <div class="lg-msg error" role="alert"><p>{{ problem }}</p></div>
+    {% endif %}
+    <form method="post" action="/setup" class="lg-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <h2 class="su-step">1. Choose your own password</h2>
+      <div class="lg-field">
+        <label for="password">New password</label>
+        <input id="password" name="password" type="password" autocomplete="new-password" minlength="{{ min_password }}" aria-describedby="password-hint" required>
+        <p class="lg-hint" id="password-hint">At least {{ min_password }} characters. Not the temporary password, and not your username.</p>
+      </div>
+      <div class="lg-field">
+        <label for="password_again">The same password again</label>
+        <input id="password_again" name="password_again" type="password" autocomplete="new-password" minlength="{{ min_password }}" required>
+      </div>
+      <h2 class="su-step">2. Add the account to Google Authenticator</h2>
+      <p class="lg-text">In the app: <strong>+</strong> then <strong>Scan a QR code</strong>.</p>
+      <div class="su-qr-box" data-key="{{ key }}">{{ qr_svg }}</div>
+      <p class="lg-text">Or <strong>+</strong> then <strong>Enter a setup key</strong>:</p>
+      <dl class="su-key">
+        <dt>Account name</dt><dd>{{ issuer }} ({{ user }})</dd>
+        <dt>Your key</dt><dd><code class="num">{{ grouped_key }}</code></dd>
+        <dt>Type of key</dt><dd>Time based</dd>
+      </dl>
+      <h2 class="su-step">3. Type the code the app shows</h2>
+      <div class="lg-field">
+        <label for="code">6-digit code</label>
+        <input id="code" name="code" class="lg-code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,7}" maxlength="7" required>
+      </div>
+      <button type="submit" class="lg-submit">Finish setup</button>
+    </form>
+    <p class="lg-note">Keep the key private: anyone who has it can make your codes. Nothing is saved until the code is right; if you leave now, ask for a new invite.</p>
+    <form method="post" action="/logout" class="su-leave">
+      <input type="hidden" name="csrf_token" value="{{ csrf }}">
+      <button type="submit" class="su-link">Leave without saving</button>
+    </form>
+  </div>
+</main>
+</body>
+</html>

@@ -71,6 +71,22 @@ def step_of(when: datetime) -> int:
     return int(when.timestamp()) // STEP_SECONDS
 
 
+def code_step(secret: str, code: object, now: datetime) -> int | None:
+    """The step of the key's code the person typed (one step either side of now), or None.
+    Spaces are ignored; anything but 6 digits, an empty box included, is never right."""
+    if not isinstance(code, str):
+        return None
+    code = code.replace(" ", "")
+    if not CODE_RE.fullmatch(code):
+        return None
+    current = step_of(now)
+    found = None
+    for step in range(current - SKEW_STEPS, current + SKEW_STEPS + 1):
+        if hmac.compare_digest(totp(secret, step), code):
+            found = step
+    return found
+
+
 def new_secret() -> str:
     return base64.b32encode(secrets.token_bytes(20)).decode()
 
@@ -150,17 +166,7 @@ class Account:
         return self._hash == password_hash and self._secret == secret
 
     def _code_step(self, code: str | None, now: datetime) -> int | None:
-        if not isinstance(code, str):
-            return None
-        code = code.replace(" ", "")
-        if not CODE_RE.fullmatch(code):
-            return None
-        current = step_of(now)
-        found = None
-        for step in range(current - SKEW_STEPS, current + SKEW_STEPS + 1):
-            if hmac.compare_digest(totp(self._secret, step), code):
-                found = step
-        return found
+        return code_step(self._secret, code, now)
 
     def check(
         self, user: str | None, password: str | None, code: str | None, now: datetime
@@ -220,3 +226,10 @@ class SingleAccount:
 
     def current(self, account: Account) -> bool:
         return account is self._account
+
+    def invite(self, user: object) -> None:
+        """No invites: they need an accounts file."""
+        return None
+
+    def claim_current(self, user: str, invite_hash: str) -> bool:
+        return False

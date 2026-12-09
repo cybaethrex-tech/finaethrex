@@ -343,3 +343,17 @@
     animation: none; transition: none;
   }
 }
+
+/* The invited person's setup page (setup.html, setup_done.html). */
+.su-page { display: grid; place-items: center; min-height: 100vh; padding: 24px; }
+.su-main { width: 100%; max-width: 520px; }
+.su-card { display: grid; gap: 14px; }
+.su-step { margin: 10px 0 0; font-size: 15px; line-height: 20px; color: var(--lg-ink); }
+.su-qr-box { justify-self: center; background: #fff; border-radius: 10px; padding: 8px; }
+.su-qr { display: block; width: 220px; height: 220px; }
+.su-key { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+.su-key dt { color: var(--lg-ink-2); font-size: 13px; }
+.su-key dd { margin: 0; overflow-wrap: anywhere; }
+.su-key code { font-size: 15px; letter-spacing: 0.04em; }
+.su-leave { margin: 0; }
+.su-link { background: none; border: 0; padding: 0; color: var(--lg-ink-2); text-decoration: underline; cursor: pointer; font: inherit; font-size: 13px; }

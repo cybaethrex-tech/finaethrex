@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{ title }} · Tradaethrex</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/login.css">
+</head>
+<body class="lg-page su-page">
+<main class="lg-main su-main" id="main">
+  <div class="lg-card su-card">
+    {% if done %}
+    <h1 class="lg-title">Your account is set up</h1>
+    <div class="lg-msg ok" role="status"><p>It is now awaiting approval. You cannot sign in yet: the owner has to approve the account first, and will let you know when it is ready.</p></div>
+    <p class="lg-text">Then sign in with your username, your new password and a code from the authenticator app. The temporary password no longer works.</p>
+    {% else %}
+    <h1 class="lg-title">This invite is no longer open</h1>
+    <div class="lg-msg error" role="alert"><p>The invite was cancelled or replaced while you were setting up, so nothing was saved. Ask the owner for a new invite.</p></div>
+    {% endif %}
+  </div>
+</main>
+</body>
+</html>
