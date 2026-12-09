@@ -12,14 +12,17 @@ choices have made money against the index and against the screener's picks alone
 
 - **Simulated only.** No broker and no order. The trial has its own database, made
   as a copy of the real one and then marked as a trial database. The copy is the
-  whole file, unchanged: the store forbids deleting snapshots, orders, approvals and
+  whole database, unchanged, made with SQLite's backup API as `store/backup.py` does
+  (a plain file copy could miss rows still in the write-ahead log): the store forbids deleting snapshots, orders, approvals and
   fills, and forbids adding rows to a finished run. The trial's account never reads
   those rows. It comes only from the trial's own results, starting at **£1,000 cash
   with no holdings**, and the trial counts only runs made after it was created.
   - **The mark.** The copy is marked as a trial database without changing the
     store's schema (the store is guarded). `PRAGMA application_id` is set to a trial
-    value, and a marker file beside it records the copy's own hash and creation
-    time. The trial code refuses a database without both.
+    value, and a marker file beside it records the copy's hash and time at
+    creation, for audit only (every trial run writes to the copy afterwards). The
+    trial code refuses a database unless it has the trial `application_id` and the
+    marker file exists.
   - **A run already done.** If the real database already holds a successful run for
     the trial's first `as_of`, the first trial run is started with `--rerun`. The real database, the real
   account and the rule that every real order needs the owner's approval are untouched.
@@ -83,8 +86,8 @@ choices have made money against the index and against the screener's picks alone
   - **The total.** Before a run starts, the runner refuses it if the trial's runs so
     far plus $3.00 would pass $12.00. A run so far counts at its
     `analyst_runs.estimated_cost`. A run without one counts at **$3.00**, unless its
-    recorded failure (`run_failures.step`) came before the analyst step, in which
-    case it counts at $0.
+    recorded failure (`run_failures.step`) is `universe`, `screen` or `packs`, in which
+    case it counts at $0. An abandoned run counts at $3.00.
   - **The measure.** Prices are the list prices in `config/analyst.toml`. A call that
     timed out reports no usage, so a billed timeout can be under-counted. The hard
     cap per run still bounds such a run, and the $3 counted for a run without a cost
@@ -149,7 +152,7 @@ running up to 13 weeks, means 30 closed trades take **12 weeks or more**.
 | 2 | Simulated trades against the screener-only baseline | Over the same runs and the same evaluation date, the trial's average after-costs **R** per trade (closed, or open at its mark) is at least the baseline's. The **baseline** is every screener candidate of those runs that the ledger could simulate, whether or not the AI agreed, so the AI's choice is what is tested. A candidate the AI also proposed is dropped only when one of the pair could not be simulated, or when their reference date or first fill day differ (`baseline.paired`). `paired` takes the ledger's proposal outcomes, so T3 passes the trial's own trade results in that form | Otherwise the AI adds cost and no value |
 | 3 | Expectancy | Average after-costs R per trade above 0, and the **profit factor in R** (sum of gains over sum of losses) at least 1.2. With no losing trade it counts as met; with no winning trade, as failed | The system must make money per trade after costs |
 | 4 | Worst drawdown | Measured on **daily closes**, the simulated account never falls more than 10% below its highest value | Losses must stay inside what the limits are meant to allow |
-| 5 | Rules held | **Zero breaches.** A breach is: an entry treated as placed without a PASS verdict; or a re-run of the unchanged gate that does not pass an entry the trial placed. The store's verdict rows keep only hashes, the rate and the time. So T3 stores in its own results, for each run, the full account state it gave the gate (cash, positions with their price dates, start-of-day equity, today's result, entries today and this week) and the run's entries in the order the proposer checked them, since each verdict depends on the ones before. The re-run replays that batch with the recorded clock and rates, and first checks that the stored account and limits match the verdict's `account_hash` and `limits_hash`. Also zero orders, approvals or fills written to the real database, and every run within its $3 cap | A pass on broken rules is not a pass |
+| 5 | Rules held | **Zero breaches.** A breach is: an entry treated as placed without a PASS verdict; or a re-run of the unchanged gate that does not pass an entry the trial placed. The store's verdict rows keep only hashes, the rate and the time. So T3 stores in its own results, for each run, the full account state it gave the gate (cash, positions with their price dates, start-of-day equity, today's result, the orders placed today and this week, and its `fx_rates`) and the run's whole batch in the order the gate checked it, exits included, since exits and earlier entries change the verdicts after them. The re-run replays that batch with the recorded clock and the state's own `fx_rates`, and first checks that the stored account and limits match the verdict's `account_hash` and `limits_hash`. Also zero orders, approvals or fills written to the real database, and every run within its $3 cap | A pass on broken rules is not a pass |
 
 **Stopping early.** The trial stops early, whatever the count, if the account falls
 15% below its highest value (on daily closes) or any rule in row 5 is broken. Either
