@@ -15,11 +15,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import logging
 import re
 import secrets
 from collections import deque
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlsplit
@@ -27,7 +28,10 @@ from urllib.parse import parse_qsl, urlsplit
 from finaethrex.api.clock import Clock
 
 if TYPE_CHECKING:
-    from finaethrex.api.login_account import Account
+    from finaethrex.api.accounts import AccountBook
+    from finaethrex.api.login_account import Account, SingleAccount
+
+logger = logging.getLogger(__name__)
 
 TOKEN_ENV = "FINAETHREX_DASHBOARD_TOKEN"
 MIN_TOKEN_LENGTH = 16
@@ -37,6 +41,9 @@ SESSION_TTL = timedelta(hours=12)
 MAX_FAILURES = 5
 FAILURE_WINDOW = timedelta(minutes=5)
 LOCKOUT = timedelta(minutes=5)
+# Per account (owner, 9 Dec 2026): MAX_FAILURES wrong sign-ins for one username within
+# FAILURE_WINDOW, from any visitors, lock that account alone for this long.
+ACCOUNT_LOCKOUT = timedelta(minutes=15)
 MAX_TRACKED_VISITORS = 10_000  # failure counts and lockouts kept at once; oldest go first
 # Across all visitors: past this many failures in the window, one login attempt is let
 # through every SLOWED_INTERVAL, whoever makes it, so many addresses cannot guess freely.
@@ -158,6 +165,24 @@ class Session:
     id: str
     csrf: str
     expires_at: datetime
+    user: str | None = None  # the account's username; None for the shared token
+    # The account object it signed in with: once the account is disabled, deleted or
+    # given a new password or key, it is no longer current and the session ends.
+    account: Account | None = field(default=None, repr=False, compare=False)
+
+
+_DECOY: list[Account] = []
+
+
+def _decoy() -> Account:
+    """An account no one can sign in to, checked for an unknown or locked username so a
+    refusal takes as long as a wrong password."""
+    if not _DECOY:
+        from finaethrex.api.login_account import Account as _Account
+        from finaethrex.api.login_account import hash_password, new_secret
+
+        _DECOY.append(_Account("", hash_password(secrets.token_urlsafe(32)), new_secret()))
+    return _DECOY[0]
 
 
 class Sessions:
@@ -168,11 +193,25 @@ class Sessions:
     failures slow every login (GLOBAL_FAILURES), so many addresses cannot guess freely.
     ``last_refusal`` says why the last login was refused: "failed" or "slowed"."""
 
-    def __init__(self, token: str | None, clock: Clock, account: Account | None = None) -> None:
-        # With an account, only it logs in: the shared token is ignored.
+    def __init__(
+        self,
+        token: str | None,
+        clock: Clock,
+        account: Account | SingleAccount | AccountBook | None = None,
+    ) -> None:
+        from finaethrex.api.login_account import Account as _Account
+        from finaethrex.api.login_account import SingleAccount as _Single
+
+        # With accounts, only they log in: the shared token is ignored.
         self._token = None if account is not None else token
-        self._account = account
+        self._book = _Single(account) if isinstance(account, _Account) else account
+        # The per-account lock only with an accounts file. One account set in the
+        # environment is the only way in: others' guesses must not lock it (the visitor
+        # lock still applies to them).
+        self._per_account_lock = self._book is not None and not isinstance(self._book, _Single)
         self._clock = clock
+        self._account_failures: dict[str, deque[datetime]] = {}
+        self._account_locked_until: dict[str, datetime] = {}
         self._sessions: dict[str, Session] = {}
         self._failures: dict[str, deque[datetime]] = {}
         self._locked_until: dict[str, datetime] = {}
@@ -182,11 +221,11 @@ class Sessions:
 
     @property
     def enabled(self) -> bool:
-        return self._token is not None or self._account is not None
+        return self._token is not None or self._book is not None
 
     @property
     def uses_account(self) -> bool:
-        return self._account is not None
+        return self._book is not None
 
     def locked(self, visitor: str = "") -> bool:
         until = self._locked_until.get(visitor)
@@ -207,6 +246,17 @@ class Sessions:
             del self._locked_until[next(iter(self._locked_until))]
         while self._recent and now - self._recent[0] > GLOBAL_WINDOW:
             self._recent.popleft()
+        for u, until in list(self._account_locked_until.items()):
+            if now >= until:
+                del self._account_locked_until[u]
+        for u, times in list(self._account_failures.items()):
+            while times and now - times[0] > FAILURE_WINDOW:
+                times.popleft()
+            if not times:
+                del self._account_failures[u]
+
+    def _account_locked(self, user: str) -> bool:
+        return self._per_account_lock and user in self._account_locked_until
 
     def _slowed(self, now: datetime) -> bool:
         """Past the ceiling, whether this attempt comes too soon after the last one let
@@ -230,13 +280,34 @@ class Sessions:
         if self._slowed(now):
             self.last_refusal = "slowed"
             return None
-        if self._account is not None:
-            right = self._account.check(
-                form.get("username"), form.get("password"), form.get("code"), now
-            )
+        account = None
+        if self._book is not None:
+            user, password, code = form.get("username"), form.get("password"), form.get("code")
+            account = self._book.find(user)
+            if account is None or self._account_locked(account.user):
+                _decoy().check(user, password, code, now)  # the same work, so the same time
+                right = False
+            else:
+                right = account.check(user, password, code, now)
         else:
             right = same(form.get("token"), self._token)
         if not right:
+            if account is not None:
+                locked = self._account_locked(account.user)
+                logger.info(
+                    "sign-in refused: %s%s", account.user, " (account locked)" if locked else ""
+                )
+                # Attempts while locked are refused but not counted: the lock would
+                # otherwise come straight back when it ends.
+                tries = self._account_failures.setdefault(account.user, deque())
+                if not locked:
+                    tries.append(now)
+                if len(tries) >= MAX_FAILURES and not locked and self._per_account_lock:
+                    self._account_locked_until[account.user] = now + ACCOUNT_LOCKOUT
+                    del self._account_failures[account.user]
+                    logger.warning("account %s locked after %d failures", account.user, len(tries))
+            elif self._book is not None:
+                logger.info("sign-in refused: an unknown username")
             self._recent.append(now)
             if len(self._recent) == GLOBAL_FAILURES:  # the ceiling is reached: slow from now
                 self._next_attempt = now + SLOWED_INTERVAL
@@ -247,10 +318,15 @@ class Sessions:
                 del self._failures[visitor]
             return None
         self._failures.pop(visitor, None)
+        if account is not None:
+            self._account_failures.pop(account.user, None)
+            logger.info("sign-in: signed in: %s", account.user)
         session = Session(
             id=secrets.token_urlsafe(32),
             csrf=secrets.token_urlsafe(32),
             expires_at=now + SESSION_TTL,
+            user=account.user if account is not None else None,
+            account=account,
         )
         self._sessions[session.id] = session
         return session
@@ -262,6 +338,11 @@ class Sessions:
         if session is None:
             return None
         if self._clock.now() >= session.expires_at:
+            self._sessions.pop(session_id, None)
+            return None
+        if session.account is not None and (
+            self._book is None or not self._book.current(session.account)
+        ):  # disabled, deleted or re-enrolled since it signed in
             self._sessions.pop(session_id, None)
             return None
         return session

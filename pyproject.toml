@@ -15,12 +15,16 @@ dependencies = [
     "jinja2>=3.1",
     # 2.0 is the first release that sends API version 2026-10-21 (no sampling parameters).
     "anthropic>=2.0,<3",
+    # The QR code finaethrex-accounts prints for Google Authenticator. Pure Python, MIT,
+    # no dependencies of its own.
+    "segno>=1.6,<2",
 ]
 
 [project.scripts]
 finaethrex-dashboard = "finaethrex.api.main:main"
 finaethrex-backup = "finaethrex.store.backup:main"
 finaethrex-correct-market = "finaethrex.store.correct_market:main"
+finaethrex-accounts = "finaethrex.api.accounts:run"
 
 [project.optional-dependencies]
 dev = [

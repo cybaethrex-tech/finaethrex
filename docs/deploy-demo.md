@@ -345,6 +345,45 @@ With an account set, only it logs in: a `FINAETHREX_DASHBOARD_TOKEN` in the same
 ignored. A lost phone, or a new password: run the same command again, then restart the
 dashboard (`sudo systemctl restart finaethrex`). Restarting logs everyone out.
 
+### Several accounts
+
+Each person gets their own username, password and authenticator key, their own lockout
+count and their own sessions. The accounts live in one file the service user owns,
+`/opt/finaethrex/accounts/accounts.json` (mode 600), managed with `finaethrex-accounts`
+as that user. The dashboard reads the file again whenever it changes: adding,
+disabling, deleting or re-enrolling an account needs no restart and signs nobody else
+out.
+
+Once, as root: make the folder, and point the dashboard at the file.
+
+```bash
+sudo install -d -o finaethrex -g finaethrex -m 700 /opt/finaethrex/accounts
+```
+
+Then enrol the first account (below), and only then edit `/etc/finaethrex/env`: add
+`FINAETHREX_DASHBOARD_ACCOUNTS=/opt/finaethrex/accounts/accounts.json` and remove the
+three `FINAETHREX_DASHBOARD_USER`, `_PASSWORD_HASH` and `_TOTP_SECRET` lines (the
+dashboard refuses to start with both), then `sudo systemctl restart finaethrex`.
+
+Each account, with its person's phone at hand (or let them scan the QR code on your
+screen):
+
+```bash
+A="sudo -u finaethrex /opt/finaethrex/app/.venv/bin/finaethrex-accounts --file /opt/finaethrex/accounts/accounts.json"
+$A add --user alice      # password twice, a QR code to scan, then one code from the app
+$A list                  # names and enabled/disabled only
+$A disable --user alice  # out at the next request; others untouched
+$A enable --user alice
+$A delete --user alice   # asks for the name again
+```
+
+`add` on an existing name gives it a new password and key after you type the name
+again (a lost phone); its old sessions end. Five wrong sign-ins for one username in five
+minutes lock that account for 15 minutes; other accounts are unaffected. Every sign-in
+and refusal is logged with the username (never a password, code or key; an unknown
+username is logged as such): `journalctl -u finaethrex | grep sign-in`. With
+`--read-only`, every account can view and none can approve, reject or exit anything.
+
 No `ANTHROPIC_API_KEY`, and no `LIVE_TRADING_ENABLED`, on this server.
 
 ## 6. Service

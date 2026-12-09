@@ -395,3 +395,26 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - The CoinGecko email asks to store history "for as long as we subscribe", but "Ask in writing" question 1 says "indefinitely" and question 3 asks about Basic and the 24-hour refresh. Make them agree.
 - The Kaiko table row says display to customers is allowed; the quoted terms and the recommendation say our website needs consent. Use one wording.
 - "Amberdata now belongs to Kaiko" and "CC Data is now CoinDesk Data" carry no source or **Unconfirmed** mark. (The Basic $29 billed yearly price was checked on the page on 9 Dec: correct.)
+
+## From the reviews of PR #83 (several sign-in accounts; guarded)
+
+- Owner to confirm the trade-off: per-account lockout (owner, 9 Dec) also lets anyone who knows a username keep that account locked out, with five wrong tries every 15 minutes from rotating addresses. Options: lock only when failures come from more than one visitor, or let a visitor who recently signed in pass. (A single account set in the environment is exempt since review round 2: it is the only way in.)
+- A used code can be used again within its 90-second window if the account is disabled and re-enabled, or the file is briefly broken, because the rebuilt account forgets its last code. Keep the last step per username in the book.
+- Running `finaethrex-accounts` as root (without `-u finaethrex`) leaves a root-owned file the dashboard cannot read, so nobody can sign in. Refuse when the user differs from the file's owner, or keep the old owner.
+- `grep sign-in` misses the "account … locked" line, and a disabled account's attempts are logged as "an unknown username". Prefix the lock line with "sign-in:" and log disabled accounts by name.
+- A broken accounts file is read and parsed again on every request. Remember the broken file's signature too.
+- The decoy account is built on the first refusal (an extra scrypt), so that one refusal is slower. Build it when Sessions starts.
+- Approvals, rejections and exits do not record which account made them (`Session.user` is not used yet). Do it with the sign-ins in the decision log (store, guarded).
+- `add` for a new name can replace an account another admin enrolled meanwhile without asking, and a confirmed re-enrol can restore one deleted meanwhile. Refuse when whether the account exists no longer matches what was asked.
+- A write error (folder missing, wrong user) ends `finaethrex-accounts` with a traceback after the whole enrolment. Catch `OSError`, say nothing was written, and check the folder is writable before asking for the password.
+- One failed read of the accounts file signs everyone out and forgets used codes, even if fixed seconds later. Keep the previous accounts for existing sessions while refusing new sign-ins.
+- The dashboard starts from an accounts file whose accounts are all disabled. Refuse it at load.
+- The README example writes `accounts.json` into the current directory (often the checkout), and `.gitignore` does not cover it. Point it outside the repo, or ignore `accounts.json` and `.accounts.lock`.
+- Pre-existing: every sign-in runs scrypt on the event loop while holding the lock; the decoy adds more. Run the check in a worker thread.
+- A re-enrolled or re-enabled account keeps its per-account lock (keyed by username) for up to 15 minutes. Clear the lock and count when the book hands out a new account object.
+- docs/deploy-demo.md says other accounts are unaffected by one user's wrong sign-ins, but people sharing an address still share the 5-minute per-visitor lock. Reword.
+- docs/deploy-demo.md's `A="sudo -u …"` then `$A add …` recipe does not word-split in zsh. Use a shell function or write each command out.
+- A permission error reading the accounts file is reported as "is not an accounts file". Report "cannot be read: <reason>".
+- With an environment account, per-account failures are counted but never used. Skip the counting.
+- `write_entries` does not fsync the folder after the rename, so a change can be lost on power loss. Sync the folder.
+- `finaethrex-accounts` crashes under `python -OO` (`__doc__` is None). Use a literal description.
