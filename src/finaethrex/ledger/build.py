@@ -185,7 +185,7 @@ def benchmark_lines(
     if not shown:
         return tuple(hidden[r] for r, _ in ROLES)
     try:
-        benchmarks = load_benchmarks(setup.benchmarks_dir)
+        benchmarks = load_benchmarks(setup.benchmarks_dir, public_only=not setup.private_benchmarks)
     except DataError as exc:
         return tuple(hidden.get(r) or BenchmarkLine(r, n, None, str(exc)) for r, n in ROLES)
     calendar = setup.calendars.get(market)

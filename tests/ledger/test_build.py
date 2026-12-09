@@ -354,3 +354,17 @@ def test_on_the_demo_a_missing_benchmarks_folder_does_not_hide_the_reason(data, 
     demo = replace(setup(data, private_benchmarks=False), benchmarks_dir=tmp_path / "none")
     tracker, cash = benchmark_lines(demo, "LSE", "GBP", FILLED, date(2026, 12, 1))
     assert "not shown on the demo" in tracker.reason and "not shown on the demo" in cash.reason
+
+
+def test_on_the_demo_a_broken_hidden_benchmark_cannot_hide_sofr_or_leak_its_path(data):
+    """Hidden entries are skipped before anything of theirs is read: a damaged tracker
+    file or a missing SONIA file changes nothing for SOFR, and no path reaches the page."""
+    root = data.root / "benchmarks"
+    (root / "bars" / "VUKG.csv").write_text("not,a,bars,file\n")
+    (root / "cash" / "SONIA.csv").unlink()
+    env = {"FINAETHREX_PUBLISHER": "Example Operator Ltd"}
+    demo = setup(data, env, private_benchmarks=False)
+    tracker, cash = benchmark_lines(demo, "US", "USD", FILLED, date(2026, 12, 1))
+    assert cash.window is not None and cash.reason is None
+    assert "not shown on the demo" in tracker.reason
+    assert "VUKG" not in tracker.reason and str(root) not in tracker.reason
