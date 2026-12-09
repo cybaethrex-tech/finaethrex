@@ -444,3 +444,7 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `test_an_unknown_result_is_refused` also accepts ValueError. Expect StoreError only.
 - `Store.sign_ins(limit)` accepts 0 or a negative limit (SQLite reads -1 as no limit). Refuse `limit < 1`.
 - `SignIn` and `SignInResult` sit at the top of `store.__all__`. Sort them.
+- When a sign-in can't be recorded, the log line says only "StoreError", so a busy database cannot be told from a bad value or a full disk. Log the cause's kind, plus the result.
+- The 250 ms wait still blocks the event loop while the pipeline writes. Accept it and say so, or run the write in the thread pool while holding the lock.
+- docs/deploy-demo.md §5 should say the table can miss a sign-in made while the pipeline writes; the journal has them all.
+- The busy-database test compares the restored timeout with the literal 5000. Use `BUSY_TIMEOUT_MS`.
