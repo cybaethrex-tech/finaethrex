@@ -149,7 +149,7 @@ belongs to Kaiko. "CC Data" is now CoinDesk Data.
 
 - Pricing, https://www.coingecko.com/en/api/pricing: Basic $35, 2 years; Analyst $129, "13 years historical data"; paid plans allow commercial use with "Data provided by Coingecko" and a link; Enterprise adds a "Commercial redistribution license".
 - Terms, https://www.coingecko.com/en/api_terms ("Latest Version: 5 Sept 2025"):
-  - 3.1: "a limited, non-exclusive, non-assignable, non-transferable and irrevocable license to use the Coingecko API"
+  - 3.1: "a limited, non-exclusive, non-assignable, non-transferable and irrevocable license to use the Coingecko API" ("irrevocable" checked on the page again, 9 Dec 2026). Despite that word, the same clause ends the licence automatically on a breach of section 4 and lets CoinGecko suspend or end access at any time without notice, and 10.3 lets it end use "without notice or reasons to you". So access can end, and with it stored history (6.1.4).
   - 4.1.6: "You are entitled to charge for your services and products that incorporate or integrates our Coingecko API." But "you are not permitted to sell, rent, lease, sub-license, re-distribute or syndicate access to the Coingecko API"
   - (b) display, 4.3: "displaying prominently the message "Powered by Coingecko" in a legible font"
   - **Storage, a risk for our saved history:** 6.1: "We do not encourage caching or storage of Data. However, if you must cache or store Data:-"; 6.1.1: "You should refresh the cache at least every 24 hours"; 6.2: "you are not allowed to duplicate, reproduce, copy, store," "derive from or translate any Data" (except as expressly permitted); 6.1.4: delete stored data when access ends
@@ -180,9 +180,11 @@ Kaiko in writing first; the owner sends them.
 3. Avoid CoinDesk Data (internal only, no display), CoinMarketCap (personal,
    non-commercial end users, no storing) and Kraken (written consent needed).
 
-The importer stays pluggable: a new source is one adapter marked `analysis` in
-`data/crypto.py` (`DataUse`), and the screen and analyst read only through
-`analysis_coins`.
+The importer stays pluggable: a new source is one adapter registered in
+`data/crypto_importer.py` (`SOURCES`) and marked `analysis` (`DataUse` in
+`data/crypto.py`); the screen and analyst read only through `analysis_coins`. **Before a
+second source is added**, fix the High-priority item from PR #81 in docs/followups.md (the
+Crypto pages must agree with the gate about a pair another source wrote; owner, 9 Dec 2026).
 
 ### Ask in writing
 

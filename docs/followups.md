@@ -386,3 +386,9 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `tests/api/test_crypto_pages.py` (about line 73): with Coinbase view only every coin carries the badge, so `"View only" in text` no longer checks the config's `view_only`. Assert the badge per pair, with a licensed source.
 - The gate tells sources apart by the display `name` in each file, which need not be unique across registry keys. Write the config's source key into each file and compare that, or check names are unique.
 - A configured source with no string `name` makes every pair "fetched from X, not the configured source", which fetching again cannot fix. Refuse once with a clear reason instead.
+
+## From the review of PR #82 (crypto provider shortlist)
+
+- CoinGecko's GBP prices are converted from USD at Open Exchange Rates, but the crypto design accepts only GBP-quoted pairs so there is no second currency. Note the mismatch in the recommendation, or put it to the owner.
+- "Ask in writing" questions 4 (which exchanges feed CoinGecko, and whether upstream licences pass restrictions on) and 7 (whether AI output citing prices is a "derived work") are in neither email. Add them or mark them as asked separately.
+- The High-priority #81 item: the owner's note sits mid-sentence and the next sentence starts lowercase. Move the note to the end.
