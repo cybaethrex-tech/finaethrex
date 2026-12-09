@@ -38,11 +38,14 @@ def sma(closes: Sequence[Decimal], window: int) -> Decimal:
     return sum(closes[-window:], Decimal(0)) / window
 
 
-def realised_volatility(closes: Sequence[Decimal], window: int) -> float:
-    """Annualised sample standard deviation of the last ``window`` daily log returns."""
+def realised_volatility(
+    closes: Sequence[Decimal], window: int, periods_per_year: int = TRADING_DAYS_PER_YEAR
+) -> float:
+    """Annualised sample standard deviation of the last ``window`` daily log returns.
+    ``periods_per_year``: 252 trading days for shares, 365 for crypto (every day)."""
     tail = closes[-(window + 1) :]
     returns = [math.log(float(tail[i] / tail[i - 1])) for i in range(1, len(tail))]
-    return statistics.stdev(returns) * math.sqrt(TRADING_DAYS_PER_YEAR)
+    return statistics.stdev(returns) * math.sqrt(periods_per_year)
 
 
 def ratio_minus_one(numerator: Decimal, denominator: Decimal) -> float:
