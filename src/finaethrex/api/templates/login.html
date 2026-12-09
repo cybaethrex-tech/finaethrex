@@ -218,6 +218,9 @@
       {% if demo %}<p class="lg-note">Read-only demo: everything can be viewed, nothing can be changed.</p>{% endif %}
       {#- Follows the mode, as the banner does, so the two can never disagree. #}
       <p class="lg-note">Research prototype. {{ "Live trading: orders are real." if mode.live else "Paper trading only." }} Not financial advice.</p>
+      {#- Owner, 9 Dec 2026: the free price source does not license public display. Paper
+          only, like the note above: beside "orders are real" it would contradict the banner. #}
+      {% if not mode.live %}<p class="lg-note">Prices are delayed sample data for demonstration only.</p>{% endif %}
     </div>
   </main>
 

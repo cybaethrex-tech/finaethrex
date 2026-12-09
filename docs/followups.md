@@ -365,3 +365,12 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - The skip reason names the symbol twice (`check_listing` is given the symbol as `where`); pass a context word.
 - `store.market_corrections()` is read once per market-less proposal under the dashboard's lock; read it once per request.
 - The test's check that "the store still holds what it held" cannot fail; read the row back by id after the call.
+
+## From the reviews of PR #79 (sample-data note in the footers)
+
+- Owner's call: what live mode should say about prices. The note is hidden in live mode (it would contradict "orders are real"), so live mode currently carries no price disclaimer although prices are still delayed and free-source.
+- Owner's call: the note follows the trading mode; the owner's reason was public display, which the read-only demo flag (`demo`) decides. Choose the flag that gates it.
+- Pre-existing: in live mode the dashboard footer still opens "Paper trading research tool."; make it follow `mode.live` as the sign-in note does, with a test.
+- "Sample data" also names the invented `sample_data/` set; the imported prices are real but delayed. Confirm the wording.
+- Tests: assert `login(client).status_code == 303` before reading the live-mode home page, and assert status 200 for each footer path (an error page also carries the footer).
+

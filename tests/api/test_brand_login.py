@@ -458,3 +458,25 @@ def test_the_footnote_follows_the_trading_mode(file_live, env_live, note):
     assert note in page
     assert ("Paper trading only" in page) is (not mode.live)
     assert f'<strong class="mode">{mode.label}</strong>' in page
+    # The sample-data note is for the paper demo: beside "orders are real" it would
+    # contradict the banner, so it follows the mode as this note does.
+    with make_client(store, FixedClock(NOW), mode=mode) as client:
+        login(client)
+        home = client.get("/").text
+    for shown in (page, home):
+        assert ("Prices are delayed sample data" in shown) is (not mode.live)
+
+
+SAMPLE_DATA_NOTE = "Prices are delayed sample data for demonstration only."
+
+
+def test_the_sign_in_page_says_prices_are_sample_data(store, clock):
+    """Owner, 9 Dec 2026: the prices come from a free source that does not license public
+    display, so every form of the sign-in page says what they are."""
+    for page in login_pages(store, clock):
+        assert SAMPLE_DATA_NOTE in readable(page)
+
+
+def test_every_dashboard_page_says_prices_are_sample_data(client):
+    for path in ("/", "/proposals", "/research", "/attention"):
+        assert SAMPLE_DATA_NOTE in readable(client.get(path).text), path
