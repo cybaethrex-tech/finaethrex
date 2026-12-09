@@ -499,3 +499,13 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - The floor's error message says "above 0" but not the upper bound (10^15); name both.
 - The command prints "£": on a non-UTF-8 stdout (cron with LANG=C) that raises UnicodeEncodeError. Write "GBP" or set the stream's encoding.
 - `read_coin` does not check that candles run oldest first (the screen now refuses such a pair); refuse such a file where it is read, for every reader.
+
+## Paper trial T2 (trial runner) — review round 3 nits
+
+- `test_a_real_database_runs_exactly_as_before` compares runs with the stub analyst, so the cost-cap changes in `analyst.py` are compared only through the analyst tests. Add a live run with a fake client (one transport error), comparing main's analyst with this one without a cap.
+- `test_a_real_database_still_reads_its_own_holdings` checks the values are passed through; also assert where the held symbol ends up in `result.universe`, using a symbol whose recorded market can apply.
+- `test_the_real_pipeline_command_never_passes_the_trial_option` searches one file's text: walk `src/` with `ast` and allow `own_runs_after=` only in `trial/runner.py`.
+- The half-mark test hashes only the `.db`: also hash the marker and assert no `-wal`, `-shm` or `.trial-lock` appears.
+- The same-day refusal test uses noon on a GMT date: add a summer case at 23:30 UTC (00:30 London the next day) and check it agrees with the proposer's `_proposed_today`.
+- `runner.py`: the same-day check and the proposer read separate `clock()` values; add a comment that a forward-only clock makes this safe.
+- **For T3:** the proposer also skips symbols in `account.placed_today`. The simulated account must never return copied real orders there.

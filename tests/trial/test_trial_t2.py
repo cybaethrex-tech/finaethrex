@@ -630,12 +630,19 @@ def _universe_before_t2(self) -> None:
 
 
 def test_a_real_database_runs_exactly_as_before(tmp_path, monkeypatch):
-    """Two runs on a real database, one with the pipeline as it is now and one with its
-    universe step as it was before T2, write the same rows in every table. A second run
-    on each reads the first run's snapshot, so the holdings path is compared too. The
-    real pipeline never sets the trial option, and the database stays unmarked."""
+    """Runs on a real database, with the pipeline as it is now and with its universe
+    step as it was before T2, write the same rows in every table. The second run of
+    each holds a share: the latest snapshot, the fills and the corrections all name
+    WNDL in the US market. That market does not fit a pound-priced share, so the run
+    keeps WNDL in London and notes why (in the result, not the database). The test
+    checks that the note is there, so the holdings path is really exercised, and
+    compares the run's result as well as every table. The real pipeline never sets the trial option,
+    and the database stays unmarked."""
+    from dataclasses import replace
+
     from finaethrex.pipeline import weekly
 
+    held = {"WNDL": "US"}
     seen = []
     original = weekly.WeeklyRun.__init__
 
@@ -643,18 +650,38 @@ def test_a_real_database_runs_exactly_as_before(tmp_path, monkeypatch):
         seen.append(kw.get("own_runs_after"))
         original(self, *a, **kw)
 
-    def two_runs(path: Path) -> Path:
+    results = {}
+
+    def two_runs(path: Path, *, holding: bool) -> Path:
         real_db(path)
         store = Store(connect(str(path)))
-        run(store, rerun=True, clock=Ticker(NOW))
+        if holding:
+            snap = replace(store.latest_snapshot(), markets=held)
+            with monkeypatch.context() as m:
+                m.setattr(Store, "latest_snapshot", lambda self: snap)
+                m.setattr(Store, "bought_markets", lambda self: held)
+                m.setattr(Store, "market_corrections", lambda self: held)
+                result = run(store, rerun=True, clock=Ticker(NOW))
+            assert result.stored_markets == held  # the holding was read
+            results[path.parent.name] = (
+                result.notes,
+                tuple((i.symbol, i.market) for i in result.universe),
+                result.stored_markets,
+                result.bought_markets,
+                result.corrections,
+            )
+        else:
+            run(store, rerun=True, clock=Ticker(NOW))
         store.conn.close()
         return path
 
     monkeypatch.setattr(weekly.WeeklyRun, "__init__", spy)
-    now = two_runs(tmp_path / "now" / "real.db")
-    assert seen == [None, None]
+    now = two_runs(tmp_path / "now" / "real.db", holding=True)
+    assert seen == [None] * 2
+    assert any(n.startswith("WNDL: its recorded market is not applied") for n in results["now"][0])
     monkeypatch.setattr(weekly.WeeklyRun, "universe", _universe_before_t2)
-    before = two_runs(tmp_path / "before" / "real.db")
+    before = two_runs(tmp_path / "before" / "real.db", holding=True)
+    assert results["now"] == results["before"]
     assert dump(now) == dump(before)
     for path in (now, before):
         conn = sqlite3.connect(path)
