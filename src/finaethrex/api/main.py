@@ -59,6 +59,7 @@ def build(
     public_url: str | None = None,
     read_only: bool = False,
     crypto: bool = False,
+    private_benchmarks: bool = False,
 ) -> FastAPI:
     """Check the settings, open the store and build the app. Raises on a bad setting."""
     login_account = account_from_env(environ)
@@ -100,7 +101,14 @@ def build(
         read_only=read_only,
         login_account=login_account,
         market_calendars=market_calendars,
-        ledger=ledger_setup(config_dir, limits, market_calendars, data_dir, environ),
+        ledger=ledger_setup(
+            config_dir,
+            limits,
+            market_calendars,
+            data_dir,
+            environ,
+            private_benchmarks=private_benchmarks,
+        ),
         # Off unless asked for: Coinbase's terms forbid showing its data to others.
         crypto=CryptoSection.load(
             config_dir / "crypto.toml",
@@ -118,6 +126,8 @@ def ledger_setup(
     calendars: Mapping[str, TradingCalendar] | None,
     data_dir: Path | None,
     environ: Mapping[str, str],
+    *,
+    private_benchmarks: bool = False,
 ) -> LedgerSetup | None:
     """What the outcome ledger's cards need; None (the cards say it is not set up) when
     there is no data directory, no calendars, or config/ledger.toml cannot be used.
@@ -139,6 +149,7 @@ def ledger_setup(
         max_rate_age_weekdays=limits.max_rate_age_weekdays,
         benchmarks_dir=data_dir / BENCHMARKS_DIR,
         publisher=(environ.get(PUBLISHER_ENV) or "").strip() or None,
+        private_benchmarks=private_benchmarks,
     )
 
 
@@ -182,6 +193,12 @@ def parser() -> argparse.ArgumentParser:
         help="show the read-only Crypto section (local dashboard only: Coinbase's market "
         "data terms forbid showing its data to anyone outside your organisation)",
     )
+    parser.add_argument(
+        "--private-benchmarks",
+        action="store_true",
+        help="also show the index trackers and SONIA beside the ledger's trades (local "
+        "dashboard only: their sources' terms do not clearly allow a public website)",
+    )
     return parser
 
 
@@ -199,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
             public_url=args.public_url,
             read_only=args.read_only,
             crypto=args.crypto,
+            private_benchmarks=args.private_benchmarks,
         )
     except (DashboardConfigError, TradingModeError) as exc:
         print(f"dashboard not started: {exc}", file=sys.stderr)
