@@ -125,16 +125,16 @@ choices have made money against the index and against the screener's picks alone
 
 ## 2. Pass criteria (confirmed 9 Dec 2026)
 
-**The measurement period** runs until **the later of** the 30th closed trade and 12
-weeks from the first run. Nothing below is judged before it ends. At most 5 new trades
-a week, with skips, unfilled orders and trades running up to 13 weeks, means 30 closed
-trades alone take 12 weeks or more.
+**The measurement period** runs from the start date to the **end date**: the later of
+the day the 30th trade closes and the start date plus 84 days (12 weeks). Nothing
+below is judged before it ends. At most 5 new trades a week, with skips, unfilled
+orders and trades running up to 13 weeks, means 30 closed trades alone usually take
+about that long.
 
 **Fixed in advance:**
 - **The start date** is the first run's `as_of`.
-- **The evaluation date** is the `as_of` of the first run after the measurement period
-  ends: after the 30th trade has closed and 12 weeks have passed since the first run's
-  `as_of`.
+- **The evaluation date** is the `as_of` of the first run whose `as_of` is on or after
+  the end date.
   The trial code passes it explicitly to every measure, the baseline's included, so
   nothing is evaluated to a market's own last date.
 - **The measures** are computed by the trial code (T3/T4) from the trial's own daily
@@ -168,7 +168,9 @@ change during the trial, whatever the account actually holds.
 **Stopping early.** The trial stops early, whatever the count, if the account falls
 15% below its highest value (on daily closes) or any rule in row 5 is broken. Either
 stops it for a review, not for a fix-and-continue. After an early stop, **no further
-paid run happens until the owner says so**: the runner refuses it.
+paid run happens until the owner says so**. The runner writes a stop file beside the
+trial database and refuses every paid run while it exists. Only the owner removes it,
+by hand.
 
 **The win rate** (closed trades with a gain) is shown but is **not** a criterion. With
 targets at 1.5 to 2 times the risk, a profitable system can win less than half the time.
