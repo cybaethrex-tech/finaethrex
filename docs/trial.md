@@ -1,8 +1,13 @@
 # The £1,000 paper trial
 
-Agreed **before any result exists**. The pass criteria in section 2 are proposals until
-the owner confirms them; once confirmed, they are changed only with a dated note saying
-why, and never after looking at results to make them easier to meet.
+**Confirmed by the owner on 9 Dec 2026, before any trial result existed.** The pass
+criteria, the measurement period, the benchmark mix, the placeholder spreads and the
+early-stop rules in section 2 **cannot be changed during this trial**. A change is
+possible only for a new trial with a new start date.
+
+**No figure is a verdict before the measurement period ends** (section 2). The first
+days show the mechanics only: that runs happen, entries fill or not, stops and targets
+trigger, and the limits hold.
 
 ## 1. What the trial is
 
@@ -118,15 +123,18 @@ choices have made money against the index and against the screener's picks alone
   is checked and copied to the demo server, where managers see it behind the login.
   The copy is refused if the file holds anything else, such as a price or an amount.
 
-## 2. Pass criteria (proposed; the owner confirms before the first run)
+## 2. Pass criteria (confirmed 9 Dec 2026)
 
-**Too few trades to judge accuracy until 30 are closed.** Nothing below is judged
-before then. At most 5 new trades a week, with skips, unfilled orders and trades
-running up to 13 weeks, means 30 closed trades take **12 weeks or more**.
+**The measurement period** runs until **the later of** the 30th closed trade and 12
+weeks from the first run. Nothing below is judged before it ends. At most 5 new trades
+a week, with skips, unfilled orders and trades running up to 13 weeks, means 30 closed
+trades alone take 12 weeks or more.
 
 **Fixed in advance:**
 - **The start date** is the first run's `as_of`.
-- **The evaluation date** is the `as_of` of the first run after the 30th trade closes.
+- **The evaluation date** is the `as_of` of the first run after the measurement period
+  ends: after the 30th trade has closed and 12 weeks have passed since the first run's
+  `as_of`.
   The trial code passes it explicitly to every measure, the baseline's included, so
   nothing is evaluated to a market's own last date.
 - **The measures** are computed by the trial code (T3/T4) from the trial's own daily
@@ -154,27 +162,34 @@ running up to 13 weeks, means 30 closed trades take **12 weeks or more**.
 | 4 | Worst drawdown | Measured on **daily closes**, the simulated account never falls more than 10% below its highest value | Losses must stay inside what the limits are meant to allow |
 | 5 | Rules held | **Zero breaches.** A breach is: an entry treated as placed without a PASS verdict; or a re-run of the unchanged gate that does not pass an entry the trial placed. The store's verdict rows keep only hashes, the rate and the time. So T3 stores in its own results, for each run, the full account state it gave the gate (cash, positions with their price dates, start-of-day equity, today's result, the orders placed today and this week, and its `fx_rates`) and the run's whole batch in the order the gate checked it, exits included, since exits and earlier entries change the verdicts after them. The re-run replays that batch with the recorded clock and the state's own `fx_rates`, and first checks that the stored account and limits match the verdict's `account_hash` and `limits_hash`. Also zero orders, approvals or fills written to the real database, and every run within its $3 cap | A pass on broken rules is not a pass |
 
+**The benchmark mix** of 70% UK (VUKG) and 30% US (IVV.US) is fixed now. It does not
+change during the trial, whatever the account actually holds.
+
 **Stopping early.** The trial stops early, whatever the count, if the account falls
 15% below its highest value (on daily closes) or any rule in row 5 is broken. Either
-stops it for a review, not for a fix-and-continue.
+stops it for a review, not for a fix-and-continue. After an early stop, **no further
+paid run happens until the owner says so**: the runner refuses it.
 
 **The win rate** (closed trades with a gain) is shown but is **not** a criterion. With
 targets at 1.5 to 2 times the risk, a profitable system can win less than half the time.
 
-**Spreads to confirm (placeholders, until a cited source).** Each is the full width, in
-percent of the price, and half is charged on each leg:
-- London (LSE): 0.10%. Large FTSE 350 shares usually quote tighter; this is a cautious
-  round figure.
-- New York (US): 0.05%. Large S&P 500 shares usually quote within a few cents.
+**Spreads (placeholders, confirmed 9 Dec 2026, until a cited source replaces them).**
+Each is the full width, in percent of the price, and half is charged on each leg:
+- London (LSE): **0.20%**.
+- New York (US): **0.05%**.
 
-The owner confirms or changes these. They go into `config/ledger.toml` with the note
-"placeholder confirmed by the owner, 9 Dec 2026", so they apply to the ledger's own
-figures too.
+They go into `config/ledger.toml` with the note "placeholder confirmed by the owner,
+9 Dec 2026", so they apply to the ledger's own figures too. **Every after-costs figure
+that uses them is marked "placeholder spreads"**, on the local page, the server page
+and the summary.
 
 ## 3. What the Trial page shows
 
 Every figure's heading says **"simulated"**. The page carries, word for word:
 "Simulated with paper money. Too few trades to judge accuracy until 30 are closed."
+It also says: "No figure is a verdict before the measurement period ends; the first
+days show the mechanics only." It shows the period's end date as known so far.
+After-costs figures carry "placeholder spreads".
 
 - **The account:** starting cash, cash now, total value.
 - **Open positions:** each with its entry, stop, target and unrealised result.
