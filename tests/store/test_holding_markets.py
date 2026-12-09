@@ -504,7 +504,7 @@ def test_0013_keeps_the_issues_noted_before_it_as_market_issues(tmp_path):
         " '2026-11-23T09:00:00.000000+00:00')",
         (run.id,),
     )
-    assert migrate(conn, T0) == (13, 14)
+    assert migrate(conn, T0) == (13, 14, 15)
     assert store.holding_market_issues(run.id) == {"XYZ": "XYZ is held in A but listed in B"}
     assert store.holding_market_issues(run.id, kind="currency") == {}
     conn.close()

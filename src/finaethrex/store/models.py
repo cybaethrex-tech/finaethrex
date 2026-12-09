@@ -18,11 +18,16 @@ class RunStatus(StrEnum):
 
 
 class SignInResult(StrEnum):
-    """How a sign-in attempt ended (0014)."""
+    """How a sign-in attempt ended (0014), and the invite steps (0015)."""
 
     SIGNED_IN = "signed_in"
     REFUSED = "refused"  # a wrong username, password or code
     ACCOUNT_LOCKED = "account_locked"  # too many failures for this account
+    # 0015: invites and self-setup.
+    INVITED = "invited"  # finaethrex-accounts invite made a pending account
+    SETUP_STARTED = "setup_started"  # a temporary password worked: setup page only
+    SETUP_COMPLETED = "setup_completed"  # password and key chosen; awaits the owner
+    SETUP_REFUSED = "setup_refused"  # a setup attempt failed (a wrong code, say)
 
 
 class ApprovalDecision(StrEnum):

@@ -377,6 +377,16 @@ $A enable --user alice
 $A delete --user alice   # asks for the name again
 ```
 
+**Invites (part A of self-setup; the site's setup page comes in part B, so do not
+invite anyone until that is deployed).** `$A invite --user dora --db
+/opt/finaethrex/data/finaethrex.db` makes a *pending* account and prints a temporary
+password once. It is kept only as a scrypt hash, works once, and expires after 48 hours.
+No authenticator key exists yet. `list` shows when each invite expires, and accounts
+*awaiting approval* after their setup; `enable` approves one; `delete` cancels an invite.
+The invite is written to the sign-in record (`invited`). While an invite is open, the
+accounts file is version 2, which releases before this one cannot read: cancel or finish
+every invite before rolling back past it.
+
 `add` on an existing name gives it a new password and key after you type the name
 again (a lost phone); its old sessions end. Five wrong sign-ins for one username in five
 minutes lock that account for 15 minutes; other accounts are unaffected. Every sign-in
