@@ -8,6 +8,12 @@ network, and only the fetcher calls it. The dashboard reads the files.
 One JSON file per coin, ``<folder>/<PAIR>.json``: the last good snapshot (price and its
 time, the 24-hour figures, daily candles), when it was fetched and from where, and the
 last attempt and its error. A failed fetch keeps the last good snapshot and records why.
+
+What the figures may be used for (owner, 9 Dec 2026): each source says what its licence
+allows (:class:`DataUse`), every file records it, and the screen and the analyst read
+only through :func:`analysis_coins`, which refuses anything view only. An exchange's
+free public data whose terms bar AI use is view only: shown on the local dashboard,
+never screened or analysed.
 """
 
 from __future__ import annotations
@@ -18,10 +24,11 @@ import re
 import tempfile
 import time
 import tomllib
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -29,6 +36,17 @@ from typing import Any, Protocol
 PAIR_RE = re.compile(r"[A-Z0-9]{2,10}-GBP")
 STALE_HOURS_BOUNDS = (1, 720)
 MAX_ERROR_LEN = 300
+
+
+class DataUse(StrEnum):
+    """What a source's licence allows its figures to be used for in this platform."""
+
+    VIEW_ONLY = "view_only"  # shown to the owner on the local dashboard; nothing else
+    ANALYSIS = "analysis"  # also screened and given to the AI analyst, in our own tool
+
+
+class NotForAnalysis(Exception):
+    """The screen or the analyst asked for figures that are not licensed for it."""
 
 
 class CryptoConfigError(ValueError):
@@ -159,6 +177,8 @@ class CoinData:
     snapshot: Snapshot | None  # the last good one; None if no fetch has worked
     last_attempt_at: datetime
     last_error: str | None  # why the last attempt failed; None if it worked
+    # What the snapshot may be used for: the marking of the source that fetched it.
+    use: DataUse = DataUse.VIEW_ONLY
 
     @property
     def base(self) -> str:
@@ -168,6 +188,8 @@ class CoinData:
 class CryptoSource(Protocol):
     name: str  # where the prices come from, shown beside every price
     listed_on: str  # the exchange the pair trades on
+    use: DataUse  # what its licence allows; a source that does not say is view only
+    use_note: str  # why, in words, naming the licence
 
     def fetch(self, pair: str, now: datetime) -> Snapshot:
         """The pair's figures now. Raises FetchError with the reason."""
@@ -187,7 +209,9 @@ def refresh(source: CryptoSource, folder: Path, pair: str, now: datetime) -> Coi
     CoinWriteError when the file could not be written; both carry the fetch's reason."""
     try:
         snapshot = source.fetch(pair, now)
-        coin = CoinData(pair, source.name, source.listed_on, now, snapshot, now, None)
+        coin = CoinData(
+            pair, source.name, source.listed_on, now, snapshot, now, None, source_use(source)
+        )
     except Exception as exc:  # an adapter's surprise must not lose the reason
         reason = (_reason(exc) or "no reason given")[:MAX_ERROR_LEN]
         try:
@@ -195,10 +219,12 @@ def refresh(source: CryptoSource, folder: Path, pair: str, now: datetime) -> Coi
         except Exception as bad:  # never overwrite figures that could not be read
             raise CoinKeptError(pair, reason, _reason(bad)[:MAX_ERROR_LEN]) from bad
         if old is None or old.snapshot is None:
-            coin = CoinData(pair, source.name, source.listed_on, None, None, now, reason)
-        else:
             coin = CoinData(
-                pair, old.source, old.listed_on, old.fetched_at, old.snapshot, now, reason
+                pair, source.name, source.listed_on, None, None, now, reason, source_use(source)
+            )
+        else:  # the kept figures keep the marking of the source that fetched them
+            coin = CoinData(
+                pair, old.source, old.listed_on, old.fetched_at, old.snapshot, now, reason, old.use
             )
     try:
         write_coin(folder, coin)
@@ -231,6 +257,7 @@ def write_coin(folder: Path, coin: CoinData) -> None:
         "fetched_at": _time(coin.fetched_at),
         "last_attempt_at": _time(coin.last_attempt_at),
         "last_error": coin.last_error,
+        "use": coin.use.value,
         "snapshot": None
         if s is None
         else {
@@ -342,6 +369,7 @@ def read_coin(folder: Path, pair: str) -> CoinData | None:
             snapshot,
             _when(body["last_attempt_at"]),
             error,
+            DataUse(body.get("use", DataUse.VIEW_ONLY)),  # no marking: written before it
         )
     except (KeyError, TypeError, ValueError, InvalidOperation, OverflowError) as exc:
         raise CryptoFileError(f"{path.name} is not a coin file ({type(exc).__name__})") from None
@@ -376,3 +404,37 @@ def _when(value: Any) -> datetime:
     if out.utcoffset() is None:
         raise ValueError("time")
     return out.astimezone(UTC)
+
+
+def source_use(source: Any) -> DataUse:
+    """A source's marking; one that does not say, or says something else, is view only."""
+    use = getattr(source, "use", None)
+    return use if isinstance(use, DataUse) else DataUse.VIEW_ONLY
+
+
+def analysis_coins(
+    folder: Path, config: CryptoConfig, sources: Mapping[str, Any]
+) -> dict[str, CoinData]:
+    """The screen pairs' figures, for the screen and the analyst: the only way they read
+    crypto prices. Raises :class:`NotForAnalysis` unless the configured source is marked
+    for analysis and every screen pair's file was written by such a source, so switching
+    the config does not let old view-only files through. A pair with no file or no
+    figures yet is left out."""
+    source = sources[config.source]
+    if source_use(source) is not DataUse.ANALYSIS:
+        note = getattr(source, "use_note", "it does not say its licence allows analysis")
+        raise NotForAnalysis(
+            f"the configured crypto source ({config.source}) is not for analysis: {note}"
+        )
+    out = {}
+    for pair in config.screen_pairs:
+        coin = read_coin(folder, pair)
+        if coin is None or coin.snapshot is None:
+            continue
+        if coin.use is not DataUse.ANALYSIS:
+            raise NotForAnalysis(
+                f"{pair}'s figures were fetched from {coin.source}, which is view only, "
+                "not for analysis: fetch them again from the configured source"
+            )
+        out[pair] = coin
+    return out

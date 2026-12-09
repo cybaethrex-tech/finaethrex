@@ -6,7 +6,10 @@
 # public demo server never shows it.
 
 # Where the prices come from: an adapter in finaethrex.data.crypto_importer.SOURCES.
-# "coinbase": Coinbase Exchange's free public market data (no account, no key).
+# "coinbase": Coinbase Exchange's free public market data (no account, no key). Marked
+# view only, not for analysis (owner, 9 Dec 2026): its Market Data Terms bar AI use and
+# display outside our organisation, so the crypto screen and analyst refuse it. They run
+# only on a source whose licence allows analysis (data/crypto.py analysis_coins).
 source = "coinbase"
 
 # GBP-quoted pairs only (e.g. BTC-GBP). The crypto design (docs/design/crypto.md)

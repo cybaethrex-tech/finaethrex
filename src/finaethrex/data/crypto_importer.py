@@ -62,6 +62,7 @@ def main(
         )
         return 1
     folder = args.out / FOLDER
+    print(f"source: {source.name} ({getattr(source, 'use_note', 'view only')})")
     failed = 0
     for pair in config.pairs:
         try:
