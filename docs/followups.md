@@ -432,3 +432,9 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `BaselineEntry` drops the cost notes `trade_costs` returns, so placeholder spreads would not be flagged on baseline figures. Add `cost_notes`.
 - `test_a_candidate_with_no_bars_says_so` only checks that there is a reason. Assert the expected one.
 - `_last_close_seen` says real rows hold `{"$decimal": …}`, but the store already decodes it to a Decimal, so that branch never runs for real rows. Fix the docstring and test the real path with a candidate written and read back through the store.
+
+## From the reviews of PR #86 (Crypto section on the public demo)
+
+- In public mode the Trading subtitle still says it is read from the fetched coin files, and each hidden card links as "daily prices and details". Change both wording when the coins are hidden.
+- In public mode a config that cannot be used keeps the data folder in the section (nothing reads it, since there is no config). Drop it there too.
+- The flag test calls `crypto_section()` directly; nothing checks that `main()` passes `--crypto-public` through `build()`. Test through `main.main([...])`.

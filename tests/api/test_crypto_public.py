@@ -116,12 +116,39 @@ class Licensed:
         return getattr(self._inner, attr)
 
 
-def test_a_source_that_allows_display_shows_its_prices_on_the_same_pages(store, tmp_path, folder):
-    crypto = section(tmp_path, folder, sources={"coinbase": Licensed})
-    assert crypto.hidden is None and crypto.folder == folder
+def test_a_source_that_allows_display_shows_its_prices_on_the_same_pages(store, tmp_path):
+    out = tmp_path / "licensed" / "crypto"
+    refresh(Licensed(), out, "BTC-GBP", NOW)  # written by the licensed source itself
+    crypto = section(tmp_path, out, sources={"coinbase": Licensed})
+    assert crypto.hidden is None and crypto.folder == out
     with client_for(store, crypto) as c:
         body = main_part(c.get("/crypto").text)
-    assert "£1,600.00" in body and SHOWN not in body
+        coin = main_part(c.get("/crypto/BTC-GBP").text)
+    assert "£1,600.00" in body and "Licensed test source" in body
+    assert "£1,600.00" in coin
+    assert body.count(SHOWN) == 0  # ETH-GBP and SOL-GBP have no file: "No data yet"
+
+
+def test_files_another_source_wrote_stay_hidden_under_a_licensed_source(store, tmp_path, folder):
+    """Coinbase files left in the folder (or kept by a failed fetch) are never shown,
+    whatever source is configured now."""
+    refresh(Licensed(), folder, "ETH-GBP", NOW)  # replaces its Coinbase file
+    crypto = section(tmp_path, folder, sources={"coinbase": Licensed})
+    with client_for(store, crypto) as c:
+        body = main_part(c.get("/crypto").text)
+        coin = main_part(c.get("/crypto/BTC-GBP").text)
+        trading = main_part(c.get("/crypto/trading").text)
+    assert body.count(SHOWN) == 1  # BTC-GBP: still Coinbase's file
+    assert "Licensed test source" in body  # ETH-GBP: the licensed source's own
+    for page in (coin, trading):
+        assert "123.4568" not in page and "+6.67%" not in page and "<svg" not in page
+    assert SHOWN in coin
+
+
+def test_the_local_dashboard_still_shows_coinbase_files(store, tmp_path, folder):
+    crypto = section(tmp_path, folder, public=False)
+    with client_for(store, crypto) as c:
+        assert "£1,600.00" in main_part(c.get("/crypto").text)
 
 
 @pytest.mark.parametrize("flag", [True, "yes", 1, None])

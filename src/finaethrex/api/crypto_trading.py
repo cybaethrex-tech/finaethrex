@@ -127,6 +127,7 @@ def _prices_step(section: CryptoSection | None, prices: CryptoPage) -> Step:
             ("stale", "stale"),
             ("none", "with no data"),
             ("unreadable", "unreadable"),
+            ("hidden", "not shown (another source's figures)"),
         )
         if state in states
     ]

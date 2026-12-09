@@ -52,6 +52,11 @@ class CryptoSection:
     # Public mode (--crypto-public) with a source whose terms do not allow public display:
     # why no figure is shown. Then ``folder`` is None and no coin file is ever read.
     hidden: str | None = None
+    # Public mode with a source that allows display: the name that source writes into its
+    # files. Only a file it wrote is shown; one another source wrote (Coinbase files left
+    # in the folder, or kept by a failed fetch) gets the hidden card.
+    public: bool = False
+    shows: str | None = None
 
     @property
     def for_analysis(self) -> bool:
@@ -71,10 +76,12 @@ class CryptoSection:
         whose licence does not allow that is not read at all (its folder is dropped)."""
         try:
             config = load_crypto_config(path, sources)
-            use, _note, _name = source_marking(sources, config.source)
-            if public and not source_public_display(sources, config.source):
-                return cls(None, config, None, use, HIDDEN)
-            return cls(folder, config, None, use)
+            use, _note, name = source_marking(sources, config.source)
+            if not public:
+                return cls(folder, config, None, use)
+            if name is None or not source_public_display(sources, config.source):
+                return cls(None, config, None, use, HIDDEN, public=True)
+            return cls(folder, config, None, use, None, public=True, shows=name)
         except CryptoConfigError as exc:
             logger.warning("crypto section: %s", exc)
             # The page shows the file's name only; the full path stays in the log.
@@ -91,7 +98,7 @@ class CoinView:
     base: str
     view_only: bool
     coin: CoinData | None  # None: no file, or unreadable
-    state: str  # "fresh", "stale", "none" (no figures) or "unreadable"
+    state: str  # "fresh", "stale", "none" (no figures), "unreadable" or "hidden"
     status: str  # one sentence: how fresh, from where, or what went wrong
     chart: charts.Frame | None = None
 
@@ -126,6 +133,8 @@ def coin_view(section: CryptoSection, pair: str, now: datetime, chart: bool = Fa
         return CoinView(pair, base, view_only, None, "unreadable", text)
     if coin is None:
         return CoinView(pair, base, view_only, None, "none", f"No data yet: run {FETCH_COMMAND}.")
+    if section.public and coin.source != section.shows:  # not the licensed source's file
+        return CoinView(pair, base, True, None, "hidden", HIDDEN)
     # Figures a view-only source fetched stay view only, whatever the config says now.
     view_only = view_only or coin.use is not DataUse.ANALYSIS
     if coin.snapshot is None or coin.fetched_at is None:
