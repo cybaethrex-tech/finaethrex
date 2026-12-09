@@ -332,6 +332,8 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `.pipe-step.is-not-reached .pipe-name` in app.css changes nothing (the parent rule already mutes it); drop it.
 - `crypto_allowed_pairs`' "pairs" unit is never shown and an empty list renders blank; show "None".
 - The trading-mode test imports `seeded_store` inside the function and wraps its connection in a second Store; move the import up and use a fixture.
+- From the review of PR #77 (pre-existing): an error in a benchmark the page does show (SOFR; or the benchmarks folder missing) puts its absolute server path and the import command in the line's reason, which the public demo shows to every visitor. Show a plain reason on the page and log the detail (`ledger/build.py` `benchmark_lines`).
+- From the review of PR #77 (owner's decision needed): the ledger card's own entry price, last close and returns, and the share prices elsewhere on the public demo, come from Yahoo through yfinance, whose terms forbid automated collection and redistribution. Hiding the trackers does not cover them; decide whether the demo may show Yahoo-derived share prices until the paid provider is in.
 - [x] Done in PR "ledger settings hold only the publisher": From the reviews of PR #74 (ledger card): `LedgerSetup.environ` holds the whole process environment, API keys included, in a field the dataclass repr prints. Nothing prints it today, but CLAUDE.md forbids keys in logs: store only `FINAETHREX_PUBLISHER`, or mark the field `repr=False` (`ledger/build.py`, `api/main.py`).
 
 ## From the reviews of PR #74 (outcome ledger card, L3a)
@@ -346,3 +348,11 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `rules_hash` does not cover the `[costs]` table, so results made under different cost settings look alike by hash; hash the costs too before results are stored (`ledger/config.py`).
 - The card shows on approved and sent entries too, under a heading that suggests the order was never placed; reword or hide it once an order exists (`templates/proposal.html`).
 - `today` is the London date for US proposals too, so a partial US bar written in the London evening could count as a finished session; cut each market at its own last finished session (`api/app.py` `if_placed`).
+
+## From the reviews of PR #77 (benchmarks on the public site)
+
+- A local dashboard without `--private-benchmarks` also says "not shown on the demo"; name the flag in the reason so a local user knows how to see them.
+- With the tracker hidden, the card still prints the note that the tracker's figures include reinvested dividends; show it only when the tracker line has a figure (`templates/_ledger.html`).
+- With `public_only`, a SOFR manifest entry with a mistyped role or a lower-case currency is skipped silently, so the page says "no USD cash benchmark" instead of naming the bad entry; check those fields first.
+- With `public_only`, a stray CSV named after any skipped symbol passes in either folder; skip a file only in its own role's folder.
+- Nothing refuses `--private-benchmarks` together with `--read-only` (the demo); refuse or warn on the pair.
