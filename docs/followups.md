@@ -435,7 +435,7 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 
 ## From the reviews of PR #85 (sign-in record; guarded)
 
-- docs/deploy-demo.md §5: the closing code fence of the sign-ins command has text after it ("``` With"), so the rest of the page renders as code. Put the fence on its own line.
+- ~~docs/deploy-demo.md §5: the closing code fence of the sign-ins command has text after it ("``` With"), so the rest of the page renders as code. Put the fence on its own line.~~ Fixed in part C (invites deploy docs).
 - Attempts on a disabled account are recorded with no username (the book does not find disabled accounts). Record the name when it names any account, enabled or not.
 - Retention: the table is append-only with no pruning. Decide how long sign-ins are kept.
 - The "about 16,000 rows a day" bound in 0014's comment holds for refusals and for accounts (one-use codes), not for the shared token: a token holder can sign in in a loop. Limit token sign-ins, or correct the comment.
@@ -474,7 +474,7 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - `add` over an invite warns that "the old key stops working and its sessions end"; a pending account has neither. Say it ends the invite and makes an enabled account.
 - ~~`add` can turn an invite made meanwhile (after its first read) into an enabled account without asking.~~ Fixed after #88 (it could also overwrite a setup finished on the site): `add` refuses when the entry changed.
 - ~~`enable` on an awaiting account asks for no typed name, and neither it nor `list` shows when setup was finished.~~ Done in part B: both show the setup time; `enable` asks for the name and refuses if the entry changed since it was read.
-- docs/deploy-demo.md still says `list` shows "names and enabled/disabled only". Name the new states.
+- ~~docs/deploy-demo.md still says `list` shows "names and enabled/disabled only". Name the new states.~~ Fixed in part C (invites deploy docs).
 - `normalize_temporary` drops only "-" and " ". A pasted en dash, non-breaking space or tab makes the right password fail. Drop all whitespace and Unicode dashes.
 - (Before this PR) `invite` and `add` crash with a traceback when the accounts folder cannot be written. Catch `OSError`, say so, and return 2.
 - `tests/store/test_sign_ins_0015.py` imports `NOW` from `tests.api.helpers`, so the store tests cannot run without the web libraries (FastAPI, httpx). Give it its own time constant. (Owner, 9 Dec 2026.)

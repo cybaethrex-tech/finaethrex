@@ -79,6 +79,25 @@ def build(
                 f"(remove the {USER_ENV}, {PASSWORD_ENV} and {TOTP_ENV} lines)"
             )
         login_account = AccountBook.load(Path(accounts_file))
+        folder = Path(accounts_file).parent
+        lock = folder / ".accounts.lock"
+        blocked = (
+            folder
+            if not os.access(folder, os.W_OK | os.X_OK)
+            else lock
+            if lock.exists() and not os.access(lock, os.R_OK | os.W_OK)
+            else None
+        )
+        if blocked is not None:
+            # Accounts sign in as before; an invited person cannot even start setup (the
+            # temporary password's sign-in marks the invite used, a write).
+            logger.warning(
+                "the service cannot write %s: invited people cannot sign in with their "
+                "temporary password or set up their account. Give it write access (the "
+                "unit's ReadWritePaths; the folder and its files owned by the service user, "
+                "mode 700 and 600).",
+                blocked,
+            )
     token = token_from_env(environ)
     if login_account is not None and token is not None:
         logger.warning("%s is ignored: an account is configured", TOKEN_ENV)
