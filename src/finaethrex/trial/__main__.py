@@ -1,0 +1,200 @@
+"""The paper trial's command (docs/trial.md).
+
+    python -m finaethrex.trial create --real finaethrex-real.db --db trial/finaethrex-trial.db
+    python -m finaethrex.trial status --db trial/finaethrex-trial.db
+    python -m finaethrex.trial run --db trial/finaethrex-trial.db --data trial/market_data \\
+        --analyst live --key-file ~/.config/finaethrex/anthropic.key
+
+The API key is read only from ``--key-file`` (mode 600, owned by this user): never from
+the command line or the environment, and never printed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sqlite3
+import sys
+from collections.abc import Callable
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+from finaethrex.analyst.stub import STUB_FILE, StubClient
+from finaethrex.pipeline import Configs
+from finaethrex.pipeline.weekly import PipelineRefused, StepFailed
+from finaethrex.trial.budget import trial_spend
+from finaethrex.trial.config import TrialConfigError, load_trial_config
+from finaethrex.trial.db import TrialRefused, create_trial_db, open_trial_db, stop_path
+from finaethrex.trial.keyfile import KeyFileError, read_key
+from finaethrex.trial.runner import AccountFactory, run_trial
+
+OK, FAILED, REFUSED = 0, 1, 2
+ANTHROPIC_API = "https://api.anthropic.com"
+# Read by the SDK from the environment even when a key is given: another token, another
+# address, or request logging. The trial refuses to run with any of them set.
+SDK_ENVIRONMENT = (
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "ANTHROPIC_LOG",
+)
+UNIVERSES = ("ftse100", "us")
+
+
+def _date(text: str) -> date:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a date (YYYY-MM-DD): {text!r}") from None
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="python -m finaethrex.trial", allow_abbrev=False)
+    sub = p.add_subparsers(dest="command", required=True)
+    c = sub.add_parser(
+        "create", allow_abbrev=False, help="copy the real database into a new trial database"
+    )
+    c.add_argument("--real", type=Path, required=True)
+    c.add_argument("--db", type=Path, required=True)
+    s = sub.add_parser("status", allow_abbrev=False, help="the trial's runs and what they cost")
+    s.add_argument("--db", type=Path, required=True)
+    s.add_argument("--config-dir", type=Path, default=Path("config"))
+    r = sub.add_parser(
+        "run", allow_abbrev=False, help="one trial run: prices, research, simulated fills"
+    )
+    r.add_argument("--db", type=Path, required=True)
+    r.add_argument("--data", type=Path, required=True, help="the trial's data directory")
+    r.add_argument("--analyst", choices=("live", "stub"), required=True)
+    r.add_argument("--key-file", type=Path, help="needed for --analyst live (mode 600)")
+    r.add_argument("--as-of", type=_date)
+    r.add_argument("--rerun", action="store_true")
+    r.add_argument("--skip-import", action="store_true", help="use the prices already there")
+    r.add_argument("--config-dir", type=Path, default=Path("config"))
+    return p
+
+
+def _importer(data: Path, config_dir: Path) -> Callable[[], None]:
+    def run() -> None:
+        from finaethrex.data.importer.__main__ import main as importer_main
+
+        argv = [a for u in UNIVERSES for a in ("--universe", u)]
+        argv += ["--out", str(data), "--replace", "--config-dir", str(config_dir)]
+        if importer_main(argv) != 0:
+            raise TrialRefused("the price update failed: no research run was made")
+
+    return run
+
+
+def _client_factory(args: argparse.Namespace, configs: Configs):
+    def make():
+        if args.analyst == "stub":
+            return StubClient.from_file(args.data / STUB_FILE)
+        if args.key_file is None:
+            raise TrialRefused("--analyst live needs --key-file")
+        for name in SDK_ENVIRONMENT:
+            if os.environ.get(name):
+                raise TrialRefused(
+                    f"{name} is set: unset it, so the key goes only to the Anthropic API"
+                )
+        key = read_key(args.key_file)
+        import anthropic
+
+        from finaethrex.analyst.anthropic_client import AnthropicClient
+
+        model = configs.analyst.model
+        sdk = anthropic.Anthropic(
+            api_key=key,
+            base_url=ANTHROPIC_API,
+            timeout=float(model.timeout_seconds),
+            max_retries=0,
+        )
+        return AnthropicClient(model, client=sdk)
+
+    return make
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    account_factory: AccountFactory | None = None,
+    out=None,
+    err=None,
+) -> int:
+    out = sys.stdout if out is None else out
+    err = sys.stderr if err is None else err
+    args = parser().parse_args(argv)
+    try:
+        if args.command == "create":
+            marker = create_trial_db(args.real, args.db, now=clock())
+            print(
+                f"trial database {args.db} created from {args.real}; runs after "
+                f"{marker.last_copied_run_id} are the trial's",
+                file=out,
+            )
+            return OK
+        trial_config = load_trial_config(args.config_dir / "trial.toml")
+        if args.command == "status":
+            store, marker = open_trial_db(args.db)
+            try:
+                spend = trial_spend(store, marker, trial_config)
+            finally:
+                store.conn.close()
+            for r in spend.runs:
+                print(f"run {r.run_id}: {r.cost} {trial_config.cost_currency} ({r.why})", file=out)
+            print(
+                f"paid runs {spend.paid_runs} of {trial_config.approved_paid_runs} approved; "
+                f"spent {spend.total} of {trial_config.approved_total_cost} "
+                f"{trial_config.cost_currency}",
+                file=out,
+            )
+            if stop_path(args.db).exists():
+                print("STOPPED EARLY: no paid run until the owner removes the stop file", file=out)
+            return OK
+        configs = Configs.load(args.config_dir)
+        importer = (lambda: None) if args.skip_import else _importer(args.data, args.config_dir)
+        done = run_trial(
+            args.db,
+            data_dir=args.data,
+            configs=configs,
+            trial_config=trial_config,
+            analyst=args.analyst,
+            client=_client_factory(args, configs),
+            account_factory=account_factory,
+            import_prices=importer,
+            clock=clock,
+            as_of=args.as_of,
+            rerun=args.rerun,
+        )
+    except (
+        TrialRefused,
+        TrialConfigError,
+        KeyFileError,
+        PipelineRefused,
+        OSError,
+        sqlite3.Error,
+    ) as exc:
+        print(f"refused: {exc}", file=err)
+        return REFUSED
+    except StepFailed as exc:
+        print(f"failed: {exc}", file=err)
+        return FAILED
+    a = done.result.analyst
+    cost = "no analyst run" if a is None else f"{a.estimated_cost} {a.cost_currency}"
+    capped = " (stopped by the cost cap)" if a is not None and a.cost_capped else ""
+    print(
+        f"trial run {done.result.run.id} {done.result.run.status.value}: {cost}{capped}", file=out
+    )
+    print(
+        f"paid runs {done.spend_after.paid_runs} of {trial_config.approved_paid_runs}; spent "
+        f"{done.spend_after.total} of {trial_config.approved_total_cost} "
+        f"{trial_config.cost_currency}",
+        file=out,
+    )
+    return OK
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    sys.exit(main())

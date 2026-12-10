@@ -203,6 +203,7 @@ class RunSummary:
     estimated_cost: Decimal
     cost_currency: str
     stopped_by: FailureReason | None  # MAX_SYMBOLS_PER_RUN or MAX_TOKENS_PER_RUN
+    cost_capped: bool = False  # the max_cost cap, not the token cap, stopped the run
 
     @property
     def agreed(self) -> tuple[SymbolResult, ...]:

@@ -84,6 +84,16 @@ def worst_case_tokens(request: Request, config: AnalystConfig) -> int:
     return CALLS_PER_SYMBOL * worst_case_call(request, config)
 
 
+def worst_case_cost(request: Request, config: AnalystConfig) -> Decimal:
+    """The most one call can cost: every token it reads (as :func:`worst_case_call`
+    counts them) at the dearest input price, cache writes included, plus ``max_tokens``
+    at the output price. Unrounded, so a cap compared with it is never crossed."""
+    p = config.pricing
+    reading = len(request.text.encode()) + REQUEST_OVERHEAD_TOKENS
+    dearest = max(p.input_per_mtok, p.cache_write_per_mtok, p.cache_read_per_mtok)
+    return (reading * dearest + config.model.max_tokens * p.output_per_mtok) / MILLION
+
+
 def estimated_cost(usage: Usage, config: AnalystConfig) -> Decimal:
     p = config.pricing
     cost = (
@@ -130,8 +140,15 @@ class _Run:
         client: LLMClient,
         config: AnalystConfig,
         clock: Callable[[], datetime],
+        max_cost: Decimal | None = None,
     ) -> None:
         self.store = store
+        self.max_cost = max_cost
+        self.cost_capped = False
+        self.cost_capped_by: str | None = None
+        # A call that fails in transport reports no usage, but may still be billed: the
+        # cost cap counts each such attempt at its worst case.
+        self.unreported = Decimal(0)
         self.run_id = run_id
         self.client = client
         self.config = config
@@ -140,6 +157,27 @@ class _Run:
         self.calls = 0
         self.symbols_called = 0
         self.stopped_by: FailureReason | None = None
+
+    def cost_refusal(self, worst: Decimal) -> str | None:
+        """Why calls whose worst case together is ``worst`` may not be made under the
+        cost cap, or None if they fit (or there is no cap). Priced from this run's own
+        usage so far, unrounded."""
+        if self.max_cost is None:
+            return None
+        p = self.config.pricing
+        u = self.usage
+        so_far = (
+            u.input_tokens * p.input_per_mtok
+            + u.output_tokens * p.output_per_mtok
+            + u.cache_creation_input_tokens * p.cache_write_per_mtok
+            + u.cache_read_input_tokens * p.cache_read_per_mtok
+        ) / MILLION + self.unreported
+        if so_far + worst <= self.max_cost:
+            return None
+        return (
+            f"cost cap {self.max_cost} {p.currency}: {so_far.quantize(COST_PLACES)} "
+            f"spent, up to {worst.quantize(COST_PLACES)} more needed"
+        )
 
     # one call: bounded retries on transport errors, and on answers over a limit
 
@@ -157,10 +195,19 @@ class _Run:
             except TransportError as exc:
                 reason = FailureReason.TIMEOUT if exc.timeout else FailureReason.TRANSPORT_ERROR
                 self._log_call(subject, request, index, attempt, None, None, reason, str(exc))
+                self.unreported += worst_case_cost(request, self.config)
                 if transport_left:
-                    transport_left -= 1
-                    log.warning("%s call %d: %s; retrying", subject.pack.symbol, index, exc)
-                    continue
+                    later = (CALLS_PER_SYMBOL - index) * worst_case_cost(original, self.config)
+                    over = self.cost_refusal(worst_case_cost(request, self.config) + later)
+                    if over is None:
+                        transport_left -= 1
+                        log.warning("%s call %d: %s; retrying", subject.pack.symbol, index, exc)
+                        continue
+                    refused = f"not tried again: {over}"
+                    log.warning("%s call %d: %s", subject.pack.symbol, index, refused)
+                    return _Call(
+                        index, attempt, None, reason, str(exc), request, (), tuple(retries), refused
+                    )
                 return _Call(index, attempt, None, reason, str(exc), request, (), tuple(retries))
             except LLMError as exc:
                 reason = FailureReason.API_ERROR
@@ -183,7 +230,11 @@ class _Run:
                 later = (CALLS_PER_SYMBOL - index) * worst_case_call(original, self.config)
                 need = self.usage.total + worst_case_call(again, self.config) + later
                 cap = self.config.budget.max_tokens_per_run
-                if need <= cap:
+                over = self.cost_refusal(
+                    worst_case_cost(again, self.config)
+                    + (CALLS_PER_SYMBOL - index) * worst_case_cost(original, self.config)
+                )
+                if need <= cap and over is None:
                     answers_left -= 1
                     retries.append({"attempt": attempt, "faults": list(faults)})
                     request = again
@@ -191,6 +242,8 @@ class _Run:
                     continue
                 refused = (
                     f"not asked again: it needed up to {need} tokens, over the token cap of {cap}"
+                    if need > cap
+                    else f"not asked again: {over}"
                 )
                 log.warning("%s call %d: %s", subject.pack.symbol, index, refused)
             return _Call(
@@ -282,9 +335,14 @@ class _Run:
 
     # one subject
 
+    def _cap_detail(self) -> dict:
+        return {"cost_cap": self.cost_capped_by} if self.cost_capped else {}
+
     def analyse(self, subject: Subject) -> SymbolResult:
         if self.stopped_by is not None:
-            return self.outcome(subject, Outcome.BUDGET_EXHAUSTED, reason=self.stopped_by)
+            return self.outcome(
+                subject, Outcome.BUDGET_EXHAUSTED, reason=self.stopped_by, detail=self._cap_detail()
+            )
         try:
             pack = check_pack(subject.pack)
         except PackError as exc:
@@ -301,13 +359,25 @@ class _Run:
             self._stop(FailureReason.MAX_SYMBOLS_PER_RUN)
         elif self.usage.total + worst_case_tokens(request, self.config) > budget.max_tokens_per_run:
             self._stop(FailureReason.MAX_TOKENS_PER_RUN)
+        else:
+            over = self.cost_refusal(CALLS_PER_SYMBOL * worst_case_cost(request, self.config))
+            if over is not None:
+                # The store allows only the existing stop reasons: the cost cap records
+                # the token cap's, and says in the detail that the cost cap stopped it.
+                self.cost_capped = True
+                self.cost_capped_by = over
+                self._stop(FailureReason.MAX_TOKENS_PER_RUN)
         if self.stopped_by is not None:
             return self.outcome(
                 subject,
                 Outcome.BUDGET_EXHAUSTED,
                 request=request,
                 reason=self.stopped_by,
-                detail={"tokens_used": self.usage.total, "symbols_called": self.symbols_called},
+                detail={
+                    "tokens_used": self.usage.total,
+                    "symbols_called": self.symbols_called,
+                    **self._cap_detail(),
+                },
             )
 
         self.symbols_called += 1
@@ -413,14 +483,26 @@ def run_analyst(
     config: AnalystConfig,
     *,
     clock: Callable[[], datetime],
+    max_cost: Decimal | None = None,
 ) -> RunSummary:
     """Analyse every subject in order, log everything, and return what was completed.
 
+    ``max_cost``, in the pricing currency, is an optional cap on the run's estimated
+    cost: no call starts whose worst case could take the estimate past it. It stops the
+    run with the ``max_tokens_per_run`` reason (the store allows no other), and each
+    subject it stopped says ``cost_cap`` in its detail. A call that fails in transport
+    reports no usage but may be billed: the cap counts it at its worst case, though the
+    recorded estimate cannot include it.
+
     Raises :class:`AnalystError` before any call if the subjects do not fit the run.
     """
+    if max_cost is not None and (
+        type(max_cost) is not Decimal or not max_cost.is_finite() or max_cost <= 0
+    ):
+        raise AnalystError(f"max_cost must be a positive Decimal, got {max_cost!r}")
     subjects = tuple(subjects)
     _check_subjects(store, run_id, subjects)
-    run = _Run(store, run_id, client, config, clock)
+    run = _Run(store, run_id, client, config, clock, max_cost)
     results = tuple(run.analyse(subject) for subject in subjects)
     cost = estimated_cost(run.usage, config)
     store.add_analyst_run(
@@ -449,4 +531,5 @@ def run_analyst(
         estimated_cost=cost,
         cost_currency=config.pricing.currency,
         stopped_by=run.stopped_by,
+        cost_capped=run.cost_capped,
     )

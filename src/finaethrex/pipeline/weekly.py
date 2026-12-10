@@ -298,8 +298,15 @@ class WeeklyRun:
         as_of: date,
         analyst: str,
         clock: Callable[[], datetime],
+        max_cost: Decimal | None = None,
+        own_runs_after: int | None = None,
     ) -> None:
         self.store = store
+        self.max_cost = max_cost  # the analyst's optional cost cap (analyst.run_analyst)
+        # A trial database (finaethrex.trial) is a copy of the real one: runs up to this
+        # id are the real account's, so their snapshots, fills and market corrections are
+        # never read as this account's holdings.
+        self.own_runs_after = own_runs_after
         self.provider = provider
         self.llm = llm
         self.configs = configs
@@ -326,9 +333,17 @@ class WeeklyRun:
         # market, else the one it was bought in): if the screener picks it, it is then
         # reviewed and sold in the holding's market. Read once for the whole run.
         previous = self.store.latest_snapshot()
-        self.result.corrections = self.store.market_corrections()
+        if self.own_runs_after is None:
+            self.result.corrections = self.store.market_corrections()
+            self.result.bought_markets = self.store.bought_markets()
+        else:  # a trial: no real fills or corrections, and only its own snapshots
+            if previous is not None and (
+                previous.run_id is None or previous.run_id <= self.own_runs_after
+            ):
+                previous = None
+            self.result.corrections = {}
+            self.result.bought_markets = {}
         self.result.stored_markets = {} if previous is None else dict(previous.markets)
-        self.result.bought_markets = self.store.bought_markets()
         own = own_markets(
             set(self.result.stored_markets) | set(self.result.bought_markets),
             self.result.stored_markets,
@@ -459,6 +474,7 @@ class WeeklyRun:
             self.llm,
             self.analyst_config,
             clock=self.clock,
+            max_cost=self.max_cost,
         )
 
     def snapshot(self) -> None:
@@ -601,6 +617,8 @@ def run_weekly(
     data_dir: str,
     rerun: bool = False,
     clock: Callable[[], datetime],
+    max_cost: Decimal | None = None,
+    own_runs_after: int | None = None,
 ) -> WeeklyResult:
     """Run one weekly cycle. Raises PipelineRefused (nothing written) or StepFailed (the
     run is recorded as failed). Returns the result of a run that succeeded."""
@@ -615,7 +633,16 @@ def run_weekly(
     if isinstance(as_of, datetime) or not isinstance(as_of, date):
         raise PipelineRefused("as_of must be a date")
     weekly = WeeklyRun(
-        store, provider, llm, configs, account, as_of=as_of, analyst=analyst, clock=clock
+        store,
+        provider,
+        llm,
+        configs,
+        account,
+        as_of=as_of,
+        analyst=analyst,
+        clock=clock,
+        max_cost=max_cost,
+        own_runs_after=own_runs_after,
     )
     weekly.start(data_dir=data_dir, rerun=rerun)
     return weekly.execute()
