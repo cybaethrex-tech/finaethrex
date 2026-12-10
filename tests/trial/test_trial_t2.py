@@ -38,6 +38,7 @@ from tests.pipeline.helpers import AS_OF, CONFIGS, SAMPLE, ZONE, Ticker, run, st
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 TRIAL_SRC = ROOT / "src" / "finaethrex" / "trial"
+LEDGER = ROOT / "config" / "ledger.toml"
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)  # the day after the copied real run
 SAME_DAY = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)  # the copied run's own day
 CFG = TrialConfig(
@@ -84,8 +85,8 @@ def trial(real, tmp_path) -> Path:
 class FixedAccount:
     """Stands in for T3's simulated account: £1,000 cash, nothing held."""
 
-    def __init__(self, store, marker, config, configs):
-        self.store, self.cash = store, config.starting_cash
+    def __init__(self, store, marker, setup, provider):
+        self.store, self.cash = store, setup.starting_cash
         self.seen: list[datetime] = []
 
     def account_state(self, now):
@@ -103,7 +104,9 @@ class FixedAccount:
         return "fixed £1,000 test account"
 
 
-def trial_run(db, *, analyst="stub", factory=FixedAccount, client=None, imported=None, **kw):
+def trial_run(
+    db, *, analyst="stub", factory=FixedAccount, client=None, imported=None, clock=None, **kw
+):
     return run_trial(
         db,
         data_dir=SAMPLE,
@@ -113,7 +116,8 @@ def trial_run(db, *, analyst="stub", factory=FixedAccount, client=None, imported
         client=client or (lambda: stub_client()),
         account_factory=factory,
         import_prices=imported or (lambda: None),
-        clock=Ticker(NOW),
+        clock=clock or Ticker(NOW),
+        ledger_config=LEDGER,
         as_of=AS_OF,
         rerun=True,  # the real database copied in already ran this as_of
         **kw,
@@ -559,6 +563,7 @@ def test_a_budget_in_another_currency_is_refused(trial):
             account_factory=FixedAccount,
             import_prices=lambda: None,
             clock=Ticker(NOW),
+            ledger_config=LEDGER,
         )
 
 
@@ -756,6 +761,7 @@ def test_no_trial_run_on_the_day_the_real_runs_proposed_entries(trial):
             account_factory=FixedAccount,
             import_prices=lambda: None,
             clock=Ticker(SAME_DAY),
+            ledger_config=LEDGER,
             as_of=AS_OF,
             rerun=True,
         )

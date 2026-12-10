@@ -61,9 +61,41 @@ choices have made money against the index and against the screener's picks alone
     - 0.25% currency conversion on each leg of a US trade;
     - half the spread on each leg, using the placeholder spreads the owner confirmed
       (London 0.20%, New York 0.05%; section 2), fixed for the whole trial.
-- **The account the gate sees.** Each run's cash, positions at the last close,
-  start-of-day equity, and the entries placed today and this week come from the
-  simulation. So the 5-a-week and 10-position limits count the simulated trades.
+- **The account the gate sees** (T3, `trial/book.py` and `trial/account.py`). Each
+  time a trial run asks, the whole account is worked out again from the trial's own
+  placed orders and the stored prices, as of the run's dates (London's `as_of`, New
+  York's market date). Nothing is carried between runs, so nothing can drift:
+  - **Cash**: £1,000, less each filled buy and plus each sale, in pounds at the
+    stored rate of the leg's own day, after estimated costs. Less the most each order
+    still waiting to fill could cost, as the gate itself debited it: a broker holds
+    that cash back too. This makes equity, and so the next sizes, a little smaller
+    while orders wait; it never makes them larger.
+  - **Positions**: each filled trade not yet closed, at its close on the run's date.
+    An order still waiting is not a position, so it takes no slot.
+  - **Start-of-day equity**: that cash and those positions, measured as the gate
+    measures equity (`equity_for_risk`). **Today's result**: 0, since a run starts at
+    06:30, before either market opens.
+  - **Placed today and this week**: the trial's own orders the gate passed, by the
+    London day and week (Monday to Sunday) of the proposal's time. So the 5-a-week and
+    10-position limits count the simulated trades.
+  - **Rates**: those the run marks, as the pipeline's snapshot keeps them.
+  - **Never the copied real account.** Only proposals with a PASS verdict in the
+    trial's own successful runs (`run_id` above the copy's last run) are read. Copied
+    snapshots, orders, approvals and fills, and every proposal of a copied run, are
+    never read; a test watches every table the account reads.
+  - **An exit** the gate passed sells the whole holding at the open of the first
+    session after its run, unless the stop or target ended the trade first.
+  - **A new entry** for a symbol whose earlier order is still waiting replaces it:
+    the earlier order is cancelled at the new one's run, so a symbol is never bought
+    twice.
+  - A trade that cannot be simulated (a missing bar, revised prices, a rate more than
+    5 weekdays old) stops the run at the packs step, before the analyst, at no cost.
+  - **Recorded for replay.** Every account state handed to the gate is stored whole in
+    the trial database (`trial_gate_states`, rows never changed or deleted). Before
+    each run and after it, every trial run's batch is replayed through the unchanged
+    gate with its stored state, limits and time (criterion 5). A difference, a missing
+    state, changed limits, an approval, order or fill in the trial, or a run over its
+    cost cap writes the stop file.
 
 ### Schedule and budget
 

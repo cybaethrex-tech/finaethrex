@@ -27,5 +27,9 @@ uk_stamp_duty_pct = 0.5
 
 # The spread per market, as its full width in percent of the price, half charged on each
 # leg. Set a market only with a cited source, or a placeholder the owner has confirmed.
-# None is set yet: a market not listed has no spread in the estimate, and the page says so.
+# A market not listed has no spread in the estimate, and the page says so.
 [costs.spread_pct]
+# Placeholder confirmed by the owner, 9 Dec 2026 (docs/trial.md, section 2): fixed for the
+# whole £1,000 paper trial, and its verdict is computed with them. Not a cited figure.
+LSE = 0.20
+US = 0.05
