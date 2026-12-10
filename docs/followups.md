@@ -517,3 +517,9 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - A price revision below the ledger's 1% split check can change past fills when the book is worked out again. The stored states keep what the gate saw, but nothing compares the two.
 - `Placed.market_as_of` is not taken as the later of the market date and the reference date (as `ledger/build._market_as_of` does). It is harmless because `Terms` refuses it.
 - For T4: a trade closed by a passed exit holds the exit in `Trade.exit_*`. Its `result` is the engine's mark from the day before, so compute R from the trade, not from `result`.
+- Round 2 nits:
+  - Add regression tests for three cases: an exit link cleared when the stop comes first, an exit bar outside its range, and an unreadable rate file.
+  - `placed_orders(before=...)` is never used.
+  - Narrow the provider catch in `_Data` to `DataError`/`KeyError`.
+  - `record.py` and docs/trial.md still list "every placed order has a PASS" as a check, but the placed set is defined by PASS.
+  - The comment "it had already ended" also covers an entry still waiting.
