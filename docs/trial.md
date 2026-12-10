@@ -64,7 +64,7 @@ choices have made money against the index and against the screener's picks alone
 - **The account the gate sees** (T3, `trial/book.py` and `trial/account.py`). Each
   time a trial run asks, the whole account is worked out again from the trial's own
   placed orders and the stored prices, as of the run's dates (London's `as_of`, New
-  York's market date). Nothing is carried between runs, so nothing can drift:
+  York's market date). Nothing is carried between runs:
   - **Cash**: £1,000, less each filled buy and plus each sale, in pounds at the
     stored rate of the leg's own day, after estimated costs. Less the most each order
     still waiting to fill could cost, as the gate itself debited it: a broker holds
@@ -82,7 +82,8 @@ choices have made money against the index and against the screener's picks alone
   - **Never the copied real account.** Only proposals with a PASS verdict in the
     trial's own successful runs (`run_id` above the copy's last run) are read. Copied
     snapshots, orders, approvals and fills, and every proposal of a copied run, are
-    never read; a test watches every table the account reads.
+    never read; a test watches every table the account reads after a trial run has
+    placed orders.
   - **An exit** the gate passed sells the whole holding at the open of the first
     session after its run, unless the stop or target ended the trade first.
   - **A new entry** for a symbol whose earlier order is still waiting replaces it:

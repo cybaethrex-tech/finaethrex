@@ -28,7 +28,6 @@ from typing import Any
 
 from finaethrex.risk import (
     AccountState,
-    Decision,
     ExchangeRate,
     Order,
     Position,
@@ -224,8 +223,6 @@ def run_breaches(
                 f"run {run_id}, {t.proposal.order.symbol}: the gate now gives "
                 f"{r.decision.value} {list(map(str, r.codes))}, it gave {v.decision.value}"
             )
-        elif v.decision is Decision.PASS and not r.passed:
-            out.append(f"run {run_id}, {t.proposal.order.symbol}: placed without a PASS")
     return out
 
 

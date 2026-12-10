@@ -356,7 +356,7 @@ def test_the_position_limit_bites_on_simulated_holdings():
     (verdict,) = evaluate([NEW], state, LIMITS, now=run_end(end))
     assert Code.OPEN_POSITIONS in verdict.codes and not verdict.passed
     assert capacity(state, LIMITS) == (0, "10 of 10 position slots used")
-    # with one closed, the slot is free again
+    # with one fewer holding, the slot is free again
     nine = gate_account(
         simulate_book(placed[1:], data, SETUP, upto(end)), placed[1:], data, SETUP, run_end(end)
     )
@@ -579,3 +579,70 @@ def test_the_command_uses_the_simulated_account_by_default(trial, capsys):
     store, _ = open_trial_db(trial)
     assert store.conn.execute("SELECT COUNT(*) FROM trial_gate_states").fetchone()[0] >= 1
     store.conn.close()
+
+
+def test_after_trial_orders_the_account_still_reads_no_real_table(trial):
+    """With the trial's own orders placed, the account reads its proposals and their
+    verdicts, and never a snapshot, order, approval or fill table."""
+    trial_run(trial, factory=SimulatedAccount, clock=Ticker(NOW + timedelta(days=1)))
+    store, marker = open_trial_db(trial)
+    assert placed_orders(store, marker.last_copied_run_id)
+    run = store.start_run(NOW + timedelta(days=2))
+    store.add_pipeline_run(
+        run.id,
+        as_of=AS_OF,
+        analyst="stub",
+        data_dir="x",
+        rerun=True,
+        created_at=NOW + timedelta(days=2),
+        market_dates={},
+    )
+    read: set[str] = set()
+
+    def watch(action, table, *_):
+        if table:
+            read.add(table)
+        return sqlite3.SQLITE_OK
+
+    from finaethrex.data import FileDataProvider
+
+    account = SimulatedAccount(
+        store, marker, trial_setup(CONFIGS, CFG, LEDGER), FileDataProvider(SAMPLE)
+    )
+    store.conn.set_authorizer(watch)
+    state = account.account_state(NOW + timedelta(days=2, minutes=1))
+    store.conn.set_authorizer(None)
+    assert state.placed_this_week
+    assert "proposals" in read and "risk_verdicts" in read
+    assert not read & (set(REAL_ONLY) | {"account_snapshots"})
+    store.conn.close()
+
+
+def test_a_replay_that_disagrees_is_a_breach(trial, monkeypatch):
+    from finaethrex.risk import Decision as Dec
+    from finaethrex.trial import record
+
+    done = trial_run(trial, factory=SimulatedAccount)
+    store, _ = open_trial_db(trial)
+    real_evaluate = record.evaluate
+
+    def flipped(orders, account, limits, *, now):
+        out = real_evaluate(orders, account, limits, now=now)
+        return [replace(out[0], decision=Dec.BLOCK if out[0].passed else Dec.PASS)] + out[1:]
+
+    monkeypatch.setattr(record, "evaluate", flipped)
+    found = run_breaches(store, done.result.run.id, LIMITS, None)
+    assert found and "the gate now gives" in found[0]
+    store.conn.close()
+
+
+class Unreadable(Data):
+    def bars(self, symbols, as_of):
+        from finaethrex.data.provider import UnknownSymbol
+
+        raise UnknownSymbol("GONE is not in manifest.json")
+
+
+def test_unreadable_prices_refuse_rather_than_crash():
+    with pytest.raises(SimulationError, match="cannot be read: GONE"):
+        simulate_book([entry(1, "GONE")], Unreadable(), SETUP, upto(TUE))

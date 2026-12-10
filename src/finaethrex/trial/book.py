@@ -8,7 +8,9 @@ Everything here is worked out again, each time, from three things only:
 * the stored daily prices and exchange rates, cut at the dates being evaluated;
 * the trial's starting cash, the ledger's rules and its estimated costs.
 
-Nothing is kept between runs, so nothing can drift. Each entry is simulated by the
+Nothing is kept between runs. (A price revision small enough to pass the
+ledger's split check could still change a past fill; the stored states keep what the
+gate actually saw.) Each entry is simulated by the
 outcome ledger's engine (``finaethrex.ledger.simulate``): a limit buy that fills only when
 a later session trades through the limit within 5 sessions, a stop on a touch, a target
 when traded through, a time stop after 63 sessions, costs on each leg. On top of it:
@@ -34,13 +36,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal, localcontext
 from enum import StrEnum
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from finaethrex.account import AccountUnavailable
+from finaethrex.account import AccountUnavailable, day_window, week_window
 from finaethrex.data.fx import FxRate, mark_rate, mark_rates
 from finaethrex.ledger import Costs, Ended, Rules, Terms, TradeResult, simulate
 from finaethrex.ledger.build import earliest_fill
@@ -174,8 +176,13 @@ def placed_orders(
         if record is None:
             raise SimulationError(f"trial run {run_id} has no pipeline record")
         for p in store.get_proposals(run_id):
-            verdicts = store.trace(p.id).risk_verdicts
-            if not verdicts or verdicts[0].decision is not Decision.PASS:
+            # The proposer's verdict, read directly: never the approval, order or fill
+            # tables, which the copy holds for the real account.
+            first = store.conn.execute(
+                "SELECT decision FROM risk_verdicts WHERE proposal_id = ? ORDER BY id LIMIT 1",
+                (p.id,),
+            ).fetchone()
+            if first is None or first[0] != Decision.PASS.value:
                 continue
             if p.market not in MARKETS:
                 raise SimulationError(f"proposal {p.id} ({p.order.symbol}) has no known market")
@@ -243,12 +250,20 @@ class _Data:
     def __init__(self, provider: Any, symbols: Iterable[str], upto: date) -> None:
         self.provider = provider
         self.upto = upto
-        self.bars = dict(provider.bars(sorted(set(symbols)), upto))
+        try:
+            self.bars = dict(provider.bars(sorted(set(symbols)), upto))
+        except (ValueError, KeyError) as exc:  # DataError and UnknownSymbol are ValueErrors
+            raise SimulationError(
+                f"the prices of the trial's trades cannot be read: {exc}"
+            ) from None
         self._rates: dict[str, tuple] = {}
 
     def rate(self, pair: str, day: date) -> Decimal:
         if pair not in self._rates:
-            self._rates[pair] = tuple(self.provider.fx_rates(pair, self.upto))
+            try:
+                self._rates[pair] = tuple(self.provider.fx_rates(pair, self.upto))
+            except (ValueError, KeyError) as exc:
+                raise SimulationError(f"the {pair} rates cannot be read: {exc}") from None
         found = mark_rate(self._rates[pair], pair, day, max_age=MAX_CARRY_WEEKDAYS)
         if found is None:
             raise SimulationError(f"no {pair} rate on or before {day}")
@@ -270,7 +285,10 @@ def _bar_on(data: _Data, p: Placed, day: date):
     found = [b for b in data.bars.get(p.symbol, ()) if b.date == day]
     if len(found) != 1:
         raise SimulationError(f"{p.symbol}: no single bar on {day} for its exit at the open")
-    return found[0]
+    b = found[0]
+    if not (0 < b.low <= b.open <= b.high):
+        raise SimulationError(f"{p.symbol}: the bar on {day} has an open outside its range")
+    return b
 
 
 def _pounds(amount: Decimal, p: Placed, day: date, data: _Data, limits: RiskLimits) -> Decimal:
@@ -331,6 +349,8 @@ def simulate_book(
                 result = _run(terms, e, data, setup, costs, min(to, before))
                 if result.ended is Ended.OPEN and exit_day <= to:
                     exited_at = (exit_day, _bar_on(data, e, exit_day).open)
+                elif result.ended is not Ended.OPEN:
+                    exit_order = None  # the stop or target came first: the exit sold nothing
             else:
                 exit_order = None  # it had already ended: the exit sold nothing
         else:
@@ -382,12 +402,6 @@ def run_dates(as_of: date, market_dates: Mapping[str, date]) -> dict[str, date]:
     return {m: (as_of if m == BASE_MARKET else market_dates.get(m, as_of)) for m in MARKETS}
 
 
-def _window(now: datetime, zone: ZoneInfo, days: int, start: date) -> tuple[datetime, datetime]:
-    begin = datetime.combine(start, time(0), zone)
-    end = datetime.combine(start + timedelta(days=days), time(0), zone)
-    return begin.astimezone(UTC), end.astimezone(UTC)
-
-
 def placed_between(placed: Iterable[Placed], start: datetime, end: datetime) -> tuple[Order, ...]:
     return tuple(p.order for p in placed if start <= p.placed_at < end)
 
@@ -434,9 +448,8 @@ def gate_account(
     symbols = [p.symbol for p in positions]
     if len(set(symbols)) != len(symbols):
         raise SimulationError(f"a symbol is held twice in the simulation: {sorted(symbols)}")
-    day = now.astimezone(setup.zone).date()
-    today = _window(now, setup.zone, 1, day)
-    week = _window(now, setup.zone, 7, day - timedelta(days=day.weekday()))
+    today = day_window(now, setup.zone)
+    week = week_window(now, setup.zone)
     mine = [p for p in placed if p.placed_at < now]
     state = AccountState(
         cash=cash,
