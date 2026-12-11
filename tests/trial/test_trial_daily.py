@@ -1,0 +1,174 @@
+"""The timer's daily step (owner, 11 Dec 2026): a paid run while the budget allows one,
+otherwise a free update that makes no analyst call, and a plain-words report after each.
+Offline: the trial copy of a stub run on the committed sample, and synthetic bars."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from decimal import Decimal
+
+import pytest
+
+from finaethrex.trial import daily as daily_module
+from finaethrex.trial.__main__ import main
+from finaethrex.trial.account import SimulatedAccount
+from finaethrex.trial.book import simulate_book
+from finaethrex.trial.daily import FREE, PAID, daily, plain_report
+from finaethrex.trial.db import TrialRefused, close_trial
+from finaethrex.trial.record import write_stop
+from tests.pipeline.helpers import AS_OF, CONFIGS, SAMPLE, Ticker, stub_client
+from tests.trial.test_trial_t2 import CFG, LEDGER, NOW, counts, trial_run
+from tests.trial.test_trial_t3 import MON, SETUP, THU, TUE, WED, Data, bar, entry, upto
+
+PAID_TABLES = ("runs", "analyses", "analyst_runs", "proposals", "risk_verdicts")
+SPENT = replace(CFG, approved_paid_runs=0)  # every approved paid run used (a stub run is free)
+
+
+class NoCall:
+    """An analyst client that must never be made: a free update reads no key."""
+
+    def __init__(self):
+        self.made = 0
+
+    def __call__(self):
+        self.made += 1
+        raise AssertionError("a free update made an analyst client")
+
+
+def step(trial, cfg, *, client=None, imported=None):
+    return daily(
+        trial,
+        data_dir=SAMPLE,
+        configs=CONFIGS,
+        trial_config=cfg,
+        client=client or NoCall(),
+        import_prices=imported or (lambda: None),
+        clock=Ticker(NOW),
+        ledger_config=LEDGER,
+    )
+
+
+def test_once_the_paid_runs_are_used_up_the_update_is_free_and_calls_no_analyst(trial):
+    trial_run(trial, factory=SimulatedAccount)
+    before = counts(trial, PAID_TABLES)
+    client, imports = NoCall(), []
+    done = step(trial, SPENT, client=client, imported=lambda: imports.append(1))
+    assert done.kind == FREE and "ask the owner" in done.why
+    assert client.made == 0  # the key file is never read
+    assert imports == [1]  # the prices are still updated
+    assert counts(trial, PAID_TABLES) == before  # no run, no analysis, no cost
+    assert done.as_of == AS_OF
+    assert any(line.startswith("Account value: ") for line in done.report)
+
+
+def test_a_total_that_another_run_could_pass_also_means_a_free_update(trial):
+    trial_run(trial, factory=SimulatedAccount)
+    tight = replace(CFG, approved_total_cost=Decimal("2.99"))  # spent + the $3 cap > $2.99
+    assert step(trial, tight).kind == FREE
+
+
+def test_a_trial_stopped_early_gets_free_updates_only(trial):
+    write_stop(trial, ["a test stop"], NOW)
+    done = step(trial, CFG)
+    assert done.kind == FREE and "stopped early" in done.why
+
+
+def test_a_closed_trial_gets_nothing(trial):
+    close_trial(trial, reason="closed for the test", starting_cash=Decimal(1000), now=NOW)
+    with pytest.raises(TrialRefused, match="closed"):
+        step(trial, SPENT)
+
+
+def test_while_the_budget_allows_the_step_is_a_paid_run_and_reports_what_it_placed(
+    trial, monkeypatch
+):
+    real = daily_module.run_trial
+    monkeypatch.setattr(
+        daily_module,
+        "run_trial",
+        lambda *a, **k: real(*a, **{**k, "analyst": "stub"}, rerun=True, as_of=AS_OF),
+    )
+    done = step(trial, CFG, client=lambda: stub_client())
+    assert done.kind == PAID and done.run_id is not None
+    text = "\n".join(done.report)
+    assert "Placed by this run, without human approval:" in text
+    assert text.count("  buy ") >= 1
+
+
+def test_the_report_is_kept_beside_the_database(trial):
+    done = step(trial, replace(CFG, approved_paid_runs=0))
+    kept = trial.parent / "reports" / f"{trial.stem}-{done.as_of.isoformat()}.txt"
+    assert kept.read_text().splitlines() == list(done.report)
+    assert oct(kept.stat().st_mode & 0o777) == "0o600"
+
+
+def test_the_command_runs_a_free_update_without_a_key_file(trial, tmp_path, capsys, monkeypatch):
+    # the committed config approves 3 paid runs: make this trial's budget spent instead
+    monkeypatch.setattr("finaethrex.trial.__main__.load_trial_config", lambda p: SPENT)
+    monkeypatch.setattr("finaethrex.trial.__main__._importer", lambda *a: lambda: None)
+    trial_run(trial, factory=SimulatedAccount)
+    missing = tmp_path / "no.key"
+    argv = ["daily", "--db", str(trial), "--data", str(SAMPLE), "--key-file", str(missing)]
+    assert main(argv, clock=Ticker(NOW)) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(f"free update for {AS_OF.isoformat()}")
+    assert "Account value: " in out
+
+
+# the report in plain words ---------------------------------------------------------------
+
+
+def book_and_data():
+    bars = {
+        "WIN": [
+            bar(MON, "101", "101", "100", "100.5"),
+            bar(TUE, "99", "101", "98", "100"),  # bought at 99
+            bar(WED, "105", "111", "104", "110"),  # sold at the 110 target
+        ],
+        "HLD": [
+            bar(MON, "101", "101", "100", "100.5"),
+            bar(TUE, "99", "101", "98", "100"),  # bought at 99, still held
+            bar(WED, "100", "101", "99", "100"),
+        ],
+        "WAIT": [bar(MON, "101", "101", "100.5", "100.5")]
+        + [bar(d, "102", "103", "101", "102") for d in (TUE, WED)],
+    }
+    data = Data(bars)
+    placed = [entry(1, "WIN"), entry(2, "HLD", qty=2), entry(3, "WAIT")]
+    return simulate_book(placed, data, SETUP, upto(WED)), data
+
+
+def test_the_report_says_what_was_bought_sold_and_waiting_and_the_value():
+    book, data = book_and_data()
+    text = "\n".join(plain_report(book, data, SETUP, WED, since=None))
+    assert "Bought: \n  1 WIN at 99 GBP on 1 Dec 2026" in text
+    assert "  2 HLD at 99 GBP on 1 Dec 2026" in text
+    # 110 x 0.999 - 99 x 1.006 = 10.296
+    assert "Sold: \n  1 WIN at 110 GBP on 2 Dec 2026 (target): a gain of £10.30" in text
+    assert "Waiting to fill: 1\n  buy 1 WAIT at 100 GBP or lower (placed 30 Nov 2026)" in text
+    assert "Holding: 2 HLD." in text
+    # cash 1000 - 3 x 99.594 + 109.89 = 811.108, plus 2 x 100 held = 1011.108
+    assert "Account value: £1,011.11, up £11.11 (1.11%) since the start of £1,000.00." in text
+    assert "Simulated" in text
+
+
+def test_the_report_tells_only_what_happened_since_the_last_one():
+    book, data = book_and_data()
+    text = "\n".join(plain_report(book, data, SETUP, THU, since=WED))
+    assert "Bought: nothing." in text and "Sold: nothing." in text
+    assert "Holding: 2 HLD." in text  # what is held is always said
+
+
+def test_a_loss_is_said_as_a_loss():
+    bars = {
+        "LOSE": [
+            bar(MON, "101", "101", "100", "100.5"),
+            bar(TUE, "99", "101", "98", "100"),
+            bar(WED, "97", "98", "94", "95"),  # stop at 95
+        ]
+    }
+    data = Data(bars)
+    book = simulate_book([entry(1, "LOSE")], data, SETUP, upto(WED))
+    text = "\n".join(plain_report(book, data, SETUP, WED, since=None))
+    assert "(stop): a loss of £4.69" in text  # 95 x 0.999 - 99 x 1.006 = -4.689
+    assert "down £4.69 (0.47%)" in text
