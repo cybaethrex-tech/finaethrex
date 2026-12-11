@@ -66,6 +66,14 @@ python -m finaethrex.trial status --db ~/finaethrex-trial/finaethrex-trial.db
 journalctl --user -u finaethrex-trial.service -n 50     # the last run's output
 ```
 
+The simulated account as of the last trial run (cash, waiting orders, open positions,
+closed trades, account value), every figure marked simulated:
+
+```bash
+python -m finaethrex.trial status --db ~/finaethrex-trial/finaethrex-trial.db \
+    --data ~/finaethrex-trial/market_data
+```
+
 The machine must be on (or wake) for a run. A missed run happens once when it next
 starts; several missed runs become one.
 

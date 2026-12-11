@@ -1,7 +1,7 @@
 """The paper trial's command (docs/trial.md).
 
     python -m finaethrex.trial create --real finaethrex-real.db --db trial/finaethrex-trial.db
-    python -m finaethrex.trial status --db trial/finaethrex-trial.db
+    python -m finaethrex.trial status --db trial/finaethrex-trial.db [--data trial/market_data]
     python -m finaethrex.trial run --db trial/finaethrex-trial.db --data trial/market_data \\
         --analyst live --key-file ~/.config/finaethrex/anthropic.key
 
@@ -20,10 +20,17 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from finaethrex.analyst.config import AnalystConfigError
 from finaethrex.analyst.stub import STUB_FILE, StubClient
+from finaethrex.data import FileDataProvider
+from finaethrex.ledger.config import LedgerConfigError
 from finaethrex.pipeline import Configs
+from finaethrex.pipeline.config import PipelineConfigError
 from finaethrex.pipeline.weekly import PipelineRefused, StepFailed
-from finaethrex.trial.account import SimulatedAccount
+from finaethrex.proposer.config import ProposerConfigError
+from finaethrex.risk.config import RiskConfigError
+from finaethrex.screener.config import ScreenerConfigError
+from finaethrex.trial.account import SimulatedAccount, trial_setup
 from finaethrex.trial.book import SimulationError
 from finaethrex.trial.budget import trial_spend
 from finaethrex.trial.config import TrialConfigError, load_trial_config
@@ -31,6 +38,7 @@ from finaethrex.trial.db import TrialRefused, create_trial_db, open_trial_db, st
 from finaethrex.trial.keyfile import KeyFileError, read_key
 from finaethrex.trial.record import read_stop
 from finaethrex.trial.runner import AccountFactory, run_trial
+from finaethrex.trial.state import state_lines
 
 OK, FAILED, REFUSED = 0, 1, 2
 ANTHROPIC_API = "https://api.anthropic.com"
@@ -43,6 +51,15 @@ SDK_ENVIRONMENT = (
     "ANTHROPIC_LOG",
 )
 UNIVERSES = ("ftse100", "us")
+# What loading the configs for the simulated account can raise on a bad or missing file.
+CONFIG_ERRORS = (
+    AnalystConfigError,
+    LedgerConfigError,
+    PipelineConfigError,
+    ProposerConfigError,
+    RiskConfigError,
+    ScreenerConfigError,
+)
 
 
 def _date(text: str) -> date:
@@ -63,6 +80,11 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("status", allow_abbrev=False, help="the trial's runs and what they cost")
     s.add_argument("--db", type=Path, required=True)
     s.add_argument("--config-dir", type=Path, default=Path("config"))
+    s.add_argument(
+        "--data",
+        type=Path,
+        help="the trial's data directory: also print the simulated account's state",
+    )
     r = sub.add_parser(
         "run", allow_abbrev=False, help="one trial run: prices, research, simulated fills"
     )
@@ -142,21 +164,40 @@ def main(
             store, marker = open_trial_db(args.db)
             try:
                 spend = trial_spend(store, marker, trial_config)
+                for r in spend.runs:
+                    print(
+                        f"run {r.run_id}: {r.cost} {trial_config.cost_currency} ({r.why})",
+                        file=out,
+                    )
+                print(
+                    f"paid runs {spend.paid_runs} of {trial_config.approved_paid_runs} "
+                    f"approved; spent {spend.total} of {trial_config.approved_total_cost} "
+                    f"{trial_config.cost_currency}",
+                    file=out,
+                )
+                if stop_path(args.db).exists():
+                    print(
+                        "STOPPED EARLY: no paid run until the owner removes the stop file",
+                        file=out,
+                    )
+                    stop = read_stop(args.db)
+                    for reason in stop.get("reasons", []) if stop else []:
+                        print(f"  {reason}", file=out)
+                if args.data is None:
+                    return OK
+                # The budget and any stop are printed above, whatever happens here.
+                try:
+                    setup = trial_setup(
+                        Configs.load(args.config_dir), trial_config, args.config_dir / "ledger.toml"
+                    )
+                    state = state_lines(store, marker, FileDataProvider(args.data), setup)
+                except (SimulationError, OSError, sqlite3.Error, *CONFIG_ERRORS) as exc:
+                    print(f"refused: the simulated account cannot be shown: {exc}", file=err)
+                    return REFUSED
             finally:
                 store.conn.close()
-            for r in spend.runs:
-                print(f"run {r.run_id}: {r.cost} {trial_config.cost_currency} ({r.why})", file=out)
-            print(
-                f"paid runs {spend.paid_runs} of {trial_config.approved_paid_runs} approved; "
-                f"spent {spend.total} of {trial_config.approved_total_cost} "
-                f"{trial_config.cost_currency}",
-                file=out,
-            )
-            if stop_path(args.db).exists():
-                print("STOPPED EARLY: no paid run until the owner removes the stop file", file=out)
-                stop = read_stop(args.db)
-                for reason in stop.get("reasons", []) if stop else []:
-                    print(f"  {reason}", file=out)
+            for line in state:
+                print(line, file=out)
             return OK
         configs = Configs.load(args.config_dir)
         importer = (lambda: None) if args.skip_import else _importer(args.data, args.config_dir)
