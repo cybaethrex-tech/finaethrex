@@ -70,7 +70,11 @@ def closed_trials(section: TrialSection) -> tuple[ClosedTrial, ...]:
     """Each earlier trial, worked out with its own starting cash from its closed file."""
     out = []
     for db in section.closed:
-        record = read_closed(db)
+        try:
+            record = read_closed(db)
+        except TrialRefused as exc:
+            out.append(ClosedTrial(db, None, None, str(exc)))
+            continue
         if record is None:
             out.append(ClosedTrial(db, None, None, "This database is not marked closed."))
             continue

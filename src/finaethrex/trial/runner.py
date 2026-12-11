@@ -22,10 +22,7 @@ verdicts, never orders, approvals or fills.
 
 from __future__ import annotations
 
-import fcntl
-import os
 from collections.abc import Callable
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -47,6 +44,7 @@ from finaethrex.trial.db import (
     check_not_closed,
     check_not_stopped,
     open_trial_db,
+    trial_lock,
 )
 from finaethrex.trial.record import (
     RecordingAccount,
@@ -149,18 +147,8 @@ def check_no_copied_entries_today(
         )
 
 
-@contextmanager
 def _one_run_at_a_time(db: Path):
-    lock = db.with_name(db.name + ".trial-lock")
-    fd = os.open(lock, os.O_WRONLY | os.O_CREAT, 0o600)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise TrialRefused("another trial run is in progress") from None
-        yield
-    finally:
-        os.close(fd)
+    return trial_lock(db)
 
 
 def _run(

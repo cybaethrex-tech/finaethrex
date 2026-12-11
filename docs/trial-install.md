@@ -31,7 +31,16 @@ The key goes only to `https://api.anthropic.com`. A live run is refused while
 `ANTHROPIC_LOG` is set in the
 environment, since the SDK would read them. `ANTHROPIC_API_KEY` is ignored.
 
-## 2. The trial database (once)
+## 2. The trial database (once per trial)
+
+**Trial 2 (£10,000):** close trial 1 first, so nothing can run on it again, then make
+the new database below at `~/finaethrex-trial/finaethrex-trial-10000.db`:
+
+```bash
+python -m finaethrex.trial close --db ~/finaethrex-trial/finaethrex-trial.db \
+    --reason "whole shares too large for the account" --starting-cash 1000
+```
+
 
 ```bash
 cd ~/finaethrex-platform && source .venv/bin/activate

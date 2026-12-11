@@ -55,3 +55,68 @@ def test_the_command_refuses_a_database_that_is_not_a_trial(real, capsys):
     argv = ["close", "--db", str(real), "--reason", REASON, "--starting-cash", "1000"]
     assert main(argv, clock=lambda: NOW) == 2
     assert read_closed(real) is None
+
+
+@pytest.mark.parametrize(
+    "text", ["", "{", '{"reason": "r"}', '{"closed_at": "x", "reason": "r", "starting_cash": "1"}']
+)
+def test_a_damaged_closed_file_is_a_refusal_not_a_crash(trial, text, capsys):
+    closed_path(trial).write_text(text)
+    with pytest.raises(TrialRefused, match="closed file"):
+        read_closed(trial)
+    assert main(["status", "--db", str(trial)]) == 2
+    assert "closed file" in capsys.readouterr().err
+
+
+def test_status_of_a_closed_trial_uses_its_own_starting_cash(trial, capsys):
+    from tests.pipeline.helpers import SAMPLE
+
+    trial_run(trial)
+    close_trial(trial, reason=REASON, starting_cash=Decimal(1000), now=NOW)
+    assert main(["status", "--db", str(trial), "--data", str(SAMPLE)]) == 0
+    out = capsys.readouterr().out
+    assert "Simulated cash: £1,000.00 (started at £1,000.00)" in out
+
+
+@pytest.mark.parametrize("cash", ["1,000", "NaN", "-5", "0", "Infinity"])
+def test_a_bad_starting_cash_is_refused_before_anything_is_written(trial, cash, capsys):
+    argv = ["close", "--db", str(trial), "--reason", REASON, "--starting-cash", cash]
+    with pytest.raises(SystemExit) as exit_:
+        main(argv, clock=lambda: NOW)
+    assert exit_.value.code == 2
+    assert not closed_path(trial).exists()
+
+
+def test_a_failed_write_leaves_the_trial_open(trial, monkeypatch):
+    import finaethrex.trial.db as db_module
+
+    def broken(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(db_module.json, "dump", broken)
+    with pytest.raises(OSError, match="disk full"):
+        close_trial(trial, reason=REASON, starting_cash=Decimal(1000), now=NOW)
+    monkeypatch.undo()
+    assert not closed_path(trial).exists()
+    assert list(trial.parent.glob("*.tmp")) == []
+    close_trial(trial, reason=REASON, starting_cash=Decimal(1000), now=NOW)  # works now
+    assert read_closed(trial)["reason"] == REASON
+
+
+def test_a_trial_is_not_closed_while_a_run_is_in_progress(trial):
+    from finaethrex.trial.db import trial_lock
+
+    with trial_lock(trial.resolve()):
+        with pytest.raises(TrialRefused, match="in progress"):
+            close_trial(trial, reason=REASON, starting_cash=Decimal(1000), now=NOW)
+    assert not closed_path(trial).exists()
+
+
+def test_a_new_trial_never_takes_over_an_old_closed_file(real, tmp_path):
+    from finaethrex.trial.db import create_trial_db
+
+    dest = tmp_path / "again" / "t.db"
+    dest.parent.mkdir()
+    closed_path(dest).write_text("{}")
+    with pytest.raises(TrialRefused, match="never overwritten"):
+        create_trial_db(real, dest, now=NOW)

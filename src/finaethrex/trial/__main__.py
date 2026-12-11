@@ -17,6 +17,7 @@ import os
 import sqlite3
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -77,6 +78,16 @@ def _date(text: str) -> date:
         raise argparse.ArgumentTypeError(f"not a date (YYYY-MM-DD): {text!r}") from None
 
 
+def _cash(text: str) -> Decimal:
+    try:
+        value = Decimal(text)
+    except ArithmeticError:
+        raise argparse.ArgumentTypeError(f"not an amount: {text!r}") from None
+    if not (value.is_finite() and value > 0):
+        raise argparse.ArgumentTypeError(f"must be above 0: {text!r}")
+    return value
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m finaethrex.trial", allow_abbrev=False)
     sub = p.add_subparsers(dest="command", required=True)
@@ -89,7 +100,7 @@ def parser() -> argparse.ArgumentParser:
     k.add_argument("--db", type=Path, required=True)
     k.add_argument("--reason", required=True)
     k.add_argument(
-        "--starting-cash", type=Decimal, required=True, help="the trial's own starting cash"
+        "--starting-cash", type=_cash, required=True, help="the trial's own starting cash"
     )
     s = sub.add_parser("status", allow_abbrev=False, help="the trial's runs and what they cost")
     s.add_argument("--db", type=Path, required=True)
@@ -214,8 +225,11 @@ def main(
                     return OK
                 # The budget and any stop are printed above, whatever happens here.
                 try:
+                    own = trial_config
+                    if closed is not None:  # a closed trial: its own starting cash
+                        own = replace(trial_config, starting_cash=closed["starting_cash"])
                     setup = trial_setup(
-                        Configs.load(args.config_dir), trial_config, args.config_dir / "ledger.toml"
+                        Configs.load(args.config_dir), own, args.config_dir / "ledger.toml"
                     )
                     state = state_lines(store, marker, FileDataProvider(args.data), setup)
                 except (SimulationError, OSError, sqlite3.Error, *CONFIG_ERRORS) as exc:
