@@ -15,6 +15,7 @@ from finaethrex.store import Store
 from finaethrex.trial.book import (
     Book,
     Setup,
+    SimulationError,
     Status,
     _Data,
     _pounds,
@@ -95,6 +96,8 @@ def state_lines(store: Store, marker: Marker, provider: Any, setup: Setup) -> li
             f"Simulated cash: {_money(setup.starting_cash)}",
         ]
     record = store.get_pipeline_run(runs[-1])
+    if record is None:
+        raise SimulationError(f"trial run {runs[-1]} has no pipeline record")
     upto = run_dates(record.as_of, record.market_dates)
     placed = placed_orders(store, marker.last_copied_run_id)
     book = simulate_book(placed, provider, setup, upto)

@@ -5,8 +5,9 @@ from __future__ import annotations
 from finaethrex.trial.__main__ import main
 from finaethrex.trial.account import SimulatedAccount
 from finaethrex.trial.book import account_value, simulate_book
+from finaethrex.trial.record import write_stop
 from finaethrex.trial.state import book_lines
-from tests.trial.test_trial_t2 import trial_run
+from tests.trial.test_trial_t2 import NOW, trial_run
 from tests.trial.test_trial_t3 import MON, SETUP, TUE, WED, Data, bar, entry, upto
 
 
@@ -79,3 +80,42 @@ def test_the_command_prints_the_book_after_a_run(trial, capsys):
 def test_without_data_the_command_prints_only_the_runs(trial, capsys):
     assert main(["status", "--db", str(trial)]) == 0
     assert "Simulated" not in capsys.readouterr().out
+
+
+def test_a_state_that_cannot_be_worked_out_still_shows_the_budget_and_stop(trial, capsys):
+    trial_run(trial, factory=SimulatedAccount)
+    write_stop(trial, ["a test stop"], NOW)
+    empty = trial.parent / "no_prices"
+    empty.mkdir()
+    code = main(["status", "--db", str(trial), "--data", str(empty)])
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "paid runs" in captured.out and "STOPPED EARLY" in captured.out
+    assert "a test stop" in captured.out
+    assert "the simulated account cannot be shown" in captured.err
+
+
+def test_a_run_without_a_pipeline_record_is_refused_not_a_crash(trial, capsys, monkeypatch):
+    from finaethrex.store import Store
+    from tests.pipeline.helpers import SAMPLE
+
+    trial_run(trial, factory=SimulatedAccount)
+    # pipeline_runs is append-only, so a missing row is a damaged database: stand it in
+    monkeypatch.setattr(Store, "get_pipeline_run", lambda self, run_id: None)
+    assert main(["status", "--db", str(trial), "--data", str(SAMPLE)]) == 2
+    assert "has no pipeline record" in capsys.readouterr().err
+
+
+def test_a_missing_ledger_config_is_refused_not_a_crash(trial, tmp_path, capsys):
+    import shutil
+
+    from tests.pipeline.helpers import SAMPLE
+
+    config = tmp_path / "config"
+    shutil.copytree("config", config)
+    (config / "ledger.toml").unlink()
+    argv = ["status", "--db", str(trial), "--data", str(SAMPLE), "--config-dir", str(config)]
+    assert main(argv) == 2
+    captured = capsys.readouterr()
+    assert "paid runs" in captured.out
+    assert "ledger config not found" in captured.err
