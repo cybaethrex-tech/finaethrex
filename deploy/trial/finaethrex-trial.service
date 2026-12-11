@@ -2,14 +2,14 @@
 # Simulated only: no broker, no real order. The API key is read by the program from a
 # file only the owner can read (mode 600); it is never in this file or the environment.
 [Unit]
-Description=Finaethrex paper trial: one simulated run (prices, research, fills)
+Description=Finaethrex paper trial: a paid run while the budget allows, else a free update
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
 WorkingDirectory=%h/finaethrex-platform
-ExecStart=%h/finaethrex-platform/.venv/bin/python -m finaethrex.trial run --db %h/finaethrex-trial/finaethrex-trial-10000.db --data %h/finaethrex-trial/market_data --analyst live --key-file %h/.config/finaethrex/anthropic.key
+ExecStart=%h/finaethrex-platform/.venv/bin/python -m finaethrex.trial daily --db %h/finaethrex-trial/finaethrex-trial-10000.db --data %h/finaethrex-trial/market_data --key-file %h/.config/finaethrex/anthropic.key
 # One run at most; never restarted on failure (a failed run is looked at, not retried).
 Restart=no
 TimeoutStartSec=2h

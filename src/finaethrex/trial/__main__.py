@@ -36,6 +36,7 @@ from finaethrex.trial.account import SimulatedAccount, trial_setup
 from finaethrex.trial.book import SimulationError
 from finaethrex.trial.budget import trial_spend
 from finaethrex.trial.config import TrialConfigError, load_trial_config
+from finaethrex.trial.daily import daily
 from finaethrex.trial.db import (
     TrialRefused,
     close_trial,
@@ -110,6 +111,15 @@ def parser() -> argparse.ArgumentParser:
         type=Path,
         help="the trial's data directory: also print the simulated account's state",
     )
+    d = sub.add_parser(
+        "daily",
+        allow_abbrev=False,
+        help="the timer's step: a paid run while the budget allows one, else a free update",
+    )
+    d.add_argument("--db", type=Path, required=True)
+    d.add_argument("--data", type=Path, required=True, help="the trial's data directory")
+    d.add_argument("--key-file", type=Path, required=True, help="read only for a paid run")
+    d.add_argument("--config-dir", type=Path, default=Path("config"))
     r = sub.add_parser(
         "run", allow_abbrev=False, help="one trial run: prices, research, simulated fills"
     )
@@ -231,7 +241,7 @@ def main(
                     setup = trial_setup(
                         Configs.load(args.config_dir), own, args.config_dir / "ledger.toml"
                     )
-                    state = state_lines(store, marker, FileDataProvider(args.data), setup)
+                    state = state_lines(store, marker, FileDataProvider(args.data), setup, args.db)
                 except (SimulationError, OSError, sqlite3.Error, *CONFIG_ERRORS) as exc:
                     print(f"refused: the simulated account cannot be shown: {exc}", file=err)
                     return REFUSED
@@ -241,6 +251,32 @@ def main(
                 print(line, file=out)
             return OK
         configs = Configs.load(args.config_dir)
+        if args.command == "daily":
+            args.analyst = "live"
+            step = daily(
+                args.db,
+                data_dir=args.data,
+                configs=configs,
+                trial_config=trial_config,
+                client=_client_factory(args, configs),
+                import_prices=_importer(args.data, args.config_dir),
+                clock=clock,
+                ledger_config=args.config_dir / "ledger.toml",
+                account_factory=account_factory,
+            )
+            head = f"{step.kind} for {step.as_of.isoformat()}: {step.why}"
+            if step.run_id is not None:
+                head += f"; trial run {step.run_id} cost {step.cost} {trial_config.cost_currency}"
+            print(head, file=out)
+            for line in step.report:
+                print(line, file=out)
+            if step.problem:
+                print(step.problem, file=err)
+            if step.stopped:
+                print("STOPPED EARLY: no paid run until the owner says so", file=err)
+                for reason in step.stopped:
+                    print(f"  {reason}", file=err)
+            return FAILED if step.stopped or step.problem else OK
         importer = (lambda: None) if args.skip_import else _importer(args.data, args.config_dir)
         done = run_trial(
             args.db,

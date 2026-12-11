@@ -72,7 +72,8 @@ Check it:
 ```bash
 systemctl --user list-timers finaethrex-trial.timer     # the next run time
 python -m finaethrex.trial status --db ~/finaethrex-trial/finaethrex-trial-10000.db
-journalctl --user -u finaethrex-trial.service -n 50     # the last run's output
+journalctl --user -u finaethrex-trial.service -n 50     # the last step's output and report
+ls ~/finaethrex-trial/reports/                           # every report, one file a day
 ```
 
 The simulated account as of the last trial run (cash, waiting orders, open positions,
