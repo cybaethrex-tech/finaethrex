@@ -21,6 +21,17 @@ when traded through, a time stop after 63 sessions, costs on each leg. On top of
   to fill replaces it: the earlier one is cancelled at the new one's run.
 * **Cash** is the starting cash, less each filled buy and plus each sale, in pounds at
   the stored rate of the leg's own day, after estimated costs.
+* **A fill that would break a limit is cancelled (T3b).** A waiting order takes no
+  position slot and adds no foreign exposure at the gate, so several could fill into a
+  book over a limit. The fills are therefore taken again in order (fill day, London
+  before New York, then the order the gate checked them), each against the book just
+  before it: a fill that would take the open positions past ``max_open_positions``, the
+  foreign holdings past ``max_foreign_exposure_pct`` of equity, or cash below
+  ``min_cash_buffer_pct`` of equity is cancelled instead, and recorded as
+  "cancelled: would break <limit>". On the safe side, a holding that ends on the fill
+  day still counts as held, and its sale is not yet cash. Equity is that cash plus each
+  holding at its last close before the fill day (a holding bought that day at its
+  cost); the new fill counts at its cost after estimated costs.
 
 The gate's account (:func:`gate_account`) is that cash less the most each waiting order
 could cost (as the gate itself debited it), the open trades at their last close,
@@ -97,6 +108,7 @@ class Status(StrEnum):
     NOT_FILLED = "not_filled"
     CANCELLED = "cancelled"  # opened at or below the stop before any fill
     REPLACED = "replaced"  # a later entry for the symbol replaced it before it filled
+    LIMIT_CANCELLED = "limit_cancelled"  # its fill would have broken a limit (T3b)
 
 
 @dataclass(frozen=True)
@@ -111,6 +123,7 @@ class Trade:
     exit_price: Decimal | None = None
     paid: Decimal | None = None  # pounds, the buy after costs
     received: Decimal | None = None  # pounds, the sale after costs
+    cancelled: str | None = None  # "cancelled: would break <limit>" (LIMIT_CANCELLED)
 
     @property
     def qty(self) -> int:
@@ -356,7 +369,75 @@ def simulate_book(
         else:
             exit_order = None
         trades.append(_trade(e, result, costs, exit_order, exited_at, data, setup))
-    return Book(setup.starting_cash, tuple(trades), dict(upto))
+    return Book(setup.starting_cash, _within_limits(trades, data, setup), dict(upto))
+
+
+# fills that would break a limit (T3b) -----------------------------------------------------
+
+POSITION_COUNT = "position count"
+FOREIGN_EXPOSURE = "foreign exposure"
+CASH_BUFFER = "cash buffer"
+_FILL_ORDER = {m: i for i, m in enumerate((BASE_MARKET, *sorted(set(MARKETS) - {BASE_MARKET})))}
+
+
+def _held_value(t: Trade, day: date, data: _Data, limits: RiskLimits) -> Decimal:
+    """A holding before ``day``'s fills: at its last close before ``day``, or at its cost
+    when it was bought that day."""
+    if t.result.entry_date >= day:
+        return t.paid
+    before = [b for b in data.bars.get(t.entry.symbol, ()) if b.date < day]
+    if not before:
+        raise SimulationError(f"{t.entry.symbol}: no close before {day} to value it")
+    last = before[-1]
+    with localcontext(CONTEXT):
+        amount = Decimal(t.qty) * last.close
+    return _pounds(amount, t.entry, last.date, data, limits)
+
+
+def _within_limits(trades: list[Trade], data: _Data, setup: Setup) -> tuple[Trade, ...]:
+    limits = setup.limits
+    filled = sorted(
+        (i for i, t in enumerate(trades) if t.status in (Status.OPEN, Status.CLOSED)),
+        key=lambda i: (trades[i].result.entry_date, _FILL_ORDER[trades[i].entry.market], i),
+    )
+    out = list(trades)
+    kept: list[Trade] = []
+    for i in filled:
+        t = trades[i]
+        day = t.result.entry_date
+        with localcontext(CONTEXT):
+            cash = setup.starting_cash
+            for k in kept:
+                cash -= k.paid
+                if k.exit_date is not None and k.exit_date < day:
+                    cash += k.received
+            held = [k for k in kept if k.exit_date is None or k.exit_date >= day]
+            values = [(k, _held_value(k, day, data, limits)) for k in held]
+            equity = cash + sum((v for _, v in values), Decimal(0))
+            broken = []
+            symbols = {k.entry.symbol for k in held}
+            if t.entry.symbol not in symbols and len(symbols) + 1 > limits.max_open_positions:
+                broken.append(POSITION_COUNT)
+            if t.entry.order.currency != limits.base_currency:
+                foreign = sum(
+                    (v for k, v in values if k.entry.order.currency != limits.base_currency),
+                    Decimal(0),
+                )
+                if foreign + t.paid > equity * limits.max_foreign_exposure_pct / 100:
+                    broken.append(FOREIGN_EXPOSURE)
+            if cash - t.paid < equity * limits.min_cash_buffer_pct / 100:
+                broken.append(CASH_BUFFER)
+        if broken:
+            out[i] = Trade(
+                t.entry,
+                Status.LIMIT_CANCELLED,
+                t.result,
+                t.costs,
+                cancelled="cancelled: would break " + ", ".join(broken),
+            )
+        else:
+            kept.append(t)
+    return tuple(out)
 
 
 def _trade(e, result, costs, exit_order, exited_at, data, setup) -> Trade:

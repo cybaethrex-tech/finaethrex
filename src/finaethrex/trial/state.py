@@ -80,6 +80,14 @@ def book_lines(book: Book, provider: Any, setup: Setup, day: date) -> list[str]:
             f"{t.result.entry_price}, sold {t.exit_date.isoformat()} at {t.exit_price} "
             f"{o.currency} ({how}): {_signed(t.received - t.paid)} after costs"
         )
+    stopped = book.with_status(Status.LIMIT_CANCELLED)
+    lines.append(f"Simulated orders cancelled at the fill: {len(stopped)}")
+    for t in stopped:
+        o = t.entry.order
+        lines.append(
+            f"  {o.symbol} buy {o.qty} at {o.entry_price} {o.currency} "
+            f"(placed {t.entry.market_as_of.isoformat()}): {t.cancelled}"
+        )
     gone = {
         s: len(book.with_status(s)) for s in (Status.NOT_FILLED, Status.CANCELLED, Status.REPLACED)
     }

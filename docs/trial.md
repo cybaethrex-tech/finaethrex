@@ -89,6 +89,17 @@ choices have made money against the index and against the screener's picks alone
   - **A new entry** for a symbol whose earlier order is still waiting replaces it:
     the earlier order is cancelled at the new one's run, so a symbol is never bought
     twice.
+  - **A fill that would break a limit is cancelled** (T3b, owner's decision of 11 Dec
+    2026). A waiting order takes no slot and adds no foreign exposure at the gate, so
+    several could fill into a book over a limit. The fills are taken in order (fill
+    day, London before New York, then the order the gate checked them), each against
+    the book just before it. A fill is cancelled if it would take the open positions
+    past 10, the foreign holdings past 30% of equity, or cash below the 20% buffer.
+    It is recorded as "cancelled: would break <limit>" and shown on the Trial page.
+    On the safe side, a holding that ends on the fill day still counts, and its sale
+    is not yet cash. Equity here is that cash plus each holding at its last close
+    before the fill day; a holding bought that day counts at its cost. The real
+    account does not do this yet: see the High priority follow-up.
   - A trade that cannot be simulated (a missing bar, revised prices, a rate more than
     5 weekdays old) stops the run at the packs step, before the analyst, at no cost.
   - **Recorded for replay.** Every account state handed to the gate is stored whole in
