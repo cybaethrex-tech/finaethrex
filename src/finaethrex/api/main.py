@@ -118,10 +118,11 @@ def build(
                 f"--public-url needs an account (python -m finaethrex.api.enrol) or {TOKEN_ENV} "
                 "set: the portal must not be readable by anyone who finds the address"
             )
-    if trial_db is not None and (public_url is not None or read_only):
+    if trial_db is not None and (public_url is not None or read_only or not is_loopback(host)):
         raise DashboardConfigError(
-            "--trial-db is for the local dashboard only: the Trial page shows prices and "
-            "amounts, and the server shows only the percentages-only summary"
+            "--trial-db is for the local dashboard only (on 127.0.0.1, not public, not a "
+            "demo): the Trial page shows prices and amounts, and the server shows only the "
+            "percentages-only summary"
         )
     mode = load_trading_mode(config_dir / "trading.toml", environ)
     limits = load_limits(config_dir / "risk_limits.toml")

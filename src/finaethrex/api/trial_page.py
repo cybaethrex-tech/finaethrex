@@ -50,12 +50,15 @@ def page(section: TrialSection) -> tuple[TrialView | None, str | None]:
     except (TrialRefused, OSError, sqlite3.Error) as exc:
         return None, f"The trial database cannot be read: {exc}"
     try:
+        # One read transaction for the whole page: a run the timer is writing is seen
+        # whole or not at all, never half.
+        store.conn.execute("BEGIN")
         view = trial_view(
             store, marker, FileDataProvider(section.data), section.setup, section.config, section.db
         )
-    except (SimulationError, OSError, sqlite3.Error, ValueError) as exc:
+    except (TrialRefused, SimulationError, OSError, sqlite3.Error, ValueError, KeyError) as exc:
         logger.warning("trial page: %s", exc)
         return None, f"The simulated account cannot be worked out: {exc}"
     finally:
-        store.conn.close()
+        store.conn.close()  # a read-only transaction: closing ends it
     return view, None

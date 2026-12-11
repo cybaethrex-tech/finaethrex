@@ -188,3 +188,51 @@ def test_the_trial_page_needs_its_prices_folder(tmp_path, trial):  # noqa: F811
             clock=FixedClock(NOW),
             trial_db=trial,
         )
+
+
+def test_a_refusal_or_a_damaged_stop_file_shows_the_alert_not_an_error(trial, monkeypatch):  # noqa: F811
+    from finaethrex.trial import view as view_module
+    from finaethrex.trial.db import TrialRefused, stop_path
+
+    trial_run(trial, factory=SimulatedAccount)
+    section = trial_section(CONFIG, trial, SAMPLE)
+
+    def refuse(*a, **k):
+        raise TrialRefused("run 3's cost is in GBP but the budget is in USD")
+
+    monkeypatch.setattr(view_module, "trial_spend", refuse)
+    view, problem = page(section)
+    assert view is None and "cost is in GBP" in problem
+    monkeypatch.undo()
+    stop_path(trial).write_text('{"reasons": ["x"]}')  # no stopped_at
+    view, problem = page(section)
+    assert view is None and problem.startswith("The simulated account cannot be worked out")
+
+
+def test_one_page_reads_one_snapshot(trial, monkeypatch):  # noqa: F811
+    """Every read for a page happens in one read transaction, so a run being written at
+    the same time is seen whole or not at all."""
+    seen = []
+    real_view = trial_page_module.trial_view
+
+    def watch(store, *a, **k):
+        seen.append(store.conn.in_transaction)
+        return real_view(store, *a, **k)
+
+    monkeypatch.setattr(trial_page_module, "trial_view", watch)
+    trial_run(trial, factory=SimulatedAccount)
+    view, problem = page(trial_section(CONFIG, trial, SAMPLE))
+    assert problem is None and seen == [True]
+
+
+def test_the_trial_page_is_refused_on_an_address_other_machines_can_reach(tmp_path, trial):  # noqa: F811
+    with pytest.raises(DashboardConfigError, match="local dashboard only"):
+        build(
+            db=str(tmp_path / "x.db"),
+            host="0.0.0.0",
+            config_dir=CONFIG,
+            environ={"FINAETHREX_DASHBOARD_TOKEN": "t" * 40},
+            clock=FixedClock(NOW),
+            trial_db=trial,
+            trial_data=SAMPLE,
+        )
