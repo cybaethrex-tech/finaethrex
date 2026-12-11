@@ -84,7 +84,7 @@ def test_the_page_shows_the_trial_and_never_changes_it(store, trial):  # noqa: F
     ):
         assert heading in text, heading
     assert "Entries treated as placed without human approval" in text
-    assert "Skipped as too small for £1,000" in text
+    assert "Skipped as too small for £10,000.00" in text  # the current trial's cash
     assert "placeholder spreads the owner confirmed, not cited figures" in text
     assert "LSE 0.20%, US 0.05%" in text  # from config/ledger.toml, not the template
     assert 'href="/trial"' in res.text  # the nav link
@@ -293,3 +293,77 @@ def test_the_too_small_rate_counts_entries_the_gate_blocked_after_sizing():
     # 2 placed, 2 sized and then blocked by the gate, 2 sized to zero: 2 of 6
     p = Proposals(2, 0, 2, 2, ("A", "B"), blocked_entries=2)
     assert p.too_small_rate == D(2) * 100 / 6
+
+
+def test_a_closed_trial_is_listed_separately_with_its_own_cash(store, trial, tmp_path):  # noqa: F811
+    from finaethrex.trial.db import close_trial, create_trial_db
+
+    trial_run(trial, factory=SimulatedAccount)
+    close_trial(
+        trial, reason="whole shares too large for the account", starting_cash=D(1000), now=NOW
+    )
+    current = tmp_path / "trial2" / "finaethrex-trial-10000.db"
+    real_db = trial.parents[1] / "real" / "finaethrex-real.db"
+    create_trial_db(real_db, current, now=NOW)
+    before = sha(trial)
+    section = trial_section(CONFIG, current, SAMPLE, (trial,))
+    with client_for(store, section) as c:
+        text = main_part(c.get("/trial").text)
+    assert "Simulated trials, closed" in text
+    closed_part = text.split("Simulated trials, closed", 1)[1]
+    assert "£1,000.00" in closed_part  # its own starting cash, not the current trial's
+    assert "whole shares too large for the account" in closed_part
+    assert "Simulated starting cash" in text and "£10,000.00" in text  # the current trial
+    assert sha(trial) == before
+
+
+def test_without_closed_trials_there_is_no_closed_list(store, trial):  # noqa: F811
+    with client_for(store, trial_section(CONFIG, trial, SAMPLE)) as c:
+        text = main_part(c.get("/trial").text)
+    assert "Simulated trials, closed" not in text
+
+
+def test_a_closed_trial_needs_the_current_one(tmp_path, trial):  # noqa: F811
+    with pytest.raises(ValueError, match="--trial-db"):
+        trial_section(CONFIG, None, None, (trial,))
+
+
+def test_an_unreadable_closed_file_is_a_row_not_a_crash(store, trial, tmp_path):  # noqa: F811
+    from finaethrex.trial.db import closed_path, create_trial_db
+
+    closed_path(trial).mkdir()  # cannot be read as a file
+    current = tmp_path / "trial2" / "t.db"
+    create_trial_db(trial.parents[1] / "real" / "finaethrex-real.db", current, now=NOW)
+    with client_for(store, trial_section(CONFIG, current, SAMPLE, (trial,))) as c:
+        res = c.get("/trial")
+    assert res.status_code == 200 and "cannot be read" in res.text
+
+
+def test_a_closed_trial_is_never_shown_as_the_current_one(store, trial, tmp_path):  # noqa: F811
+    from finaethrex.trial.db import close_trial
+
+    close_trial(trial, reason="closed", starting_cash=D(1000), now=NOW)
+    with pytest.raises(ValueError, match="closed"):
+        trial_section(CONFIG, trial, SAMPLE)
+    with pytest.raises(ValueError, match="both"):
+        trial_section(CONFIG, trial, SAMPLE, (trial,))
+
+
+def test_a_trial_closed_while_the_dashboard_runs_says_so(store, trial):  # noqa: F811
+    from finaethrex.trial.db import close_trial
+
+    section = trial_section(CONFIG, trial, SAMPLE)
+    close_trial(trial, reason="closed", starting_cash=D(1000), now=NOW)
+    view, problem = page(section)
+    assert view is None and "closed" in problem
+
+
+def test_the_closed_list_shows_even_when_the_current_trial_cannot(store, trial, tmp_path):  # noqa: F811
+    from finaethrex.trial.db import close_trial
+
+    close_trial(trial, reason="whole shares too large", starting_cash=D(1000), now=NOW)
+    section = trial_section(CONFIG, trial.parent / "not-there.db", SAMPLE, (trial,))
+    with client_for(store, section) as c:
+        text = main_part(c.get("/trial").text)
+    assert "The Trial page cannot be shown." in text
+    assert "Simulated trials, closed" in text and "whole shares too large" in text

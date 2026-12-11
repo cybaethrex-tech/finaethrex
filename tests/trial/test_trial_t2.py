@@ -375,8 +375,17 @@ def test_a_live_run_gets_the_cost_cap(trial, monkeypatch):
 
 
 def test_the_committed_trial_config_is_the_approved_budget():
+    """Trial 2 (owner, 11 Dec 2026): £10,000, and the first trial's budget less run 1's
+    $2.241232: 3 paid runs and $9.758768."""
     cfg = load_trial_config(ROOT / "config" / "trial.toml")
-    assert cfg == CFG
+    assert cfg == TrialConfig(
+        starting_cash=Decimal(10000),
+        max_cost_per_run=Decimal("3.00"),
+        approved_paid_runs=3,
+        approved_total_cost=Decimal("9.758768"),
+        cost_currency="USD",
+    )
+    assert Decimal(12) - Decimal("2.241232") == cfg.approved_total_cost
 
 
 @pytest.mark.parametrize(

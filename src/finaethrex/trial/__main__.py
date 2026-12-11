@@ -17,7 +17,9 @@ import os
 import sqlite3
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 
 from finaethrex.analyst.config import AnalystConfigError
@@ -34,7 +36,14 @@ from finaethrex.trial.account import SimulatedAccount, trial_setup
 from finaethrex.trial.book import SimulationError
 from finaethrex.trial.budget import trial_spend
 from finaethrex.trial.config import TrialConfigError, load_trial_config
-from finaethrex.trial.db import TrialRefused, create_trial_db, open_trial_db, stop_path
+from finaethrex.trial.db import (
+    TrialRefused,
+    close_trial,
+    create_trial_db,
+    open_trial_db,
+    read_closed,
+    stop_path,
+)
 from finaethrex.trial.keyfile import KeyFileError, read_key
 from finaethrex.trial.record import read_stop
 from finaethrex.trial.runner import AccountFactory, run_trial
@@ -69,6 +78,16 @@ def _date(text: str) -> date:
         raise argparse.ArgumentTypeError(f"not a date (YYYY-MM-DD): {text!r}") from None
 
 
+def _cash(text: str) -> Decimal:
+    try:
+        value = Decimal(text)
+    except ArithmeticError:
+        raise argparse.ArgumentTypeError(f"not an amount: {text!r}") from None
+    if not (value.is_finite() and value > 0):
+        raise argparse.ArgumentTypeError(f"must be above 0: {text!r}")
+    return value
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m finaethrex.trial", allow_abbrev=False)
     sub = p.add_subparsers(dest="command", required=True)
@@ -77,6 +96,12 @@ def parser() -> argparse.ArgumentParser:
     )
     c.add_argument("--real", type=Path, required=True)
     c.add_argument("--db", type=Path, required=True)
+    k = sub.add_parser("close", allow_abbrev=False, help="mark a trial closed; its records stay")
+    k.add_argument("--db", type=Path, required=True)
+    k.add_argument("--reason", required=True)
+    k.add_argument(
+        "--starting-cash", type=_cash, required=True, help="the trial's own starting cash"
+    )
     s = sub.add_parser("status", allow_abbrev=False, help="the trial's runs and what they cost")
     s.add_argument("--db", type=Path, required=True)
     s.add_argument("--config-dir", type=Path, default=Path("config"))
@@ -159,6 +184,12 @@ def main(
                 file=out,
             )
             return OK
+        if args.command == "close":
+            path = close_trial(
+                args.db, reason=args.reason, starting_cash=args.starting_cash, now=clock()
+            )
+            print(f"trial {args.db} closed ({path.name}): {args.reason}", file=out)
+            return OK
         trial_config = load_trial_config(args.config_dir / "trial.toml")
         if args.command == "status":
             store, marker = open_trial_db(args.db)
@@ -175,6 +206,13 @@ def main(
                     f"{trial_config.cost_currency}",
                     file=out,
                 )
+                closed = read_closed(args.db)
+                if closed is not None:
+                    print(
+                        f"CLOSED on {closed['closed_at'].date().isoformat()}: "
+                        f"{closed['reason']} (started with {closed['starting_cash']})",
+                        file=out,
+                    )
                 if stop_path(args.db).exists():
                     print(
                         "STOPPED EARLY: no paid run until the owner removes the stop file",
@@ -187,8 +225,11 @@ def main(
                     return OK
                 # The budget and any stop are printed above, whatever happens here.
                 try:
+                    own = trial_config
+                    if closed is not None:  # a closed trial: its own starting cash
+                        own = replace(trial_config, starting_cash=closed["starting_cash"])
                     setup = trial_setup(
-                        Configs.load(args.config_dir), trial_config, args.config_dir / "ledger.toml"
+                        Configs.load(args.config_dir), own, args.config_dir / "ledger.toml"
                     )
                     state = state_lines(store, marker, FileDataProvider(args.data), setup)
                 except (SimulationError, OSError, sqlite3.Error, *CONFIG_ERRORS) as exc:

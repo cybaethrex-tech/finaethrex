@@ -19,12 +19,15 @@ runner refuses every paid run while it exists. Only the owner removes it, by han
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 from finaethrex.store import Store, connect
@@ -35,6 +38,7 @@ TRIAL_APPLICATION_ID = 0x4654524C
 MARKER_KIND = "finaethrex-trial"
 MARKER_SUFFIX = ".trial.json"
 STOP_SUFFIX = ".trial-stopped"
+CLOSED_SUFFIX = ".trial-closed"
 
 
 class TrialRefused(RuntimeError):
@@ -81,7 +85,7 @@ def create_trial_db(real: Path, dest: Path, *, now: datetime) -> Marker:
     real, dest = Path(real), Path(dest)
     if not real.is_file():
         raise TrialRefused(f"no database at {real}")
-    for path in (dest, marker_path(dest), stop_path(dest)):
+    for path in (dest, marker_path(dest), stop_path(dest), closed_path(dest)):
         if path.exists():
             raise TrialRefused(f"{path} exists: a trial database is never overwritten")
     source = _read_only(real)
@@ -199,6 +203,99 @@ def open_trial_db_read_only(db: Path) -> tuple[Store, Marker]:
     except BaseException:
         conn.close()
         raise
+
+
+def closed_path(db: Path) -> Path:
+    """Beside the database itself, whatever path or link names it: a close through one
+    name is seen through every other."""
+    real = Path(db).resolve()
+    return real.with_name(real.name + CLOSED_SUFFIX)
+
+
+@contextmanager
+def trial_lock(db: Path):
+    """One run (or close) at a time on a trial database: a lock file beside it."""
+    lock = db.with_name(db.name + ".trial-lock")
+    fd = os.open(lock, os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise TrialRefused("another trial run is in progress") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def close_trial(db: Path, *, reason: str, starting_cash: Decimal, now: datetime) -> Path:
+    """Mark a trial closed, once, beside its database: the reason, its starting cash (the
+    config moves on to the next trial) and the time. The database and every record stay;
+    no run of any kind is made on a closed trial again. Refused while a run is in
+    progress. The file appears whole or not at all."""
+    db = Path(db)
+    if not reason.strip():
+        raise TrialRefused("closing a trial needs a reason")
+    if not (starting_cash.is_finite() and starting_cash > 0):
+        raise TrialRefused(f"the starting cash must be above 0, got {starting_cash}")
+    store, _ = open_trial_db_read_only(db)  # refuses a database that is not a trial
+    store.conn.close()
+    path = closed_path(db)
+    with trial_lock(db.resolve()):
+        if path.exists():
+            raise TrialRefused(f"{db} is already closed ({path.name})")
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(
+                    {
+                        "closed_at": now.isoformat(),
+                        "reason": reason.strip(),
+                        "starting_cash": str(starting_cash),
+                    },
+                    f,
+                    indent=1,
+                )
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                os.link(tmp, path)  # whole, and never over another's file
+            except FileExistsError:
+                raise TrialRefused(f"{db} is already closed ({path.name})") from None
+        finally:
+            tmp.unlink(missing_ok=True)
+    return path
+
+
+def read_closed(db: Path) -> dict | None:
+    """The closed file, checked: a damaged one is refused, never guessed."""
+    path = closed_path(db)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        raise TrialRefused(f"the closed file {path.name} cannot be read: {exc!r}") from None
+    try:
+        record = {
+            "closed_at": datetime.fromisoformat(data["closed_at"]),
+            "reason": str(data["reason"]),
+            "starting_cash": Decimal(data["starting_cash"]),
+        }
+    except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
+        raise TrialRefused(f"the closed file {path.name} cannot be read: {exc!r}") from None
+    cash = record["starting_cash"]
+    if record["closed_at"].tzinfo is None or not (cash.is_finite() and cash > 0):
+        raise TrialRefused(f"the closed file {path.name} cannot be read: bad values")
+    return record
+
+
+def check_not_closed(db: Path) -> None:
+    path = closed_path(Path(db))
+    if path.exists():
+        raise TrialRefused(
+            f"this trial is closed ({path.name} exists): start runs on the current trial's database"
+        )
 
 
 def check_not_stopped(db: Path) -> None:

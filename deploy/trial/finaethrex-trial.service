@@ -9,7 +9,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=%h/finaethrex-platform
-ExecStart=%h/finaethrex-platform/.venv/bin/python -m finaethrex.trial run --db %h/finaethrex-trial/finaethrex-trial.db --data %h/finaethrex-trial/market_data --analyst live --key-file %h/.config/finaethrex/anthropic.key
+ExecStart=%h/finaethrex-platform/.venv/bin/python -m finaethrex.trial run --db %h/finaethrex-trial/finaethrex-trial-10000.db --data %h/finaethrex-trial/market_data --analyst live --key-file %h/.config/finaethrex/anthropic.key
 # One run at most; never restarted on failure (a failed run is looked at, not retried).
 Restart=no
 TimeoutStartSec=2h

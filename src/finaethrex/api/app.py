@@ -878,6 +878,7 @@ def create_app(
                 title="Paper trial",
                 trial=view,
                 problem=problem,
+                closed=trial_page.closed_trials(trial),
                 notice=NOTICE,
                 no_verdict=NO_VERDICT,
                 to_judge=TRADES_TO_JUDGE,

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import alert, card, empty, pnl, symbol %}
-{#- The £1,000 paper trial (docs/trial.md, section 3). Every figure's heading says
+{#- The paper trial (docs/trial.md, section 3). Every figure's heading says
     simulated; after-costs figures say when they use the placeholder spreads. -#}
 {% block subtitle %}<p class="subtitle">{{ notice }} {{ no_verdict }}</p>{% endblock %}
 {% block content %}
@@ -34,7 +34,7 @@
     <div><dt>Entries treated as placed without human approval</dt><dd><span class="num">{{ p.entries_placed }}</span></dd></div>
     <div><dt>Exits treated as placed without human approval</dt><dd><span class="num">{{ p.exits_placed }}</span></dd></div>
     <div><dt>Blocked by the risk gate</dt><dd><span class="num">{{ p.blocked }}</span></dd></div>
-    <div><dt>Skipped as too small for £1,000 (zero whole shares)</dt><dd><span class="num">{{ p.too_small }}</span>{% if p.too_small_rate is not none %}<span class="cell-sub">{{ p.too_small_rate | number(0) }}% of the entries that got as far as sizing{% if p.too_small_symbols %}: {{ p.too_small_symbols | join(", ") }}{% endif %}</span>{% endif %}</dd></div>
+    <div><dt>Skipped as too small for {{ t.starting_cash | money("GBP") }} (zero whole shares)</dt><dd><span class="num">{{ p.too_small }}</span>{% if p.too_small_rate is not none %}<span class="cell-sub">{{ p.too_small_rate | number(0) }}% of the entries that got as far as sizing{% if p.too_small_symbols %}: {{ p.too_small_symbols | join(", ") }}{% endif %}</span>{% endif %}</dd></div>
   </dl>
   <p class="table-note">Inside the trial, every proposal the risk gate passes is treated as placed, with no human approval. The real account and its approval rule are untouched.</p>
   {% endcall %}
@@ -91,5 +91,25 @@
   {% endcall %}
 </div>
 <p class="muted small">Estimated costs: UK stamp duty on London buys, currency conversion on each leg of a US trade, and half the spread on each leg{% if t.spreads %} ({% for m, v in t.spreads.items() %}{{ m }} {{ v | pct }}{{ ", " if not loop.last }}{% endfor %}){% endif %}{% if t.placeholder_spreads %}: placeholder spreads the owner confirmed, not cited figures{% endif %}. R is the result per share over the planned risk per share (entry limit less stop).</p>
+{% endif %}
+{% if closed %}
+<div class="grid">
+  {% call card("Simulated trials, closed", span=12, id="closed-trials", aside="as of each trial's last run") %}
+  <div class="table-scroll"><table class="data">
+    <caption class="sr-only">Earlier paper trials, closed, with why and what they did</caption>
+    <thead><tr><th scope="col">Starting cash</th><th scope="col">Started</th><th scope="col">Closed</th><th scope="col">Why</th><th scope="col" class="num">Runs</th><th scope="col" class="num">Analyst cost</th><th scope="col" class="num">Entries placed</th><th scope="col" class="num">Too small</th><th scope="col" class="num">Simulated value at its last run</th></tr></thead>
+    <tbody>{% for c in closed %}
+    {% if c.view %}{% set v = c.view %}
+    <tr><th scope="row" class="num">{{ c.record.starting_cash | money("GBP") }}</th><td class="num">{{ v.started | day if v.started else "—" }}</td><td class="num">{{ c.record.closed_at | day }}</td><td>{{ c.record.reason }}</td>
+    <td class="num">{{ v.runs }}<span class="cell-sub">{{ v.spend.paid_runs }} paid</span></td><td class="num">{{ v.spend.total | number(2) }} {{ v.trial_config.cost_currency }}</td>
+    <td class="num">{{ v.proposals.entries_placed }}</td><td class="num">{{ v.proposals.too_small }}{% if v.proposals.too_small_rate is not none %}<span class="cell-sub">{{ v.proposals.too_small_rate | number(0) }}%</span>{% endif %}</td>
+    <td class="num">{{ v.value | money("GBP") }}</td></tr>
+    {% else %}
+    <tr><th scope="row">{{ c.record.starting_cash | money("GBP") if c.record else "—" }}</th><td colspan="8">{{ c.problem }}</td></tr>
+    {% endif %}
+    {% endfor %}</tbody>
+  </table></div>
+  {% endcall %}
+</div>
 {% endif %}
 {% endblock %}
