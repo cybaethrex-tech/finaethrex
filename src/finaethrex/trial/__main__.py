@@ -241,7 +241,7 @@ def main(
                     setup = trial_setup(
                         Configs.load(args.config_dir), own, args.config_dir / "ledger.toml"
                     )
-                    state = state_lines(store, marker, FileDataProvider(args.data), setup)
+                    state = state_lines(store, marker, FileDataProvider(args.data), setup, args.db)
                 except (SimulationError, OSError, sqlite3.Error, *CONFIG_ERRORS) as exc:
                     print(f"refused: the simulated account cannot be shown: {exc}", file=err)
                     return REFUSED

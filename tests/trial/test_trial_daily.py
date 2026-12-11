@@ -20,6 +20,7 @@ from tests.pipeline.helpers import AS_OF, CONFIGS, SAMPLE, Ticker, stub_client
 from tests.trial.test_trial_t2 import CFG, LEDGER, NOW, counts, trial_run
 from tests.trial.test_trial_t3 import MON, SETUP, THU, TUE, WED, Data, bar, entry, upto
 
+MARKETS_BASE = "LSE"
 PAID_TABLES = ("runs", "analyses", "analyst_runs", "proposals", "risk_verdicts")
 SPENT = replace(CFG, approved_paid_runs=0)  # every approved paid run used (a stub run is free)
 
@@ -304,3 +305,65 @@ def test_a_paid_run_that_fails_midway_still_gets_the_update(trial, monkeypatch):
     assert done.kind == FREE and done.problem.startswith("paid run failed: the analyst")
     assert "spent so far: " in done.problem
     assert any(line.startswith("Account value: ") for line in done.report)
+
+
+# review round 3 -----------------------------------------------------------------------
+
+
+def test_when_the_update_after_a_failed_paid_run_fails_too_both_are_said(trial, monkeypatch):
+    def timed_out(db, **k):
+        raise TimeoutError("the analyst step timed out")
+
+    def no_update(*a, **k):
+        raise TrialRefused("another trial run is in progress")
+
+    monkeypatch.setattr(daily_module, "run_trial", timed_out)
+    monkeypatch.setattr(daily_module, "free_update", no_update)
+    done = step(trial, CFG)
+    assert done.problem.startswith("paid run failed: the analyst step timed out")
+    assert "spent so far: " in done.problem
+    assert "the update after it failed too" in done.problem and "in progress" in done.problem
+    assert done.as_of == AS_OF
+
+
+def test_the_update_after_a_failed_paid_run_does_not_import_again(trial, monkeypatch):
+    imports = []
+
+    def failed(db, *, import_prices, **k):
+        import_prices()
+        raise TimeoutError("the analyst step timed out")
+
+    monkeypatch.setattr(daily_module, "run_trial", failed)
+    step(trial, CFG, imported=lambda: imports.append(1))
+    assert imports == [1]
+
+
+def test_a_paid_run_whose_report_fails_is_dated_by_its_session(trial, monkeypatch):
+    from finaethrex.trial.book import SimulationError
+
+    real = daily_module.run_trial
+    monkeypatch.setattr(
+        daily_module,
+        "run_trial",
+        lambda *a, **k: real(*a, **{**k, "analyst": "stub"}, rerun=True, as_of=AS_OF),
+    )
+
+    def broken(*a, **k):
+        raise SimulationError("no rate for USD")
+
+    monkeypatch.setattr(daily_module, "_report", broken)
+    done = step(trial, CFG, client=lambda: stub_client())
+    assert done.as_of == AS_OF  # the run's session, not the day it started (UTC)
+
+
+def test_status_follows_the_free_updates_not_only_the_paid_runs(trial, monkeypatch):
+    from finaethrex.trial.updated import latest_upto, read_update
+
+    trial_run(trial, factory=SimulatedAccount)
+    done = step(trial, SPENT)
+    assert read_update(trial)[MARKETS_BASE] == done.as_of
+    earlier = {m: d for m, d in read_update(trial).items()}
+    stale = {m: d.replace(day=1) for m, d in earlier.items()}
+    assert latest_upto(trial, stale) == earlier  # the later of the two, per market
+    trial.with_name(trial.name + ".trial-last-update").write_text("{")
+    assert latest_upto(trial, stale) == stale  # a damaged record is ignored, not fatal

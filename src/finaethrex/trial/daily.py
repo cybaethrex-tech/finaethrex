@@ -55,6 +55,7 @@ from finaethrex.trial.db import (
 )
 from finaethrex.trial.record import early_stop_reasons, read_stop, write_stop
 from finaethrex.trial.runner import _one_run_at_a_time, run_trial
+from finaethrex.trial.updated import write_update
 
 PAID, FREE = "paid run", "free update"
 HUNDRED = Decimal(100)
@@ -300,6 +301,7 @@ def free_update(
             write_stop(db, reasons, clock())
             stopped = tuple(reasons)
         lines = _report(db, data_dir, setup, upto, None)
+        write_update(db, upto)
     return Daily(FREE, why, day, tuple(lines), stopped)
 
 
@@ -353,7 +355,18 @@ def daily(
             problem += f"{trial_config.cost_currency})"
         except Exception:  # noqa: BLE001 - the spend line is extra, never the reason to stop
             pass
-        update = free_update(db, **free, why=problem)
+        # The run imported the prices (or failed to): no second import.
+        try:
+            update = free_update(db, **{**free, "import_prices": lambda: None}, why=problem)
+        except Exception as again:  # noqa: BLE001 - still say the paid run's failure
+            day = default_as_of(clock().astimezone(configs.proposer.zone).date(), configs.calendar)
+            return Daily(
+                FREE,
+                problem,
+                day,
+                (),
+                problem=f"{problem}; the update after it failed too: {again}",
+            )
         stopped = update.stopped
         if not stopped:
             try:
@@ -365,10 +378,13 @@ def daily(
         return replace(update, stopped=stopped, problem=problem)
     record = done.result
     a = record.analyst
+    session = default_as_of(
+        record.run.started_at.astimezone(configs.proposer.zone).date(), configs.calendar
+    )
     paid = Daily(
         PAID,
         why,
-        record.run.started_at.date(),
+        session,
         (),
         done.stopped,
         record.run.id,
@@ -381,6 +397,7 @@ def daily(
             pipeline = store.get_pipeline_run(record.run.id)
         finally:
             store.conn.close()
+        paid = replace(paid, as_of=pipeline.as_of)
         upto = run_dates(pipeline.as_of, pipeline.market_dates)
         lines = _report(db, data_dir, setup, upto, record.run.id)
     except (
