@@ -37,9 +37,9 @@ def test_the_state_lists_cash_waiting_open_closed_and_the_value():
     # cash: 1000 - 99 x 1.006 - 2 x 99 x 1.006 + 110 x 0.999 = 811.108
     assert "Simulated cash: £811.11 (started at £1,000.00)" in text
     assert "Simulated waiting orders: 1\n  WAIT buy 1 at 100 GBP, stop 95, target 110" in text
-    # 2 x 100 - 2 x 99 x 1.006 = 0.812
+    # sold at the close, as a closed trade is: 2 x 100 x 0.999 - 2 x 99 x 1.006 = 0.612
     assert "Simulated open positions: 1\n  HLD 2 bought 2026-12-01 at 99" in text
-    assert "last close 100 (2026-12-02), stop 95, target 110: +£0.81 after costs" in text
+    assert "last close 100 (2026-12-02), stop 95, target 110: +£0.61 after costs" in text
     # 110 x 0.999 - 99 x 1.006 = 10.296
     assert "Simulated closed trades: 1\n  WIN 1 bought 2026-12-01 at 99, sold 2026-12-02" in text
     assert "(target): +£10.30 after costs" in text

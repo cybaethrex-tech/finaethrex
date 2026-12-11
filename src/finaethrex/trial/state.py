@@ -7,9 +7,10 @@ figure is simulated with paper money; nothing here is an order, a fill or a hold
 from __future__ import annotations
 
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Any
 
+from finaethrex.ledger.models import CONTEXT
 from finaethrex.markets import BASE_MARKET
 from finaethrex.store import Store
 from finaethrex.trial.book import (
@@ -60,7 +61,10 @@ def book_lines(book: Book, provider: Any, setup: Setup, day: date) -> list[str]:
     lines.append(f"Simulated open positions: {len(held)}")
     for t in held:
         o, r = t.entry.order, t.result
-        now = _pounds(Decimal(t.qty) * r.mark_price, t.entry, day, data, setup.limits)
+        # As if sold at the last close, less the sale's cost, as a closed trade is.
+        with localcontext(CONTEXT):
+            sale = Decimal(t.qty) * r.mark_price * (1 - t.costs.sell_pct / 100)
+        now = _pounds(sale, t.entry, day, data, setup.limits)
         lines.append(
             f"  {o.symbol} {t.qty} bought {r.entry_date.isoformat()} at {r.entry_price} "
             f"{o.currency}, last close {r.mark_price} ({r.mark_date.isoformat()}), "
