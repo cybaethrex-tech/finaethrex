@@ -25,6 +25,7 @@ import os
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 from finaethrex.store import Store, connect
@@ -35,6 +36,7 @@ TRIAL_APPLICATION_ID = 0x4654524C
 MARKER_KIND = "finaethrex-trial"
 MARKER_SUFFIX = ".trial.json"
 STOP_SUFFIX = ".trial-stopped"
+CLOSED_SUFFIX = ".trial-closed"
 
 
 class TrialRefused(RuntimeError):
@@ -199,6 +201,57 @@ def open_trial_db_read_only(db: Path) -> tuple[Store, Marker]:
     except BaseException:
         conn.close()
         raise
+
+
+def closed_path(db: Path) -> Path:
+    return Path(db).with_name(Path(db).name + CLOSED_SUFFIX)
+
+
+def close_trial(db: Path, *, reason: str, starting_cash: Decimal, now: datetime) -> Path:
+    """Mark a trial closed, once, beside its database: the reason, its starting cash (the
+    config moves on to the next trial) and the time. The database and every record stay;
+    no run of any kind is made on a closed trial again."""
+    db = Path(db)
+    if not reason.strip():
+        raise TrialRefused("closing a trial needs a reason")
+    store, _ = open_trial_db_read_only(db)  # refuses a database that is not a trial
+    store.conn.close()
+    path = closed_path(db)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise TrialRefused(f"{db} is already closed ({path.name})") from None
+    with os.fdopen(fd, "w") as f:
+        json.dump(
+            {
+                "closed_at": now.isoformat(),
+                "reason": reason.strip(),
+                "starting_cash": str(starting_cash),
+            },
+            f,
+            indent=1,
+        )
+    return path
+
+
+def read_closed(db: Path) -> dict | None:
+    path = closed_path(db)
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text())
+    return {
+        "closed_at": datetime.fromisoformat(data["closed_at"]),
+        "reason": data["reason"],
+        "starting_cash": Decimal(data["starting_cash"]),
+    }
+
+
+def check_not_closed(db: Path) -> None:
+    path = closed_path(Path(db))
+    if path.exists():
+        raise TrialRefused(
+            f"this trial is closed ({path.name} exists): start runs on the current trial's database"
+        )
 
 
 def check_not_stopped(db: Path) -> None:

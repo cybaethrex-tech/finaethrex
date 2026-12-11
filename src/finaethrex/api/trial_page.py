@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from finaethrex.data import FileDataProvider
@@ -18,7 +18,7 @@ from finaethrex.store import StoreError
 from finaethrex.trial.account import trial_setup
 from finaethrex.trial.book import Setup, SimulationError
 from finaethrex.trial.config import TrialConfig, load_trial_config
-from finaethrex.trial.db import TrialRefused, open_trial_db_read_only
+from finaethrex.trial.db import TrialRefused, open_trial_db_read_only, read_closed
 from finaethrex.trial.view import TrialView, trial_view
 
 logger = logging.getLogger(__name__)
@@ -30,18 +30,54 @@ class TrialSection:
     data: Path
     setup: Setup
     config: TrialConfig
+    closed: tuple[Path, ...] = ()  # earlier trials' databases, each marked closed
 
 
-def trial_section(config_dir: Path, db: Path | None, data: Path | None) -> TrialSection | None:
+@dataclass(frozen=True)
+class ClosedTrial:
+    db: Path
+    record: dict | None  # the closed file: reason, starting cash, time
+    view: TrialView | None
+    problem: str | None
+
+
+def trial_section(
+    config_dir: Path,
+    db: Path | None,
+    data: Path | None,
+    closed: tuple[Path, ...] = (),
+) -> TrialSection | None:
     """None (no page, no nav link) unless a trial database is given. Raises ValueError
     (a config error) on a bad config, so the dashboard does not start half set up."""
     if db is None:
+        if closed:
+            raise ValueError("--closed-trial-db needs --trial-db, the trial now running")
         return None
     if data is None:
         raise ValueError("--trial-db needs --trial-data, the trial's own prices folder")
     config = load_trial_config(config_dir / "trial.toml")
     setup = trial_setup(Configs.load(config_dir), config, config_dir / "ledger.toml")
-    return TrialSection(db=Path(db), data=Path(data), setup=setup, config=config)
+    return TrialSection(
+        db=Path(db),
+        data=Path(data),
+        setup=setup,
+        config=config,
+        closed=tuple(Path(c) for c in closed),
+    )
+
+
+def closed_trials(section: TrialSection) -> tuple[ClosedTrial, ...]:
+    """Each earlier trial, worked out with its own starting cash from its closed file."""
+    out = []
+    for db in section.closed:
+        record = read_closed(db)
+        if record is None:
+            out.append(ClosedTrial(db, None, None, "This database is not marked closed."))
+            continue
+        setup = replace(section.setup, starting_cash=record["starting_cash"])
+        view, problem = page(replace(section, db=db, setup=setup, closed=()))
+        out.append(ClosedTrial(db, record, view, problem))
+    return tuple(out)
 
 
 def page(section: TrialSection) -> tuple[TrialView | None, str | None]:

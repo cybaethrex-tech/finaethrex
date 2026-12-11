@@ -41,7 +41,13 @@ from finaethrex.trial.account import SimulatedAccount, trial_setup
 from finaethrex.trial.book import Setup, placed_orders
 from finaethrex.trial.budget import Spend, check_budget, trial_spend
 from finaethrex.trial.config import TrialConfig
-from finaethrex.trial.db import Marker, TrialRefused, check_not_stopped, open_trial_db
+from finaethrex.trial.db import (
+    Marker,
+    TrialRefused,
+    check_not_closed,
+    check_not_stopped,
+    open_trial_db,
+)
 from finaethrex.trial.record import (
     RecordingAccount,
     early_stop_reasons,
@@ -174,6 +180,7 @@ def _run(
 ) -> TrialRunResult:
     store, marker = open_trial_db(db)
     try:
+        check_not_closed(db)
         check_not_stopped(db)
         check_no_copied_entries_today(store, marker, configs, clock())
         spend = (

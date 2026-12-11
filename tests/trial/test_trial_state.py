@@ -63,7 +63,7 @@ def test_the_command_says_when_no_trial_run_has_finished(trial, capsys):
     assert main(["status", "--db", str(trial), "--data", str(SAMPLE)]) == 0
     out = capsys.readouterr().out
     assert "No trial run has finished yet." in out
-    assert "Simulated cash: £1,000.00" in out
+    assert "Simulated cash: £10,000.00" in out  # config/trial.toml: trial 2
 
 
 def test_the_command_prints_the_book_after_a_run(trial, capsys):

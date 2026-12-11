@@ -1,4 +1,28 @@
-# The £1,000 paper trial
+# The paper trial
+
+## Trials
+
+| # | Starting cash | Database | Start date | Status |
+|---|---|---|---|---|
+| 1 | £1,000 | `~/finaethrex-trial/finaethrex-trial.db` | 10 Dec 2026 (run 1's `as_of`) | **Closed 11 Dec 2026**: whole shares too large for the account |
+| 2 | £10,000 | `~/finaethrex-trial/finaethrex-trial-10000.db` | the `as_of` of its first run | Running |
+
+**Trial 1 (£1,000), closed on 11 Dec 2026 by the owner.** Its one paid run (trial run 3,
+prices for 10 Dec, $2.241232) analysed 40 candidates. 22 came back as buys: 18 were below
+the 0.6 confidence minimum, and all 4 that passed (V.US, ADP.US, COST.US and MA.US, about
+£244 to £821 a share) sized to zero whole shares, since the 10% position cap at £1,000 is
+£100. Nothing was placed. The database and every record stay, marked closed beside the
+database (`finaethrex-trial.db.trial-closed`, with the reason). The runner refuses any run
+on a closed trial. At £10,000 the same four would have sized to 2 V, 4 ADP and 1 COST
+(passing the gate); MA to none, as the foreign-exposure cap (30%) was then nearly used.
+
+**Trial 2 (£10,000), decided by the owner on 11 Dec 2026.** The same rules, pass
+criteria, measurement period, benchmark mix and placeholder spreads as below, with **a
+new start date**: its first run's `as_of`. Every "£1,000" below reads as the trial's
+starting cash. The budget carries over what trial 1 left: **3 paid runs and $9.758768**
+($12.00 less run 1's $2.241232), at most $3.00 a run; after those, no paid run until the
+owner approves more. Whole shares stay; fractional shares are a guarded sizing change
+(High priority in `docs/followups.md`) before any real-money stage on a small account.
 
 **Confirmed by the owner on 9 Dec 2026, before any trial result existed.** The pass
 criteria, the measurement period, the benchmark mix, the placeholder spreads and the
@@ -281,3 +305,5 @@ only**: no price and no amount. The local page has the full figures.
 | — | First run, after T1 to T3 and the owner's confirmation of section 2 | |
 | T4 | Trial page (local dashboard) | merge rule |
 | T5 | The percentages-only summary, its check and copy, and the server's Trial page | merge rule |
+| T3b | A fill that would break a limit is cancelled | **independent check** |
+| Trial 2 | Trial 1 closed, trial 2's config and database, the Trial page lists closed trials | merge rule |

@@ -71,6 +71,7 @@ def build(
     crypto_public: bool = False,
     trial_db: Path | None = None,
     trial_data: Path | None = None,
+    closed_trial_dbs: tuple[Path, ...] = (),
 ) -> FastAPI:
     """Check the settings, open the store and build the app. Raises on a bad setting."""
     login_account = account_from_env(environ)
@@ -118,7 +119,8 @@ def build(
                 f"--public-url needs an account (python -m finaethrex.api.enrol) or {TOKEN_ENV} "
                 "set: the portal must not be readable by anyone who finds the address"
             )
-    if trial_db is not None and (public_url is not None or read_only or not is_loopback(host)):
+    local_only = public_url is not None or read_only or not is_loopback(host)
+    if (trial_db is not None or closed_trial_dbs) and local_only:
         raise DashboardConfigError(
             "--trial-db is for the local dashboard only (on 127.0.0.1, not public, not a "
             "demo): the Trial page shows prices and amounts, and the server shows only the "
@@ -154,13 +156,13 @@ def build(
             private_benchmarks=private_benchmarks,
         ),
         crypto=crypto_section(config_dir, data_dir, crypto=crypto, public=crypto_public),
-        trial=_trial_section(config_dir, trial_db, trial_data),
+        trial=_trial_section(config_dir, trial_db, trial_data, closed_trial_dbs),
     )
 
 
-def _trial_section(config_dir: Path, db: Path | None, data: Path | None):
+def _trial_section(config_dir: Path, db: Path | None, data: Path | None, closed=()):
     try:
-        return trial_section(config_dir, db, data)
+        return trial_section(config_dir, db, data, tuple(closed))
     except (ValueError, OSError) as exc:  # a config error, or a config file not there
         raise DashboardConfigError(f"the Trial page cannot be set up: {exc}") from None
 
@@ -273,6 +275,14 @@ def parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--trial-data", type=Path, default=None, help="the trial's own prices folder"
     )
+    parser.add_argument(
+        "--closed-trial-db",
+        type=Path,
+        action="append",
+        default=[],
+        help="an earlier, closed trial's database, listed separately on the Trial page "
+        "(may be given more than once)",
+    )
     return parser
 
 
@@ -294,6 +304,7 @@ def main(argv: list[str] | None = None) -> int:
             crypto_public=args.crypto_public,
             trial_db=args.trial_db,
             trial_data=args.trial_data,
+            closed_trial_dbs=tuple(args.closed_trial_db),
         )
     except (DashboardConfigError, TradingModeError) as exc:
         print(f"dashboard not started: {exc}", file=sys.stderr)
