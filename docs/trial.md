@@ -98,8 +98,14 @@ choices have made money against the index and against the screener's picks alone
     It is recorded as "cancelled: would break <limit>" and shown on the Trial page.
     On the safe side, a holding that ends on the fill day still counts, and its sale
     is not yet cash. Equity here is that cash plus each holding at its last close
-    before the fill day; a holding bought that day counts at its cost. The real
-    account does not do this yet: see the High priority follow-up.
+    before the fill day; a holding bought that day counts at its cost. A US holding
+    is valued at the stored rate of its last close's day: without one (more than 5
+    weekdays old), the run stops at the packs step, at no cost, as for a missing bar.
+    A fill is decided only once both markets' prices are complete for its day (a
+    market closed that day counts as complete); until then it stays a waiting order,
+    so a New York fill found a run later can never come before a London fill
+    already decided. The real account does not do this yet: see the High priority
+    follow-up.
   - A trade that cannot be simulated (a missing bar, revised prices, a rate more than
     5 weekdays old) stops the run at the packs step, before the analyst, at no cost.
   - **Recorded for replay.** Every account state handed to the gate is stored whole in

@@ -154,3 +154,35 @@ def test_the_state_text_lists_the_cancelled_fills():
         "Simulated orders cancelled at the fill: 1\n"
         "  C buy 3 at 100 GBP (placed 2026-11-30): cancelled: would break cash buffer"
     ) in text
+
+
+def test_a_late_market_s_fills_never_change_a_fill_already_decided():
+    """With New York's prices behind London's, a London fill is not decided until every
+    market's prices reach its day: a New York fill found later could come first."""
+    bars = fills_tue("US1")
+    bars["LON"] = [
+        bar(MON, "101", "101", "100", "100.5"),
+        bar(TUE, "101", "102", "100.5", "101"),
+        bar(WED, "99", "101", "98", "100"),  # fills Wednesday
+        bar(THU, "100", "101", "99", "100"),
+    ]
+    placed = [entry(1, "US1", qty=3, market="US"), entry(2, "LON", qty=7)]
+    data = Data(bars)
+    early = simulate_book(placed, data, SETUP, {"LSE": WED, "US": MON})  # US two days behind
+    late = simulate_book(placed, data, SETUP, upto(WED))
+    assert early.trades[1].status is Status.WAITING  # filled, but not decided yet
+    assert late.trades[0].status is Status.OPEN  # the US fill on Tuesday came first
+    assert late.trades[1].cancelled == "cancelled: would break cash buffer"
+    for a, b in zip(early.trades, late.trades, strict=True):
+        if a.status is not Status.WAITING:
+            assert (a.status, a.cancelled) == (b.status, b.cancelled)
+
+
+def test_a_market_closed_for_a_holiday_does_not_hold_back_the_other_s_fills():
+    bars = fills_tue("LON")
+    us = SETUP.calendars["US"]
+    closed = replace(
+        SETUP, calendars={**SETUP.calendars, "US": type(us)(holidays=[TUE])}
+    )  # New York shut on Tuesday: its last session is Monday, and that is complete
+    book = simulate_book([entry(1, "LON")], Data(bars), closed, {"LSE": TUE, "US": MON})
+    assert book.trades[0].status is Status.OPEN

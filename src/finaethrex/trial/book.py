@@ -31,7 +31,12 @@ when traded through, a time stop after 63 sessions, costs on each leg. On top of
   "cancelled: would break <limit>". On the safe side, a holding that ends on the fill
   day still counts as held, and its sale is not yet cash. Equity is that cash plus each
   holding at its last close before the fill day (a holding bought that day at its
-  cost); the new fill counts at its cost after estimated costs.
+  cost); the new fill counts at its cost after estimated costs. A foreign holding is
+  valued at the stored rate of its last close's day: without one (more than 5 weekdays
+  old), the account is unknown and the run stops, as for a missing bar. A fill is
+  decided only once every market's prices are complete for its day; until then it
+  stays a waiting order, so a fill found later in a market whose prices were behind
+  can never come before a fill already decided.
 
 The gate's account (:func:`gate_account`) is that cash less the most each waiting order
 could cost (as the gate itself debited it), the open trades at their last close,
@@ -369,7 +374,7 @@ def simulate_book(
         else:
             exit_order = None
         trades.append(_trade(e, result, costs, exit_order, exited_at, data, setup))
-    return Book(setup.starting_cash, _within_limits(trades, data, setup), dict(upto))
+    return Book(setup.starting_cash, _within_limits(trades, data, setup, upto), dict(upto))
 
 
 # fills that would break a limit (T3b) -----------------------------------------------------
@@ -377,6 +382,7 @@ def simulate_book(
 POSITION_COUNT = "position count"
 FOREIGN_EXPOSURE = "foreign exposure"
 CASH_BUFFER = "cash buffer"
+MAX_CLOSED_DAYS = 14  # the longest run of days a market's calendar can be closed
 _FILL_ORDER = {m: i for i, m in enumerate((BASE_MARKET, *sorted(set(MARKETS) - {BASE_MARKET})))}
 
 
@@ -394,13 +400,37 @@ def _held_value(t: Trade, day: date, data: _Data, limits: RiskLimits) -> Decimal
     return _pounds(amount, t.entry, last.date, data, limits)
 
 
-def _within_limits(trades: list[Trade], data: _Data, setup: Setup) -> tuple[Trade, ...]:
+def _complete_through(setup: Setup, upto: Mapping[str, date]) -> date:
+    """The last day every market's prices are complete for: the day before each market's
+    next session after its date, the earliest of those. A fill after it is not decided
+    yet, since a fill found later in another market could come before it."""
+    out = []
+    for market, day in upto.items():
+        calendar = setup.calendars[market]
+        nxt = day + timedelta(days=1)
+        for _ in range(MAX_CLOSED_DAYS):
+            if calendar.is_trading_day(nxt):
+                break
+            nxt += timedelta(days=1)
+        out.append(nxt - timedelta(days=1))
+    return min(out)
+
+
+def _within_limits(
+    trades: list[Trade], data: _Data, setup: Setup, upto: Mapping[str, date]
+) -> tuple[Trade, ...]:
     limits = setup.limits
-    filled = sorted(
-        (i for i, t in enumerate(trades) if t.status in (Status.OPEN, Status.CLOSED)),
-        key=lambda i: (trades[i].result.entry_date, _FILL_ORDER[trades[i].entry.market], i),
-    )
+    horizon = _complete_through(setup, upto)
     out = list(trades)
+    for i, t in enumerate(trades):
+        if t.status in (Status.OPEN, Status.CLOSED) and t.result.entry_date > horizon:
+            # Filled, but not decided: it stays a waiting order (its cash held back, no
+            # slot) until every market's prices reach its fill day.
+            out[i] = Trade(t.entry, Status.WAITING, t.result, t.costs, t.exit_order)
+    filled = sorted(
+        (i for i, t in enumerate(out) if t.status in (Status.OPEN, Status.CLOSED)),
+        key=lambda i: (out[i].result.entry_date, _FILL_ORDER[out[i].entry.market], i),
+    )
     kept: list[Trade] = []
     for i in filled:
         t = trades[i]
