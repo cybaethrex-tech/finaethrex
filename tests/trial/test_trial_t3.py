@@ -349,16 +349,17 @@ def test_the_position_limit_bites_on_simulated_holdings():
     bars["NEW"] = flat("101", sessions)
     data = Data(bars)
     end = sessions[-1]
-    book = simulate_book(placed, data, SETUP, upto(end))
+    rich = replace(SETUP, starting_cash=D(5000))  # ten holdings, still inside the cash buffer
+    book = simulate_book(placed, data, rich, upto(end))
     assert [t.status for t in book.trades] == [Status.OPEN] * 10
-    state = gate_account(book, placed, data, SETUP, run_end(end))
+    state = gate_account(book, placed, data, rich, run_end(end))
     assert len(state.positions) == 10 and state.placed_this_week == ()
     (verdict,) = evaluate([NEW], state, LIMITS, now=run_end(end))
     assert Code.OPEN_POSITIONS in verdict.codes and not verdict.passed
     assert capacity(state, LIMITS) == (0, "10 of 10 position slots used")
     # with one fewer holding, the slot is free again
     nine = gate_account(
-        simulate_book(placed[1:], data, SETUP, upto(end)), placed[1:], data, SETUP, run_end(end)
+        simulate_book(placed[1:], data, rich, upto(end)), placed[1:], data, rich, run_end(end)
     )
     (verdict,) = evaluate([NEW], nine, LIMITS, now=run_end(end))
     assert Code.OPEN_POSITIONS not in verdict.codes
