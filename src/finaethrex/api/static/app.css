@@ -730,6 +730,20 @@ table.research thead th { white-space: normal; }
 .trace ol { margin-left: var(--s4); }
 
 .tiles-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tiles-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.plain-list { list-style: none; display: grid; gap: var(--s2); margin: 0; padding: 0; }
+.plain-list .cell-sub { display: block; }
+/* label and value rows (the Trial page's period and proposals): values in the body
+   font, so a sentence wraps as a sentence */
+.trial-facts { display: grid; margin: 0; }
+.trial-facts > div {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--s3);
+  padding: var(--s2) 0; border-bottom: 1px solid var(--border);
+}
+.trial-facts > div:last-child { border-bottom: 0; }
+.trial-facts dt { color: var(--text-muted); font-size: var(--fs-1); }
+.trial-facts dd { margin: 0; }
+.trial-facts .cell-sub { display: block; }
 
 /* buttons and forms ---------------------------------------------------------------------- */
 
@@ -897,6 +911,7 @@ table.data.movers-table th, table.data.movers-table td { padding-left: var(--s2)
   .topbar { position: relative; padding: var(--s2) var(--s4); }
   .page-head, .content { padding-left: var(--s4); padding-right: var(--s4); }
   .tiles, .tiles-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tiles-3 { grid-template-columns: minmax(0, 1fr); }
   .rec-head { flex-direction: column; }
   .pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .help-body { width: 240px; }

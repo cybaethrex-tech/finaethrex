@@ -77,6 +77,18 @@ python -m finaethrex.trial status --db ~/finaethrex-trial/finaethrex-trial.db \
 The machine must be on (or wake) for a run. A missed run happens once when it next
 starts; several missed runs become one.
 
+## The Trial page (local dashboard only)
+
+```bash
+python -m finaethrex.api --db finaethrex-real.db --data-dir market_data \
+    --trial-db ~/finaethrex-trial/finaethrex-trial.db --trial-data ~/finaethrex-trial/market_data
+```
+
+Then open http://127.0.0.1:8000/trial. The page opens the trial database read-only, so
+a run on the timer can write while you look. It shows prices and amounts, so the
+dashboard refuses `--trial-db` together with `--public-url` or `--read-only`; the
+server gets only the percentages-only page (T5).
+
 ## 4. Stopping it
 
 - **Stop the daily runs:** `systemctl --user disable --now finaethrex-trial.timer`

@@ -1,0 +1,74 @@
+"""The local Trial page (docs/trial.md, section 3): the £1,000 paper trial, read only.
+
+Local dashboard only: the page shows prices and amounts, which the server never does (its
+percentages-only page is T5). The trial database is opened read-only for each request,
+since a run on the timer may be writing to it, and the page must never change it.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+
+from finaethrex.data import FileDataProvider
+from finaethrex.pipeline import Configs
+from finaethrex.store import StoreError
+from finaethrex.trial.account import trial_setup
+from finaethrex.trial.book import Setup, SimulationError
+from finaethrex.trial.config import TrialConfig, load_trial_config
+from finaethrex.trial.db import TrialRefused, open_trial_db_read_only
+from finaethrex.trial.view import TrialView, trial_view
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class TrialSection:
+    db: Path
+    data: Path
+    setup: Setup
+    config: TrialConfig
+
+
+def trial_section(config_dir: Path, db: Path | None, data: Path | None) -> TrialSection | None:
+    """None (no page, no nav link) unless a trial database is given. Raises ValueError
+    (a config error) on a bad config, so the dashboard does not start half set up."""
+    if db is None:
+        return None
+    if data is None:
+        raise ValueError("--trial-db needs --trial-data, the trial's own prices folder")
+    config = load_trial_config(config_dir / "trial.toml")
+    setup = trial_setup(Configs.load(config_dir), config, config_dir / "ledger.toml")
+    return TrialSection(db=Path(db), data=Path(data), setup=setup, config=config)
+
+
+def page(section: TrialSection) -> tuple[TrialView | None, str | None]:
+    """The view, or why it cannot be shown (the page says so instead of guessing)."""
+    try:
+        store, marker = open_trial_db_read_only(section.db)
+    except (TrialRefused, OSError, sqlite3.Error) as exc:
+        return None, f"The trial database cannot be read: {exc}"
+    try:
+        # One read transaction for the whole page: a run the timer is writing is seen
+        # whole or not at all, never half.
+        store.conn.execute("BEGIN")
+        view = trial_view(
+            store, marker, FileDataProvider(section.data), section.setup, section.config, section.db
+        )
+    except (
+        TrialRefused,
+        SimulationError,
+        StoreError,
+        OSError,
+        sqlite3.Error,
+        ValueError,
+        KeyError,
+        ArithmeticError,
+    ) as exc:
+        logger.warning("trial page: %s", exc)
+        return None, f"The simulated account cannot be worked out: {exc}"
+    finally:
+        store.conn.close()  # a read-only transaction: closing ends it
+    return view, None

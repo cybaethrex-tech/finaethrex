@@ -56,6 +56,7 @@ def test_the_committed_config_has_stamp_duty_and_the_confirmed_placeholder_sprea
     # Placeholders the owner confirmed on 9 Dec 2026 for the paper trial (docs/trial.md)
     assert dict(settings.spread_pct) == {"LSE": Decimal("0.20"), "US": Decimal("0.05")}
     assert "Placeholder confirmed by the owner, 9 Dec 2026" in path.read_text()
+    assert settings.placeholder_spreads == frozenset({"LSE", "US"})  # so labelled as such
     assert load_rules(path).entry_window_sessions == 5  # the rules still load beside it
 
 
@@ -72,6 +73,9 @@ def test_the_committed_config_has_stamp_duty_and_the_confirmed_placeholder_sprea
         # must be refused when the config loads, not when a proposal page is opened.
         ("[costs]\nuk_stamp_duty_pct = 0.5\n[costs.spread_pct]\nLSE = 0.333333333333333\n", "LSE"),
         ("[costs]\nuk_stamp_duty_pct = 0.5\n[costs.spread_pct]\nLSE = 1e-13\n", "LSE"),
+        # a placeholder must name a market with a spread, as a list
+        ('[costs]\nuk_stamp_duty_pct = 0.5\nplaceholder_spreads = ["US"]\n', "US"),
+        ('[costs]\nuk_stamp_duty_pct = 0.5\nplaceholder_spreads = "LSE"\n', "list"),
     ],
 )
 def test_the_costs_table_is_strict(tmp_path, text, message):
@@ -80,3 +84,19 @@ def test_the_costs_table_is_strict(tmp_path, text, message):
     path.write_text(rules + text)
     with pytest.raises(LedgerConfigError, match=message):
         load_costs(path)
+
+
+def test_a_placeholder_spread_says_so_in_the_cost_note():
+    settings = CostSettings(
+        uk_stamp_duty_pct=Decimal("0.5"),
+        spread_pct={"LSE": Decimal("0.2"), "US": Decimal("0.05")},
+        placeholder_spreads=frozenset({"LSE"}),
+    )
+    kw = {"base_currency": "GBP", "fx_conversion_cost_pct": Decimal("0.25")}
+    _, london = trade_costs(settings, market="LSE", currency="GBP", **kw)
+    _, new_york = trade_costs(settings, market="US", currency="USD", **kw)
+    assert (
+        "a placeholder spread of 0.2% (confirmed by the owner, not a cited figure), "
+        "half on each leg"
+    ) in london
+    assert "a spread of 0.05%, half on each leg" in new_york  # cited: no label

@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% from "_ui.html" import alert, card, empty, pnl, symbol %}
+{#- The £1,000 paper trial (docs/trial.md, section 3). Every figure's heading says
+    simulated; after-costs figures say when they use the placeholder spreads. -#}
+{% block subtitle %}<p class="subtitle">{{ notice }} {{ no_verdict }}</p>{% endblock %}
+{% block content %}
+{% if problem %}
+{{ alert("error", "The Trial page cannot be shown.", problem) }}
+{% else %}
+{% set t = trial %}
+{% set spreads = " (placeholder spreads)" if t.placeholder_spreads else "" %}
+{% if t.stop %}{{ alert("error", "The trial stopped early.", "No paid run until you remove the stop file by hand. " ~ (t.stop.reasons | join("; "))) }}{% endif %}
+<div class="grid">
+  <dl class="tiles span-12 tiles-3" aria-label="Simulated account">
+    <div class="tile tile-violet"><dt>Simulated starting cash</dt><dd><span class="tile-value num">{{ t.starting_cash | money("GBP") }}</span></dd></div>
+    <div class="tile tile-violet"><dt>Simulated cash now</dt><dd><span class="tile-value num">{{ t.cash | money("GBP") }}</span></dd>{% if t.upto %}<span class="tile-stamp">as of {{ t.upto["LSE"] | day }}</span>{% endif %}</div>
+    {% set change = t.value - t.starting_cash %}
+    <div class="tile tile-{{ {'pos': 'teal', 'neg': 'coral'}.get(change | tone, 'violet') }}"><dt>Simulated account value</dt><dd><span class="tile-value num">{{ t.value | money("GBP") }}</span></dd><span class="tile-stamp">{{ change | signed_money("GBP") }} since the start: costs paid so far taken off{{ spreads }}; positions at their last close, before the cost of selling</span></div>
+  </dl>
+
+  {% call card("Simulated measurement period", span=6, id="period") %}
+  <dl class="trial-facts">
+    <div><dt>Started</dt><dd>{{ t.started | day if t.started else "No trial run has finished yet" }}</dd></div>
+    {% if t.upto %}<div><dt>Prices as of</dt><dd>London {{ t.upto["LSE"] | day }}, New York {{ t.upto["US"] | day }}</dd></div>{% endif %}
+    {% if t.started %}<div><dt>Ends</dt><dd>{{ t.period_end_earliest | day }} at the earliest, and not before the {{ to_judge }}th trade closes<span class="cell-sub">{{ t.closed_count }} of {{ to_judge }} closed so far{% if t.closed_unchecked %}, and {{ t.closed_unchecked }} not yet checked against the limits{% endif %}</span></dd></div>{% endif %}
+    <div><dt>Trial runs</dt><dd><span class="num">{{ t.runs }}</span> finished<span class="cell-sub">{{ t.spend.paid_runs }} of {{ t.trial_config.approved_paid_runs }} approved paid runs used</span></dd></div>
+    <div><dt>Analyst cost</dt><dd>{{ t.spend.total | number(2) }} of {{ t.trial_config.approved_total_cost }} {{ t.trial_config.cost_currency }} approved</dd></div>
+  </dl>
+  {% endcall %}
+
+  {% call card("Simulated proposals", span=6, id="proposals") %}
+  {% set p = t.proposals %}
+  <dl class="trial-facts">
+    <div><dt>Entries treated as placed without human approval</dt><dd><span class="num">{{ p.entries_placed }}</span></dd></div>
+    <div><dt>Exits treated as placed without human approval</dt><dd><span class="num">{{ p.exits_placed }}</span></dd></div>
+    <div><dt>Blocked by the risk gate</dt><dd><span class="num">{{ p.blocked }}</span></dd></div>
+    <div><dt>Skipped as too small for £1,000 (zero whole shares)</dt><dd><span class="num">{{ p.too_small }}</span>{% if p.too_small_rate is not none %}<span class="cell-sub">{{ p.too_small_rate | number(0) }}% of the entries that got as far as sizing{% if p.too_small_symbols %}: {{ p.too_small_symbols | join(", ") }}{% endif %}</span>{% endif %}</dd></div>
+  </dl>
+  <p class="table-note">Inside the trial, every proposal the risk gate passes is treated as placed, with no human approval. The real account and its approval rule are untouched.</p>
+  {% endcall %}
+
+  {% call card("Simulated open positions", span=12, id="open", aside="valued as if sold at the last close") %}
+  {% if t.open %}
+  <div class="table-scroll"><table class="data">
+    <caption class="sr-only">Simulated open positions, each as if sold at its last close</caption>
+    <thead><tr><th scope="col">Symbol</th><th scope="col" class="num">Shares</th><th scope="col" class="num">Bought</th><th scope="col" class="num">Stop</th><th scope="col" class="num">Target</th><th scope="col" class="num">Last close</th><th scope="col" class="num">Result after estimated costs{{ spreads }}</th><th scope="col" class="num">Before costs</th></tr></thead>
+    <tbody>{% for r in t.open %}
+    <tr><th scope="row">{{ symbol(r.symbol) }}{% if r.undecided %}<span class="cell-sub">limits not yet checked: prices incomplete</span>{% endif %}</th><td class="num">{{ r.qty | number }}</td>
+    <td class="num">{{ r.entry_price | money(r.currency) }}<span class="cell-sub">{{ r.entry_date | day }}</span></td>
+    <td class="num">{{ r.stop | money(r.currency) }}</td><td class="num">{{ r.target | money(r.currency) }}</td>
+    <td class="num">{{ r.exit_price | money(r.currency) }}<span class="cell-sub">{{ r.exit_date | day }}</span></td>
+    <td class="num">{{ pnl(r.result.pounds_after) }}<span class="cell-sub">{{ r.result.r_after | number(2) }} R</span></td>
+    <td class="num">{{ pnl(r.result.pounds_before) }}<span class="cell-sub">{{ r.result.r_before | number(2) }} R</span></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ empty("No simulated position is open.") }}{% endif %}
+  {% endcall %}
+
+  {% call card("Simulated closed trades", span=12, id="closed") %}
+  {% if t.closed %}
+  <div class="table-scroll"><table class="data">
+    <caption class="sr-only">Simulated closed trades with their results</caption>
+    <thead><tr><th scope="col">Symbol</th><th scope="col" class="num">Shares</th><th scope="col" class="num">Bought</th><th scope="col" class="num">Sold</th><th scope="col">How</th><th scope="col" class="num">Result after estimated costs{{ spreads }}</th><th scope="col" class="num">Before costs</th></tr></thead>
+    <tbody>{% for r in t.closed %}
+    <tr><th scope="row">{{ symbol(r.symbol) }}{% if r.undecided %}<span class="cell-sub">limits not yet checked: prices incomplete, not counted yet</span>{% endif %}</th><td class="num">{{ r.qty | number }}</td>
+    <td class="num">{{ r.entry_price | money(r.currency) }}<span class="cell-sub">{{ r.entry_date | day }}</span></td>
+    <td class="num">{{ r.exit_price | money(r.currency) }}<span class="cell-sub">{{ r.exit_date | day }}</span></td>
+    <td>{{ r.how }}</td>
+    <td class="num">{{ pnl(r.result.pounds_after) }}<span class="cell-sub">{{ r.result.r_after | number(2) }} R</span></td>
+    <td class="num">{{ pnl(r.result.pounds_before) }}<span class="cell-sub">{{ r.result.r_before | number(2) }} R</span></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ empty("No simulated trade has closed yet.") }}{% endif %}
+  {% endcall %}
+
+  {% call card("Simulated orders waiting to fill", span=6, id="waiting") %}
+  {% if t.waiting %}
+  <ul class="plain-list">{% for r in t.waiting %}
+    <li>{{ symbol(r.symbol) }}: buy {{ r.qty | number }} at {{ r.limit | money(r.currency) }}, stop {{ r.stop | money(r.currency) }}, target {{ r.target | money(r.currency) }}<span class="cell-sub">placed {{ r.placed | day }}</span></li>
+  {% endfor %}</ul>
+  {% else %}{{ empty("No simulated order is waiting to fill.") }}{% endif %}
+  {% endcall %}
+
+  {% call card("Simulated fills cancelled for a limit", span=6, id="cancelled") %}
+  {% if t.cancelled_at_fill %}
+  <ul class="plain-list">{% for r in t.cancelled_at_fill %}
+    <li>{{ symbol(r.symbol) }}: buy {{ r.qty | number }} at {{ r.limit | money(r.currency) }}, would have filled {{ r.entry_date | day }}<span class="cell-sub">{{ r.how }}</span></li>
+  {% endfor %}</ul>
+  {% else %}{{ empty("No simulated fill has been cancelled for a limit.") }}{% endif %}
+  {% if t.never_filled %}<p class="table-note">Simulated entries that never filled: {% for label, n in t.never_filled.items() %}{{ n }} {{ label }}{{ "; " if not loop.last }}{% endfor %}.</p>{% endif %}
+  {% endcall %}
+</div>
+<p class="muted small">Estimated costs: UK stamp duty on London buys, currency conversion on each leg of a US trade, and half the spread on each leg{% if t.spreads %} ({% for m, v in t.spreads.items() %}{{ m }} {{ v | pct }}{{ ", " if not loop.last }}{% endfor %}){% endif %}{% if t.placeholder_spreads %}: placeholder spreads the owner confirmed, not cited figures{% endif %}. R is the result per share over the planned risk per share (entry limit less stop).</p>
+{% endif %}
+{% endblock %}

@@ -39,6 +39,7 @@ from finaethrex.api.security import (
     is_loopback,
     token_from_env,
 )
+from finaethrex.api.trial_page import trial_section
 from finaethrex.data.benchmarks import BENCHMARKS_DIR, PUBLISHER_ENV
 from finaethrex.data.crypto_importer import SOURCES as CRYPTO_SOURCES
 from finaethrex.ledger import LedgerConfigError, load_rules
@@ -68,6 +69,8 @@ def build(
     crypto: bool = False,
     private_benchmarks: bool = False,
     crypto_public: bool = False,
+    trial_db: Path | None = None,
+    trial_data: Path | None = None,
 ) -> FastAPI:
     """Check the settings, open the store and build the app. Raises on a bad setting."""
     login_account = account_from_env(environ)
@@ -115,6 +118,12 @@ def build(
                 f"--public-url needs an account (python -m finaethrex.api.enrol) or {TOKEN_ENV} "
                 "set: the portal must not be readable by anyone who finds the address"
             )
+    if trial_db is not None and (public_url is not None or read_only or not is_loopback(host)):
+        raise DashboardConfigError(
+            "--trial-db is for the local dashboard only (on 127.0.0.1, not public, not a "
+            "demo): the Trial page shows prices and amounts, and the server shows only the "
+            "percentages-only summary"
+        )
     mode = load_trading_mode(config_dir / "trading.toml", environ)
     limits = load_limits(config_dir / "risk_limits.toml")
     proposer = load_proposer_config(config_dir / "proposer.toml", limits)
@@ -145,7 +154,15 @@ def build(
             private_benchmarks=private_benchmarks,
         ),
         crypto=crypto_section(config_dir, data_dir, crypto=crypto, public=crypto_public),
+        trial=_trial_section(config_dir, trial_db, trial_data),
     )
+
+
+def _trial_section(config_dir: Path, db: Path | None, data: Path | None):
+    try:
+        return trial_section(config_dir, db, data)
+    except (ValueError, OSError) as exc:  # a config error, or a config file not there
+        raise DashboardConfigError(f"the Trial page cannot be set up: {exc}") from None
 
 
 def crypto_section(
@@ -246,6 +263,16 @@ def parser() -> argparse.ArgumentParser:
         help="also show the index trackers and SONIA beside the ledger's trades (local "
         "dashboard only: their sources' terms do not clearly allow a public website)",
     )
+    parser.add_argument(
+        "--trial-db",
+        type=Path,
+        default=None,
+        help="show the Trial page for this paper trial database, read only (local "
+        "dashboard only: refused with --public-url or --read-only)",
+    )
+    parser.add_argument(
+        "--trial-data", type=Path, default=None, help="the trial's own prices folder"
+    )
     return parser
 
 
@@ -265,6 +292,8 @@ def main(argv: list[str] | None = None) -> int:
             crypto=args.crypto,
             private_benchmarks=args.private_benchmarks,
             crypto_public=args.crypto_public,
+            trial_db=args.trial_db,
+            trial_data=args.trial_data,
         )
     except (DashboardConfigError, TradingModeError) as exc:
         print(f"dashboard not started: {exc}", file=sys.stderr)
