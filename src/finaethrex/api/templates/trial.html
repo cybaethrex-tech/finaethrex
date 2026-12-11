@@ -15,14 +15,14 @@
     <div class="tile tile-violet"><dt>Simulated starting cash</dt><dd><span class="tile-value num">{{ t.starting_cash | money("GBP") }}</span></dd></div>
     <div class="tile tile-violet"><dt>Simulated cash now</dt><dd><span class="tile-value num">{{ t.cash | money("GBP") }}</span></dd>{% if t.upto %}<span class="tile-stamp">as of {{ t.upto["LSE"] | day }}</span>{% endif %}</div>
     {% set change = t.value - t.starting_cash %}
-    <div class="tile tile-{{ {'pos': 'teal', 'neg': 'coral'}.get(change | tone, 'violet') }}"><dt>Simulated account value</dt><dd><span class="tile-value num">{{ t.value | money("GBP") }}</span></dd><span class="tile-stamp">{{ change | signed_money("GBP") }} since the start, after estimated costs{{ spreads }}</span></div>
+    <div class="tile tile-{{ {'pos': 'teal', 'neg': 'coral'}.get(change | tone, 'violet') }}"><dt>Simulated account value</dt><dd><span class="tile-value num">{{ t.value | money("GBP") }}</span></dd><span class="tile-stamp">{{ change | signed_money("GBP") }} since the start: costs paid so far taken off{{ spreads }}; positions at their last close, before the cost of selling</span></div>
   </dl>
 
   {% call card("Simulated measurement period", span=6, id="period") %}
   <dl class="trial-facts">
     <div><dt>Started</dt><dd>{{ t.started | day if t.started else "No trial run has finished yet" }}</dd></div>
     {% if t.upto %}<div><dt>Prices as of</dt><dd>London {{ t.upto["LSE"] | day }}, New York {{ t.upto["US"] | day }}</dd></div>{% endif %}
-    {% if t.started %}<div><dt>Ends</dt><dd>{{ t.period_end_earliest | day }} at the earliest, and not before the {{ to_judge }}th trade closes<span class="cell-sub">{{ t.closed_count }} of {{ to_judge }} closed so far</span></dd></div>{% endif %}
+    {% if t.started %}<div><dt>Ends</dt><dd>{{ t.period_end_earliest | day }} at the earliest, and not before the {{ to_judge }}th trade closes<span class="cell-sub">{{ t.closed_count }} of {{ to_judge }} closed so far{% if t.closed_unchecked %}, and {{ t.closed_unchecked }} not yet checked against the limits{% endif %}</span></dd></div>{% endif %}
     <div><dt>Trial runs</dt><dd><span class="num">{{ t.runs }}</span> finished<span class="cell-sub">{{ t.spend.paid_runs }} of {{ t.trial_config.approved_paid_runs }} approved paid runs used</span></dd></div>
     <div><dt>Analyst cost</dt><dd>{{ t.spend.total | number(2) }} of {{ t.trial_config.approved_total_cost }} {{ t.trial_config.cost_currency }} approved</dd></div>
   </dl>
@@ -62,7 +62,7 @@
     <caption class="sr-only">Simulated closed trades with their results</caption>
     <thead><tr><th scope="col">Symbol</th><th scope="col" class="num">Shares</th><th scope="col" class="num">Bought</th><th scope="col" class="num">Sold</th><th scope="col">How</th><th scope="col" class="num">Result after estimated costs{{ spreads }}</th><th scope="col" class="num">Before costs</th></tr></thead>
     <tbody>{% for r in t.closed %}
-    <tr><th scope="row">{{ symbol(r.symbol) }}</th><td class="num">{{ r.qty | number }}</td>
+    <tr><th scope="row">{{ symbol(r.symbol) }}{% if r.undecided %}<span class="cell-sub">limits not yet checked: prices incomplete, not counted yet</span>{% endif %}</th><td class="num">{{ r.qty | number }}</td>
     <td class="num">{{ r.entry_price | money(r.currency) }}<span class="cell-sub">{{ r.entry_date | day }}</span></td>
     <td class="num">{{ r.exit_price | money(r.currency) }}<span class="cell-sub">{{ r.exit_date | day }}</span></td>
     <td>{{ r.how }}</td>

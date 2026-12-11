@@ -123,7 +123,13 @@ class TrialView:
 
     @property
     def closed_count(self) -> int:
-        return len(self.closed)
+        """Closed trades towards the 30: a close not yet checked against the limits (its
+        fill is past the day both markets' prices reach) may still be cancelled."""
+        return sum(1 for r in self.closed if not r.undecided)
+
+    @property
+    def closed_unchecked(self) -> int:
+        return sum(1 for r in self.closed if r.undecided)
 
 
 def _result(t: Trade, sale_price: Decimal, sale_day: date, data: _Data, setup: Setup) -> Result:
@@ -185,6 +191,7 @@ def _rows(book: Book, data: _Data, setup: Setup) -> dict[Status, tuple[Row, ...]
                 exit_price=t.exit_price,
                 how=how,
                 result=_result(t, t.exit_price, t.exit_date, data, setup),
+                undecided=t.undecided,
             )
         elif t.status is Status.LIMIT_CANCELLED:
             row = _row(t, entry_date=r.entry_date, how=t.cancelled)

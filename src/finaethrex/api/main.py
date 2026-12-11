@@ -161,7 +161,7 @@ def build(
 def _trial_section(config_dir: Path, db: Path | None, data: Path | None):
     try:
         return trial_section(config_dir, db, data)
-    except ValueError as exc:  # every config error is a ValueError
+    except (ValueError, OSError) as exc:  # a config error, or a config file not there
         raise DashboardConfigError(f"the Trial page cannot be set up: {exc}") from None
 
 

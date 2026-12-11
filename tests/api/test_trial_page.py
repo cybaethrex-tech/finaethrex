@@ -236,3 +236,38 @@ def test_the_trial_page_is_refused_on_an_address_other_machines_can_reach(tmp_pa
             trial_db=trial,
             trial_data=SAMPLE,
         )
+
+
+def test_a_missing_trial_config_is_a_refusal_not_a_crash(tmp_path, trial):  # noqa: F811
+    config = tmp_path / "config"
+    shutil.copytree(CONFIG, config)
+    (config / "trial.toml").unlink()
+    with pytest.raises(DashboardConfigError, match="trial.toml"):
+        build(
+            db=str(tmp_path / "x.db"),
+            host="127.0.0.1",
+            config_dir=config,
+            environ={},
+            clock=FixedClock(NOW),
+            trial_db=trial,
+            trial_data=SAMPLE,
+        )
+
+
+def test_the_value_tile_says_what_it_counts(store, trial):  # noqa: F811
+    trial_run(trial, factory=SimulatedAccount)
+    with client_for(store, trial_section(CONFIG, trial, SAMPLE)) as c:
+        text = main_part(c.get("/trial").text)
+    assert "since the start: costs paid so far taken off (placeholder spreads)" in text
+    assert "positions at their last close, before the cost of selling" in text
+
+
+def test_a_closed_trade_not_yet_checked_is_labelled_and_not_counted():
+    from finaethrex.trial.view import TrialView
+
+    rows = two_trades()
+    (win,) = rows[Status.CLOSED]
+    undecided = replace(win, undecided=True)
+    fields = {f: None for f in TrialView.__dataclass_fields__}
+    view = TrialView(**{**fields, "closed": (win, undecided)})
+    assert view.closed_count == 1  # only a decided close counts towards the 30
