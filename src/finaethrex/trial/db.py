@@ -28,6 +28,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from finaethrex.store import Store, connect
+from finaethrex.store.db import BUSY_TIMEOUT_MS
 
 # "FTRL" in ASCII: a finaethrex trial database. A real database has 0.
 TRIAL_APPLICATION_ID = 0x4654524C
@@ -171,6 +172,33 @@ def open_trial_db(db: Path) -> tuple[Store, Marker]:
         conn.close()
         raise TrialRefused(f"{db} changed while it was opened")
     return Store(conn), marker
+
+
+def open_trial_db_read_only(db: Path) -> tuple[Store, Marker]:
+    """The trial database for reading only (the Trial page), checked as
+    :func:`open_trial_db` checks it. The connection cannot write: a run on the timer may
+    be writing at the same time, and the page must never change the trial."""
+    db = Path(db)
+    if not db.is_file():
+        raise TrialRefused(f"no database at {db}")
+    marker = read_marker(db)
+    conn = sqlite3.connect(
+        db.resolve().as_uri() + "?mode=ro",
+        uri=True,
+        isolation_level=None,
+        check_same_thread=False,
+    )
+    try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA recursive_triggers = ON")
+        conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        found = application_id(conn)
+        if found != TRIAL_APPLICATION_ID:
+            raise TrialRefused(f"{db} is not marked as a trial database (application_id {found})")
+        return Store(conn), marker
+    except BaseException:
+        conn.close()
+        raise
 
 
 def check_not_stopped(db: Path) -> None:

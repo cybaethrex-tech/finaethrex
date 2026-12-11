@@ -32,7 +32,15 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from finaethrex.account import AccountProvider
 from finaethrex.api import crypto as crypto_view
-from finaethrex.api import crypto_trading, decisions, holdings, pages, queries, workspace
+from finaethrex.api import (
+    crypto_trading,
+    decisions,
+    holdings,
+    pages,
+    queries,
+    trial_page,
+    workspace,
+)
 from finaethrex.api import format as fmt
 from finaethrex.api.account_setup import SETUP_PATHS, password_problem, qr_svg
 from finaethrex.api.accounts import AccountBook
@@ -78,6 +86,7 @@ from finaethrex.risk.gate import SYMBOL_RE
 from finaethrex.screener.calendar import TradingCalendar
 from finaethrex.store import Store, StoreError
 from finaethrex.trading_mode import TradingMode
+from finaethrex.trial.view import NO_VERDICT, NOTICE, TRADES_TO_JUDGE
 
 logger = logging.getLogger(__name__)
 
@@ -243,6 +252,7 @@ def create_app(
     market_calendars: Mapping[str, TradingCalendar] | None = None,
     crypto: crypto_view.CryptoSection | None = None,
     ledger: LedgerSetup | None = None,
+    trial: trial_page.TrialSection | None = None,
 ) -> FastAPI:
     """Build the app around an open store. The caller owns the connection.
 
@@ -263,7 +273,10 @@ def create_app(
 
     ``crypto``: the read-only Crypto section's config and folder of fetched prices;
     display only, read from files. None (the default) turns the section off: no route,
-    no nav link."""
+    no nav link.
+
+    ``trial``: the local Trial page of the paper trial, read only; None (the default):
+    no route, no nav link."""
     if public_url is not None and token is None and login_account is None:
         raise DashboardConfigError(
             f"--public-url needs an account or {TOKEN_ENV} set: the portal must not be "
@@ -362,6 +375,7 @@ def create_app(
             account_login=deps.sessions.uses_account,
             demo=read_only,
             crypto_nav=crypto is not None,
+            trial_nav=trial is not None,
             token_env=TOKEN_ENV,
             message=None if message is None else {"level": message[0], "text": message[1]},
             path=request.url.path,
@@ -852,6 +866,22 @@ def create_app(
             if crypto.config is None:  # the pair cannot be checked: not a page for it
                 return page_error(request, 404, view.problem or "Crypto is not set up.")
             return render(request, "crypto_coin.html", title=pair, pair=pair, crypto=view)
+
+    if trial is not None:
+
+        @app.get("/trial")
+        async def trial_view_page(request: Request):
+            view, problem = trial_page.page(trial)
+            return render(
+                request,
+                "trial.html",
+                title="Paper trial",
+                trial=view,
+                problem=problem,
+                notice=NOTICE,
+                no_verdict=NO_VERDICT,
+                to_judge=TRADES_TO_JUDGE,
+            )
 
     @app.get("/portfolio")
     async def portfolio(request: Request, sort: str = "symbol", dir: str = "asc"):

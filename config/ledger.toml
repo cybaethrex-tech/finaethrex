@@ -24,6 +24,9 @@ price_revision_pct = 1
 # UK stamp duty (SDRT) on an electronic purchase of UK shares: 0.5% of the price.
 # Source: HMRC, https://www.gov.uk/tax-buy-shares. Applied to every London buy.
 uk_stamp_duty_pct = 0.5
+# The spreads below that are placeholders, not cited figures: every cost note using one
+# says "placeholder spread" (owner, 11 Dec 2026). Remove a market once its figure is cited.
+placeholder_spreads = ["LSE", "US"]
 
 # The spread per market, as its full width in percent of the price, half charged on each
 # leg. Set a market only with a cited source, or a placeholder the owner has confirmed.

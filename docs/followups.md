@@ -513,7 +513,7 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 
 ## Paper trial T3 (simulator, #94) — review notes
 
-- **For the owner (round 1):** the placeholder spreads in `config/ledger.toml` also apply to the real dashboard's outcome ledger. Its cost note gives the spread but does not yet say "placeholder". Label it in T4, or keep the spreads in a trial-only file.
+- [x] **For the owner (round 1):** the placeholder spreads in `config/ledger.toml` also apply to the real dashboard's outcome ledger. Owner, 11 Dec: keep them there and label them; done in T4a (`placeholder_spreads` in `[costs]`: every cost note using one says "placeholder spread").
 - **For the owner (round 1):** an order still waiting to fill takes no position slot and adds no foreign exposure; only its cash is held back. Over a week the book could therefore pass 10 positions or 30% foreign exposure when several waiting orders all fill. The real account works the same way. Options: accept this, or have the simulator cancel a waiting order whose fill would take the book over a limit.
 - A price revision below the ledger's 1% split check can change past fills when the book is worked out again. The stored states keep what the gate saw, but nothing compares the two.
 - `Placed.market_as_of` is not taken as the later of the market date and the reference date (as `ledger/build._market_as_of` does). It is harmless because `Terms` refuses it.

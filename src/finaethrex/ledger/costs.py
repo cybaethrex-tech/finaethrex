@@ -35,6 +35,9 @@ TWO = Decimal(2)
 class CostSettings:
     uk_stamp_duty_pct: Decimal
     spread_pct: Mapping[str, Decimal] = field(default_factory=dict)  # full width, by market
+    # Markets whose spread is a placeholder the owner confirmed, not a cited figure: every
+    # note that uses one says so.
+    placeholder_spreads: frozenset[str] = frozenset()
 
 
 def _pct(value: Any, name: str) -> Decimal:
@@ -51,7 +54,7 @@ def costs_from_mapping(data: Any) -> CostSettings:
     table = data[COSTS_TABLE]
     if not isinstance(table, dict):
         raise LedgerConfigError("[costs] must be a table")
-    unknown = sorted(set(table) - {"uk_stamp_duty_pct", "spread_pct"})
+    unknown = sorted(set(table) - {"uk_stamp_duty_pct", "spread_pct", "placeholder_spreads"})
     if unknown:
         raise LedgerConfigError(f"[costs] has unknown keys: {', '.join(unknown)}")
     if "uk_stamp_duty_pct" not in table:
@@ -72,7 +75,15 @@ def costs_from_mapping(data: Any) -> CostSettings:
             Costs(buy_pct=leg, sell_pct=leg)
         except ValueError as exc:
             raise LedgerConfigError(f"{name}: {exc}") from None
-    return CostSettings(stamp, spread)
+    placeholders = table.get("placeholder_spreads", [])
+    if not isinstance(placeholders, list) or not all(isinstance(m, str) for m in placeholders):
+        raise LedgerConfigError("[costs] placeholder_spreads must be a list of markets")
+    for market in placeholders:
+        if market not in spread:
+            raise LedgerConfigError(
+                f"[costs] placeholder_spreads: {market} has no spread in [costs.spread_pct]"
+            )
+    return CostSettings(stamp, spread, frozenset(placeholders))
 
 
 def load_costs(path: str | Path) -> CostSettings:
@@ -102,7 +113,13 @@ def trade_costs(
     else:
         buy += spread / TWO
         sell += spread / TWO
-        notes.append(f"a spread of {spread}%, half on each leg")
+        if market in settings.placeholder_spreads:
+            notes.append(
+                f"a placeholder spread of {spread}% (confirmed by the owner, not a cited "
+                "figure), half on each leg"
+            )
+        else:
+            notes.append(f"a spread of {spread}%, half on each leg")
     if currency != base_currency and fx_conversion_cost_pct:
         buy += fx_conversion_cost_pct
         sell += fx_conversion_cost_pct
