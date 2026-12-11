@@ -92,10 +92,10 @@
 </div>
 {% if closed %}
 <div class="grid">
-  {% call card("Simulated trials, closed", span=12, id="closed-trials", aside="kept as they were when closed") %}
+  {% call card("Simulated trials, closed", span=12, id="closed-trials", aside="as of each trial's last run") %}
   <div class="table-scroll"><table class="data">
     <caption class="sr-only">Earlier paper trials, closed, with why and what they did</caption>
-    <thead><tr><th scope="col">Starting cash</th><th scope="col">Started</th><th scope="col">Closed</th><th scope="col">Why</th><th scope="col" class="num">Runs</th><th scope="col" class="num">Analyst cost</th><th scope="col" class="num">Entries placed</th><th scope="col" class="num">Too small</th><th scope="col" class="num">Simulated value at close</th></tr></thead>
+    <thead><tr><th scope="col">Starting cash</th><th scope="col">Started</th><th scope="col">Closed</th><th scope="col">Why</th><th scope="col" class="num">Runs</th><th scope="col" class="num">Analyst cost</th><th scope="col" class="num">Entries placed</th><th scope="col" class="num">Too small</th><th scope="col" class="num">Simulated value at its last run</th></tr></thead>
     <tbody>{% for c in closed %}
     {% if c.view %}{% set v = c.view %}
     <tr><th scope="row" class="num">{{ c.record.starting_cash | money("GBP") }}</th><td class="num">{{ v.started | day if v.started else "—" }}</td><td class="num">{{ c.record.closed_at | day }}</td><td>{{ c.record.reason }}</td>

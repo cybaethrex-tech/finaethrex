@@ -55,6 +55,16 @@ def trial_section(
         return None
     if data is None:
         raise ValueError("--trial-db needs --trial-data, the trial's own prices folder")
+    if Path(db).resolve() in {Path(c).resolve() for c in closed}:
+        raise ValueError(f"{db} is given both as the current trial and as a closed one")
+    try:
+        if read_closed(Path(db)) is not None:
+            raise ValueError(
+                f"{db} is a closed trial: give it with --closed-trial-db, and the current "
+                "trial's database with --trial-db"
+            )
+    except TrialRefused as exc:
+        raise ValueError(str(exc)) from None
     config = load_trial_config(config_dir / "trial.toml")
     setup = trial_setup(Configs.load(config_dir), config, config_dir / "ledger.toml")
     return TrialSection(
@@ -79,13 +89,20 @@ def closed_trials(section: TrialSection) -> tuple[ClosedTrial, ...]:
             out.append(ClosedTrial(db, None, None, "This database is not marked closed."))
             continue
         setup = replace(section.setup, starting_cash=record["starting_cash"])
-        view, problem = page(replace(section, db=db, setup=setup, closed=()))
+        view, problem = page(replace(section, db=db, setup=setup, closed=()), closed_ok=True)
         out.append(ClosedTrial(db, record, view, problem))
     return tuple(out)
 
 
-def page(section: TrialSection) -> tuple[TrialView | None, str | None]:
-    """The view, or why it cannot be shown (the page says so instead of guessing)."""
+def page(section: TrialSection, *, closed_ok: bool = False) -> tuple[TrialView | None, str | None]:
+    """The view, or why it cannot be shown (the page says so instead of guessing).
+    The current trial must not be closed (``closed_ok`` is for the closed list)."""
+    if not closed_ok:
+        try:
+            if read_closed(section.db) is not None:
+                return None, "This trial has been closed: start the dashboard with the current one."
+        except TrialRefused as exc:
+            return None, str(exc)
     try:
         store, marker = open_trial_db_read_only(section.db)
     except (TrialRefused, OSError, sqlite3.Error) as exc:

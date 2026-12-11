@@ -271,6 +271,9 @@ def read_closed(db: Path) -> dict | None:
         return None
     try:
         data = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        raise TrialRefused(f"the closed file {path.name} cannot be read: {exc!r}") from None
+    try:
         record = {
             "closed_at": datetime.fromisoformat(data["closed_at"]),
             "reason": str(data["reason"]),

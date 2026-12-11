@@ -326,3 +326,33 @@ def test_without_closed_trials_there_is_no_closed_list(store, trial):  # noqa: F
 def test_a_closed_trial_needs_the_current_one(tmp_path, trial):  # noqa: F811
     with pytest.raises(ValueError, match="--trial-db"):
         trial_section(CONFIG, None, None, (trial,))
+
+
+def test_an_unreadable_closed_file_is_a_row_not_a_crash(store, trial, tmp_path):  # noqa: F811
+    from finaethrex.trial.db import closed_path, create_trial_db
+
+    closed_path(trial).mkdir()  # cannot be read as a file
+    current = tmp_path / "trial2" / "t.db"
+    create_trial_db(trial.parents[1] / "real" / "finaethrex-real.db", current, now=NOW)
+    with client_for(store, trial_section(CONFIG, current, SAMPLE, (trial,))) as c:
+        res = c.get("/trial")
+    assert res.status_code == 200 and "cannot be read" in res.text
+
+
+def test_a_closed_trial_is_never_shown_as_the_current_one(store, trial, tmp_path):  # noqa: F811
+    from finaethrex.trial.db import close_trial
+
+    close_trial(trial, reason="closed", starting_cash=D(1000), now=NOW)
+    with pytest.raises(ValueError, match="closed"):
+        trial_section(CONFIG, trial, SAMPLE)
+    with pytest.raises(ValueError, match="both"):
+        trial_section(CONFIG, trial, SAMPLE, (trial,))
+
+
+def test_a_trial_closed_while_the_dashboard_runs_says_so(store, trial):  # noqa: F811
+    from finaethrex.trial.db import close_trial
+
+    section = trial_section(CONFIG, trial, SAMPLE)
+    close_trial(trial, reason="closed", starting_cash=D(1000), now=NOW)
+    view, problem = page(section)
+    assert view is None and "closed" in problem
