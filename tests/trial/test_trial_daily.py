@@ -12,7 +12,7 @@ import pytest
 from finaethrex.trial import daily as daily_module
 from finaethrex.trial.__main__ import main
 from finaethrex.trial.account import SimulatedAccount
-from finaethrex.trial.book import simulate_book
+from finaethrex.trial.book import Status, simulate_book
 from finaethrex.trial.daily import FREE, PAID, daily, plain_report
 from finaethrex.trial.db import TrialRefused, close_trial
 from finaethrex.trial.record import write_stop
@@ -135,12 +135,12 @@ def book_and_data():
     }
     data = Data(bars)
     placed = [entry(1, "WIN"), entry(2, "HLD", qty=2), entry(3, "WAIT")]
-    return simulate_book(placed, data, SETUP, upto(WED)), data
+    return simulate_book(placed, data, SETUP, upto(WED)), data, placed
 
 
 def test_the_report_says_what_was_bought_sold_and_waiting_and_the_value():
-    book, data = book_and_data()
-    text = "\n".join(plain_report(book, data, SETUP, WED, since=None))
+    book, data, _ = book_and_data()
+    text = "\n".join(plain_report(book, data, SETUP, WED, None))
     assert "Bought: \n  1 WIN at 99 GBP on 1 Dec 2026" in text
     assert "  2 HLD at 99 GBP on 1 Dec 2026" in text
     # 110 x 0.999 - 99 x 1.006 = 10.296
@@ -153,8 +153,9 @@ def test_the_report_says_what_was_bought_sold_and_waiting_and_the_value():
 
 
 def test_the_report_tells_only_what_happened_since_the_last_one():
-    book, data = book_and_data()
-    text = "\n".join(plain_report(book, data, SETUP, THU, since=WED))
+    book, data, placed = book_and_data()
+    then = simulate_book(placed, data, SETUP, upto(WED))
+    text = "\n".join(plain_report(book, data, SETUP, THU, then))
     assert "Bought: nothing." in text and "Sold: nothing." in text
     assert "Holding: 2 HLD." in text  # what is held is always said
 
@@ -169,7 +170,7 @@ def test_a_loss_is_said_as_a_loss():
     }
     data = Data(bars)
     book = simulate_book([entry(1, "LOSE")], data, SETUP, upto(WED))
-    text = "\n".join(plain_report(book, data, SETUP, WED, since=None))
+    text = "\n".join(plain_report(book, data, SETUP, WED, None))
     assert "(stop): a loss of £4.69" in text  # 95 x 0.999 - 99 x 1.006 = -4.689
     assert "down £4.69 (0.47%)" in text
 
@@ -269,3 +270,37 @@ def test_a_damaged_cost_record_is_refused_not_turned_into_a_free_update(trial, m
     monkeypatch.setattr("finaethrex.trial.budget.trial_spend", damaged)
     with pytest.raises(TrialRefused, match="in GBP"):
         step(trial, CFG)
+
+
+def test_a_fill_not_yet_checked_is_said_so_and_its_cancellation_said_later():
+    book, data, placed = book_and_data()
+    (hld,) = [t for t in book.trades if t.entry.order.symbol == "HLD"]
+    unchecked = replace(hld, undecided=True)
+    early = replace(book, trades=tuple(unchecked if t is hld else t for t in book.trades))
+    text = "\n".join(plain_report(early, data, SETUP, WED, None))
+    assert "Filled, not yet checked against the limits (prices incomplete): 2 HLD" in text
+    assert "  2 HLD at 99" not in text  # not said as bought
+    cancelled = replace(
+        hld, status=Status.LIMIT_CANCELLED, cancelled="cancelled: would break the cash buffer"
+    )
+    later = replace(book, trades=tuple(cancelled if t is hld else t for t in book.trades))
+    text = "\n".join(plain_report(later, data, SETUP, THU, early))
+    assert "Not bought: HLD, cancelled: would break the cash buffer" in text
+
+
+def test_an_empty_last_report_marker_means_everything_is_said_again(trial):
+    first = step(trial, SPENT)
+    trial.with_name(trial.name + ".trial-last-report").write_text("")
+    again = step(trial, SPENT)
+    assert again.report == first.report
+
+
+def test_a_paid_run_that_fails_midway_still_gets_the_update(trial, monkeypatch):
+    def timed_out(db, **k):
+        raise TimeoutError("the analyst step timed out")
+
+    monkeypatch.setattr(daily_module, "run_trial", timed_out)
+    done = step(trial, CFG)
+    assert done.kind == FREE and done.problem.startswith("paid run failed: the analyst")
+    assert "spent so far: " in done.problem
+    assert any(line.startswith("Account value: ") for line in done.report)

@@ -97,20 +97,25 @@ def _day(d: date) -> str:
     return f"{d.day} {d:%b %Y}"
 
 
+def _decided(book: Book | None, *statuses: Status) -> set[int]:
+    if book is None:
+        return set()
+    return {t.entry.proposal_id for t in book.trades if t.status in statuses and not t.undecided}
+
+
 def plain_report(
     book: Book,
     provider: Any,
     setup: Setup,
     day: date,
-    since: date | None,
+    before: Book | None,
     placed_now: tuple = (),
 ) -> list[str]:
-    """In plain words: what was bought or sold after ``since`` up to ``day``, what is
-    waiting, and the account value with its change since the start. Simulated."""
-
-    def after(d: date | None) -> bool:
-        return d is not None and d <= day and (since is None or d > since)
-
+    """In plain words: what changed since the last report (``before``, the account as it
+    stood then, worked out again on today's prices), what is waiting and held, and the
+    account value with its change since the start. Simulated. A fill not yet checked
+    against the limits is said as such, and one cancelled since is said as not bought,
+    whenever it filled."""
     lines = [f"Simulated paper trial, prices to {_day(day)} (no real order, no broker)."]
     if placed_now:
         lines.append("Placed by this run, without human approval:")
@@ -123,16 +128,34 @@ def plain_report(
                 )
             else:
                 lines.append(f"  sell all {o.symbol} at the next open (an exit)")
-    bought = [t for t in book.trades if t.result and after(t.result.entry_date)]
-    bought = [t for t in bought if t.status in (Status.OPEN, Status.CLOSED)]
-    sold = [t for t in book.with_status(Status.CLOSED) if after(t.exit_date)]
-    cancelled = [t for t in book.with_status(Status.LIMIT_CANCELLED) if after(t.result.entry_date)]
+    had = _decided(before, Status.OPEN, Status.CLOSED)
+    sold_before = _decided(before, Status.CLOSED)
+    cancelled_before = _decided(before, Status.LIMIT_CANCELLED)
+    filled = [t for t in book.trades if t.status in (Status.OPEN, Status.CLOSED)]
+    bought = [t for t in filled if not t.undecided and t.entry.proposal_id not in had]
+    unchecked = [t for t in filled if t.undecided]
+    sold = [
+        t
+        for t in book.with_status(Status.CLOSED)
+        if not t.undecided and t.entry.proposal_id not in sold_before
+    ]
+    cancelled = [
+        t
+        for t in book.with_status(Status.LIMIT_CANCELLED)
+        if t.entry.proposal_id not in cancelled_before
+    ]
     lines.append("Bought: " + ("nothing." if not bought else ""))
     for t in bought:
         o, r = t.entry.order, t.result
         lines.append(
             f"  {t.qty} {o.symbol} at {r.entry_price} {o.currency} on {_day(r.entry_date)}, "
             f"{_money(t.paid)} with estimated costs"
+        )
+    for t in unchecked:
+        o, r = t.entry.order, t.result
+        lines.append(
+            f"  Filled, not yet checked against the limits (prices incomplete): {t.qty} "
+            f"{o.symbol} at {r.entry_price} {o.currency} on {_day(r.entry_date)}"
         )
     lines.append("Sold: " + ("nothing." if not sold else ""))
     for t in sold:
@@ -175,8 +198,12 @@ def plain_report(
 
 
 def _last_report(db: Path) -> date | None:
+    """The day of the last report; an unreadable marker means none (all is said again)."""
     path = db.with_name(db.name + LAST_REPORT_SUFFIX)
-    return date.fromisoformat(path.read_text().strip()) if path.exists() else None
+    try:
+        return date.fromisoformat(path.read_text().strip())
+    except (OSError, ValueError):
+        return None
 
 
 def _keep(db: Path, day: date, lines: list[str]) -> None:
@@ -194,9 +221,14 @@ def _keep(db: Path, day: date, lines: list[str]) -> None:
     with os.fdopen(fd, "w") as f:
         f.write("\n".join(lines) + "\n")
     mark = db.with_name(db.name + LAST_REPORT_SUFFIX)
-    fd = os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(day.isoformat() + "\n")
+    tmp = mark.with_name(f"{mark.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(day.isoformat() + "\n")
+        os.replace(tmp, mark)  # whole or not at all
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _report(
@@ -210,7 +242,17 @@ def _report(
         book = simulate_book(placed, provider, setup, upto)
         now = tuple(p for p in placed if p.run_id == run_id) if run_id is not None else ()
         day = upto[BASE_MARKET]
-        lines = plain_report(book, provider, setup, day, _last_report(db), now)
+        since = _last_report(db)
+        before = None
+        if since is not None and since < day:
+            then = {
+                m: (since if m == BASE_MARKET else session_on_or_before(setup.calendars[m], since))
+                for m in MARKETS
+            }
+            before = simulate_book(placed, provider, setup, then)
+        elif since is not None:  # a second report for the same day: only what is new
+            before = book
+        lines = plain_report(book, provider, setup, day, before, now)
     finally:
         store.conn.close()
     _keep(db, day, lines)
@@ -301,13 +343,25 @@ def daily(
             clock=clock,
             ledger_config=ledger_config,
         )
-    except (TrialRefused, PipelineRefused) as exc:
-        # the account is still followed and reported; the refusal is said, not hidden
-        problem = f"paid run refused: {exc}"
+    except Exception as exc:  # noqa: BLE001 - whatever stopped the run, follow the account
+        # The account is still followed and reported; the failure is said, not hidden,
+        # with what has been spent (a run that failed after its analyst call is counted).
+        word = "refused" if isinstance(exc, (TrialRefused, PipelineRefused)) else "failed"
+        problem = f"paid run {word}: {exc}"
+        try:
+            problem += f" (spent so far: {spent(db, trial_config).total} "
+            problem += f"{trial_config.cost_currency})"
+        except Exception:  # noqa: BLE001 - the spend line is extra, never the reason to stop
+            pass
         update = free_update(db, **free, why=problem)
         stopped = update.stopped
-        if not stopped and (stop := read_stop(db)) is not None:  # the run wrote it today
-            stopped = tuple(stop.get("reasons", ()))
+        if not stopped:
+            try:
+                stop = read_stop(db)
+            except (OSError, ValueError, KeyError) as bad:
+                stop = {"reasons": [f"the stop file cannot be read: {bad!r}"]}
+            if stop is not None:  # the run wrote it today
+                stopped = tuple(stop.get("reasons", ()))
         return replace(update, stopped=stopped, problem=problem)
     record = done.result
     a = record.analyst
