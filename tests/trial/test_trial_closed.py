@@ -120,3 +120,24 @@ def test_a_new_trial_never_takes_over_an_old_closed_file(real, tmp_path):
     closed_path(dest).write_text("{}")
     with pytest.raises(TrialRefused, match="never overwritten"):
         create_trial_db(real, dest, now=NOW)
+
+
+def test_a_trial_named_through_a_link_elsewhere_is_never_closed_or_run(trial, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    link = elsewhere / "linked.db"
+    link.symlink_to(trial)
+    with pytest.raises(TrialRefused, match="no trial marker"):
+        close_trial(link, reason=REASON, starting_cash=Decimal(1000), now=NOW)
+    with pytest.raises(TrialRefused, match="no trial marker"):
+        trial_run(link)
+    assert closed_path(link) == closed_path(trial)  # one closed file, whatever the name
+
+
+def test_a_close_through_a_linked_folder_closes_the_same_trial(trial, tmp_path):
+    link = tmp_path / "linked"
+    link.symlink_to(trial.parent, target_is_directory=True)
+    close_trial(link / trial.name, reason=REASON, starting_cash=Decimal(1000), now=NOW)
+    assert read_closed(trial) is not None
+    with pytest.raises(TrialRefused, match="closed"):
+        trial_run(trial)

@@ -356,3 +356,14 @@ def test_a_trial_closed_while_the_dashboard_runs_says_so(store, trial):  # noqa:
     close_trial(trial, reason="closed", starting_cash=D(1000), now=NOW)
     view, problem = page(section)
     assert view is None and "closed" in problem
+
+
+def test_the_closed_list_shows_even_when_the_current_trial_cannot(store, trial, tmp_path):  # noqa: F811
+    from finaethrex.trial.db import close_trial
+
+    close_trial(trial, reason="whole shares too large", starting_cash=D(1000), now=NOW)
+    section = trial_section(CONFIG, trial.parent / "not-there.db", SAMPLE, (trial,))
+    with client_for(store, section) as c:
+        text = main_part(c.get("/trial").text)
+    assert "The Trial page cannot be shown." in text
+    assert "Simulated trials, closed" in text and "whole shares too large" in text

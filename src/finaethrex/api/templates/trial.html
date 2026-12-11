@@ -90,6 +90,8 @@
   {% if t.never_filled %}<p class="table-note">Simulated entries that never filled: {% for label, n in t.never_filled.items() %}{{ n }} {{ label }}{{ "; " if not loop.last }}{% endfor %}.</p>{% endif %}
   {% endcall %}
 </div>
+<p class="muted small">Estimated costs: UK stamp duty on London buys, currency conversion on each leg of a US trade, and half the spread on each leg{% if t.spreads %} ({% for m, v in t.spreads.items() %}{{ m }} {{ v | pct }}{{ ", " if not loop.last }}{% endfor %}){% endif %}{% if t.placeholder_spreads %}: placeholder spreads the owner confirmed, not cited figures{% endif %}. R is the result per share over the planned risk per share (entry limit less stop).</p>
+{% endif %}
 {% if closed %}
 <div class="grid">
   {% call card("Simulated trials, closed", span=12, id="closed-trials", aside="as of each trial's last run") %}
@@ -109,7 +111,5 @@
   </table></div>
   {% endcall %}
 </div>
-{% endif %}
-<p class="muted small">Estimated costs: UK stamp duty on London buys, currency conversion on each leg of a US trade, and half the spread on each leg{% if t.spreads %} ({% for m, v in t.spreads.items() %}{{ m }} {{ v | pct }}{{ ", " if not loop.last }}{% endfor %}){% endif %}{% if t.placeholder_spreads %}: placeholder spreads the owner confirmed, not cited figures{% endif %}. R is the result per share over the planned risk per share (entry limit less stop).</p>
 {% endif %}
 {% endblock %}

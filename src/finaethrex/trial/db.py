@@ -206,7 +206,10 @@ def open_trial_db_read_only(db: Path) -> tuple[Store, Marker]:
 
 
 def closed_path(db: Path) -> Path:
-    return Path(db).with_name(Path(db).name + CLOSED_SUFFIX)
+    """Beside the database itself, whatever path or link names it: a close through one
+    name is seen through every other."""
+    real = Path(db).resolve()
+    return real.with_name(real.name + CLOSED_SUFFIX)
 
 
 @contextmanager
