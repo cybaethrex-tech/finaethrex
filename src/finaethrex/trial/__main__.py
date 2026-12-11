@@ -1,7 +1,7 @@
 """The paper trial's command (docs/trial.md).
 
     python -m finaethrex.trial create --real finaethrex-real.db --db trial/finaethrex-trial.db
-    python -m finaethrex.trial status --db trial/finaethrex-trial.db
+    python -m finaethrex.trial status --db trial/finaethrex-trial.db [--data trial/market_data]
     python -m finaethrex.trial run --db trial/finaethrex-trial.db --data trial/market_data \\
         --analyst live --key-file ~/.config/finaethrex/anthropic.key
 
@@ -21,9 +21,10 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from finaethrex.analyst.stub import STUB_FILE, StubClient
+from finaethrex.data import FileDataProvider
 from finaethrex.pipeline import Configs
 from finaethrex.pipeline.weekly import PipelineRefused, StepFailed
-from finaethrex.trial.account import SimulatedAccount
+from finaethrex.trial.account import SimulatedAccount, trial_setup
 from finaethrex.trial.book import SimulationError
 from finaethrex.trial.budget import trial_spend
 from finaethrex.trial.config import TrialConfigError, load_trial_config
@@ -31,6 +32,7 @@ from finaethrex.trial.db import TrialRefused, create_trial_db, open_trial_db, st
 from finaethrex.trial.keyfile import KeyFileError, read_key
 from finaethrex.trial.record import read_stop
 from finaethrex.trial.runner import AccountFactory, run_trial
+from finaethrex.trial.state import state_lines
 
 OK, FAILED, REFUSED = 0, 1, 2
 ANTHROPIC_API = "https://api.anthropic.com"
@@ -63,6 +65,11 @@ def parser() -> argparse.ArgumentParser:
     s = sub.add_parser("status", allow_abbrev=False, help="the trial's runs and what they cost")
     s.add_argument("--db", type=Path, required=True)
     s.add_argument("--config-dir", type=Path, default=Path("config"))
+    s.add_argument(
+        "--data",
+        type=Path,
+        help="the trial's data directory: also print the simulated account's state",
+    )
     r = sub.add_parser(
         "run", allow_abbrev=False, help="one trial run: prices, research, simulated fills"
     )
@@ -142,6 +149,12 @@ def main(
             store, marker = open_trial_db(args.db)
             try:
                 spend = trial_spend(store, marker, trial_config)
+                state = None
+                if args.data is not None:
+                    setup = trial_setup(
+                        Configs.load(args.config_dir), trial_config, args.config_dir / "ledger.toml"
+                    )
+                    state = state_lines(store, marker, FileDataProvider(args.data), setup)
             finally:
                 store.conn.close()
             for r in spend.runs:
@@ -157,6 +170,8 @@ def main(
                 stop = read_stop(args.db)
                 for reason in stop.get("reasons", []) if stop else []:
                     print(f"  {reason}", file=out)
+            for line in state or ():
+                print(line, file=out)
             return OK
         configs = Configs.load(args.config_dir)
         importer = (lambda: None) if args.skip_import else _importer(args.data, args.config_dir)
