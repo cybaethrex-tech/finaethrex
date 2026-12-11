@@ -102,10 +102,11 @@ choices have made money against the index and against the screener's picks alone
     is valued at the stored rate of its last close's day: without one (more than 5
     weekdays old), the run stops at the packs step, at no cost, as for a missing bar.
     A fill is decided only once both markets' prices are complete for its day (a
-    market closed that day counts as complete); until then it stays a waiting order,
-    so a New York fill found a run later can never come before a London fill
-    already decided. The real account does not do this yet: see the High priority
-    follow-up.
+    market closed that day counts as complete), so a New York fill found a run later
+    can never come before a London fill already decided. Until then it is held,
+    undecided: its slot and cost count, so the gate never passes a second entry for
+    it, and it can only be cancelled later, never added back. The real account does
+    not do this yet: see the High priority follow-up.
   - A trade that cannot be simulated (a missing bar, revised prices, a rate more than
     5 weekdays old) stops the run at the packs step, before the analyst, at no cost.
   - **Recorded for replay.** Every account state handed to the gate is stored whole in

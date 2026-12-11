@@ -34,9 +34,10 @@ when traded through, a time stop after 63 sessions, costs on each leg. On top of
   cost); the new fill counts at its cost after estimated costs. A foreign holding is
   valued at the stored rate of its last close's day: without one (more than 5 weekdays
   old), the account is unknown and the run stops, as for a missing bar. A fill is
-  decided only once every market's prices are complete for its day; until then it
-  stays a waiting order, so a fill found later in a market whose prices were behind
-  can never come before a fill already decided.
+  decided only once every market's prices are complete for its day, so a fill found
+  later in a market whose prices were behind can never come before a fill already
+  decided. Until then it is held, undecided (its slot and cost counted, so the gate
+  never passes a second entry for it); it can only be cancelled later, never added back.
 
 The gate's account (:func:`gate_account`) is that cash less the most each waiting order
 could cost (as the gate itself debited it), the open trades at their last close,
@@ -129,6 +130,7 @@ class Trade:
     paid: Decimal | None = None  # pounds, the buy after costs
     received: Decimal | None = None  # pounds, the sale after costs
     cancelled: str | None = None  # "cancelled: would break <limit>" (LIMIT_CANCELLED)
+    undecided: bool = False  # filled and held, but not yet checked against the limits
 
     @property
     def qty(self) -> int:
@@ -422,19 +424,22 @@ def _within_limits(
     limits = setup.limits
     horizon = _complete_through(setup, upto)
     out = list(trades)
-    for i, t in enumerate(trades):
-        if t.status in (Status.OPEN, Status.CLOSED) and t.result.entry_date > horizon:
-            # Filled, but not decided: it stays a waiting order (its cash held back, no
-            # slot) until every market's prices reach its fill day.
-            out[i] = Trade(t.entry, Status.WAITING, t.result, t.costs, t.exit_order)
     filled = sorted(
-        (i for i, t in enumerate(out) if t.status in (Status.OPEN, Status.CLOSED)),
-        key=lambda i: (out[i].result.entry_date, _FILL_ORDER[out[i].entry.market], i),
+        (i for i, t in enumerate(trades) if t.status in (Status.OPEN, Status.CLOSED)),
+        key=lambda i: (trades[i].result.entry_date, _FILL_ORDER[trades[i].entry.market], i),
     )
     kept: list[Trade] = []
     for i in filled:
         t = trades[i]
         day = t.result.entry_date
+        if day > horizon:
+            # Not decided until every market's prices reach its day: a fill found later
+            # could come before it. Until then it is held (its slot and cost counted),
+            # so it can only ever be cancelled later, never added back. It sorts after
+            # every decided fill, so no decision rests on it.
+            out[i] = replace(t, undecided=True)
+            kept.append(t)
+            continue
         with localcontext(CONTEXT):
             cash = setup.starting_cash
             for k in kept:

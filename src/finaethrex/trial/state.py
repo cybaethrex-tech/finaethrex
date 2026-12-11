@@ -69,6 +69,7 @@ def book_lines(book: Book, provider: Any, setup: Setup, day: date) -> list[str]:
             f"  {o.symbol} {t.qty} bought {r.entry_date.isoformat()} at {r.entry_price} "
             f"{o.currency}, last close {r.mark_price} ({r.mark_date.isoformat()}), "
             f"stop {o.stop}, target {o.target}: {_signed(now - t.paid)} after costs"
+            + (" (limits not yet checked: prices incomplete)" if t.undecided else "")
         )
     closed = book.with_status(Status.CLOSED)
     lines.append(f"Simulated closed trades: {len(closed)}")

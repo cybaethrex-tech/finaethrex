@@ -168,14 +168,32 @@ def test_a_late_market_s_fills_never_change_a_fill_already_decided():
     ]
     placed = [entry(1, "US1", qty=3, market="US"), entry(2, "LON", qty=7)]
     data = Data(bars)
-    early = simulate_book(placed, data, SETUP, {"LSE": WED, "US": MON})  # US two days behind
+    behind = {"LSE": WED, "US": MON}  # New York's prices two days behind
+    early = simulate_book(placed, data, SETUP, behind)
     late = simulate_book(placed, data, SETUP, upto(WED))
-    assert early.trades[1].status is Status.WAITING  # filled, but not decided yet
+    # filled and held (its slot and cost counted), but not decided yet
+    assert (early.trades[1].status, early.trades[1].undecided) == (Status.OPEN, True)
+    state = gate_account(early, placed, data, SETUP, run_end(WED))
+    assert "LON" in [p.symbol for p in state.positions]  # so no second entry for it
     assert late.trades[0].status is Status.OPEN  # the US fill on Tuesday came first
     assert late.trades[1].cancelled == "cancelled: would break cash buffer"
     for a, b in zip(early.trades, late.trades, strict=True):
-        if a.status is not Status.WAITING:
+        if not a.undecided and a.status is not Status.WAITING:  # decided early: kept
             assert (a.status, a.cancelled) == (b.status, b.cancelled)
+
+
+def test_an_undecided_fill_is_never_cancelled_until_it_is_decided():
+    rich = replace(SETUP, starting_cash=D(100_000))
+    symbols = [f"P{i:02}" for i in range(11)]
+    bars = fills_tue(*symbols)
+    placed = [entry(i + 1, s) for i, s in enumerate(symbols)]
+    early = simulate_book(placed, Data(bars), rich, {"LSE": WED, "US": MON})
+    later = simulate_book(placed, Data(bars), rich, upto(WED))
+    # Tuesday is after New York's complete day (Monday): all 11 held for now
+    assert [t.status for t in early.trades] == [Status.OPEN] * 11
+    assert all(t.undecided for t in early.trades)
+    assert later.trades[-1].cancelled == "cancelled: would break position count"
+    assert not any(t.undecided for t in later.trades)
 
 
 def test_a_market_closed_for_a_holiday_does_not_hold_back_the_other_s_fills():
