@@ -85,12 +85,13 @@ class Proposals:
     blocked: int  # the gate's verdict was not PASS
     too_small: int  # sized to zero whole shares
     too_small_symbols: tuple[str, ...]
+    blocked_entries: int = 0  # entries sized, then blocked by the gate
 
     @property
     def too_small_rate(self) -> Decimal | None:
-        """The share of the entries that passed everything but sizing that came to zero
-        shares, in percent."""
-        total = self.entries_placed + self.too_small
+        """The share of the entries that got as far as sizing that came to zero shares,
+        in percent: those placed, those sized and then blocked, and those sized to zero."""
+        total = self.entries_placed + self.blocked_entries + self.too_small
         if total == 0:
             return None
         with localcontext(CONTEXT):
@@ -204,7 +205,7 @@ def _rows(book: Book, data: _Data, setup: Setup) -> dict[Status, tuple[Row, ...]
 def _proposals(store: Store, marker: Marker, placed: tuple) -> Proposals:
     runs = own_runs(store, marker.last_copied_run_id)
     too_small: list[str] = []
-    blocked = 0
+    blocked = blocked_entries = 0
     for run_id in runs:
         row = store.conn.execute(
             "SELECT result_json FROM proposer_runs WHERE run_id = ?", (run_id,)
@@ -219,12 +220,19 @@ def _proposals(store: Store, marker: Marker, placed: tuple) -> Proposals:
             " ORDER BY v.id LIMIT 1), '') != 'PASS'",
             (run_id,),
         ).fetchone()[0]
+        blocked_entries += store.conn.execute(
+            "SELECT COUNT(*) FROM proposals p WHERE p.run_id = ? AND p.intent = 'entry'"
+            " AND COALESCE((SELECT v.decision FROM risk_verdicts v WHERE v.proposal_id = p.id"
+            " ORDER BY v.id LIMIT 1), '') != 'PASS'",
+            (run_id,),
+        ).fetchone()[0]
     return Proposals(
         entries_placed=sum(1 for p in placed if p.is_entry),
         exits_placed=sum(1 for p in placed if not p.is_entry),
         blocked=blocked,
         too_small=len(too_small),
         too_small_symbols=tuple(too_small),
+        blocked_entries=blocked_entries,
     )
 
 

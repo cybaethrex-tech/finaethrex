@@ -271,3 +271,25 @@ def test_a_closed_trade_not_yet_checked_is_labelled_and_not_counted():
     fields = {f: None for f in TrialView.__dataclass_fields__}
     view = TrialView(**{**fields, "closed": (win, undecided)})
     assert view.closed_count == 1  # only a decided close counts towards the 30
+
+
+@pytest.mark.parametrize("error", ["store", "arithmetic"])
+def test_any_store_or_arithmetic_failure_shows_the_alert(trial, monkeypatch, error):  # noqa: F811
+    from decimal import DivisionByZero
+
+    from finaethrex.store import StoreError
+
+    trial_run(trial, factory=SimulatedAccount)
+
+    def fail(*a, **k):
+        raise StoreError("a bad row") if error == "store" else DivisionByZero("risk is 0")
+
+    monkeypatch.setattr(trial_page_module, "trial_view", fail)
+    view, problem = page(trial_section(CONFIG, trial, SAMPLE))
+    assert view is None and problem.startswith("The simulated account cannot be worked out")
+
+
+def test_the_too_small_rate_counts_entries_the_gate_blocked_after_sizing():
+    # 2 placed, 2 sized and then blocked by the gate, 2 sized to zero: 2 of 6
+    p = Proposals(2, 0, 2, 2, ("A", "B"), blocked_entries=2)
+    assert p.too_small_rate == D(2) * 100 / 6

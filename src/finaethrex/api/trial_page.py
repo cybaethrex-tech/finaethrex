@@ -14,6 +14,7 @@ from pathlib import Path
 
 from finaethrex.data import FileDataProvider
 from finaethrex.pipeline import Configs
+from finaethrex.store import StoreError
 from finaethrex.trial.account import trial_setup
 from finaethrex.trial.book import Setup, SimulationError
 from finaethrex.trial.config import TrialConfig, load_trial_config
@@ -56,7 +57,16 @@ def page(section: TrialSection) -> tuple[TrialView | None, str | None]:
         view = trial_view(
             store, marker, FileDataProvider(section.data), section.setup, section.config, section.db
         )
-    except (TrialRefused, SimulationError, OSError, sqlite3.Error, ValueError, KeyError) as exc:
+    except (
+        TrialRefused,
+        SimulationError,
+        StoreError,
+        OSError,
+        sqlite3.Error,
+        ValueError,
+        KeyError,
+        ArithmeticError,
+    ) as exc:
         logger.warning("trial page: %s", exc)
         return None, f"The simulated account cannot be worked out: {exc}"
     finally:
