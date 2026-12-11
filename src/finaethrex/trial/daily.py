@@ -19,8 +19,9 @@ beside the database.
 from __future__ import annotations
 
 import os
+import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal, localcontext
 from pathlib import Path
@@ -30,11 +31,12 @@ from finaethrex.data import FileDataProvider
 from finaethrex.ledger.models import CONTEXT
 from finaethrex.markets import BASE_MARKET, MARKETS
 from finaethrex.pipeline import Configs
-from finaethrex.pipeline.weekly import default_as_of
+from finaethrex.pipeline.weekly import PipelineRefused, default_as_of
 from finaethrex.trial.account import SimulatedAccount, trial_setup
 from finaethrex.trial.book import (
     Book,
     Setup,
+    SimulationError,
     Status,
     account_value,
     placed_orders,
@@ -42,7 +44,7 @@ from finaethrex.trial.book import (
     session_on_or_before,
     simulate_book,
 )
-from finaethrex.trial.budget import check_budget, trial_spend
+from finaethrex.trial.budget import BudgetSpent, check_budget, trial_spend
 from finaethrex.trial.config import TrialConfig
 from finaethrex.trial.db import (
     TrialRefused,
@@ -51,7 +53,7 @@ from finaethrex.trial.db import (
     open_trial_db_read_only,
     stop_path,
 )
-from finaethrex.trial.record import early_stop_reasons, write_stop
+from finaethrex.trial.record import early_stop_reasons, read_stop, write_stop
 from finaethrex.trial.runner import _one_run_at_a_time, run_trial
 
 PAID, FREE = "paid run", "free update"
@@ -69,6 +71,7 @@ class Daily:
     stopped: tuple[str, ...] = ()
     run_id: int | None = None
     cost: Decimal | None = None
+    problem: str | None = None  # something the owner must look at (exit not OK)
 
 
 def paid_run_allowed(db: Path, trial_config: TrialConfig) -> tuple[bool, str]:
@@ -78,7 +81,7 @@ def paid_run_allowed(db: Path, trial_config: TrialConfig) -> tuple[bool, str]:
     store, marker = open_trial_db_read_only(db)
     try:
         check_budget(store, marker, trial_config)
-    except TrialRefused as exc:
+    except BudgetSpent as exc:  # any other refusal is raised as it is
         return False, f"{exc} (free updates continue)"
     finally:
         store.conn.close()
@@ -177,10 +180,17 @@ def _last_report(db: Path) -> date | None:
 
 
 def _keep(db: Path, day: date, lines: list[str]) -> None:
+    """Kept beside the database; a later report for the same day never replaces one."""
     folder = db.parent / "reports"
     folder.mkdir(mode=0o700, exist_ok=True)
-    name = f"{db.stem}-{day.isoformat()}.txt"
-    fd = os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    n = 1
+    while True:
+        name = f"{db.stem}-{day.isoformat()}{'' if n == 1 else f'-{n}'}.txt"
+        try:
+            fd = os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            break
+        except FileExistsError:
+            n += 1
     with os.fdopen(fd, "w") as f:
         f.write("\n".join(lines) + "\n")
     mark = db.with_name(db.name + LAST_REPORT_SUFFIX)
@@ -224,6 +234,7 @@ def free_update(
     store.conn.close()
     check_not_closed(db)
     with _one_run_at_a_time(db.resolve()):
+        check_not_closed(db)  # again, under the lock: a close may have just finished
         import_prices()
         setup = trial_setup(configs, trial_config, ledger_config)
         day = default_as_of(clock().astimezone(configs.proposer.zone).date(), configs.calendar)
@@ -235,15 +246,19 @@ def free_update(
         try:
             placed = placed_orders(store, marker.last_copied_run_id)
             provider = FileDataProvider(data_dir)
+            # A missing close for an open or waiting trade is refused by the simulator
+            # (SimulationError: "no bar on <day>, a trading day"), never valued stale.
             reasons = early_stop_reasons(
                 store, marker, placed, provider, setup, day, trial_config.max_cost_per_run
             )
         finally:
             store.conn.close()
-        if reasons and not stop_path(db).exists():
+        stopped: tuple[str, ...] = ()
+        if reasons and not stop_path(db).exists():  # said once, on the day it stops
             write_stop(db, reasons, clock())
+            stopped = tuple(reasons)
         lines = _report(db, data_dir, setup, upto, None)
-    return Daily(FREE, why, day, tuple(lines), tuple(reasons))
+    return Daily(FREE, why, day, tuple(lines), stopped)
 
 
 def daily(
@@ -263,48 +278,68 @@ def daily(
     store.conn.close()
     check_not_closed(db)
     allowed, why = paid_run_allowed(db, trial_config)
-    if not allowed:
-        return free_update(
-            db,
-            data_dir=data_dir,
-            configs=configs,
-            trial_config=trial_config,
-            import_prices=import_prices,
-            clock=clock,
-            ledger_config=ledger_config,
-            why=why,
-        )
-    done = run_trial(
-        db,
+    free = dict(
         data_dir=data_dir,
         configs=configs,
         trial_config=trial_config,
-        analyst="live",
-        client=client,
-        account_factory=account_factory,
         import_prices=import_prices,
         clock=clock,
         ledger_config=ledger_config,
     )
-    record = done.result
-    setup = trial_setup(configs, trial_config, ledger_config)
-    store, _ = open_trial_db_read_only(db)
+    if not allowed:
+        return free_update(db, **free, why=why)
     try:
-        pipeline = store.get_pipeline_run(record.run.id)
-    finally:
-        store.conn.close()
-    upto = run_dates(pipeline.as_of, pipeline.market_dates)
-    lines = _report(db, data_dir, setup, upto, record.run.id)
+        done = run_trial(
+            db,
+            data_dir=data_dir,
+            configs=configs,
+            trial_config=trial_config,
+            analyst="live",
+            client=client,
+            account_factory=account_factory,
+            import_prices=import_prices,
+            clock=clock,
+            ledger_config=ledger_config,
+        )
+    except (TrialRefused, PipelineRefused) as exc:
+        # the account is still followed and reported; the refusal is said, not hidden
+        problem = f"paid run refused: {exc}"
+        update = free_update(db, **free, why=problem)
+        stopped = update.stopped
+        if not stopped and (stop := read_stop(db)) is not None:  # the run wrote it today
+            stopped = tuple(stop.get("reasons", ()))
+        return replace(update, stopped=stopped, problem=problem)
+    record = done.result
     a = record.analyst
-    return Daily(
+    paid = Daily(
         PAID,
         why,
-        pipeline.as_of,
-        tuple(lines),
+        record.run.started_at.date(),
+        (),
         done.stopped,
         record.run.id,
         None if a is None else a.estimated_cost,
     )
+    try:
+        setup = trial_setup(configs, trial_config, ledger_config)
+        store, _ = open_trial_db_read_only(db)
+        try:
+            pipeline = store.get_pipeline_run(record.run.id)
+        finally:
+            store.conn.close()
+        upto = run_dates(pipeline.as_of, pipeline.market_dates)
+        lines = _report(db, data_dir, setup, upto, record.run.id)
+    except (
+        SimulationError,
+        TrialRefused,
+        OSError,
+        sqlite3.Error,
+        ValueError,
+        KeyError,
+        ArithmeticError,
+    ) as exc:  # the run is made and paid for: still say so, with its cost and stops
+        return replace(paid, problem=f"the report could not be made: {exc!r}")
+    return replace(paid, as_of=pipeline.as_of, report=tuple(lines))
 
 
 def spent(db: Path, trial_config: TrialConfig):

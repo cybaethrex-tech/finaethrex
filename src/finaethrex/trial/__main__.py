@@ -270,12 +270,13 @@ def main(
             print(head, file=out)
             for line in step.report:
                 print(line, file=out)
+            if step.problem:
+                print(step.problem, file=err)
             if step.stopped:
                 print("STOPPED EARLY: no paid run until the owner says so", file=err)
                 for reason in step.stopped:
                     print(f"  {reason}", file=err)
-                return FAILED
-            return OK
+            return FAILED if step.stopped or step.problem else OK
         importer = (lambda: None) if args.skip_import else _importer(args.data, args.config_dir)
         done = run_trial(
             args.db,

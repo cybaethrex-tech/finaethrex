@@ -172,3 +172,100 @@ def test_a_loss_is_said_as_a_loss():
     text = "\n".join(plain_report(book, data, SETUP, WED, since=None))
     assert "(stop): a loss of £4.69" in text  # 95 x 0.999 - 99 x 1.006 = -4.689
     assert "down £4.69 (0.47%)" in text
+
+
+# review round 1 -----------------------------------------------------------------------
+
+
+def test_a_second_report_for_the_same_day_never_replaces_the_first(trial):
+    first = step(trial, SPENT)
+    second = step(trial, SPENT)
+    folder = trial.parent / "reports"
+    one = folder / f"{trial.stem}-{first.as_of.isoformat()}.txt"
+    two = folder / f"{trial.stem}-{second.as_of.isoformat()}-2.txt"
+    assert sorted(folder.iterdir()) == sorted([one, two])
+    assert one.read_text().splitlines() == list(first.report)
+
+
+def test_a_refused_paid_run_still_gets_the_update_and_says_why(trial, monkeypatch):
+    def refused(db, **k):
+        write_stop(db, ["a 15% fall from the high"], NOW)
+        raise TrialRefused("the trial stopped early: a 15% fall from the high")
+
+    monkeypatch.setattr(daily_module, "run_trial", refused)
+    done = step(trial, CFG)
+    assert done.kind == FREE and "paid run refused" in done.problem
+    assert done.stopped == ("a 15% fall from the high",)  # stopped by this step
+    assert any(line.startswith("Account value: ") for line in done.report)
+
+
+def test_a_report_that_fails_after_a_paid_run_still_gives_the_run_and_its_cost(trial, monkeypatch):
+    from finaethrex.trial.book import SimulationError
+
+    real = daily_module.run_trial
+    monkeypatch.setattr(
+        daily_module,
+        "run_trial",
+        lambda *a, **k: real(*a, **{**k, "analyst": "stub"}, rerun=True, as_of=AS_OF),
+    )
+
+    def broken(*a, **k):
+        raise SimulationError("no rate for USD")
+
+    monkeypatch.setattr(daily_module, "_report", broken)
+    done = step(trial, CFG, client=lambda: stub_client())
+    assert done.kind == PAID and done.run_id is not None
+    assert "the report could not be made" in done.problem and "no rate" in done.problem
+
+
+def test_a_stop_already_in_place_is_said_once_not_failed_every_day(trial):
+    write_stop(trial, ["a test stop"], NOW)
+    done = step(trial, CFG)
+    assert done.stopped == () and done.problem is None
+    assert "stopped early" in done.why
+
+
+def test_a_trial_closed_while_waiting_for_the_lock_gets_no_update(trial, monkeypatch):
+    from contextlib import contextmanager
+
+    real_lock = daily_module._one_run_at_a_time
+
+    @contextmanager
+    def closing(db):
+        close_trial(trial, reason="closed", starting_cash=Decimal(1000), now=NOW)
+        with real_lock(db):
+            yield
+
+    monkeypatch.setattr(daily_module, "_one_run_at_a_time", closing)
+    with pytest.raises(TrialRefused, match="closed"):
+        step(trial, SPENT)
+    assert not (trial.parent / "reports").exists()
+
+
+def test_a_free_update_refuses_prices_that_do_not_reach_its_day(trial):
+    from datetime import timedelta
+
+    from finaethrex.trial.book import SimulationError
+
+    trial_run(trial, factory=SimulatedAccount)  # places entries on the sample's symbols
+    later = NOW + timedelta(days=7)  # past the sample's last bar
+    with pytest.raises(SimulationError, match="no bar on"):
+        daily(
+            trial,
+            data_dir=SAMPLE,
+            configs=CONFIGS,
+            trial_config=SPENT,
+            client=NoCall(),
+            import_prices=lambda: None,
+            clock=Ticker(later),
+            ledger_config=LEDGER,
+        )
+
+
+def test_a_damaged_cost_record_is_refused_not_turned_into_a_free_update(trial, monkeypatch):
+    def damaged(*a, **k):
+        raise TrialRefused("run 4's cost is in GBP, the trial counts USD")
+
+    monkeypatch.setattr("finaethrex.trial.budget.trial_spend", damaged)
+    with pytest.raises(TrialRefused, match="in GBP"):
+        step(trial, CFG)
