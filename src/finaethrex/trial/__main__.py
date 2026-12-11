@@ -23,10 +23,13 @@ from pathlib import Path
 from finaethrex.analyst.stub import STUB_FILE, StubClient
 from finaethrex.pipeline import Configs
 from finaethrex.pipeline.weekly import PipelineRefused, StepFailed
+from finaethrex.trial.account import SimulatedAccount
+from finaethrex.trial.book import SimulationError
 from finaethrex.trial.budget import trial_spend
 from finaethrex.trial.config import TrialConfigError, load_trial_config
 from finaethrex.trial.db import TrialRefused, create_trial_db, open_trial_db, stop_path
 from finaethrex.trial.keyfile import KeyFileError, read_key
+from finaethrex.trial.record import read_stop
 from finaethrex.trial.runner import AccountFactory, run_trial
 
 OK, FAILED, REFUSED = 0, 1, 2
@@ -118,7 +121,7 @@ def main(
     argv: list[str] | None = None,
     *,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
-    account_factory: AccountFactory | None = None,
+    account_factory: AccountFactory | None = SimulatedAccount,
     out=None,
     err=None,
 ) -> int:
@@ -151,6 +154,9 @@ def main(
             )
             if stop_path(args.db).exists():
                 print("STOPPED EARLY: no paid run until the owner removes the stop file", file=out)
+                stop = read_stop(args.db)
+                for reason in stop.get("reasons", []) if stop else []:
+                    print(f"  {reason}", file=out)
             return OK
         configs = Configs.load(args.config_dir)
         importer = (lambda: None) if args.skip_import else _importer(args.data, args.config_dir)
@@ -164,11 +170,13 @@ def main(
             account_factory=account_factory,
             import_prices=importer,
             clock=clock,
+            ledger_config=args.config_dir / "ledger.toml",
             as_of=args.as_of,
             rerun=args.rerun,
         )
     except (
         TrialRefused,
+        SimulationError,
         TrialConfigError,
         KeyFileError,
         PipelineRefused,
@@ -192,6 +200,11 @@ def main(
         f"{trial_config.cost_currency}",
         file=out,
     )
+    if done.stopped:
+        print("STOPPED EARLY: this run broke a rule; no paid run until the owner says so", file=err)
+        for reason in done.stopped:
+            print(f"  {reason}", file=err)
+        return FAILED
     return OK
 
 

@@ -49,11 +49,13 @@ def test_a_london_line_in_dollars_pays_stamp_duty_and_the_conversion():
     assert costs == Costs(buy_pct=Decimal("0.85"), sell_pct=Decimal("0.35"))
 
 
-def test_the_committed_config_has_stamp_duty_and_no_uncited_spread():
+def test_the_committed_config_has_stamp_duty_and_the_confirmed_placeholder_spreads():
     path = ROOT / "config" / "ledger.toml"
     settings = load_costs(path)
     assert settings.uk_stamp_duty_pct == Decimal("0.5")
-    assert dict(settings.spread_pct) == {}  # no cited source and no confirmed placeholder
+    # Placeholders the owner confirmed on 9 Dec 2026 for the paper trial (docs/trial.md)
+    assert dict(settings.spread_pct) == {"LSE": Decimal("0.20"), "US": Decimal("0.05")}
+    assert "Placeholder confirmed by the owner, 9 Dec 2026" in path.read_text()
     assert load_rules(path).entry_window_sessions == 5  # the rules still load beside it
 
 

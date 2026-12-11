@@ -509,3 +509,17 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - The same-day refusal test uses noon on a GMT date: add a summer case at 23:30 UTC (00:30 London the next day) and check it agrees with the proposer's `_proposed_today`.
 - `runner.py`: the same-day check and the proposer read separate `clock()` values; add a comment that a forward-only clock makes this safe.
 - **For T3:** the proposer also skips symbols in `account.placed_today`. The simulated account must never return copied real orders there.
+
+## Paper trial T3 (simulator, #94) — review notes
+
+- **For the owner (round 1):** the placeholder spreads in `config/ledger.toml` also apply to the real dashboard's outcome ledger. Its cost note gives the spread but does not yet say "placeholder". Label it in T4, or keep the spreads in a trial-only file.
+- **For the owner (round 1):** an order still waiting to fill takes no position slot and adds no foreign exposure; only its cash is held back. Over a week the book could therefore pass 10 positions or 30% foreign exposure when several waiting orders all fill. The real account works the same way. Options: accept this, or have the simulator cancel a waiting order whose fill would take the book over a limit.
+- A price revision below the ledger's 1% split check can change past fills when the book is worked out again. The stored states keep what the gate saw, but nothing compares the two.
+- `Placed.market_as_of` is not taken as the later of the market date and the reference date (as `ledger/build._market_as_of` does). It is harmless because `Terms` refuses it.
+- For T4: a trade closed by a passed exit holds the exit in `Trade.exit_*`. Its `result` is the engine's mark from the day before, so compute R from the trade, not from `result`.
+- Round 2 nits:
+  - Add regression tests for three cases: an exit link cleared when the stop comes first, an exit bar outside its range, and an unreadable rate file.
+  - `placed_orders(before=...)` is never used.
+  - Narrow the provider catch in `_Data` to `DataError`/`KeyError`.
+  - `record.py` and docs/trial.md still list "every placed order has a PASS" as a check, but the placed set is defined by PASS.
+  - The comment "it had already ended" also covers an entry still waiting.

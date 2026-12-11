@@ -4,11 +4,18 @@
 2. Refused if the trial stopped early (its stop file exists).
 3. For a live run: refused unless the approved budget allows another paid run.
 4. The price update (free).
-5. The weekly research run (screen, analyst, proposer and the unchanged risk gate) on
-   the trial database, against the trial's own simulated account, with the analyst's
-   cost cap at the per-run maximum.
+5. The early stop (finaethrex.trial.record): every earlier trial run's rules are
+   checked again, and the account's daily values are worked out from the simulated
+   fills up to this run's date. A breach, or a fall of 15% from the highest value,
+   writes the stop file and refuses the run.
+6. The weekly research run (screen, analyst, proposer and the unchanged risk gate) on
+   the trial database, against the trial's own simulated account
+   (finaethrex.trial.account), with the analyst's cost cap at the per-run maximum.
+   Every account state handed to the gate is stored whole, for replay.
+7. This run's rules are checked: a breach writes the stop file.
 
-Simulated fills (T3) follow the research run. The runner has no path to a broker: it
+Fills are simulated from the stored prices each time the account is read, so the fills
+of this run's orders show from the next run. The runner has no path to a broker: it
 imports nothing from ``finaethrex.broker``, and the pipeline writes proposals and
 verdicts, never orders, approvals or fills.
 """
@@ -30,22 +37,31 @@ from finaethrex.pipeline import Configs, WeeklyResult, run_weekly
 from finaethrex.pipeline.weekly import default_as_of
 from finaethrex.risk import AccountState
 from finaethrex.store import Store, migrate
+from finaethrex.trial.account import SimulatedAccount, trial_setup
+from finaethrex.trial.book import Setup, placed_orders
 from finaethrex.trial.budget import Spend, check_budget, trial_spend
 from finaethrex.trial.config import TrialConfig
 from finaethrex.trial.db import Marker, TrialRefused, check_not_stopped, open_trial_db
+from finaethrex.trial.record import (
+    RecordingAccount,
+    early_stop_reasons,
+    ensure_tables,
+    run_breaches,
+    write_stop,
+)
 
 ANALYSTS = ("live", "stub")
 
 
 class TrialAccount(Protocol):
-    """The simulated account the gate sees (T3). Never the real snapshots."""
+    """The simulated account the gate sees. Never the real snapshots."""
 
     def account_state(self, now: datetime) -> AccountState: ...
 
     def describe(self) -> str: ...
 
 
-AccountFactory = Callable[[Store, Marker, TrialConfig, Configs], TrialAccount]
+AccountFactory = Callable[[Store, Marker, Setup, FileDataProvider], TrialAccount]
 
 
 @dataclass(frozen=True)
@@ -53,6 +69,7 @@ class TrialRunResult:
     result: WeeklyResult
     spend_before: Spend
     spend_after: Spend
+    stopped: tuple[str, ...] = ()  # why this run's rules check stopped the trial
 
 
 def run_trial(
@@ -63,9 +80,10 @@ def run_trial(
     trial_config: TrialConfig,
     analyst: str,
     client: Callable[[], LLMClient],
-    account_factory: AccountFactory | None,
+    account_factory: AccountFactory | None = SimulatedAccount,
     import_prices: Callable[[], None],
     clock: Callable[[], datetime],
+    ledger_config: Path,
     as_of: date | None = None,
     rerun: bool = False,
 ) -> TrialRunResult:
@@ -92,6 +110,7 @@ def run_trial(
             account_factory=account_factory,
             import_prices=import_prices,
             clock=clock,
+            ledger_config=ledger_config,
             as_of=as_of,
             rerun=rerun,
         )
@@ -149,6 +168,7 @@ def _run(
     account_factory: AccountFactory | None,
     import_prices: Callable[[], None],
     clock: Callable[[], datetime],
+    ledger_config: Path,
     as_of: date | None,
     rerun: bool,
 ) -> TrialRunResult:
@@ -163,19 +183,27 @@ def _run(
         )
         if account_factory is None:
             raise TrialRefused(
-                "no simulated account: the trial's simulator (T3) is not installed, and the "
-                "real account snapshots are never used"
+                "no simulated account was given, and the real account snapshots are never used"
             )
+        setup = trial_setup(configs, trial_config, ledger_config)
         llm = client()  # the key is read only once every check has passed
         import_prices()
         migrate(store.conn, clock())
-        account = account_factory(store, marker, trial_config, configs)
+        ensure_tables(store)
+        provider = FileDataProvider(data_dir)
         day = as_of or default_as_of(
             clock().astimezone(configs.proposer.zone).date(), configs.calendar
         )
+        cap = trial_config.max_cost_per_run
+        placed = placed_orders(store, marker.last_copied_run_id)
+        reasons = early_stop_reasons(store, marker, placed, provider, setup, day, cap)
+        if reasons:
+            write_stop(db, reasons, clock())
+            raise TrialRefused("the trial stopped early: " + "; ".join(reasons))
+        account = RecordingAccount(account_factory(store, marker, setup, provider), store)
         result = run_weekly(
             store,
-            FileDataProvider(data_dir),
+            provider,
             llm,
             configs,
             account,
@@ -187,6 +215,11 @@ def _run(
             max_cost=trial_config.max_cost_per_run if analyst == "live" else None,
             own_runs_after=marker.last_copied_run_id,
         )
-        return TrialRunResult(result, spend, trial_spend(store, marker, trial_config))
+        breaches = run_breaches(store, result.run.id, setup.limits, cap)
+        if breaches:
+            write_stop(db, breaches, clock())
+        return TrialRunResult(
+            result, spend, trial_spend(store, marker, trial_config), tuple(breaches)
+        )
     finally:
         store.conn.close()
