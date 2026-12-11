@@ -165,7 +165,8 @@ def plain_report(
     lines.append(
         f"Account value: {_money(value)}, {word} {_money(abs(change))} "
         f"({abs(pct).quantize(PENNY)}%) since the start of {_money(setup.starting_cash)}. "
-        "Simulated, after estimated costs with placeholder spreads."
+        "Simulated: costs paid so far taken off (placeholder spreads); positions at "
+        "their last close, before the cost of selling."
     )
     return lines
 

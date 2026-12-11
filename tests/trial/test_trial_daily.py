@@ -149,7 +149,7 @@ def test_the_report_says_what_was_bought_sold_and_waiting_and_the_value():
     assert "Holding: 2 HLD." in text
     # cash 1000 - 3 x 99.594 + 109.89 = 811.108, plus 2 x 100 held = 1011.108
     assert "Account value: £1,011.11, up £11.11 (1.11%) since the start of £1,000.00." in text
-    assert "Simulated" in text
+    assert "positions at their last close, before the cost of selling." in text
 
 
 def test_the_report_tells_only_what_happened_since_the_last_one():
