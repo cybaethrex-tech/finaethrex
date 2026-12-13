@@ -182,9 +182,48 @@ The archive never includes the key.
 Each copy `<name>.db` has a `<name>.db.state.tgz` beside it: the trial's marker, its last
 report's date, and any stop file, as they were then.
 
-**Restoring is not a step to do by hand yet.** A restored database lacks the paid runs made
-after the copy, so the budget would not count them. Turn the timer off and keep every
-file; the restore command comes in its own change (docs/followups.md, High priority).
+### Restoring a copy
+
+The same steps whether the live database is damaged, deleted, or was never there (a
+rebuilt server):
+
+```bash
+sudo systemctl disable --now finaethrex-trial.timer finaethrex-trial-backup.timer
+systemctl show -p ActiveState finaethrex-trial.service      # must say inactive or failed
+T=/var/lib/finaethrex-trial; sudo ls $T/backups             # choose a copy
+trial() { sudo -u finaethrex-trial sh -c 'cd /opt/finaethrex-trial/app && exec .venv/bin/python -m finaethrex.trial "$@"' sh "$@"; }
+trial restore --db $T/trial/finaethrex-trial-10000.db --copy $T/backups/<name>.db
+```
+
+It checks the copy first, and refuses while a run is in progress or on a closed
+trial that is still there (a lost one comes back closed). What
+was there is kept in `trial/set-aside-<time>-…`. If it is cut short, run it again.
+
+**The restored trial is left stopped: free updates only.** Paid runs made after the copy
+are not in it, so the budget would not count them. Before any paid run:
+
+1. List the paid runs in the restored database, and in the one set aside if it opens:
+   `trial status --db <database>`. If it does not open, use the reports in `trial/reports`
+   and the Claude Console's usage page.
+2. Lower `approved_paid_runs` and `approved_total_cost` in `config/trial.toml` by what the
+   copy lacks, as a reviewed change, and install it (section 4).
+3. Read the reasons in the stop file:
+   `sudo cat $T/trial/finaethrex-trial-10000.db.trial-stopped`. **Remove it only if its one
+   reason is "restored from a backup".** Any other reason is the trial's own early stop, or
+   a stop file that could not be read: leave the file and decide on that first.
+
+   ```bash
+   sudo -u finaethrex-trial rm $T/trial/finaethrex-trial-10000.db.trial-stopped
+   ```
+
+Turn both timers back on when you want the free updates again (section 5, step 4); that
+may be before step 1.
+
+**On a rebuilt server**, do sections 2 to 4 first. Then unpack the last weekly archive into
+`/var/lib/finaethrex-trial`, owned by `finaethrex-trial`. The backups do not hold the prices
+(`trial/market_data`) or the first, closed trial (`trial/finaethrex-trial.db` and its side
+files). Copy both from the folder kept in section 5, step 5. Then restore, and type the key
+in again (section 6).
 
 ## 9. Left for later hardening
 
