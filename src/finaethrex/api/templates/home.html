@@ -65,7 +65,7 @@
   <ul class="actions">
     {% for a in todo %}
     <li class="action action-{{ a.kind }}">
-      <a href="{{ "/demo-account/proposals" if trial_first and a.href == "/proposals" else a.href }}"><strong>{{ a.title }}</strong></a>
+      <a href="{{ "/demo-account/proposals" if trial_first and a.href == "/proposals" else a.href }}"><strong>{{ a.title | stored_text }}</strong></a>
       <span class="muted">{{ a.detail | stored_text }}</span>
     </li>
     {% endfor %}

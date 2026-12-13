@@ -21,6 +21,8 @@ from finaethrex.api.trial_summary import HIDDEN, demo_account_line, without_acco
 from finaethrex.trial.summary import make_summary
 from finaethrex.trial.view import NOTICE
 from tests.api.helpers import login, make_client
+from tests.api.test_exit_on_its_way import LATER, manual_exit
+from tests.api.test_skipped_sells import scenario, skip_a_mismatched_sell  # noqa: F401
 from tests.pipeline.helpers import SAMPLE
 from tests.trial.test_trial_summary import a_view
 from tests.trial.test_trial_t2 import NOW
@@ -483,3 +485,35 @@ def test_without_a_trial_recommendations_still_asks(demo_store):
 def test_home_s_latest_run_is_said_to_be_the_demo_s(demo_store, file):
     with demo_client(demo_store, file) as c:
         assert "the demo's, not the trial's" in unescape(main_part(c.get("/").text))
+
+
+def test_an_undecided_exit_of_the_demo_account_asks_for_nothing(scenario, file):  # noqa: F811
+    """A held share the analyst said to sell, with a manual exit nobody decided."""
+    skip_a_mismatched_sell(scenario)
+    manual_exit(scenario.store, "OLDCO")
+    for demo in (False, True):
+        kw = dict(read_only=True, trial_summary_file=file) if demo else {}
+        with make_client(scenario.store, FixedClock(LATER), **kw) as c:
+            login(c)
+            for path in ("/", "/attention"):
+                text = c.get(path).text
+                assert "OLDCO" in text and bool(ASKS.search(text)) is not demo, path
+
+
+def test_a_trade_not_yet_checked_was_still_bought(demo_store, file):
+    s = json.loads(file.read_bytes())
+    change(file, open=[], closed=[{**s["closed"][0], "unchecked": True}])
+    with demo_client(demo_store, file) as c:
+        shown = words(c.get("/portfolio").text)
+    assert "Nothing is held now: it is all in cash" in shown
+    assert "Nothing has been bought" not in shown
+
+
+def test_an_order_waiting_is_not_said_to_fill_for_certain(demo_store, file):
+    import tomllib
+
+    days = tomllib.loads((CONFIG / "ledger.toml").read_text())["entry_window_sessions"]
+    change(file, waiting=[{"symbol": "V.US", "market": "US", "placed": "2026-12-01"}])
+    with demo_client(demo_store, file) as c:
+        shown = words(c.get("/").text)
+    assert f"only if the price falls below its limit within {days} trading days" in shown
