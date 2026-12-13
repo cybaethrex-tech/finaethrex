@@ -53,7 +53,7 @@ from finaethrex.trial.db import (
     open_trial_db_read_only,
     stop_path,
 )
-from finaethrex.trial.record import early_stop_reasons, read_stop, write_stop
+from finaethrex.trial.record import early_stop_reasons, read_stop, stopped_by_itself, write_stop
 from finaethrex.trial.runner import _one_run_at_a_time, run_trial
 from finaethrex.trial.updated import write_update
 
@@ -297,7 +297,7 @@ def free_update(
         finally:
             store.conn.close()
         stopped: tuple[str, ...] = ()
-        if reasons and not stop_path(db).exists():  # said once, on the day it stops
+        if reasons and not stopped_by_itself(db):  # said once, on the day it stops
             write_stop(db, reasons, clock())
             stopped = tuple(reasons)
         lines = _report(db, data_dir, setup, upto, None)

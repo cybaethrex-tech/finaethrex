@@ -44,10 +44,10 @@ from finaethrex.trial.db import (
     open_trial_db_read_only,
     trial_lock,
 )
+from finaethrex.trial.record import RESTORED
 
 STATE_SUFFIX = ".state.tgz"
 LOCK_SUFFIX = ".trial-lock"
-RESTORED = "restored from a backup: the owner must check the paid runs made since it"
 MAX_STATE_BYTES = 1 << 20  # the state files are a few hundred bytes each
 
 
