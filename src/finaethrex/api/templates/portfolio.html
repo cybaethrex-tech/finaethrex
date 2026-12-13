@@ -1,18 +1,19 @@
 {% extends "base.html" %}
-{% from "_ui.html" import alert, badge, card, empty, equity_note, help, missing, pnl, sort_th, symbol, term %}
+{% from "_ui.html" import account_strip, alert, badge, card, empty, equity_note, help, missing, pnl, sort_th, symbol, term %}
 {% from "_charts.html" import bars_chart, chart_frame, donut_chart, trend_cell %}
 {% from "_holdings.html" import holdings_full, valued_from_snapshot %}
 {% block subtitle %}<p class="subtitle">What is held, how the equity used for risk is spread, what every stop would cost, and how equity has moved.</p>{% endblock %}
 {% block content %}
 {% set pf = portfolio %}
 <div class="grid">
+  {{ account_strip() }}
   {% if pf.note is none %}
   <div class="span-12">{{ alert("warn", "No account snapshot is recorded.", "The portfolio appears after the first run that reaches its snapshot step.") }}</div>
   {% else %}
   {{ valued_from_snapshot(pf.valued_from) }}
   <div class="span-12">{% if pf.note.uncounted %}{{ equity_note(pf.note) }}{% else %}<div class="muted">{{ term("equity_used_for_risk") }}: <strong class="num">{{ pf.note.equity | money(pf.note.currency) }}</strong>, every holding counted. {% if pf.note.live %}Measured {{ pf.note.taken_at | stamp }}, as the risk gate would measure an order now.{% else %}From the snapshot taken {{ pf.note.taken_at | stamp }}.{% endif %}</div>{% endif %}</div>
 
-  {% call card("Positions", span=12, id="positions", aside=(pf.rows | length) ~ " held") %}
+  {% call card("Positions", span=12, id="positions", aside=(pf.rows | length) ~ " held", account=True) %}
   {% if pf.rows %}
   <div class="table-scroll"><table class="data">
     <caption class="sr-only">Positions, sortable by the column headers</caption>
@@ -43,7 +44,7 @@
   {% else %}{{ empty("No positions are held.") }}{% endif %}
   {% endcall %}
 
-  {% call card("If every stop were hit", span=4, id="stops", aside="counted holdings") %}
+  {% call card("If every stop were hit", span=4, id="stops", aside="counted holdings", account=True) %}
   {% if pf.loss_at_stops is not none %}
   <p class="tile-value">{{ pnl(-pf.loss_at_stops, pf.note.currency) }}</p>
   <p class="muted small">{% if pf.loss_pct is not none %}{{ pf.loss_pct | pct }} of the equity used for risk. {% endif %}Each counted holding sold at its stop, before fees.</p>
@@ -54,16 +55,16 @@
   {% endif %}
   {% endcall %}
 
-  {% call card("Allocation", span=8, id="allocation") %}
+  {% call card("Allocation", span=8, id="allocation", account=True) %}
   {% if pf.allocation and pf.allocation.donut %}{{ donut_chart(pf.allocation, "allocation", shell.as_of if shell else none) }}{% elif pf.allocation %}{{ bars_chart(pf.allocation, "allocation", shell.as_of if shell else none) }}{% endif %}
   {% if pf.allocation_reason %}{{ missing(pf.allocation_reason) }}{% elif not pf.allocation %}{{ empty("No account state to value the holdings from.") }}{% endif %}
   {% endcall %}
 
   {% if holdings %}
-  {% call card("Holdings by country and currency", span=12, id="holdings", aside="shares of the equity used for risk") %}{{ holdings_full(holdings) }}{% endcall %}
+  {% call card("Holdings by country and currency", span=12, id="holdings", aside="shares of the equity used for risk", account=True) %}{{ holdings_full(holdings) }}{% endcall %}
   {% endif %}
 
-  {% call card("Equity", span=12, id="equity") %}{{ chart_frame(pf.curve, "equity") }}{% endcall %}
+  {% call card("Equity", span=12, id="equity", account=True) %}{{ chart_frame(pf.curve, "equity") }}{% endcall %}
   {% endif %}
 </div>
 {% endblock %}

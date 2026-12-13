@@ -12,7 +12,7 @@
   {% if sv.chart %}{{ chart_frame(sv.chart, "price") }}{% else %}{{ chart_missing(sv.symbol ~ ": daily prices", sv.chart_reason) }}{% endif %}
   {% endcall %}
 
-  {% call card("Position", span=12, id="position") %}
+  {% call card("Position", span=12, id="position", account=True) %}
   {% if sv.position %}{% set r = sv.position %}
   <dl class="strip">
     <div><dt>Quantity</dt><dd>{{ r.qty | number }}</dd></div>

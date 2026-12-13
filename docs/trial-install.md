@@ -101,7 +101,18 @@ own starting cash, why it closed and what it did. Give it once per closed trial.
 Then open http://127.0.0.1:8000/trial. The page opens the trial database read-only, so
 a run on the timer can write while you look. It shows prices and amounts, so the
 dashboard refuses `--trial-db` together with `--public-url` or `--read-only`; the
-server gets only the percentages-only page (T5).
+server gets only the percentages-only page (next).
+
+## The summary for the demo server
+
+```bash
+python -m finaethrex.trial summary --db ~/finaethrex-trial/finaethrex-trial-10000.db \
+    --data ~/finaethrex-trial/market_data --closed-db ~/finaethrex-trial/finaethrex-trial.db \
+    --out ~/finaethrex-trial/summary.json
+```
+
+It only reads the trial, and writes nothing unless the result passes the check in
+`trial/summary.py` (no share price, no position's value, no account value).
 
 ## 4. Stopping it
 

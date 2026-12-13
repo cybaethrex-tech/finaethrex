@@ -1,0 +1,21 @@
+{% from "_ui.html" import alert, card %}
+{#- The paper trial at the top of Home and Performance on the demo server, from the same
+    checked summary as the Trial page. -#}
+{% macro trial_card(page, notice) -%}
+{% call card("Simulated paper trial", span=12, id="trial-card") %}
+{% if page.problem %}{{ alert("warn", "The trial's figures cannot be shown.", page.problem) }}
+{% else %}{% set t = page.summary %}
+{% if t.stopped_early %}{{ alert("error", "The trial stopped early.", "No further research run is made until the owner has reviewed it.") }}{% endif %}
+{% if page.old %}{{ alert("warn", "These figures are old.", "The trial has not written a newer summary.") }}{% endif %}
+<dl class="run-facts">
+  <div><dt>Simulated change since the start</dt><dd class="num">{{ t.account_change | signed_pct }}{% if t.placeholder_spreads %}<span class="cell-sub">placeholder spreads</span>{% endif %}</dd></div>
+  <div><dt>Simulated cash now</dt><dd class="num">{{ t.cash | money("GBP") }}<span class="cell-sub">started with {{ t.starting_cash | money("GBP") }}</span></dd></div>
+  <div><dt>Simulated orders waiting</dt><dd class="num">{{ t.waiting | length }}</dd></div>
+  <div><dt>Simulated open positions</dt><dd class="num">{{ t.open | length }}</dd></div>
+  <div><dt>Simulated trades closed</dt><dd class="num">{{ page.closed_count }}</dd></div>
+  {% if t.prices_to %}<div><dt>Prices as of</dt><dd class="num">{{ t.prices_to["LSE"] | day }}</dd></div>{% endif %}
+</dl>
+<p class="table-note">{{ notice }} <a href="/trial">See the whole trial</a></p>
+{% endif %}
+{% endcall %}
+{%- endmacro %}

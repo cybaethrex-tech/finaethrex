@@ -17,7 +17,7 @@
     {% if f.limits_changed %}
     <dd>Not shown: the risk limits have changed since this verdict, so the gate's figure is not worked out again here with other margins.</dd>
     {% else %}
-    <dd>{% if f.loss_gate is not none %}Loss at the stop <strong class="num">{{ f.loss_gate | money(base) }}</strong>{% if f.loss_gate_pct is not none %} ({{ f.loss_gate_pct | pct }} of {{ v.equity | money(base) }} equity){% endif %}, {% endif %}cost at most <strong class="num">{{ f.cost_gate | money(base) }}</strong>, as the gate counts it at {{ at }}, with the {{ "{:f}".format(f.margin_pct.normalize()) }}% rate margin and the {{ "{:f}".format(f.cost_pct.normalize()) }}% conversion cost.</dd>
+    <dd>{% if f.loss_gate is not none %}Loss at the stop <strong class="num">{{ f.loss_gate | money(base) }}</strong>{% if f.loss_gate_pct is not none %} ({{ f.loss_gate_pct | pct }} of {{ v.equity | money(base) }} {{ "demo account " if account_label() }}equity){% endif %}, {% endif %}cost at most <strong class="num">{{ f.cost_gate | money(base) }}</strong>, as the gate counts it at {{ at }}, with the {{ "{:f}".format(f.margin_pct.normalize()) }}% rate margin and the {{ "{:f}".format(f.cost_pct.normalize()) }}% conversion cost.</dd>
     {% endif %}
   </div>
   <div class="fx-plain">
@@ -112,7 +112,7 @@
       <div><dt>Quantity</dt><dd>{{ o.qty }}</dd></div>
       <div><dt>Cost</dt><dd>{{ v.cost | money(o.currency) }}</dd></div>
       {% if p.atr is not none %}<div><dt>{{ term("atr", "ATR") }}</dt><dd>{{ p.atr | money(o.currency) }}</dd></div>{% endif %}
-      <div class="wide risk"><dt>{{ term("loss_at_stop") }}</dt><dd>{{ v.loss_at_stop | money(o.currency) }}{% if v.loss_pct is not none %} ({{ v.loss_pct | pct }} of {{ v.equity | money(v.equity_currency) }} {{ "equity used for risk" if uncounted else "equity" }}){% elif v.pounds is none and v.equity is not none and v.equity_currency and v.equity_currency != o.currency %} <span class="muted">(not a share of the {{ v.equity | money(v.equity_currency) }} equity: {{ currency_noun(o.currency) }} are not compared with {{ currency_noun(v.equity_currency) }} without an exchange rate)</span>{% endif %}</dd></div>
+      <div class="wide risk"><dt>{{ term("loss_at_stop") }}</dt><dd>{{ v.loss_at_stop | money(o.currency) }}{% if v.loss_pct is not none %} ({{ v.loss_pct | pct }} of {{ v.equity | money(v.equity_currency) }} {{ "demo account " if account_label() }}{{ "equity used for risk" if uncounted else "equity" }}){% elif v.pounds is none and v.equity is not none and v.equity_currency and v.equity_currency != o.currency %} <span class="muted">(not a share of the {{ v.equity | money(v.equity_currency) }} {{ "demo account " if account_label() }}equity: {{ currency_noun(o.currency) }} are not compared with {{ currency_noun(v.equity_currency) }} without an exchange rate)</span>{% endif %}</dd></div>
     </dl>
     {% if v.pounds is not none %}{{ pounds_lines(v.pounds, v) }}
     {% elif v.no_rate %}<p class="hint fx-none">{{ icon("attention") }}<span>No figure in pounds: {{ v.no_rate }}</span></p>{% endif %}
