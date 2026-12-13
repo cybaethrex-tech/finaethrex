@@ -23,12 +23,15 @@ case with less to set aside.
 
 from __future__ import annotations
 
+import gzip
+import io
 import json
 import os
 import shutil
 import sqlite3
 import tarfile
 import tempfile
+import zlib
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -48,7 +51,9 @@ from finaethrex.trial.record import RESTORED
 
 STATE_SUFFIX = ".state.tgz"
 LOCK_SUFFIX = ".trial-lock"
-MAX_STATE_BYTES = 1 << 20  # the state files are a few hundred bytes each
+# What reading a damaged backup can raise.
+UNREADABLE = (OSError, EOFError, sqlite3.Error, tarfile.TarError, zlib.error, ValueError)
+MAX_STATE_BYTES = 1 << 20  # unpacked; the state files are a few hundred bytes each
 
 
 @dataclass(frozen=True)
@@ -63,6 +68,8 @@ def restore_trial(db: Path, copy: Path, *, now: datetime) -> Restored:
     trial, or with a backup that is not whole."""
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
+    if Path(db).is_symlink():  # its stop file would be looked for beside the link
+        raise TrialRefused(f"{db} is a link: give the database itself. Nothing changed")
     db, copy = Path(db).resolve(), Path(copy).resolve()
     folder = db.parent
     if not folder.is_dir():
@@ -75,7 +82,8 @@ def restore_trial(db: Path, copy: Path, *, now: datetime) -> Restored:
         if not path.is_file():
             raise TrialRefused(f"no {path}: nothing changed")
     with trial_lock(db):
-        if closed_path(db).exists():
+        put_away = () if db.exists() else db.parent.glob(f"set-aside-*/{closed_path(db).name}")
+        if closed_path(db).exists() or any(put_away):
             raise TrialRefused("the trial is closed, and stays closed: nothing changed")
         for left in folder.glob(f".restoring-{source_id(db)}-*"):  # a killed restore's
             shutil.rmtree(left)
@@ -84,7 +92,14 @@ def restore_trial(db: Path, copy: Path, *, now: datetime) -> Restored:
             try:
                 reasons = _prepare(new, db, copy, now)
                 aside = _set_aside(db, now)
-            except (OSError, EOFError, sqlite3.Error, tarfile.TarError, ValueError) as exc:
+            except (
+                OSError,
+                EOFError,
+                sqlite3.Error,
+                tarfile.TarError,
+                zlib.error,
+                ValueError,
+            ) as exc:
                 raise TrialRefused(f"{exc}: nothing changed") from exc
             except TrialRefused as exc:
                 raise TrialRefused(f"{exc}: nothing changed") from exc
@@ -125,7 +140,13 @@ def _live_files(db: Path) -> list[Path]:
 
 def _prepare(new: Path, db: Path, copy: Path, now: datetime) -> tuple[str, ...]:
     """The whole replacement in ``new``, checked as a run checks it; its stop reasons."""
-    with tarfile.open(_beside(copy, STATE_SUFFIX), "r:gz") as tar:
+    # Unpacked whole first, which checks its checksum: tarfile takes a damaged entry for the
+    # end of the archive, and a stop file after it would be lost without a word.
+    with gzip.open(_beside(copy, STATE_SUFFIX)) as f:
+        state = f.read(MAX_STATE_BYTES + 1)
+    if len(state) > MAX_STATE_BYTES:
+        raise TrialRefused(f"{copy.name}{STATE_SUFFIX} is too large to be the state files")
+    with tarfile.open(fileobj=io.BytesIO(state), mode="r:") as tar:
         for member in tar:
             name = member.name.removeprefix("./")
             if (
@@ -133,7 +154,6 @@ def _prepare(new: Path, db: Path, copy: Path, now: datetime) -> tuple[str, ...]:
                 or "/" in name
                 or not name.startswith(f"{db.name}.trial")
                 or name.endswith(LOCK_SUFFIX)
-                or member.size > MAX_STATE_BYTES
             ):
                 raise TrialRefused(f"{copy.name}{STATE_SUFFIX} holds {member.name!r}")
             _write(new / name, tar.extractfile(member).read())

@@ -3,6 +3,7 @@ with anything that was there lost."""
 
 from __future__ import annotations
 
+import gzip
 import io
 import json
 import os
@@ -11,6 +12,7 @@ import sqlite3
 import subprocess
 import sys
 import tarfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -299,3 +301,49 @@ def test_a_backup_still_works_after_a_restore_and_holds_the_stop(served):
     with tarfile.open(f"{again}.state.tgz") as tar:
         stop = json.load(tar.extractfile(f"./{DB}.trial-stopped"))
     assert stop["reasons"] == [RESTORED]
+
+
+def test_a_state_archive_damaged_anywhere_changes_nothing(served):
+    db, _ = served
+    write_stop(db, ["broke a rule"], NOW)
+    copy = back_up(db.parent, db.parent.parent / "backups2")
+    stop_path(db).unlink()
+    state = Path(f"{copy}.state.tgz")
+    whole = state.read_bytes()
+    harmless = 0
+    for at in range(len(whole)):
+        state.write_bytes(whole[:at] + bytes([whole[at] ^ 1]) + whole[at + 1 :])
+        try:
+            same = gzip.decompress(state.read_bytes()) == gzip.decompress(whole)
+        except (OSError, EOFError, zlib.error):
+            same = False
+        if same:  # an unused bit, such as the header's date: nothing is lost
+            harmless += 1
+        else:
+            refused(db, copy, "nothing changed")
+    assert harmless < 10 < len(whole)
+    state.write_bytes(whole)
+    restore_trial(db, copy, now=NOW)
+    assert read_stop(db)["reasons"] == ["broke a rule", RESTORED]
+
+
+def test_a_closed_trial_put_away_with_its_files_stays_closed(served):
+    db, copy = served
+    folder = db.parent / "set-aside-by-hand"
+    folder.mkdir()
+    (db.parent / f"{DB}.trial-closed").write_text("{}")
+    for f in db.parent.glob(f"{DB}*"):
+        f.rename(folder / f.name)
+    with pytest.raises(TrialRefused, match="closed.*nothing changed"):
+        restore_trial(db, copy, now=NOW)
+    assert files(db) == {}
+
+
+def test_a_link_to_the_database_is_refused(served):
+    """A run through the link would look for the stop file beside the link."""
+    db, copy = served
+    link = db.parent.parent / "current.db"
+    link.symlink_to(db)
+    with pytest.raises(TrialRefused, match="is a link"):
+        restore_trial(link, copy, now=NOW)
+    refused(db, copy.with_name("none.db"), "none.db")
