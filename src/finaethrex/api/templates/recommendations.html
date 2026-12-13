@@ -11,7 +11,7 @@
   <a href="?tab={{ key }}{% if rec.run %}&amp;run={{ rec.run.id }}{% endif %}"{% if rec.tab == key %} aria-current="page"{% endif %}>{{ label }} <span class="tab-count num">{{ rec.counts[key] }}</span></a>
   {% endfor %}
 </nav>
-{% if rec.tab == "expired" %}<div class="muted small tab-note">Undecided proposals from runs older than the latest successful one{{ help("expired") }}. {{ '' if trial_first else 'They can be rejected, not approved.' }}</div>{% endif %}
+{% if rec.tab == "expired" %}<div class="muted small tab-note">Undecided proposals from runs older than the latest successful one{{ "" if trial_first else help("expired") }}. {{ '' if trial_first else 'They can be rejected, not approved.' }}</div>{% endif %}
 {% if rec.tab == "blocked" %}<p class="muted small tab-note">Undecided proposals that cannot be approved: blocked by the risk gate, or from a run that did not succeed or is still running. Each says why.</p>{% endif %}
 {% if rec.cards %}
 {#- One snapshot behind every card: its equity note once, above them. -#}

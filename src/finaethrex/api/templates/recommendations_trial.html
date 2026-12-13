@@ -2,7 +2,7 @@
 {% from "_trial_card.html" import where_invested %}
 {% from "_trial_tables.html" import closed_trades, open_positions, waiting_orders %}
 {% from "_ui.html" import alert, card %}
-{% block subtitle %}<p class="subtitle">What the simulated paper trial has chosen to buy and sell. It places its own simulated orders: <strong>nothing here waits for you</strong>.</p>{% endblock %}
+{% block subtitle %}<p class="subtitle">What the simulated paper trial has ordered, holds and has sold; a sell shows once it is filled. It places its own simulated orders: <strong>nothing here waits for you</strong>.</p>{% endblock %}
 {#- The demo server's Recommendations: the paper trial's, from its summary. The demo
     account's old proposals are on /demo-account/proposals. -#}
 {% block content %}

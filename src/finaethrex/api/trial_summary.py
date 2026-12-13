@@ -57,6 +57,7 @@ TRADED = "Orders or fills are recorded for this account."
 _SIZING = re.compile(r",? ?equity -?[\d.]+, cash left -?[\d.]+")
 _CASH = re.compile(r",? ?cash -?[£$€]-?[\d,.]+")
 _LIMITS = re.compile(r"\b(cash|equity|exceeds?|buffer|foreign exposure)\b.*\d", re.I)
+_BY_HAND = re.compile(r" ?\bExit (?:it )?by hand\b[^.]*\.")  # nothing can be exited on the demo
 HIDDEN = "Its figures are the demo account's, so they are not shown here."
 
 
@@ -65,7 +66,7 @@ def without_account_figures(text: str | None) -> str | None:
     decision: the trial asks for none. Display only."""
     if not text:
         return text
-    text = text.replace("waiting for your decision", "not decided")
+    text = _BY_HAND.sub("", text.replace("waiting for your decision", "not decided"))
     text = _CASH.sub("", _SIZING.sub("", text))
     return HIDDEN if _LIMITS.search(text) else text
 

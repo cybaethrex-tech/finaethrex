@@ -19,12 +19,13 @@ from finaethrex.api.data_source import DashboardDataSource
 from finaethrex.api.main import build
 from finaethrex.api.security import DashboardConfigError
 from finaethrex.api.trial_summary import HIDDEN, demo_account_line, without_account_figures
-from finaethrex.risk import Position
+from finaethrex.risk import Order, Position
 from finaethrex.trial.summary import make_summary
 from finaethrex.trial.view import NOTICE
 from tests.api.helpers import login, make_client
 from tests.api.test_exit_on_its_way import LATER, manual_exit
 from tests.api.test_skipped_sells import (
+    next_run,
     scenario,  # noqa: F401
     skip_a_mismatched_sell,
     snapshot,
@@ -426,7 +427,7 @@ def test_a_failed_run_s_error_does_not_bring_the_account_s_money_back(demo_store
 
 ASKS = re.compile(
     r"waiting for (?:your|a) decision|awaiting (?:your )?decision|your approval|Your decision"
-    r"|needs? your|Action needed|[Rr]e-?check|reject it|\bby hand",
+    r"|needs? your|Action needed|[Rr]e-?check|reject it|be rejected|is also waiting|\bby hand",
     re.I | re.S,
 )
 
@@ -504,7 +505,9 @@ def a_blocked_sell(scenario) -> None:  # noqa: F811
     scenario.store.finish_run(scenario.run.id, "succeeded", EXIT_NOW)
 
 
-@pytest.mark.parametrize("exit_", ["none", "undecided", "blocked"])
+@pytest.mark.parametrize(
+    "exit_", ["none", "undecided", "two", "blocked", "failed run", "running run"]
+)
 def test_a_sell_of_the_demo_account_s_asks_for_nothing(scenario, file, exit_):  # noqa: F811
     """A held share the analyst said to sell: with no exit, one nobody decided, or one
     the gate blocked."""
@@ -512,17 +515,28 @@ def test_a_sell_of_the_demo_account_s_asks_for_nothing(scenario, file, exit_):  
         a_blocked_sell(scenario)
     else:
         skip_a_mismatched_sell(scenario)
-        if exit_ == "undecided":
+        if exit_ in ("undecided", "two"):
             manual_exit(scenario.store, "OLDCO")
+        if exit_ == "two":
+            order = Order("OLDCO", "sell", "exit", 25, "equity", "GBP")
+            scenario.store.add_exit_proposal(order, LATER, source="manual", reason="Out.")
+        if exit_ == "failed":
+            next_run(scenario, status="failed", propose=False)
+        if exit_ == "running":
+            scenario.store.start_run(LATER)
     for demo in (False, True):
         kw = dict(read_only=True, trial_summary_file=file) if demo else {}
         with make_client(scenario.store, FixedClock(LATER), **kw) as c:
             login(c)
-            for path in ("/", "/attention"):
+            paths = ["/", "/attention"]
+            if demo:
+                ids = [r[0] for r in scenario.store.conn.execute("SELECT id FROM proposals")]
+                paths += [f"/proposals/{i}" for i in ids] + ["/demo-account/proposals?tab=expired"]
+            for path in paths:
                 text = c.get(path).text
                 found = ASKS.search(text)
                 assert bool(found) is not demo, (path, found)
-                assert "OLDCO" in text or (demo and path == "/"), path
+                assert "OLDCO" in text or (demo and path != "/attention"), path
 
 
 def test_a_trade_not_yet_checked_was_still_bought(demo_store, file):
