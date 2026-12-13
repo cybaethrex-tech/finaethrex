@@ -3,7 +3,13 @@
 How to put the dashboard on a small server so people can look at the real platform:
 the latest runs, proposals, risk verdicts and traces. It runs with `--read-only`, so
 nothing can be approved, rejected or exited, and it is paper trading only. Nothing on
-the server runs the analyst or talks to a broker.
+the server talks to a broker, and the website never runs the analyst.
+
+**Changed on 13 Dec 2026 (owner):** the paper trial may run on this server too, with its
+own API key. This replaces the earlier rule that no key goes on the server. The reason: it
+is paper money only, the trial should not depend on the owner's machine, and security
+hardening follows. It runs as its own user, in its own folder, apart from the website:
+docs/trial-server.md.
 
 ```
 browser ──https──▶ Caddy (:443, certificate, sets X-Real-IP) ──http──▶ dashboard (127.0.0.1:8000)
@@ -443,7 +449,9 @@ sudo -u finaethrex /opt/finaethrex/app/.venv/bin/python -c "import sqlite3; c = 
 
 With `--read-only`, every account can view and none can approve, reject or exit anything.
 
-No `ANTHROPIC_API_KEY`, and no `LIVE_TRADING_ENABLED`, on this server.
+No `ANTHROPIC_API_KEY` in the website's environment, and no `LIVE_TRADING_ENABLED` anywhere
+on this server. The trial's key is in a file the website's user cannot read
+(docs/trial-server.md).
 
 ## 6. Service
 
@@ -492,7 +500,7 @@ no other change. After editing the unit: `sudo systemctl daemon-reload && sudo s
 restart finaethrex`.
 
 **The paper trial on the demo: `--trial-summary`.** Add
-`--trial-summary /opt/finaethrex/data/trial-summary.json` to the `ExecStart` line to show
+`--trial-summary /var/lib/finaethrex-trial-summary/trial-summary.json` to the `ExecStart` line to show
 the Paper trial link and `/trial`, behind the login: percentages, counts, dates and share
 symbols, the trial's own cash and the analyst's cost. Deploy a release that knows the option first: an older one does not start
 with it, so **take it out of the unit before rolling back** to one. The page

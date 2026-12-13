@@ -1,0 +1,40 @@
+# The paper trial's daily step on the server (docs/trial-server.md). Simulated only: no
+# broker, no real order. It runs as its own user, in a folder the website's user cannot
+# read. The API key is read by the program from a file only that user can read (mode 600),
+# and only for a paid run; it is never in this file, the environment or a log.
+[Unit]
+Description=Finaethrex paper trial: a paid run while the budget allows, else a free update
+# After the backup, when both were missed and start together.
+After=network-online.target finaethrex-trial-backup.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=finaethrex-trial
+Group=finaethrex-trial
+WorkingDirectory=/opt/finaethrex-trial/app
+ExecStart=/opt/finaethrex-trial/app/.venv/bin/python -m finaethrex.trial daily --db /var/lib/finaethrex-trial/trial/finaethrex-trial-10000.db --data /var/lib/finaethrex-trial/trial/market_data --key-file /var/lib/finaethrex-trial/key/anthropic.key
+# The website's summary, after a failed step too: the account may have moved on.
+ExecStopPost=/opt/finaethrex-trial/app/.venv/bin/python -m finaethrex.trial summary --db /var/lib/finaethrex-trial/trial/finaethrex-trial-10000.db --data /var/lib/finaethrex-trial/trial/market_data --closed-db /var/lib/finaethrex-trial/trial/finaethrex-trial.db --out /var/lib/finaethrex-trial-summary/trial-summary.json --group-read
+# One run at most; never restarted on failure (a failed run is looked at, not retried).
+Restart=no
+TimeoutStartSec=2h
+UMask=0077
+# The website comes first: the trial is capped, runs at low priority, and is the one
+# stopped if the server runs out of memory.
+MemoryMax=600M
+MemorySwapMax=1G
+OOMScoreAdjust=800
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+InaccessiblePaths=-/opt/finaethrex -/etc/finaethrex
+ReadWritePaths=/var/lib/finaethrex-trial /var/lib/finaethrex-trial-summary

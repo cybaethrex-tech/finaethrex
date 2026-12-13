@@ -332,6 +332,12 @@ def daily(
     )
     if not allowed:
         return free_update(db, **free, why=why)
+    imported: list[bool] = []  # whether the run got as far as its price import
+
+    def import_once() -> None:
+        imported.append(True)
+        import_prices()
+
     try:
         done = run_trial(
             db,
@@ -341,7 +347,7 @@ def daily(
             analyst="live",
             client=client,
             account_factory=account_factory,
-            import_prices=import_prices,
+            import_prices=import_once,
             clock=clock,
             ledger_config=ledger_config,
         )
@@ -355,9 +361,12 @@ def daily(
             problem += f"{trial_config.cost_currency})"
         except Exception:  # noqa: BLE001 - the spend line is extra, never the reason to stop
             pass
-        # The run imported the prices (or failed to): no second import.
+        # No second import if the run made one (or failed in it). A run refused before
+        # it, as for a missing key file, still gets today's prices for its update.
+        if imported:
+            free["import_prices"] = lambda: None
         try:
-            update = free_update(db, **{**free, "import_prices": lambda: None}, why=problem)
+            update = free_update(db, **free, why=problem)
         except Exception as again:  # noqa: BLE001 - still say the paid run's failure
             day = default_as_of(clock().astimezone(configs.proposer.zone).date(), configs.calendar)
             return Daily(
