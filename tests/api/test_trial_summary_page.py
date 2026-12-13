@@ -483,11 +483,14 @@ def test_where_the_money_is_is_said_in_words(demo_store, file, path):
         shown = words(c.get(path).text)
         for row in s["open"]:
             assert row["symbol"] in shown
-        assert "£99.59 is invested in HLD (1 share, £99.59). The rest is cash: £750.00." in shown
+        assert (
+            "£99.59 is invested in HLD (1 share, £99.59), now +0.31% after costs "
+            "(placeholder spreads). The rest is cash: £750.00." in shown
+        )
         change(file, open=[], closed=[], waiting=[ORDER])
         shown = words(c.get(path).text)
         assert "Nothing has been bought yet: it is all in cash, £750.00." in shown
-        assert "Ordered, not yet filled: V.US (2 shares, at most $863.10)." in shown
+        assert "Ordered, not yet filled: V.US (2 shares, at most $863.10 before costs)." in shown
 
 
 def test_without_a_trial_recommendations_still_asks(demo_store):
@@ -575,7 +578,10 @@ def test_each_holding_order_and_sale_shows_its_shares_and_amount(demo_store, fil
             shown = words(c.get(path).text)
             assert "7£1,204.50" in shown and "Amount invested" in shown, path
             assert "V.US (US): buy 2 shares, at most $863.10 before costs" in shown, path
-        assert "£1,304.09 is invested in HLD (7 shares, £1,204.50)" in words(c.get("/").text)
+        assert (
+            "£1,304.09 is invested in HLD (7 shares, £1,204.50), now +0.31% after costs"
+            in words(c.get("/").text)
+        )
 
 
 def test_a_symbol_s_page_shows_its_shares_and_amount(demo_store, file):
@@ -586,7 +592,10 @@ def test_a_symbol_s_page_shows_its_shares_and_amount(demo_store, file):
         assert "(1 share, £99.59 invested)" in words(c.get(f"/symbols/{symbol}").text)
         change(file, open=[], waiting=[{**ORDER, "symbol": symbol}])
         shown = words(c.get(f"/symbols/{symbol}").text)
-        assert "order for 2 shares, at most $863.10, placed 1 Dec 2026 is waiting" in shown
+        assert (
+            "order for 2 shares, at most $863.10 before costs, placed 1 Dec 2026 is waiting"
+            in shown
+        )
 
 
 def test_every_page_works_with_a_summary_from_before_the_amounts(demo_store, file):
@@ -595,4 +604,7 @@ def test_every_page_works_with_a_summary_from_before_the_amounts(demo_store, fil
         for path, text in every_page(c, demo_store).items():
             assert "None" not in main_part(text) if path == "/portfolio" else True
         shown = words(c.get("/").text)
-    assert "Invested in HLD. The rest is cash: £750.00." in shown
+    said = (
+        "Invested in HLD, now +0.31% after costs (placeholder spreads). The rest is cash: £750.00."
+    )
+    assert said in shown

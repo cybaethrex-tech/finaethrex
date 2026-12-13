@@ -19,7 +19,7 @@
   {% elif in_trial and in_trial[0] == "open" %}{% set r = in_trial[1] %}
   <p>Held in the trial since {{ r.bought | day }}{% if r.shares is not none %} ({{ shares(r.shares) }}, {{ r.invested | money("GBP") }} invested){% endif %}: {{ pnl(r.after_costs, kind="pct") }} after estimated costs{{ " (placeholder spreads)" if trial_page.summary.placeholder_spreads else "" }}.{{ unchecked(r) }}</p>
   {% elif in_trial %}
-  <p>A simulated order{% if in_trial[1].shares is not none %} for {{ shares(in_trial[1].shares) }}, at most {{ in_trial[1].at_most[1] | money(in_trial[1].at_most[0]) }},{% endif %} placed {{ in_trial[1].placed | day }} is waiting to fill.</p>
+  <p>A simulated order{% if in_trial[1].shares is not none %} for {{ shares(in_trial[1].shares) }}, at most {{ in_trial[1].at_most[1] | money(in_trial[1].at_most[0]) }} before costs,{% endif %} placed {{ in_trial[1].placed | day }} is waiting to fill.</p>
   {% else %}{{ empty("Not held in the trial.") }}{% endif %}
   {% endcall %}
   {% else %}

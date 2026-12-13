@@ -3,7 +3,8 @@ percentages, counts, dates and share symbols. No share price, no position's valu
 no account value. The only money in it is the trial's own (owner, 13 Dec 2026): its
 starting cash, its settled cash, what the analyst cost and, from version 2, the number of
 shares of each order, what was paid for those bought and the most a waiting one could
-cost. The owner approved those amounts knowing the price paid can be worked out from them.
+cost at its limit, before costs. The owner approved those amounts knowing the price paid
+can be worked out from them.
 
 One check (:func:`parse`) is used on the file just made and again on every read by the
 server's page. It knows every key and the exact
