@@ -203,9 +203,12 @@ choices have made money against the index and against the screener's picks alone
 
   A run that misses its slot runs once when the machine next wakes. Several missed runs
   become one.
-- **Server.** After each run, a summary of percentages, counts, dates and symbols only
-  is checked and copied to the demo server, where managers see it behind the login.
-  The copy is refused if the file holds anything else, such as a price or an amount.
+- **Server.** After each step, a summary of percentages, counts, dates and symbols is
+  made for the demo server, where managers see it behind the login. Its only money is the
+  trial's own starting and settled cash and the analyst's cost (owner, 13 Dec 2026).
+  `python -m finaethrex.trial summary` makes it, and refuses to write anything else, such
+  as a share price (`trial/summary.py` fixes its exact form). The server checks it again
+  for each page. Free text, such as why a trial stopped, is never in it.
 
 ## 2. Pass criteria (confirmed 9 Dec 2026)
 
@@ -290,8 +293,11 @@ After-costs figures carry "placeholder spreads".
 - **Benchmarks:** the index tracker's and the screener-only baseline's results over the
   same dates.
 
-**On the server**, the same headings with **percentages, counts, dates and symbols
-only**: no price and no amount. The local page has the full figures.
+**On the server**, the same headings with **percentages, counts, dates and symbols**:
+no share price, no position's value and no account value. The only money is the trial's own
+starting cash, its settled cash and the analyst's cost (owner, 13 Dec 2026). The local page has the full figures. Not on either page
+yet: the benchmarks. The index trackers' figures cannot go on the server in any case,
+because their source's terms do not clearly allow a public website.
 
 ## 4. Safety rules (each has a test)
 

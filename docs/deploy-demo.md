@@ -491,6 +491,15 @@ licence allows display (`public_display = True`) shows its prices on the same pa
 no other change. After editing the unit: `sudo systemctl daemon-reload && sudo systemctl
 restart finaethrex`.
 
+**The paper trial on the demo: `--trial-summary`.** Add
+`--trial-summary /opt/finaethrex/data/trial-summary.json` to the `ExecStart` line to show
+the Paper trial link and `/trial`, behind the login: percentages, counts, dates and share
+symbols, the trial's own cash and the analyst's cost. Deploy a release that knows the option first: an older one does not start
+with it, so **take it out of the unit before rolling back** to one. The page
+reads the file each time, so a new summary needs no restart. Never copy a trial
+database or its prices here, and never use `--trial-db`: it shows amounts, and the
+dashboard refuses it on the demo.
+
 ```bash
 sudo systemctl daemon-reload && sudo systemctl enable --now finaethrex
 systemctl status finaethrex --no-pager

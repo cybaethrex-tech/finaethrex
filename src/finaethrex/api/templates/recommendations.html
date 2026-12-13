@@ -1,9 +1,11 @@
 {% extends "base.html" %}
 {% from "_card.html" import card %}
 {% from "_ui.html" import empty, equity_note, help %}
+{% from "_ui.html" import account_strip %}
 {% block heading %}Recommendations{% if rec.run %} <span class="muted">· run #{{ rec.run.id }}</span>{% endif %}{% endblock %}
 {% block subtitle %}<p class="subtitle">Each proposal with the analyst's verdict, its numbers and the risk gate's checks. {{ account_line }}</p>{% endblock %}
 {% block content %}
+{{ account_strip() }}
 <nav class="tabs" aria-label="Proposals by state">
   {% for key, label in tabs %}
   <a href="?tab={{ key }}{% if rec.run %}&amp;run={{ rec.run.id }}{% endif %}"{% if rec.tab == key %} aria-current="page"{% endif %}>{{ label }} <span class="tab-count num">{{ rec.counts[key] }}</span></a>

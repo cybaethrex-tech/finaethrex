@@ -52,12 +52,15 @@ NO_VERDICT = (
 
 @dataclass(frozen=True)
 class Result:
-    """A trade's result: in pounds and in R, after estimated costs and before."""
+    """A trade's result: in pounds, in R and in percent of what was paid (in pounds),
+    after estimated costs and before."""
 
     pounds_after: Decimal
     pounds_before: Decimal
     r_after: Decimal
     r_before: Decimal
+    pct_after: Decimal
+    pct_before: Decimal
 
 
 @dataclass(frozen=True)
@@ -143,14 +146,15 @@ def _result(t: Trade, sale_price: Decimal, sale_day: date, data: _Data, setup: S
         got = sale_price * (1 - t.costs.sell_pct / HUNDRED)
         paid = r.entry_price * (1 + t.costs.buy_pct / HUNDRED)
         received = _pounds(qty * got, t.entry, sale_day, data, setup.limits)
-        before = _pounds(qty * sale_price, t.entry, sale_day, data, setup.limits) - _pounds(
-            qty * r.entry_price, t.entry, r.entry_date, data, setup.limits
-        )
+        bought = _pounds(qty * r.entry_price, t.entry, r.entry_date, data, setup.limits)
+        before = _pounds(qty * sale_price, t.entry, sale_day, data, setup.limits) - bought
         return Result(
             pounds_after=received - t.paid,
             pounds_before=before,
             r_after=(got - paid) / risk,
             r_before=(sale_price - r.entry_price) / risk,
+            pct_after=(received - t.paid) * HUNDRED / t.paid,
+            pct_before=before * HUNDRED / bought,
         )
 
 

@@ -72,6 +72,7 @@ def build(
     trial_db: Path | None = None,
     trial_data: Path | None = None,
     closed_trial_dbs: tuple[Path, ...] = (),
+    trial_summary: Path | None = None,
 ) -> FastAPI:
     """Check the settings, open the store and build the app. Raises on a bad setting."""
     login_account = account_from_env(environ)
@@ -126,6 +127,11 @@ def build(
             "demo): the Trial page shows prices and amounts, and the server shows only the "
             "percentages-only summary"
         )
+    if trial_summary is not None and (trial_db is not None or closed_trial_dbs):
+        raise DashboardConfigError(
+            "--trial-summary (the server's percentages-only page) and --trial-db (the local "
+            "page) cannot be used together"
+        )
     mode = load_trading_mode(config_dir / "trading.toml", environ)
     limits = load_limits(config_dir / "risk_limits.toml")
     proposer = load_proposer_config(config_dir / "proposer.toml", limits)
@@ -157,6 +163,7 @@ def build(
         ),
         crypto=crypto_section(config_dir, data_dir, crypto=crypto, public=crypto_public),
         trial=_trial_section(config_dir, trial_db, trial_data, closed_trial_dbs),
+        trial_summary_file=trial_summary,
     )
 
 
@@ -283,6 +290,13 @@ def parser() -> argparse.ArgumentParser:
         help="an earlier, closed trial's database, listed separately on the Trial page "
         "(may be given more than once)",
     )
+    parser.add_argument(
+        "--trial-summary",
+        type=Path,
+        default=None,
+        help="show the Trial page from this percentages-only summary file (the demo server; "
+        "docs/deploy-demo.md section 6). Read and checked for each page",
+    )
     return parser
 
 
@@ -305,6 +319,7 @@ def main(argv: list[str] | None = None) -> int:
             trial_db=args.trial_db,
             trial_data=args.trial_data,
             closed_trial_dbs=tuple(args.closed_trial_db),
+            trial_summary=args.trial_summary,
         )
     except (DashboardConfigError, TradingModeError) as exc:
         print(f"dashboard not started: {exc}", file=sys.stderr)

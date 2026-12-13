@@ -4,6 +4,8 @@
     python -m finaethrex.trial status --db trial/finaethrex-trial.db [--data trial/market_data]
     python -m finaethrex.trial run --db trial/finaethrex-trial.db --data trial/market_data \\
         --analyst live --key-file ~/.config/finaethrex/anthropic.key
+    python -m finaethrex.trial summary --db trial/finaethrex-trial.db --data trial/market_data \\
+        --out trial/summary.json
 
 The API key is read only from ``--key-file`` (mode 600, owned by this user): never from
 the command line or the environment, and never printed.
@@ -32,16 +34,18 @@ from finaethrex.pipeline.weekly import PipelineRefused, StepFailed
 from finaethrex.proposer.config import ProposerConfigError
 from finaethrex.risk.config import RiskConfigError
 from finaethrex.screener.config import ScreenerConfigError
+from finaethrex.store import StoreError
 from finaethrex.trial.account import SimulatedAccount, trial_setup
-from finaethrex.trial.book import SimulationError
+from finaethrex.trial.book import Setup, SimulationError
 from finaethrex.trial.budget import trial_spend
-from finaethrex.trial.config import TrialConfigError, load_trial_config
+from finaethrex.trial.config import TrialConfig, TrialConfigError, load_trial_config
 from finaethrex.trial.daily import daily
 from finaethrex.trial.db import (
     TrialRefused,
     close_trial,
     create_trial_db,
     open_trial_db,
+    open_trial_db_read_only,
     read_closed,
     stop_path,
 )
@@ -49,6 +53,8 @@ from finaethrex.trial.keyfile import KeyFileError, read_key
 from finaethrex.trial.record import read_stop
 from finaethrex.trial.runner import AccountFactory, run_trial
 from finaethrex.trial.state import state_lines
+from finaethrex.trial.summary import make_summary, write_summary
+from finaethrex.trial.view import TrialView, trial_view
 
 OK, FAILED, REFUSED = 0, 1, 2
 ANTHROPIC_API = "https://api.anthropic.com"
@@ -120,6 +126,22 @@ def parser() -> argparse.ArgumentParser:
     d.add_argument("--data", type=Path, required=True, help="the trial's data directory")
     d.add_argument("--key-file", type=Path, required=True, help="read only for a paid run")
     d.add_argument("--config-dir", type=Path, default=Path("config"))
+    m = sub.add_parser(
+        "summary",
+        allow_abbrev=False,
+        help="write the percentages-only summary for the demo server, checked",
+    )
+    m.add_argument("--db", type=Path, required=True)
+    m.add_argument("--data", type=Path, required=True, help="the trial's data directory")
+    m.add_argument("--out", type=Path, required=True, help="the summary file to write")
+    m.add_argument(
+        "--closed-db",
+        type=Path,
+        action="append",
+        default=[],
+        help="an earlier, closed trial's database (may be given more than once)",
+    )
+    m.add_argument("--config-dir", type=Path, default=Path("config"))
     r = sub.add_parser(
         "run", allow_abbrev=False, help="one trial run: prices, research, simulated fills"
     )
@@ -172,6 +194,34 @@ def _client_factory(args: argparse.Namespace, configs: Configs):
         return AnthropicClient(model, client=sdk)
 
     return make
+
+
+def _view(db: Path, data: Path, setup: Setup, trial_config: TrialConfig) -> TrialView:
+    """The trial as the local page shows it, read in one read-only transaction."""
+    store, marker = open_trial_db_read_only(db)
+    try:
+        store.conn.execute("BEGIN")
+        return trial_view(store, marker, FileDataProvider(data), setup, trial_config, db)
+    finally:
+        store.conn.close()
+
+
+def _summary(
+    args: argparse.Namespace, configs: Configs, trial_config: TrialConfig, now: datetime
+) -> bytes:
+    if read_closed(args.db) is not None:
+        raise TrialRefused(f"{args.db} is a closed trial: give it with --closed-db")
+    setup = trial_setup(configs, trial_config, args.config_dir / "ledger.toml")
+    earlier = []
+    for db in args.closed_db:
+        record = read_closed(db)
+        if record is None:
+            raise TrialRefused(f"{db} is not marked closed")
+        own = replace(setup, starting_cash=record["starting_cash"])
+        earlier.append((_view(db, args.data, own, trial_config), record["closed_at"].date()))
+    view = _view(args.db, args.data, setup, trial_config)
+    made_on = now.astimezone(configs.proposer.zone).date()
+    return make_summary(view, made_on=made_on, earlier=tuple(earlier))
 
 
 def main(
@@ -251,6 +301,14 @@ def main(
                 print(line, file=out)
             return OK
         configs = Configs.load(args.config_dir)
+        if args.command == "summary":
+            try:
+                raw = _summary(args, configs, trial_config, clock())
+            except (StoreError, ValueError, KeyError, ArithmeticError) as exc:
+                raise TrialRefused(f"no summary was written: {exc}") from exc
+            write_summary(args.out, raw)
+            print(f"summary written to {args.out}: no share prices, no position values", file=out)
+            return OK
         if args.command == "daily":
             args.analyst = "live"
             step = daily(

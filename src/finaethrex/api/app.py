@@ -39,6 +39,7 @@ from finaethrex.api import (
     pages,
     queries,
     trial_page,
+    trial_summary,
     workspace,
 )
 from finaethrex.api import format as fmt
@@ -217,6 +218,7 @@ def _environment() -> Environment:
     env.filters.update(money=_money, pct=_pct, ts=_ts, opt=_opt)
     env.filters.update({k: v for k, v in fmt.FILTERS.items() if k not in ("money", "pct")})
     env.globals["GLOSSARY"] = GLOSSARY
+    env.globals["account_label"] = lambda: ""  # create_app sets the real one
     env.globals["exit_anchor"] = queries.exit_anchor
     env.globals["currency_noun"] = lambda code: workspace.CURRENCY_NOUNS.get(code, code)
     # tojson for stored JSON, which holds Decimals. Jinja's tojson still escapes < > & '.
@@ -253,6 +255,7 @@ def create_app(
     crypto: crypto_view.CryptoSection | None = None,
     ledger: LedgerSetup | None = None,
     trial: trial_page.TrialSection | None = None,
+    trial_summary_file: Path | None = None,
 ) -> FastAPI:
     """Build the app around an open store. The caller owns the connection.
 
@@ -276,7 +279,14 @@ def create_app(
     no nav link.
 
     ``trial``: the local Trial page of the paper trial, read only; None (the default):
-    no route, no nav link."""
+    no route, no nav link.
+
+    ``trial_summary_file``: the demo server's Trial page instead, from the summary
+    the trial writes. Home and Performance then start with a card from it, and on a demo
+    every figure of the store's own account is labelled as the demo account's.
+    Not together with ``trial``."""
+    if trial is not None and trial_summary_file is not None:
+        raise DashboardConfigError("give the Trial page its database or its summary, not both")
     if public_url is not None and token is None and login_account is None:
         raise DashboardConfigError(
             f"--public-url needs an account or {TOKEN_ENV} set: the portal must not be "
@@ -298,6 +308,21 @@ def create_app(
     # One request at a time touches the store. Re-entrant: render() reads the store for
     # the top bar, and is also called from inside a handler's ``with lock``.
     lock = threading.RLock()
+
+    def account_label() -> str:
+        """What the store's own account is called beside the paper trial: the demo's
+        figures must not be read as the trial's. Empty without both."""
+        if not read_only or trial_summary_file is None:
+            return ""
+        with lock:
+            return trial_summary.demo_account_label(deps.store)
+
+    env.globals["account_label"] = account_label
+
+    def trial_summary_now():
+        if trial_summary_file is None:
+            return None
+        return trial_summary.summary_page(trial_summary_file, deps.clock.now().date())
 
     def via_proxy(request: Request) -> bool:
         """Addressed to the public host: the browser's page is https."""
@@ -375,8 +400,9 @@ def create_app(
             account_login=deps.sessions.uses_account,
             demo=read_only,
             crypto_nav=crypto is not None,
-            trial_nav=trial is not None,
+            trial_nav=trial is not None or trial_summary_file is not None,
             token_env=TOKEN_ENV,
+            trial_notice=NOTICE,
             message=None if message is None else {"level": message[0], "text": message[1]},
             path=request.url.path,
             **context,
@@ -684,6 +710,7 @@ def create_app(
         return render(
             request,
             "home.html",
+            trial_page=trial_summary_now(),
             title="Home",
             home=view,
             holdings=spread,
@@ -882,6 +909,22 @@ def create_app(
                 notice=NOTICE,
                 no_verdict=NO_VERDICT,
                 to_judge=TRADES_TO_JUDGE,
+                trial_only=True,
+            )
+
+    if trial_summary_file is not None:
+
+        @app.get("/trial")
+        async def trial_summary_page(request: Request):
+            return render(
+                request,
+                "trial_summary.html",
+                title="Paper trial",
+                page=trial_summary_now(),
+                notice=NOTICE,
+                no_verdict=NO_VERDICT,
+                to_judge=TRADES_TO_JUDGE,
+                trial_only=True,
             )
 
     @app.get("/portfolio")
@@ -898,7 +941,13 @@ def create_app(
     async def performance(request: Request):
         with lock:
             view = pages.performance(deps.store, data_source())
-        return render(request, "performance.html", title="Performance", perf=view)
+        return render(
+            request,
+            "performance.html",
+            title="Performance",
+            perf=view,
+            trial_page=trial_summary_now(),
+        )
 
     @app.get("/activity")
     async def activity(request: Request, type: str = ""):

@@ -17,6 +17,8 @@
 {% endif %}
 {% set nav_on = session or no_token %}
 {% set run_flags = flags if flags else none %}
+{#- The Trial page: the store's own runs are not the trial's, so none of their facts show. -#}
+{% set store_runs = trial_only is not defined %}
 <div class="shell{{ '' if nav_on else ' shell-bare' }}">
   {% if nav_on %}
   <nav class="sidebar" aria-label="Main">
@@ -24,10 +26,10 @@
     <ul class="nav">
       {% for href, label, glyph, match in [
           ("/", "Home", "overview", path == "/"),
+          ("/trial", "Paper trial", "target", path == "/trial") if trial_nav else (none, none, none, none),
           ("/proposals", "Recommendations", "proposals", path.startswith("/proposals")),
           ("/research", "Research", "search", path == "/research" or path.startswith("/symbols/")),
           ("/crypto", "Crypto", "coin", path == "/crypto" or path.startswith("/crypto/")) if crypto_nav else (none, none, none, none),
-          ("/trial", "Paper trial", "target", path == "/trial") if trial_nav else (none, none, none, none),
           ("/portfolio", "Portfolio", "pie", path == "/portfolio"),
           ("/performance", "Performance", "trend", path == "/performance"),
           ("/activity", "Activity", "history", path == "/activity"),
@@ -56,8 +58,9 @@
       </div>
       <div class="topbar-facts">
         {% if demo %}<span class="fact demo-badge">Read-only demo</span>{% endif %}
-        {% if shell and shell.latest %}
-        <span class="fact">{{ help("as_of") }}<span>Data as of <strong class="num">{{ shell.as_of | day }}</strong></span></span>
+        {% if not store_runs %}
+        {% elif shell and shell.latest %}
+        <span class="fact">{{ help("as_of") }}<span>{{ "Demo data" if account_label() else "Data" }} as of <strong class="num">{{ shell.as_of | day }}</strong></span></span>
         <span class="fact"><span>Run <a href="/research?run={{ shell.latest.id }}">#{{ shell.latest.id }}</a></span> {{ run_badge(shell.latest) }}</span>
         {% for r in shell.newer %}
         <span class="fact"><span>Run <a href="/activity?type=run">#{{ r.id }}</a></span> {{ run_badge(r) }}</span>
@@ -68,7 +71,7 @@
         <button type="button" class="theme-toggle" id="theme-toggle" aria-pressed="false" hidden>Light theme</button>
       </div>
     </header>
-    {% if (run_flags and run_flags.stub) or (not run_flags and shell and shell.stub) %}
+    {% if store_runs and ((run_flags and run_flags.stub) or (not run_flags and shell and shell.stub)) %}
     {% set stub_run = run_flags.run.id if run_flags else shell.latest.id %}
     <div class="banner stub" role="alert" id="stub-banner">
       <strong class="mode">STUB ANALYST: not real AI output</strong>
@@ -97,7 +100,7 @@
       {% endif %}
       {% block content %}{% endblock %}
     </main>
-    <footer class="footer">Paper trading research tool. Past results do not predict future results. Not financial advice.{% if not mode.live %} Prices are delayed sample data for demonstration only.{% endif %}</footer>
+    <footer class="footer">Paper trading research tool. Past results do not predict future results. Not financial advice.{% if store_runs and not mode.live %} Prices are delayed sample data for demonstration only.{% endif %}</footer>
   </div>
 </div>
 </body>

@@ -70,6 +70,7 @@ def make_client(
     crypto=None,
     ledger=None,
     trial=None,
+    trial_summary_file=None,
 ) -> TestClient:
     app = create_app(
         store,
@@ -84,6 +85,7 @@ def make_client(
         crypto=crypto,
         ledger=ledger,
         trial=trial,
+        trial_summary_file=trial_summary_file,
     )
     return TestClient(app, base_url=BASE, headers={"Origin": BASE}, follow_redirects=False)
 
