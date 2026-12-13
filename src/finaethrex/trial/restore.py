@@ -6,7 +6,7 @@ belong to it (the marker, the last report's date, any stop file).
 
 The trial is always left stopped: paid runs made after the copy are not in it, so the
 budget would not count them. The stop file keeps every reason found, in the trial's
-folder, in the archive and, with no live database, in the set-aside folders.
+folder, in the archive and, with no live trial, in the set-aside folders.
 
 It can be cut short at any moment and run again:
 
@@ -18,7 +18,8 @@ It can be cut short at any moment and run again:
    last. Cut short in between, there is no database, so no run of any kind.
 
 A database that is missing from the start (a deleted file, a rebuilt server) is the same
-case with less to set aside.
+case with less to set aside. A closed trial is refused while its database is there; a lost
+one can be restored, and comes back closed.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from pathlib import Path
 from finaethrex.store.backup import source_id
 from finaethrex.store.codec import encode_ts
 from finaethrex.trial.db import (
+    CLOSED_SUFFIX,
     MARKER_SUFFIX,
     STOP_SUFFIX,
     TrialRefused,
@@ -65,7 +67,7 @@ class Restored:
 def restore_trial(db: Path, copy: Path, *, now: datetime) -> Restored:
     """Replace the trial database ``db`` with the backup ``copy`` and its state files.
     Refuses (TrialRefused, nothing changed) while a run is in progress, on a closed
-    trial, or with a backup that is not whole."""
+    trial that is still there, or with a backup that is not whole."""
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
     if Path(db).is_symlink():  # its stop file would be looked for beside the link
@@ -82,8 +84,7 @@ def restore_trial(db: Path, copy: Path, *, now: datetime) -> Restored:
         if not path.is_file():
             raise TrialRefused(f"no {path}: nothing changed")
     with trial_lock(db):
-        put_away = () if db.exists() else db.parent.glob(f"set-aside-*/{closed_path(db).name}")
-        if closed_path(db).exists() or any(put_away):
+        if _is_live(db) and closed_path(db).exists():
             raise TrialRefused("the trial is closed, and stays closed: nothing changed")
         for left in folder.glob(f".restoring-{source_id(db)}-*"):  # a killed restore's
             shutil.rmtree(left)
@@ -117,6 +118,12 @@ def restore_trial(db: Path, copy: Path, *, now: datetime) -> Restored:
 
 def _beside(db: Path, suffix: str) -> Path:
     return db.with_name(db.name + suffix)
+
+
+def _is_live(db: Path) -> bool:
+    """Whether there is a trial here to lose: a database, not empty, with its marker. A
+    damaged one counts."""
+    return db.is_file() and db.stat().st_size > 0 and _beside(db, MARKER_SUFFIX).exists()
 
 
 def _sync(path: Path) -> None:
@@ -172,9 +179,15 @@ def _prepare(new: Path, db: Path, copy: Path, now: datetime) -> tuple[str, ...]:
         raise TrialRefused(f"{copy} is damaged: {'; '.join(found[:3])}")
 
     stops = [_beside(db, STOP_SUFFIX), _beside(new / db.name, STOP_SUFFIX)]
-    if not db.exists():
-        # A stop file put away with a lost database, by hand or by an earlier restore.
+    if not _is_live(db):
+        # Files put away with a lost database, by hand or by an earlier restore: the trial
+        # keeps their stop reasons, and one that was closed comes back closed.
         stops += sorted(db.parent.glob(f"set-aside-*/{db.name}{STOP_SUFFIX}"))
+        closed = [p for p in (closed_path(db),) if p.exists()]
+        closed += sorted(db.parent.glob(f"set-aside-*/{db.name}{CLOSED_SUFFIX}"), reverse=True)
+        kept = _beside(new / db.name, CLOSED_SUFFIX)
+        if closed and not kept.exists():  # the archive's own, if it has one, is the same
+            _write(kept, closed[0].read_bytes())
     reasons = (*_reasons(stops), RESTORED)
     stop = {"stopped_at": encode_ts(now, "now"), "reasons": list(reasons)}
     path = _beside(new / db.name, STOP_SUFFIX)

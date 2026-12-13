@@ -195,7 +195,8 @@ trial() { sudo -u finaethrex-trial sh -c 'cd /opt/finaethrex-trial/app && exec .
 trial restore --db $T/trial/finaethrex-trial-10000.db --copy $T/backups/<name>.db
 ```
 
-It checks the copy first, and refuses while a run is in progress or on a closed trial. What
+It checks the copy first, and refuses while a run is in progress or on a closed
+trial that is still there (a lost one comes back closed). What
 was there is kept in `trial/set-aside-<time>-…`. If it is cut short, run it again.
 
 **The restored trial is left stopped: free updates only.** Paid runs made after the copy

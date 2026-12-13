@@ -321,22 +321,54 @@ def test_a_state_archive_damaged_anywhere_changes_nothing(served):
             harmless += 1
         else:
             refused(db, copy, "nothing changed")
-    assert harmless < 10 < len(whole)
+    assert harmless < 20 < len(whole)  # the header, and padding bits
     state.write_bytes(whole)
     restore_trial(db, copy, now=NOW)
     assert read_stop(db)["reasons"] == ["broke a rule", RESTORED]
 
 
-def test_a_closed_trial_put_away_with_its_files_stays_closed(served):
-    db, copy = served
+def put_away(db: Path) -> None:
     folder = db.parent / "set-aside-by-hand"
     folder.mkdir()
-    (db.parent / f"{DB}.trial-closed").write_text("{}")
     for f in db.parent.glob(f"{DB}*"):
         f.rename(folder / f.name)
-    with pytest.raises(TrialRefused, match="closed.*nothing changed"):
-        restore_trial(db, copy, now=NOW)
-    assert files(db) == {}
+
+
+@pytest.mark.parametrize("left", [None, b"", "copy"])
+def test_files_put_away_by_hand_keep_the_trial_stopped_and_closed(served, left):
+    """With no live trial beside them: no database, an empty one, or one with no marker."""
+    db, copy = served
+    write_stop(db, ["broke a rule"], NOW)
+    (db.parent / f"{DB}.trial-closed").write_text('{"reason": "done"}')
+    put_away(db)
+    if left is not None:
+        db.write_bytes(copy.read_bytes() if left == "copy" else left)
+    restore_trial(db, copy, now=NOW)
+    check_restored(db, copy, "broke a rule")
+    assert (db.parent / f"{DB}.trial-closed").read_text() == '{"reason": "done"}'
+
+
+def test_a_closed_trial_s_own_backup_restores_closed_even_when_cut_short(served, monkeypatch):
+    db, _ = served
+    (db.parent / f"{DB}.trial-closed").write_text("{}")
+    (db.parent / f"{DB}.trial-last-report").write_text("2026-12-04")
+    copy = back_up(db.parent, db.parent.parent / "backups2")
+    for f in list(db.parent.glob(f"{DB}*")):
+        f.unlink()
+    real = os.replace
+
+    def fails(src, dest):
+        if Path(dest).name == DB:
+            raise OSError("no space")
+        real(src, dest)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "replace", fails)
+        with pytest.raises(TrialRefused, match="Run it again"):
+            restore_trial(db, copy, now=NOW)
+    restore_trial(db, copy, now=NOW)
+    check_restored(db, copy)
+    assert (db.parent / f"{DB}.trial-closed").exists()
 
 
 def test_a_link_to_the_database_is_refused(served):
