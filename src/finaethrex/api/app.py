@@ -218,7 +218,10 @@ def _environment() -> Environment:
     env.filters.update(money=_money, pct=_pct, ts=_ts, opt=_opt)
     env.filters.update({k: v for k, v in fmt.FILTERS.items() if k not in ("money", "pct")})
     env.globals["GLOSSARY"] = GLOSSARY
-    env.globals["account_label"] = lambda: ""  # create_app sets the real one
+    # True on a demo that shows the paper trial: the store's own account is then on its own
+    # page only (create_app sets it).
+    env.globals["trial_first"] = False
+    env.filters["stored_text"] = lambda text: text
     env.globals["exit_anchor"] = queries.exit_anchor
     env.globals["currency_noun"] = lambda code: workspace.CURRENCY_NOUNS.get(code, code)
     # tojson for stored JSON, which holds Decimals. Jinja's tojson still escapes < > & '.
@@ -309,15 +312,12 @@ def create_app(
     # the top bar, and is also called from inside a handler's ``with lock``.
     lock = threading.RLock()
 
-    def account_label() -> str:
-        """What the store's own account is called beside the paper trial: the demo's
-        figures must not be read as the trial's. Empty without both."""
-        if not read_only or trial_summary_file is None:
-            return ""
-        with lock:
-            return trial_summary.demo_account_label(deps.store)
-
-    env.globals["account_label"] = account_label
+    # The demo server with the paper trial: every view shows the trial, and the store's own
+    # account has a page to itself (/demo-account). Owner, 13 Dec 2026.
+    trial_first = read_only and trial_summary_file is not None
+    if trial_first:
+        env.globals["trial_first"] = True
+        env.filters["stored_text"] = trial_summary.without_account_figures
 
     def trial_summary_now():
         if trial_summary_file is None:
@@ -390,6 +390,10 @@ def create_app(
                     shell = workspace.shell(deps.store)
             except Exception as exc:  # the top bar must never stop a page, least an error page
                 logger.error("dashboard shell failed: %s", type(exc).__name__)
+        # The trial in the top bar of every page, for the same visitors only.
+        context.setdefault("trial_page", None)
+        if trial_first and shell is not None:
+            context["trial_page"] = context["trial_page"] or trial_summary_now()
         html = env.get_template(name).render(
             shell=shell,
             mode=deps.mode,
@@ -710,7 +714,6 @@ def create_app(
         return render(
             request,
             "home.html",
-            trial_page=trial_summary_now(),
             title="Home",
             home=view,
             holdings=spread,
@@ -862,7 +865,10 @@ def create_app(
             outcomes = None if sv is None else if_placed(v.proposal for v, _ in sv.proposals)
         if sv is None:
             return page_error(request, 404, f"Nothing is recorded for {symbol}.")
-        return render(request, "symbol.html", title=symbol, sv=sv, outcomes=outcomes)
+        in_trial = trial_summary.held_in_trial(trial_summary_now(), symbol) if trial_first else None
+        return render(
+            request, "symbol.html", title=symbol, sv=sv, outcomes=outcomes, in_trial=in_trial
+        )
 
     # The Crypto section exists only when the dashboard is started with it (local use:
     # Coinbase's terms forbid showing its data to anyone else). Off, there is no route.
@@ -920,14 +926,20 @@ def create_app(
                 request,
                 "trial_summary.html",
                 title="Paper trial",
-                page=trial_summary_now(),
+                trial_page=trial_summary_now(),
                 notice=NOTICE,
                 no_verdict=NO_VERDICT,
                 to_judge=TRADES_TO_JUDGE,
                 trial_only=True,
             )
 
-    @app.get("/portfolio")
+    if trial_first:
+
+        @app.get("/portfolio")
+        async def trial_portfolio(request: Request):
+            return render(request, "portfolio_trial.html", title="Portfolio")
+
+    @app.get("/demo-account" if trial_first else "/portfolio")
     async def portfolio(request: Request, sort: str = "symbol", dir: str = "asc"):
         now = deps.clock.now()
         with lock:
@@ -935,6 +947,26 @@ def create_app(
                 deps.account, deps.limits, listings, now, deps.store.latest_snapshot()
             )
             view = pages.portfolio(deps.store, data_source(), sort, dir, now.date(), spread)
+            if trial_first:
+                source = data_source()
+                return render(
+                    request,
+                    "demo_account.html",
+                    title="Demo account (not the trial)",
+                    line=trial_summary.demo_account_line(deps.store),
+                    home=workspace.home(
+                        deps.store,
+                        limits=deps.limits,
+                        account=deps.account,
+                        provider=source,
+                        now=now,
+                        today=now.date(),
+                        spread=spread,
+                    ),
+                    perf=pages.performance(deps.store, source),
+                    portfolio=view,
+                    holdings=spread,
+                )
         return render(request, "portfolio.html", title="Portfolio", portfolio=view, holdings=spread)
 
     @app.get("/performance")
@@ -946,7 +978,6 @@ def create_app(
             "performance.html",
             title="Performance",
             perf=view,
-            trial_page=trial_summary_now(),
         )
 
     @app.get("/activity")

@@ -34,6 +34,7 @@
           ("/performance", "Performance", "trend", path == "/performance"),
           ("/activity", "Activity", "history", path == "/activity"),
           ("/attention", "Needs attention", "attention", path == "/attention"),
+          ("/demo-account", "Demo account (not the trial)", "coin", path == "/demo-account") if trial_first else (none, none, none, none),
       ] if href %}
       <li><a href="{{ href }}"{{ ' aria-current=page' if match else '' }}>{{ icon(glyph) }}<span>{{ label }}</span></a></li>
       {% endfor %}
@@ -58,9 +59,14 @@
       </div>
       <div class="topbar-facts">
         {% if demo %}<span class="fact demo-badge">Read-only demo</span>{% endif %}
+        {% if trial_first and trial_page %}
+        <a class="fact trial-fact" id="trial-fact" href="/trial"><span>Simulated paper trial:</span>
+          {% if trial_page.problem %}<span>figures not available</span>{% else %}<span>cash <strong class="num">{{ trial_page.summary.cash | money("GBP") }}</strong>,</span> <span>started with <strong class="num">{{ trial_page.summary.starting_cash | money("GBP") }}</strong>,</span> <strong class="num">{{ trial_page.summary.account_change | signed_pct }}</strong>{% endif %}
+        </a>
+        {% endif %}
         {% if not store_runs %}
         {% elif shell and shell.latest %}
-        <span class="fact">{{ help("as_of") }}<span>{{ "Demo data" if account_label() else "Data" }} as of <strong class="num">{{ shell.as_of | day }}</strong></span></span>
+        <span class="fact">{{ help("as_of") }}<span>{{ "Research data" if trial_first else "Data" }} as of <strong class="num">{{ shell.as_of | day }}</strong></span></span>
         <span class="fact"><span>Run <a href="/research?run={{ shell.latest.id }}">#{{ shell.latest.id }}</a></span> {{ run_badge(shell.latest) }}</span>
         {% for r in shell.newer %}
         <span class="fact"><span>Run <a href="/activity?type=run">#{{ r.id }}</a></span> {{ run_badge(r) }}</span>

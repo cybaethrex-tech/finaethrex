@@ -42,13 +42,10 @@
 {%- endif -%}
 {%- endmacro %}
 
-{#- ``account``: the card shows the store's own account, so on a demo beside the paper
-    trial it says whose figures they are. -#}
-{% macro card(title, help_term=None, span=12, id=None, aside=None, account=False) -%}
+{% macro card(title, help_term=None, span=12, id=None, aside=None) -%}
 <section class="card span-{{ span }}"{% if id %} id="{{ id }}"{% endif %} aria-labelledby="{{ id or title | lower | replace(' ', '-') }}-title">
   <header class="card-head">
     <h2 id="{{ id or title | lower | replace(' ', '-') }}-title">{{ title }}{% if help_term %}{{ help(help_term) }}{% endif %}</h2>
-    {% if account and account_label() %}<span class="badge badge-info">Demo account</span>{% endif %}
     {% if aside %}<span class="card-aside">{{ aside }}</span>{% endif %}
   </header>
   {{ caller() }}
@@ -119,9 +116,10 @@
 </th>
 {%- endmacro %}
 
-{#- Above the store's own account figures on a demo that also shows the paper trial. -#}
-{% macro account_strip() -%}
-{% set label = account_label() %}{% if label %}<p class="account-strip span-12"><strong>{{ label }}</strong></p>{% endif %}
+{#- On a demo that shows the paper trial, above proposals: they are not the trial's, and
+    their quantities were sized for another account. -#}
+{% macro not_the_trial() -%}
+{% if trial_first %}<p class="account-strip span-12">From an earlier research run, <strong>not the paper trial</strong>. Quantities were sized for the <a href="/demo-account">demo account</a>, not for the trial.</p>{% endif %}
 {%- endmacro %}
 
 {#- Every holding left out of the equity used for risk, on every page that shows it. -#}

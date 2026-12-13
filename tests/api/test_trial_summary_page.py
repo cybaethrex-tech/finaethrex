@@ -4,17 +4,24 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from datetime import timedelta
+from html import unescape
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import pytest
 
 from finaethrex.api import FixedClock
+from finaethrex.api.data_source import DashboardDataSource
 from finaethrex.api.main import build
 from finaethrex.api.security import DashboardConfigError
+from finaethrex.api.trial_summary import HIDDEN, demo_account_line, without_account_figures
 from finaethrex.trial.summary import make_summary
 from finaethrex.trial.view import NOTICE
 from tests.api.helpers import login, make_client
+from tests.pipeline.helpers import SAMPLE
 from tests.trial.test_trial_summary import a_view
 from tests.trial.test_trial_t2 import NOW
 from tests.trial.test_trial_t3 import WED
@@ -108,9 +115,14 @@ def test_the_demo_may_show_it_but_not_together_with_the_local_page(tmp_path, fil
         _build(tmp_path, trial_summary=file, trial_db=tmp_path / "t.db")
 
 
-# the demo account, labelled beside the trial ------------------------------------------------
+# the demo account, on a page of its own (owner, 13 Dec 2026) ----------------------------------
 
-LABEL = "Demo account (not the trial; no trades placed)"
+DEMO = "/demo-account"
+# The £100,000 account's equity or cash, as a page or a stored sentence writes it, and
+# what is worked out from it: its 3% daily loss budget and 30% foreign limit.
+FIGURES = re.compile(
+    r"100,000|(?:equity|cash|cash left|snapshot)\W{1,3}100000\b|£3,000\.00|£30,000"
+)
 
 
 @pytest.fixture
@@ -124,58 +136,180 @@ def demo_store():
     store.conn.close()
 
 
-ACCOUNT_PAGES = ("/", "/portfolio", "/performance", "/proposals", "/proposals/1")
+def demo_client(store, path, **kw):
+    """As the server runs it: read-only, with the price files and the crypto flag's page."""
+    client = make_client(
+        store,
+        FixedClock(NOW),
+        read_only=True,
+        trial_summary_file=path,
+        data=DashboardDataSource(SAMPLE),
+        **kw,
+    )
+    assert login(client).status_code == 303
+    return client
 
 
-def test_every_page_with_the_demo_account_s_figures_says_whose_they_are(demo_store, file):
-    with client_for(demo_store, file) as c:
-        for path in ACCOUNT_PAGES:
-            res = c.get(path)
-            assert res.status_code == 200 and LABEL in res.text, path
-            assert "£100,000" not in res.text.split(LABEL)[0], path  # never before its label
+def every_page(client, store) -> dict[str, str]:
+    """Each page a signed-in user can open: every GET route, with each proposal and symbol
+    for its parameter, and every link found on the way. Sort orders are the same page."""
+    ids = [r[0] for r in store.conn.execute("SELECT id FROM proposals")]
+    symbols = [r[0] for r in store.conn.execute("SELECT DISTINCT symbol FROM candidates")]
+    values = {"{pid}": [*ids, 999], "{symbol}": [*symbols, "NONE"]}
+    todo = ["/no-such-page"]
+    for route in client.app.routes:
+        if "GET" not in (getattr(route, "methods", None) or ()):
+            continue
+        for name, options in values.items():
+            if name in route.path:
+                todo += [route.path.replace(name, str(v)) for v in options]
+                break
+        else:
+            assert "{" not in route.path, f"give the walk a value for {route.path}"
+            todo.append(route.path)
+    seen: dict[str, str] = {}
+    while todo:
+        parts = urlsplit(todo.pop())
+        query = [(k, v) for k, v in parse_qsl(parts.query) if k not in ("sort", "dir")]
+        url = parts.path + ("?" + urlencode(sorted(query)) if query else "")
+        if url in seen:
+            continue
+        res = client.get(url)
+        assert res.status_code in (200, 204, 303, 404), (url, res.status_code)
+        seen[url] = res.text
+        links = [res.headers["location"]] if res.status_code == 303 else []
+        links += re.findall(r'href="([^"#]+)', res.text)
+        for link in map(unescape, links):
+            link = parts.path + link if link.startswith("?") else link
+            if link.startswith("/") and not link.startswith("/static/"):
+                todo.append(link)
+    return seen
 
 
-def test_home_and_performance_start_with_the_trial(demo_store, file):
-    with client_for(demo_store, file) as c:
-        for path in ("/", "/performance"):
+def test_the_demo_account_s_money_is_on_its_own_page_and_nowhere_else(demo_store, file):
+    with demo_client(demo_store, file) as c:
+        pages = every_page(c, demo_store)
+    assert {"/", "/trial", "/proposals", "/research", "/portfolio", "/performance"} < set(pages)
+    assert {"/activity", "/attention", "/data-quality", DEMO} < set(pages)
+    assert any(p.startswith("/symbols/") for p in pages)
+    assert any(p.endswith("/trace") for p in pages)
+    assert "100,000" in pages[DEMO]  # so the walk below can fail
+    wrong = {
+        p: m.group(0) for p, text in pages.items() if p != DEMO and (m := FIGURES.search(text))
+    }
+    assert wrong == {}
+
+
+def test_every_page_s_top_bar_shows_the_trial(demo_store, file):
+    with demo_client(demo_store, file) as c:
+        for path, text in every_page(c, demo_store).items():
+            if path == "/login" or "<header" not in text:  # or a redirect, or the icon
+                continue
+            bar = re.search(r'<a class="fact trial-fact".*?</a>', text, flags=re.S)
+            assert bar, path
+            words = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", bar.group(0))).strip()
+            assert words == "Simulated paper trial: cash £750.00, started with £1,000.00, +1.25%", (
+                path
+            )
+
+
+def test_no_page_before_the_login_shows_the_trial(demo_store, file):
+    client = make_client(demo_store, FixedClock(NOW), read_only=True, trial_summary_file=file)
+    with client as c:
+        for path in ("/login", "/", DEMO, "/no-such-page"):
+            text = c.get(path).text
+            assert "trial-fact" not in text and "£" not in text, path
+
+
+def test_main_views_show_the_trial_in_the_account_s_place(demo_store, file):
+    with demo_client(demo_store, file) as c:
+        for path in ("/", "/portfolio", "/performance"):
             text = main_part(c.get(path).text)
-            assert text.index("Simulated paper trial") < text.index(LABEL), path
-            assert NOTICE in text and "+1.25%" in text and 'href="/trial"' in text
             headings = re.findall(r"<h2[^>]*>(.*?)</h2>", text)
             assert headings[0] == "Simulated paper trial", path
+            assert NOTICE in text and "+1.25%" in text and "£750.00" in text, path
+            for gone in ("Equity", "Risk in use", "Holdings by country"):
+                assert not any(gone in h for h in headings), (path, gone)
+        assert "WIN" in main_part(c.get("/portfolio").text)
 
 
-def test_the_trial_card_says_when_there_is_no_summary(demo_store, tmp_path):
-    with client_for(demo_store, tmp_path / "none.json") as c:
-        assert "No summary has been written yet." in c.get("/").text
+def test_the_demo_account_s_page_is_linked_and_says_nothing_was_traded(demo_store, file):
+    with demo_client(demo_store, file) as c:
+        text = c.get(DEMO).text
+        assert "<h1>Demo account (not the trial)</h1>" in text
+        assert "No trades were ever placed from this account." in text
+        assert f'<a href="{DEMO}"' in c.get("/").text
+        for heading in ("Risk in use", "Positions", "Allocation", "Equity"):
+            assert f">{heading}</h2>" in text, heading
+        assert c.get(f"{DEMO}?sort=value&dir=desc").status_code == 200
 
 
-def test_without_a_trial_nothing_is_relabelled(demo_store):
-    client = make_client(demo_store, FixedClock(NOW), read_only=True)
-    assert login(client).status_code == 303
-    with client as c:
-        for path in ACCOUNT_PAGES:
-            assert "Demo account" not in c.get(path).text, path
-
-
-def test_no_trades_placed_is_checked_not_assumed():
-    import sqlite3
-    from types import SimpleNamespace
-
-    from finaethrex.api.trial_summary import demo_account_label
-
+def test_never_traded_is_checked_not_assumed():
     conn = sqlite3.connect(":memory:")
     conn.executescript("CREATE TABLE orders (id); CREATE TABLE fills (id);")
     store = SimpleNamespace(conn=conn)
-    assert demo_account_label(store) == LABEL
+    assert demo_account_line(store) == "No trades were ever placed from this account."
     conn.execute("INSERT INTO orders VALUES (1)")
-    assert demo_account_label(store) == "Demo account (not the trial)"
+    assert "No trades" not in demo_account_line(store)
 
 
-def test_the_trial_page_shows_none_of_the_demo_store_s_run_facts(demo_store, file):
-    """The demo store's run date, number and stub-analyst banner are not the trial's."""
+def test_a_missing_summary_never_brings_the_demo_account_back(demo_store, tmp_path):
+    with demo_client(demo_store, tmp_path / "none.json") as c:
+        for path, text in every_page(c, demo_store).items():
+            assert path == DEMO or not FIGURES.search(text), path
+        assert "No summary has been written yet." in c.get("/").text
+        assert "figures not available" in c.get("/attention").text
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        (
+            "the order came to zero shares. size_position gave 0 shares at limit 677.93, "
+            "stop 649.93, equity 100000, cash left 70292.7332",
+            "the order came to zero shares. size_position gave 0 shares at limit 677.93, "
+            "stop 649.93",
+        ),
+        ("0 held, cash £100,000.00", "0 held"),
+        ("cost 120000 exceeds cash 100000", HIDDEN),
+        ("cash after 15000 below buffer 20000", HIDDEN),
+        ("position value 12000 exceeds 10000.00", HIDDEN),
+        ("reward:risk 1.2000 below 1.5", "reward:risk 1.2000 below 1.5"),
+        ("4 proposed (LSE 1, US 3), 19 skipped", "4 proposed (LSE 1, US 3), 19 skipped"),
+        (None, None),
+    ],
+)
+def test_stored_sentences_lose_the_account_s_figures(stored, shown):
+    assert without_account_figures(stored) == shown
+
+
+def test_a_symbol_s_page_shows_the_trial_s_position(demo_store, file):
+    symbol = demo_store.conn.execute("SELECT symbol FROM candidates LIMIT 1").fetchone()[0]
+    with demo_client(demo_store, file) as c:
+        assert "Not held in the trial." in c.get(f"/symbols/{symbol}").text
+        s = json.loads(file.read_bytes())
+        s["open"][0]["symbol"] = symbol
+        file.write_text(json.dumps(s))
+        text = main_part(c.get(f"/symbols/{symbol}").text)
+        assert "Held in the trial since" in text
+
+
+def test_without_a_trial_the_dashboard_is_as_it_was(demo_store):
+    client = make_client(
+        demo_store, FixedClock(NOW), read_only=True, data=DashboardDataSource(SAMPLE)
+    )
+    assert login(client).status_code == 303
+    with client as c:
+        assert c.get(DEMO).status_code == 404
+        for path in ("/", "/portfolio", "/performance", "/proposals", "/proposals/1"):
+            text = c.get(path).text
+            assert "£100,000.00" in text, path
+            assert "demo account" not in text.lower() and "paper trial" not in text.lower(), path
+
+
+def test_the_trial_page_shows_none_of_the_store_s_run_facts(demo_store, file):
+    """The store's run date, number and stub-analyst banner are not the trial's."""
     with client_for(demo_store, file) as c:
         trial, home = c.get("/trial").text, c.get("/").text
-    for text in ("STUB ANALYST", "Data as of", 'href="/research?run=', "sample data"):
+    for text in ("STUB ANALYST", "Research data as of", 'href="/research?run=', "sample data"):
         assert text in home and text not in trial, text
-    assert "Demo data as of" in home  # elsewhere the top bar says whose date it is

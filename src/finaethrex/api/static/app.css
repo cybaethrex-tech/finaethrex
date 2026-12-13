@@ -285,6 +285,7 @@ pre {
 .card-aside { color: var(--text-muted); font-size: var(--fs-1); }
 .card-head > .badge { margin-right: auto; }
 .account-strip { margin: 0; padding: var(--s2) var(--s4); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: var(--radius); background: var(--surface); }
+.trial-fact { flex-wrap: wrap; padding: 2px var(--s2); border: 1px solid var(--accent); border-radius: var(--radius); text-decoration: none; }
 :not(.grid) > .account-strip { margin-bottom: var(--s4); }
 .trial-first { margin-bottom: var(--s4); }
 

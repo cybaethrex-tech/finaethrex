@@ -502,7 +502,9 @@ restart finaethrex`.
 **The paper trial on the demo: `--trial-summary`.** Add
 `--trial-summary /var/lib/finaethrex-trial-summary/trial-summary.json` to the `ExecStart` line to show
 the Paper trial link and `/trial`, behind the login: percentages, counts, dates and share
-symbols, the trial's own cash and the analyst's cost. Deploy a release that knows the option first: an older one does not start
+symbols, the trial's own cash and the analyst's cost. With it, every page's top bar, Home,
+Portfolio and Performance show the trial (owner, 13 Dec 2026). The store's own account is
+on one page, `/demo-account`, and its money on no other: a test walks every page. Deploy a release that knows the option first: an older one does not start
 with it, so **take it out of the unit before rolling back** to one. The page
 reads the file each time, so a new summary needs no restart. Never copy a trial
 database or its prices here, and never use `--trial-db`: it shows amounts, and the
