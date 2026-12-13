@@ -170,3 +170,12 @@ def test_no_trades_placed_is_checked_not_assumed():
     assert demo_account_label(store) == LABEL
     conn.execute("INSERT INTO orders VALUES (1)")
     assert demo_account_label(store) == "Demo account (not the trial)"
+
+
+def test_the_trial_page_shows_none_of_the_demo_store_s_run_facts(demo_store, file):
+    """The demo store's run date, number and stub-analyst banner are not the trial's."""
+    with client_for(demo_store, file) as c:
+        trial, home = c.get("/trial").text, c.get("/").text
+    for text in ("STUB ANALYST", "Data as of", 'href="/research?run=', "sample data"):
+        assert text in home and text not in trial, text
+    assert "Demo data as of" in home  # elsewhere the top bar says whose date it is

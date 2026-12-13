@@ -909,6 +909,7 @@ def create_app(
                 notice=NOTICE,
                 no_verdict=NO_VERDICT,
                 to_judge=TRADES_TO_JUDGE,
+                trial_only=True,
             )
 
     if trial_summary_file is not None:
@@ -923,6 +924,7 @@ def create_app(
                 notice=NOTICE,
                 no_verdict=NO_VERDICT,
                 to_judge=TRADES_TO_JUDGE,
+                trial_only=True,
             )
 
     @app.get("/portfolio")
