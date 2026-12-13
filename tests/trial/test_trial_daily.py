@@ -14,9 +14,9 @@ from finaethrex.trial.__main__ import main
 from finaethrex.trial.account import SimulatedAccount
 from finaethrex.trial.book import Status, simulate_book
 from finaethrex.trial.daily import FREE, PAID, daily, plain_report
-from finaethrex.trial.db import TrialRefused, close_trial
+from finaethrex.trial.db import TrialRefused, close_trial, stop_path
 from finaethrex.trial.keyfile import KeyFileError
-from finaethrex.trial.record import write_stop
+from finaethrex.trial.record import RESTORED, read_stop, write_stop
 from tests.pipeline.helpers import AS_OF, CONFIGS, SAMPLE, Ticker, stub_client
 from tests.trial.test_trial_t2 import CFG, LEDGER, NOW, counts, trial_run
 from tests.trial.test_trial_t3 import MON, SETUP, THU, TUE, WED, Data, bar, entry, upto
@@ -394,3 +394,23 @@ def test_a_paid_run_that_failed_in_its_import_is_not_imported_twice(trial):
 
     done = step(trial, CFG, client=lambda: object(), imported=broken)
     assert "no network" in done.problem and imports == [1]
+
+
+def test_a_stop_found_while_a_restore_holds_the_trial_is_recorded_and_said_once(trial, monkeypatch):
+    write_stop(trial, [RESTORED], NOW)
+    assert step(trial, CFG).stopped == ()  # nothing found: the restore's reason stays alone
+    assert read_stop(trial)["reasons"] == [RESTORED]
+    monkeypatch.setattr(daily_module, "early_stop_reasons", lambda *a: ["fell 16%"])
+    assert step(trial, CFG).stopped == ("fell 16%",)
+    assert read_stop(trial)["reasons"] == ["fell 16%", RESTORED]
+    assert stop_path(trial).stat().st_mode & 0o777 == 0o600
+    monkeypatch.setattr(daily_module, "early_stop_reasons", lambda *a: ["fell 17%"])
+    assert step(trial, CFG).stopped == ()
+    assert read_stop(trial)["reasons"] == ["fell 16%", RESTORED]
+
+
+def test_a_stop_file_that_cannot_be_read_is_left_as_it_is(trial, monkeypatch):
+    stop_path(trial).write_text("{")
+    monkeypatch.setattr(daily_module, "early_stop_reasons", lambda *a: ["fell 16%"])
+    assert step(trial, SPENT).stopped == ()
+    assert stop_path(trial).read_text() == "{"
