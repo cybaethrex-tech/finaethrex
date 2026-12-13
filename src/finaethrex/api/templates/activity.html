@@ -1,8 +1,9 @@
 {% extends "base.html" %}
-{% from "_ui.html" import badge, empty %}
+{% from "_ui.html" import badge, empty, not_the_trial %}
 {% from "_flags.html" import listed_short %}
 {% block subtitle %}<p class="subtitle">Runs, decisions, orders and fills, newest first. Each links to its full record.</p>{% endblock %}
 {% block content %}
+{{ not_the_trial(sized=False) }}
 <nav class="tabs" aria-label="Activity by type">
   {% for key, label in [("", "All"), ("run", "Runs"), ("decision", "Decisions"), ("order", "Orders"), ("fill", "Fills")] %}
   <a href="/activity{% if key %}?type={{ key }}{% endif %}"{% if kind == key %} aria-current="page"{% endif %}>{{ label }}</a>
@@ -14,7 +15,7 @@
   <li class="tl-item">
     <span class="tl-when num">{{ e.when | stamp }}</span>
     <span class="tl-kind">{{ badge(e.status or "neutral", e.kind) }}</span>
-    <span class="tl-body"><strong>{{ e.title }}</strong>{% if e.symbol %} {{ listed_short(e.symbol) }}{% endif %}{% if e.detail %} <span class="muted">{{ e.detail }}</span>{% endif %}</span>
+    <span class="tl-body"><strong>{{ e.title }}</strong>{% if e.symbol %} {{ listed_short(e.symbol) }}{% endif %}{% if e.detail %} <span class="muted">{{ e.detail | stored_text }}</span>{% endif %}</span>
     <a class="tl-link" href="{{ e.href }}">{{ e.link }}</a>
   </li>
   {% endfor %}

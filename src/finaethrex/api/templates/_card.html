@@ -17,7 +17,7 @@
     {% if f.limits_changed %}
     <dd>Not shown: the risk limits have changed since this verdict, so the gate's figure is not worked out again here with other margins.</dd>
     {% else %}
-    <dd>{% if f.loss_gate is not none %}Loss at the stop <strong class="num">{{ f.loss_gate | money(base) }}</strong>{% if f.loss_gate_pct is not none %} ({{ f.loss_gate_pct | pct }} of {{ v.equity | money(base) }} {{ "demo account " if account_label() }}equity){% endif %}, {% endif %}cost at most <strong class="num">{{ f.cost_gate | money(base) }}</strong>, as the gate counts it at {{ at }}, with the {{ "{:f}".format(f.margin_pct.normalize()) }}% rate margin and the {{ "{:f}".format(f.cost_pct.normalize()) }}% conversion cost.</dd>
+    <dd>{% if f.loss_gate is not none %}Loss at the stop <strong class="num">{{ f.loss_gate | money(base) }}</strong>{% if f.loss_gate_pct is not none %} ({{ f.loss_gate_pct | pct }} of {% if trial_first %}the account it was sized for{% else %}{{ v.equity | money(base) }} equity{% endif %}){% endif %}, {% endif %}cost at most <strong class="num">{{ f.cost_gate | money(base) }}</strong>, as the gate counts it at {{ at }}, with the {{ "{:f}".format(f.margin_pct.normalize()) }}% rate margin and the {{ "{:f}".format(f.cost_pct.normalize()) }}% conversion cost.</dd>
     {% endif %}
   </div>
   <div class="fx-plain">
@@ -112,11 +112,11 @@
       <div><dt>Quantity</dt><dd>{{ o.qty }}</dd></div>
       <div><dt>Cost</dt><dd>{{ v.cost | money(o.currency) }}</dd></div>
       {% if p.atr is not none %}<div><dt>{{ term("atr", "ATR") }}</dt><dd>{{ p.atr | money(o.currency) }}</dd></div>{% endif %}
-      <div class="wide risk"><dt>{{ term("loss_at_stop") }}</dt><dd>{{ v.loss_at_stop | money(o.currency) }}{% if v.loss_pct is not none %} ({{ v.loss_pct | pct }} of {{ v.equity | money(v.equity_currency) }} {{ "demo account " if account_label() }}{{ "equity used for risk" if uncounted else "equity" }}){% elif v.pounds is none and v.equity is not none and v.equity_currency and v.equity_currency != o.currency %} <span class="muted">(not a share of the {{ v.equity | money(v.equity_currency) }} {{ "demo account " if account_label() }}equity: {{ currency_noun(o.currency) }} are not compared with {{ currency_noun(v.equity_currency) }} without an exchange rate)</span>{% endif %}</dd></div>
+      <div class="wide risk"><dt>{{ term("loss_at_stop") }}</dt><dd>{{ v.loss_at_stop | money(o.currency) }}{% if v.loss_pct is not none %} ({{ v.loss_pct | pct }} of {% if trial_first %}the account it was sized for{% else %}{{ v.equity | money(v.equity_currency) }} {{ "equity used for risk" if uncounted else "equity" }}{% endif %}){% elif v.pounds is none and v.equity is not none and v.equity_currency and v.equity_currency != o.currency %} <span class="muted">(not a share of the {% if not trial_first %}{{ v.equity | money(v.equity_currency) }} {% endif %}equity: {{ currency_noun(o.currency) }} are not compared with {{ currency_noun(v.equity_currency) }} without an exchange rate)</span>{% endif %}</dd></div>
     </dl>
     {% if v.pounds is not none %}{{ pounds_lines(v.pounds, v) }}
     {% elif v.no_rate %}<p class="hint fx-none">{{ icon("attention") }}<span>No figure in pounds: {{ v.no_rate }}</span></p>{% endif %}
-    {% if show_note %}{{ equity_note(v.note) }}{% endif %}
+    {% if show_note and not trial_first %}{{ equity_note(v.note) }}{% endif %}
     {% endif %}
   </section>
 
@@ -132,7 +132,7 @@
     {% if c.reasons %}
     <ul class="gate-reasons">
       {% for r in c.reasons %}
-      <li><strong>{{ r.plain }}</strong><span class="muted small"><code>{{ r.code }}</code> {{ r.detail }}</span></li>
+      <li><strong>{{ r.plain }}</strong><span class="muted small"><code>{{ r.code }}</code> {{ r.detail | stored_text }}</span></li>
       {% endfor %}
     </ul>
     {% elif v.latest is not none %}
@@ -140,7 +140,7 @@
     {% endif %}
     {% if v.verdicts | length > 1 %}
     <details class="history"><summary>Verdict history: {{ v.verdicts | length }} verdicts</summary>
-      <ol class="timeline">{% for x in v.verdicts %}<li><span class="verdict {{ x.decision.value }}">{{ x.decision.value }}</span> <span class="muted">{{ x.created_at | stamp }}</span>{% for r in x.reasons %} · <code>{{ r.code.value }}</code> {{ r.detail }}{% endfor %}</li>{% endfor %}</ol>
+      <ol class="timeline">{% for x in v.verdicts %}<li><span class="verdict {{ x.decision.value }}">{{ x.decision.value }}</span> <span class="muted">{{ x.created_at | stamp }}</span>{% for r in x.reasons %} · <code>{{ r.code.value }}</code> {{ r.detail | stored_text }}{% endfor %}</li>{% endfor %}</ol>
     </details>
     {% endif %}
   </section>

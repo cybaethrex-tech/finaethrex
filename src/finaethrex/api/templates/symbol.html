@@ -2,17 +2,28 @@
 {% from "_ui.html" import badge, card, empty, equity_note, help, missing, pnl, symbol, term, verdict_badge %}
 {% from "_charts.html" import chart_frame, chart_missing, score %}
 {% from "_flags.html" import listed_in %}
+{% from "_trial_tables.html" import unchecked %}
 {% from "_ledger.html" import short as if_placed %}
 {% block crumbs %}<p class="crumbs"><a href="/research">Research</a> / {{ sv.symbol }}</p>{% endblock %}
 {% block heading %}{{ sv.symbol }}{% if sv.name %} <span class="muted">· {{ sv.name }}</span>{% endif %}{% endblock %}
-{% block subtitle %}<p class="page-listed">{{ listed_in(sv.symbol) }}</p><p class="subtitle">Its prices, the screener's scores across runs, every verdict from the analyst, every proposal, and the position if held.</p>{% endblock %}
+{% block subtitle %}<p class="page-listed">{{ listed_in(sv.symbol) }}</p><p class="subtitle">Its prices, the screener's scores across runs, every verdict from the analyst, every proposal, and the {{ 'trial\'s position' if trial_first else 'position' }} if held.</p>{% endblock %}
 {% block content %}
 <div class="grid">
   {% call card("Price", span=12, id="price") %}
   {% if sv.chart %}{{ chart_frame(sv.chart, "price") }}{% else %}{{ chart_missing(sv.symbol ~ ": daily prices", sv.chart_reason) }}{% endif %}
   {% endcall %}
 
-  {% call card("Position", span=12, id="position", account=True) %}
+  {% if trial_first %}
+  {% call card("Simulated paper trial", span=12, id="position") %}
+  {% if trial_page.problem %}{{ missing(trial_page.problem) }}
+  {% elif in_trial and in_trial[0] == "open" %}{% set r = in_trial[1] %}
+  <p>Held in the trial since {{ r.bought | day }}: {{ pnl(r.after_costs, kind="pct") }} after estimated costs{{ " (placeholder spreads)" if trial_page.summary.placeholder_spreads else "" }}.{{ unchecked(r) }}</p>
+  {% elif in_trial %}
+  <p>A simulated order placed {{ in_trial[1].placed | day }} is waiting to fill.</p>
+  {% else %}{{ empty("Not held in the trial.") }}{% endif %}
+  {% endcall %}
+  {% else %}
+  {% call card("Position", span=12, id="position") %}
   {% if sv.position %}{% set r = sv.position %}
   <dl class="strip">
     <div><dt>Quantity</dt><dd>{{ r.qty | number }}</dd></div>
@@ -27,6 +38,7 @@
   {{ empty("Not held.", "It is not in the latest account snapshot.") }}
   {% endif %}
   {% endcall %}
+  {% endif %}
 
   {% call card("Scores across runs", span=12, id="scores", aside="percentile scores, 0 to 1") %}
   {% if sv.scores %}
@@ -61,7 +73,7 @@
   {% else %}{{ empty("The analyst has not been asked about it.") }}{% endif %}
   {% endcall %}
 
-  {% call card("Proposals", span=12, id="proposals") %}
+  {% call card("Proposals", span=12, id="proposals", aside="from the research runs, not the trial" if trial_first else none) %}
   {% if sv.proposals %}
   <div class="table-scroll"><table class="data">
     <caption class="sr-only">Every proposal for {{ sv.symbol }} and its outcome</caption>
