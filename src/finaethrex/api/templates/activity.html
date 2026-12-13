@@ -15,7 +15,7 @@
   <li class="tl-item">
     <span class="tl-when num">{{ e.when | stamp }}</span>
     <span class="tl-kind">{{ badge(e.status or "neutral", e.kind) }}</span>
-    <span class="tl-body"><strong>{{ e.title }}</strong>{% if e.symbol %} {{ listed_short(e.symbol) }}{% endif %}{% if e.detail %} <span class="muted">{{ e.detail }}</span>{% endif %}</span>
+    <span class="tl-body"><strong>{{ e.title }}</strong>{% if e.symbol %} {{ listed_short(e.symbol) }}{% endif %}{% if e.detail %} <span class="muted">{{ e.detail | stored_text }}</span>{% endif %}</span>
     <a class="tl-link" href="{{ e.href }}">{{ e.link }}</a>
   </li>
   {% endfor %}

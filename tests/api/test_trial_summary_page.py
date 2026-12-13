@@ -118,7 +118,10 @@ def test_the_demo_may_show_it_but_not_together_with_the_local_page(tmp_path, fil
 # the demo account, on a page of its own (owner, 13 Dec 2026) ----------------------------------
 
 DEMO = "/demo-account"
-BAR = "Simulated paper trial: cash £750.00, started with £1,000.00, +1.25%, prices to 2 Dec 2026"
+BAR = (
+    "Simulated paper trial: cash £750.00, started with £1,000.00, "
+    "+1.25% (placeholder spreads), prices to 2 Dec 2026"
+)
 # The £100,000 account's equity or cash, as a page or a stored sentence writes it, and
 # what is worked out from it: its 3% daily loss budget and 30% foreign limit.
 FIGURES = re.compile(
@@ -385,3 +388,25 @@ def test_the_trial_s_portfolio_has_no_run_facts_of_the_store_s(demo_store, file)
     for fact in ("STUB ANALYST", "Research data as of", "sample data"):
         assert fact in home and fact not in text, fact
     assert "any the demo account holds" in home  # the movers' text says what is in the list
+
+
+def test_a_symbol_s_page_reads_the_summary_once(demo_store, file, monkeypatch):
+    """Two reads could straddle a new summary: the position of one, the figures of another."""
+    from finaethrex.api import trial_summary
+
+    reads, real = [], trial_summary.summary_page
+    monkeypatch.setattr(trial_summary, "summary_page", lambda *a: reads.append(1) or real(*a))
+    symbol = demo_store.conn.execute("SELECT symbol FROM candidates LIMIT 1").fetchone()[0]
+    with demo_client(demo_store, file) as c:
+        reads.clear()
+        assert c.get(f"/symbols/{symbol}").status_code == 200
+    assert reads == [1]
+
+
+def test_a_failed_run_s_error_does_not_bring_the_account_s_money_back(demo_store, file):
+    run = demo_store.start_run(NOW)
+    demo_store.fail_run(run.id, step="proposer", error="cost 1 exceeds cash 98765", at=NOW)
+    with demo_client(demo_store, file) as c:
+        pages = every_page(c, demo_store)
+    assert "failed at step" in pages["/"]
+    assert [p for p, text in pages.items() if "98765" in text] == []

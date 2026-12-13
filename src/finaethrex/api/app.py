@@ -869,9 +869,15 @@ def create_app(
             outcomes = None if sv is None else if_placed(v.proposal for v, _ in sv.proposals)
         if sv is None:
             return page_error(request, 404, f"Nothing is recorded for {symbol}.")
-        in_trial = trial_summary.held_in_trial(trial_summary_now(), symbol) if trial_first else None
+        trial_now = trial_summary_now() if trial_first else None  # one read for the whole page
         return render(
-            request, "symbol.html", title=symbol, sv=sv, outcomes=outcomes, in_trial=in_trial
+            request,
+            "symbol.html",
+            title=symbol,
+            sv=sv,
+            outcomes=outcomes,
+            in_trial=None if trial_now is None else trial_summary.held_in_trial(trial_now, symbol),
+            trial_page=trial_now,
         )
 
     # The Crypto section exists only when the dashboard is started with it (local use:
