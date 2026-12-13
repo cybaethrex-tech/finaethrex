@@ -180,20 +180,11 @@ mkdir -p -m 700 ~/finaethrex-trial-backups && ( umask 077; ssh -i <key>.pem ubun
 The archive never includes the key.
 
 Each copy `<name>.db` has a `<name>.db.state.tgz` beside it: the trial's marker, its last
-report's date, and any stop file, as they were then. To restore the two together:
+report's date, and any stop file, as they were then.
 
-```bash
-sudo systemctl disable --now finaethrex-trial.timer finaethrex-trial-backup.timer
-systemctl show -p ActiveState finaethrex-trial.service      # must say inactive or failed
-T=/var/lib/finaethrex-trial; sudo ls $T/backups             # choose a copy
-sudo -u finaethrex-trial /opt/finaethrex-trial/app/deploy/trial-server/restore.sh $T/trial $T/backups/<name>.db
-```
-
-It refuses while a run is in progress or on a closed trial, and sets aside what was there. **The restored trial
-is left stopped**: free updates only. Paid runs made after the copy are not in it, so the
-budget would not count them. Compare `status` (section 5, step 3) on the restored and the
-set-aside database. Lower the approved runs and total in `config/trial.toml` by what the
-copy lacks, then remove `finaethrex-trial-10000.db.trial-stopped` and turn both timers on.
+**Restoring is not a step to do by hand yet.** A restored database lacks the paid runs made
+after the copy, so the budget would not count them. Turn the timer off and keep every
+file; the restore command comes in its own change (docs/followups.md, High priority).
 
 ## 9. Left for later hardening
 

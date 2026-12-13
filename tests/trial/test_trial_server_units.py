@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -14,12 +13,9 @@ from pathlib import Path
 import pytest
 
 from finaethrex.trial.__main__ import parser
-from finaethrex.trial.daily import paid_run_allowed
 from finaethrex.trial.db import trial_lock
-from finaethrex.trial.record import read_stop, write_stop
 from finaethrex.trial.summary import make_summary, write_summary
 from tests.trial.test_trial_summary import a_view
-from tests.trial.test_trial_t2 import CFG, NOW
 from tests.trial.test_trial_t3 import WED
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -115,68 +111,11 @@ def test_each_backup_has_its_own_state_files_and_never_the_lock(served):
     assert state.stat().st_mode & 0o777 == 0o600
 
 
-def test_neither_script_works_on_a_trial_with_a_run_in_progress(served):
+def test_no_backup_is_made_while_a_run_is_in_progress(served):
     home, dest, script = served
-    assert script("backup.sh", dest).returncode == 0
-    (copy,) = dest.glob("*.db")
     with trial_lock(home / DB):
-        before = {f.name: f.read_bytes() for f in home.iterdir()}
         assert script("backup.sh", dest).returncode == 1
-        done = script("restore.sh", copy)
-        assert done.returncode == 1 and "nothing changed" in done.stderr
-        assert {f.name: f.read_bytes() for f in home.iterdir()} == before
-
-
-def test_a_restored_trial_is_the_copy_and_makes_no_paid_run(served):
-    home, dest, script = served
-    assert script("backup.sh", dest).returncode == 0
-    (copy,) = dest.glob("*.db")
-    with sqlite3.connect(home / DB) as conn:
-        conn.execute("CREATE TABLE later (x)")
-    conn.close()
-    done = script("restore.sh", copy)
-    assert done.returncode == 0, done.stderr
-    assert (home / DB).read_bytes() == copy.read_bytes()
-    (aside,) = home.parent.glob("set-aside-*")
-    assert b"later" in (aside / DB).read_bytes()
-    assert "restored from a backup" in read_stop(home / DB)["reasons"][0]
-    allowed, why = paid_run_allowed(home / DB, CFG)
-    assert not allowed and "stopped early" in why
-
-
-def test_a_stop_made_after_the_copy_is_kept(served):
-    home, dest, script = served
-    assert script("backup.sh", dest).returncode == 0
-    (copy,) = dest.glob("*.db")
-    write_stop(home / DB, ["broke a rule"], NOW)
-    assert script("restore.sh", copy).returncode == 0
-    assert read_stop(home / DB)["reasons"] == ["broke a rule"]
-
-
-def test_a_relative_path_restores_and_a_bad_archive_changes_nothing(served, monkeypatch):
-    home, dest, script = served
-    monkeypatch.chdir(home.parent)
-    assert script("backup.sh", "backups").returncode == 0
-    (copy,) = dest.glob("*.db")
-    done = script("restore.sh", f"backups/{copy.name}")
-    assert done.returncode == 0, done.stderr
-    assert (home / DB).read_bytes() == copy.read_bytes()
-    before = {f.name: f.read_bytes() for f in home.iterdir()}
-    Path(f"{copy}.state.tgz").write_bytes(b"not an archive")
-    done = script("restore.sh", copy)
-    assert done.returncode == 1 and "nothing changed" in done.stderr
-    assert {f.name: f.read_bytes() for f in home.iterdir()} == before
-    assert not list(home.parent.glob("restoring-*"))
-
-
-def test_a_closed_trial_is_not_reopened_by_a_restore(served):
-    home, dest, script = served
-    assert script("backup.sh", dest).returncode == 0
-    (copy,) = dest.glob("*.db")
-    (home / f"{DB}.trial-closed").write_text("{}")
-    done = script("restore.sh", copy)
-    assert done.returncode == 1 and "closed" in done.stderr
-    assert (home / f"{DB}.trial-closed").exists() and (home / DB).exists()
+    assert list(dest.iterdir()) == []
 
 
 def test_the_state_goes_with_the_copy_just_made_when_the_clock_was_ahead(served):
