@@ -40,13 +40,17 @@ from tests.trial.test_trial_t3 import WED
 CONFIG = Path(__file__).resolve().parents[2] / "config"
 
 
-@pytest.fixture
-def file(tmp_path):
-    path = tmp_path / "trial-summary.json"
+def a_summary(folder: Path) -> Path:
+    path = folder / "trial-summary.json"
     path.write_bytes(
         make_summary(a_view(), made_on=WED, earlier=((a_view(open=(), closed=()), WED),))
     )
     return path
+
+
+@pytest.fixture
+def file(tmp_path):
+    return a_summary(tmp_path)
 
 
 def client_for(store, path, now=NOW):
@@ -149,13 +153,18 @@ FIGURES = re.compile(
 )
 
 
-@pytest.fixture
-def demo_store():
+def a_demo_store():
     """A run of the pipeline on the sample: a £100,000 account, proposals, no trade."""
     from tests.pipeline.helpers import new_store, run
 
     store = new_store()
     run(store)
+    return store
+
+
+@pytest.fixture
+def demo_store():
+    store = a_demo_store()
     yield store
     store.conn.close()
 
@@ -210,9 +219,18 @@ def every_page(client, store) -> dict[str, str]:
     return seen
 
 
-def test_the_demo_account_s_money_is_on_its_own_page_and_nowhere_else(demo_store, file):
-    with demo_client(demo_store, file) as c:
-        pages = every_page(c, demo_store)
+@pytest.fixture(scope="module")
+def walked(tmp_path_factory) -> dict[str, str]:
+    """Every page of the demo as it stands, walked once for the tests that only read them."""
+    store = a_demo_store()
+    with demo_client(store, a_summary(tmp_path_factory.mktemp("walked"))) as c:
+        pages = every_page(c, store)
+    store.conn.close()
+    return pages
+
+
+def test_the_demo_account_s_money_is_on_its_own_page_and_nowhere_else(walked):
+    pages = walked
     assert {"/", "/trial", "/proposals", "/research", "/portfolio", "/performance"} < set(pages)
     assert {"/activity", "/attention", "/data-quality", DEMO} < set(pages)
     assert any(p.startswith("/symbols/") for p in pages)
@@ -229,15 +247,12 @@ def bar_text(html: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", bar.group(0))).strip()
 
 
-def test_every_page_s_top_bar_shows_the_trial(demo_store, file):
-    with demo_client(demo_store, file) as c:
-        for path, text in every_page(c, demo_store).items():
-            if path == "/login" or "<header" not in text:  # or a redirect, or the icon
-                continue
-            bar = re.search(r'<a class="fact trial-fact".*?</a>', text, flags=re.S)
-            assert bar, path
-            words = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", bar.group(0))).strip()
-            assert words == BAR, path
+def test_every_page_s_top_bar_shows_the_trial(walked):
+    for path, text in walked.items():
+        if path == "/login" or "<header" not in text:  # or a redirect, or the icon
+            continue
+        assert 'class="fact trial-fact"' in text, path
+        assert bar_text(text) == BAR, path
 
 
 def test_no_page_before_the_login_shows_the_trial(demo_store, file):
@@ -441,13 +456,11 @@ ASKS = re.compile(
 )
 
 
-def test_no_page_says_a_decision_is_waiting(demo_store, file):
+def test_no_page_says_a_decision_is_waiting(demo_store, walked):
     from finaethrex.api.workspace import awaiting
 
     assert awaiting(demo_store)[0]  # the demo's old run left some undecided
-    with demo_client(demo_store, file) as c:
-        pages = every_page(c, demo_store)
-    wrong = {p: m.group(0) for p, text in pages.items() if (m := ASKS.search(text))}
+    wrong = {p: m.group(0) for p, text in walked.items() if (m := ASKS.search(text))}
     assert wrong == {}
 
 
@@ -601,8 +614,9 @@ def test_a_symbol_s_page_shows_its_shares_and_amount(demo_store, file):
 def test_every_page_works_with_a_summary_from_before_the_amounts(demo_store, file):
     file.write_text(json.dumps(version_1(json.loads(file.read_bytes()))))
     with demo_client(demo_store, file) as c:
-        for path, text in every_page(c, demo_store).items():
-            assert "None" not in main_part(text) if path == "/portfolio" else True
+        for path in ("/trial", "/portfolio", "/proposals", "/performance", "/symbols/WIN"):
+            res = c.get(path)
+            assert res.status_code in (200, 404) and "None" not in main_part(res.text), path
         shown = words(c.get("/").text)
     said = (
         "Invested in HLD, now +0.31% after costs (placeholder spreads). The rest is cash: £750.00."
