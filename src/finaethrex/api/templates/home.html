@@ -57,23 +57,23 @@
   {% endif %}
   {% endif %}
 
-  {#- The trial asks for no decision: an old demo proposal is never an action here. -#}
-  {% set todo = h.actions | rejectattr("kind", "equalto", "decide") | list if trial_first else h.actions %}
-  {% if todo or not trial_first %}
-  {% call card("Action needed", span=12 if trial_first else 6, id="actions", aside="from the research runs, not the trial" if trial_first else none) %}
-  {% if todo %}
+  {#- The trial asks the owner for nothing, so a demo that shows it lists no actions: the
+    demo account's own are not the trial's, and nothing can be done about them there. -#}
+  {% if not trial_first %}
+  {% call card("Action needed", span=6, id="actions") %}
+  {% if h.actions %}
   <ul class="actions">
-    {% for a in todo %}
+    {% for a in h.actions %}
     <li class="action action-{{ a.kind }}">
-      <a href="{{ "/demo-account/proposals" if trial_first and a.href == "/proposals" else a.href }}"><strong>{{ a.title | stored_text }}</strong></a>
-      <span class="muted">{{ a.detail | stored_text }}</span>
+      <a href="{{ a.href }}"><strong>{{ a.title }}</strong></a>
+      <span class="muted">{{ a.detail }}</span>
     </li>
     {% endfor %}
   </ul>
   {% else %}
   {{ empty("Nothing needs you right now.", "No proposal is waiting, no position needs attention and no run needs looking at.") }}
   {% endif %}
-  {% if h.expired and not trial_first %}
+  {% if h.expired %}
   <div class="muted small note-line">{{ h.expired }} undecided proposal{{ "" if h.expired == 1 else "s" }} from older runs {{ "has" if h.expired == 1 else "have" }} expired{{ help("expired") }}: {{ "it" if h.expired == 1 else "they" }} can be rejected, not approved, and {{ "is" if h.expired == 1 else "are" }} not counted as waiting.</div>
   {% endif %}
   {% endcall %}

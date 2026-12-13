@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 from datetime import timedelta
+from decimal import Decimal
 from html import unescape
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,12 +19,19 @@ from finaethrex.api.data_source import DashboardDataSource
 from finaethrex.api.main import build
 from finaethrex.api.security import DashboardConfigError
 from finaethrex.api.trial_summary import HIDDEN, demo_account_line, without_account_figures
+from finaethrex.risk import Position
 from finaethrex.trial.summary import make_summary
 from finaethrex.trial.view import NOTICE
 from tests.api.helpers import login, make_client
 from tests.api.test_exit_on_its_way import LATER, manual_exit
-from tests.api.test_skipped_sells import scenario, skip_a_mismatched_sell  # noqa: F401
+from tests.api.test_skipped_sells import (
+    scenario,  # noqa: F401
+    skip_a_mismatched_sell,
+    snapshot,
+)
 from tests.pipeline.helpers import SAMPLE
+from tests.proposer.helpers import NOW as EXIT_NOW
+from tests.proposer.helpers import account
 from tests.trial.test_trial_summary import a_view
 from tests.trial.test_trial_t2 import NOW
 from tests.trial.test_trial_t3 import WED
@@ -410,7 +418,7 @@ def test_a_failed_run_s_error_does_not_bring_the_account_s_money_back(demo_store
     demo_store.fail_run(run.id, step="proposer", error="cost 1 exceeds cash 98765", at=NOW)
     with demo_client(demo_store, file) as c:
         pages = every_page(c, demo_store)
-    assert "failed at step" in pages["/"]
+    assert "failed" in pages["/activity"]
     assert [p for p, text in pages.items() if "98765" in text] == []
 
 
@@ -418,7 +426,7 @@ def test_a_failed_run_s_error_does_not_bring_the_account_s_money_back(demo_store
 
 ASKS = re.compile(
     r"waiting for (?:your|a) decision|awaiting (?:your )?decision|your approval|Your decision"
-    r"|needs? your|Action needed.{0,400}proposals? ",
+    r"|needs? your|Action needed|[Rr]e-?check|reject it|\bby hand",
     re.I | re.S,
 )
 
@@ -487,17 +495,34 @@ def test_home_s_latest_run_is_said_to_be_the_demo_s(demo_store, file):
         assert "the demo's, not the trial's" in unescape(main_part(c.get("/").text))
 
 
-def test_an_undecided_exit_of_the_demo_account_asks_for_nothing(scenario, file):  # noqa: F811
-    """A held share the analyst said to sell, with a manual exit nobody decided."""
-    skip_a_mismatched_sell(scenario)
-    manual_exit(scenario.store, "OLDCO")
+def a_blocked_sell(scenario) -> None:  # noqa: F811
+    pence = Position("OLDCO", 300, Decimal("150"), "GBX")
+    snapshot(scenario, pence, markets={"OLDCO": "LSE"})
+    scenario.review("OLDCO", currency="GBX", market="LSE")
+    scenario.account = account(positions=(pence,))
+    scenario.propose()
+    scenario.store.finish_run(scenario.run.id, "succeeded", EXIT_NOW)
+
+
+@pytest.mark.parametrize("exit_", ["none", "undecided", "blocked"])
+def test_a_sell_of_the_demo_account_s_asks_for_nothing(scenario, file, exit_):  # noqa: F811
+    """A held share the analyst said to sell: with no exit, one nobody decided, or one
+    the gate blocked."""
+    if exit_ == "blocked":
+        a_blocked_sell(scenario)
+    else:
+        skip_a_mismatched_sell(scenario)
+        if exit_ == "undecided":
+            manual_exit(scenario.store, "OLDCO")
     for demo in (False, True):
         kw = dict(read_only=True, trial_summary_file=file) if demo else {}
         with make_client(scenario.store, FixedClock(LATER), **kw) as c:
             login(c)
             for path in ("/", "/attention"):
                 text = c.get(path).text
-                assert "OLDCO" in text and bool(ASKS.search(text)) is not demo, path
+                found = ASKS.search(text)
+                assert bool(found) is not demo, (path, found)
+                assert "OLDCO" in text or (demo and path == "/"), path
 
 
 def test_a_trade_not_yet_checked_was_still_bought(demo_store, file):
