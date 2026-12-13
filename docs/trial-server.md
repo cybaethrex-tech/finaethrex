@@ -189,7 +189,7 @@ T=/var/lib/finaethrex-trial; sudo ls $T/backups             # choose a copy
 sudo -u finaethrex-trial /opt/finaethrex-trial/app/deploy/trial-server/restore.sh $T/trial $T/backups/<name>.db
 ```
 
-It refuses while a run is in progress, and sets aside what was there. **The restored trial
+It refuses while a run is in progress or on a closed trial, and sets aside what was there. **The restored trial
 is left stopped**: free updates only. Paid runs made after the copy are not in it, so the
 budget would not count them. Compare `status` (section 5, step 3) on the restored and the
 set-aside database. Lower the approved runs and total in `config/trial.toml` by what the

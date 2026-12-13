@@ -151,3 +151,42 @@ def test_a_stop_made_after_the_copy_is_kept(served):
     write_stop(home / DB, ["broke a rule"], NOW)
     assert script("restore.sh", copy).returncode == 0
     assert read_stop(home / DB)["reasons"] == ["broke a rule"]
+
+
+def test_a_relative_path_restores_and_a_bad_archive_changes_nothing(served, monkeypatch):
+    home, dest, script = served
+    monkeypatch.chdir(home.parent)
+    assert script("backup.sh", "backups").returncode == 0
+    (copy,) = dest.glob("*.db")
+    done = script("restore.sh", f"backups/{copy.name}")
+    assert done.returncode == 0, done.stderr
+    assert (home / DB).read_bytes() == copy.read_bytes()
+    before = {f.name: f.read_bytes() for f in home.iterdir()}
+    Path(f"{copy}.state.tgz").write_bytes(b"not an archive")
+    done = script("restore.sh", copy)
+    assert done.returncode == 1 and "nothing changed" in done.stderr
+    assert {f.name: f.read_bytes() for f in home.iterdir()} == before
+    assert not list(home.parent.glob("restoring-*"))
+
+
+def test_a_closed_trial_is_not_reopened_by_a_restore(served):
+    home, dest, script = served
+    assert script("backup.sh", dest).returncode == 0
+    (copy,) = dest.glob("*.db")
+    (home / f"{DB}.trial-closed").write_text("{}")
+    done = script("restore.sh", copy)
+    assert done.returncode == 1 and "closed" in done.stderr
+    assert (home / f"{DB}.trial-closed").exists() and (home / DB).exists()
+
+
+def test_the_state_goes_with_the_copy_just_made_when_the_clock_was_ahead(served):
+    home, dest, script = served
+    assert script("backup.sh", dest).returncode == 0
+    (first,) = dest.glob("*.db")
+    ahead = dest / re.sub(r"-\d{4}-\d\d-\d\dT\d{6}Z", "-2099-01-01T000000Z", first.name)
+    first.rename(ahead), Path(f"{first}.state.tgz").rename(f"{ahead}.state.tgz")
+    before = Path(f"{ahead}.state.tgz").read_bytes()
+    assert script("backup.sh", dest).returncode == 0
+    (new,) = set(dest.glob("*.db")) - {ahead}
+    assert Path(f"{new}.state.tgz").exists()
+    assert Path(f"{ahead}.state.tgz").read_bytes() == before

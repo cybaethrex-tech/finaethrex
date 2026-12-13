@@ -1,27 +1,43 @@
 #!/bin/sh
 # Put a backup of the trial back (docs/trial-server.md, section 8), as the trial's user.
 # Usage: restore.sh TRIAL_DIR COPY.db
-# Refused while a run is in progress. What was there is set aside whole, never deleted.
+# Refused while a run is in progress, or on a closed trial. The replacement is made whole
+# in a folder of its own first; only then is what was there set aside, never deleted.
 # Paid runs made after the copy are not in it, so the budget would not count them: the
 # restored trial is always left stopped (free updates only) until the owner has checked.
 set -eu
-trial=$1 copy=$2 db=finaethrex-trial-10000.db
+db=finaethrex-trial-10000.db
 umask 077
-[ -f "$copy" ] && [ -f "$copy.state.tgz" ] || { echo "no $copy with its .state.tgz: nothing changed" >&2; exit 1; }
-tar -tzf "$copy.state.tgz" | grep -qxF "./$db.trial.json" || { echo "no marker in the state archive: nothing changed" >&2; exit 1; }
-cd "$trial"
-exec 9>>"$db.trial-lock"
-flock -n 9 || { echo "a trial run is in progress: nothing changed" >&2; exit 1; }
-aside=$(mktemp -d "../set-aside-$(date -u +%Y%m%dT%H%M%SZ)-XXXX")
-for f in "$db"*; do
+refuse() { echo "$1: nothing changed" >&2; exit 1; }
+trial=$(cd "$1" && pwd) || refuse "no folder $1"
+copy=$(readlink -f -- "$2") || refuse "no $2"
+[ -f "$copy" ] && [ -f "$copy.state.tgz" ] || refuse "no $copy with its .state.tgz"
+[ -f "$trial/$db" ] || refuse "no trial database in $trial"
+exec 9>>"$trial/$db.trial-lock"
+flock -n 9 || refuse "a trial run is in progress"
+[ ! -e "$trial/$db.trial-closed" ] || refuse "the trial is closed, and a closed trial stays closed"
+
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+new=$(mktemp -d "$trial/../restoring-$stamp-XXXX")
+trap 'rm -rf -- "$new"' EXIT
+tar -xzf "$copy.state.tgz" -C "$new" || refuse "cannot unpack $copy.state.tgz"
+[ -f "$new/$db.trial.json" ] || refuse "no marker in the state archive"
+if [ -f "$trial/$db.trial-stopped" ]; then
+  cp -- "$trial/$db.trial-stopped" "$new/$db.trial-stopped"
+elif [ ! -f "$new/$db.trial-stopped" ]; then
+  printf '{"stopped_at": "%s", "reasons": ["restored from a backup: the owner must check the paid runs made since it"]}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" > "$new/$db.trial-stopped"
+fi
+cp -- "$copy" "$new/$db" || refuse "cannot copy $copy"
+cmp -s -- "$copy" "$new/$db" || refuse "the new copy differs from $copy"
+
+aside=$(mktemp -d "$trial/../set-aside-$stamp-XXXX")
+echo "setting aside what is there in $aside"
+for f in "$trial/$db"*; do
   case $f in *.trial-lock) ;; *) mv -- "$f" "$aside"/ ;; esac
 done
-cp -- "$copy" "$db"
-tar -xzf "$copy.state.tgz"
-if [ -f "$aside/$db.trial-stopped" ]; then
-  cp -- "$aside/$db.trial-stopped" "$db.trial-stopped"
-elif [ ! -f "$db.trial-stopped" ]; then
-  printf '{"stopped_at": "%s", "reasons": ["restored from a backup: the owner must check the paid runs made since it"]}\n' \
-    "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" > "$db.trial-stopped"
-fi
-echo "restored $copy; what was there is in $trial/$aside; no paid run until the stop file is removed"
+# The database last: cut short before it, there is no trial to run, never one not stopped.
+mv -- "$new/$db.trial-stopped" "$trial"/
+for f in "$new/$db".trial*; do mv -- "$f" "$trial"/; done
+mv -- "$new/$db" "$trial"/
+echo "restored $copy; no paid run until the stop file is removed"

@@ -9,8 +9,12 @@ app=$(cd "$(dirname "$0")/../.." && pwd)
 umask 077
 exec 9>>"$trial/$db.trial-lock"
 flock -w "${LOCK_WAIT:-9000}" 9 || { echo "a trial run is still in progress: no backup" >&2; exit 1; }
-"${PYTHON:-$app/.venv/bin/python}" -m finaethrex.store.backup --db "$trial/$db" --dest "$dest"
-copy=$(ls "$dest"/finaethrex-trial-10000-*.db | sort | tail -1)
+line=$("${PYTHON:-$app/.venv/bin/python}" -m finaethrex.store.backup --db "$trial/$db" --dest "$dest")
+echo "$line"
+# The copy just made, by its own line ("backup ok: PATH size=..."): not the last by name.
+copy=${line#backup ok: }
+copy=${copy%% size=*}
+[ -f "$copy" ] || { echo "cannot tell which copy was made" >&2; exit 1; }
 ( cd "$trial" && find . -maxdepth 1 -type f -name "$db.trial*" ! -name '*.trial-lock' \
     ! -name '*.tmp' -print0 | tar --null -czf "$copy.state.tgz.tmp" -T - )
 mv "$copy.state.tgz.tmp" "$copy.state.tgz"
