@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tarfile
@@ -13,8 +14,12 @@ from pathlib import Path
 import pytest
 
 from finaethrex.trial.__main__ import parser
+from finaethrex.trial.daily import paid_run_allowed
+from finaethrex.trial.db import trial_lock
+from finaethrex.trial.record import read_stop, write_stop
 from finaethrex.trial.summary import make_summary, write_summary
 from tests.trial.test_trial_summary import a_view
+from tests.trial.test_trial_t2 import CFG, NOW
 from tests.trial.test_trial_t3 import WED
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -72,21 +77,77 @@ def test_only_with_group_read_may_the_group_read_the_summary(tmp_path):
         assert (tmp_path / "s.json").stat().st_mode & 0o777 == mode
 
 
-def test_each_backup_has_its_own_state_files_and_never_the_lock(trial, tmp_path):
-    home, dest = tmp_path / "home", tmp_path / "backups"
-    home.mkdir(), dest.mkdir()
-    db = home / "finaethrex-trial-10000.db"
+DB = "finaethrex-trial-10000.db"
+
+
+@pytest.fixture
+def served(trial, tmp_path):
+    """The trial as it stands on the server, its backups folder, and its scripts."""
+    home, dest = tmp_path / "srv" / "trial", tmp_path / "srv" / "backups"
+    home.mkdir(parents=True), dest.mkdir()
     for f in trial.parent.glob(trial.name + "*"):
-        shutil.copy(f, home / (db.name + f.name[len(trial.name) :]))
-    Path(f"{db}.trial-stopped").write_text("{}")
-    Path(f"{db}.trial-lock").touch()
+        shutil.copy(f, home / (DB + f.name[len(trial.name) :]))
+    env = {
+        **os.environ,
+        "PYTHON": sys.executable,
+        "PYTHONPATH": str(ROOT / "src"),
+        "LOCK_WAIT": "0",
+    }
+
+    def script(name, *args):
+        return subprocess.run([UNITS / name, home, *args], env=env, capture_output=True, text=True)
+
+    return home, dest, script
+
+
+def test_each_backup_has_its_own_state_files_and_never_the_lock(served):
+    home, dest, script = served
+    (home / f"{DB}.trial-stopped").write_text("{}")
+    (home / f"{DB}.trial-last-report.1.tmp").touch()
     (dest / "finaethrex-trial-10000-old.db.state.tgz").touch()  # its copy was rotated away
-    env = {**os.environ, "PYTHON": sys.executable, "PYTHONPATH": str(ROOT / "src")}
-    subprocess.run([UNITS / "backup.sh", home, dest], check=True, env=env, capture_output=True)
+    assert script("backup.sh", dest).returncode == 0
     (copy,) = dest.glob("*.db")
     (state,) = dest.glob("*.state.tgz")
     assert state.name == copy.name + ".state.tgz"
     with tarfile.open(state) as tar:
         names = {Path(n).name for n in tar.getnames()}
-    assert names == {f"{db.name}.trial.json", f"{db.name}.trial-stopped"}
+    assert names == {f"{DB}.trial.json", f"{DB}.trial-stopped"}
     assert state.stat().st_mode & 0o777 == 0o600
+
+
+def test_neither_script_works_on_a_trial_with_a_run_in_progress(served):
+    home, dest, script = served
+    assert script("backup.sh", dest).returncode == 0
+    (copy,) = dest.glob("*.db")
+    with trial_lock(home / DB):
+        before = {f.name: f.read_bytes() for f in home.iterdir()}
+        assert script("backup.sh", dest).returncode == 1
+        done = script("restore.sh", copy)
+        assert done.returncode == 1 and "nothing changed" in done.stderr
+        assert {f.name: f.read_bytes() for f in home.iterdir()} == before
+
+
+def test_a_restored_trial_is_the_copy_and_makes_no_paid_run(served):
+    home, dest, script = served
+    assert script("backup.sh", dest).returncode == 0
+    (copy,) = dest.glob("*.db")
+    with sqlite3.connect(home / DB) as conn:
+        conn.execute("CREATE TABLE later (x)")
+    conn.close()
+    done = script("restore.sh", copy)
+    assert done.returncode == 0, done.stderr
+    assert (home / DB).read_bytes() == copy.read_bytes()
+    (aside,) = home.parent.glob("set-aside-*")
+    assert b"later" in (aside / DB).read_bytes()
+    assert "restored from a backup" in read_stop(home / DB)["reasons"][0]
+    allowed, why = paid_run_allowed(home / DB, CFG)
+    assert not allowed and "stopped early" in why
+
+
+def test_a_stop_made_after_the_copy_is_kept(served):
+    home, dest, script = served
+    assert script("backup.sh", dest).returncode == 0
+    (copy,) = dest.glob("*.db")
+    write_stop(home / DB, ["broke a rule"], NOW)
+    assert script("restore.sh", copy).returncode == 0
+    assert read_stop(home / DB)["reasons"] == ["broke a rule"]

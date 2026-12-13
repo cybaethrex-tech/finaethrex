@@ -113,6 +113,11 @@ server timer on.
 
    The status must match your machine's, taken before the move.
 
+   The website's unit must read the summary from
+   `/var/lib/finaethrex-trial-summary/trial-summary.json` (`--trial-summary`,
+   docs/deploy-demo.md section 6). If it names another file, change it and restart the
+   website, or its Trial page stays on the old figures.
+
 4. Only then turn the server's timers on:
 
    ```bash
@@ -175,22 +180,20 @@ mkdir -p -m 700 ~/finaethrex-trial-backups && ( umask 077; ssh -i <key>.pem ubun
 The archive never includes the key.
 
 Each copy `<name>.db` has a `<name>.db.state.tgz` beside it: the trial's marker, its last
-report's date, and any stop file, as they were then. To restore, use the two together:
+report's date, and any stop file, as they were then. To restore the two together:
 
 ```bash
-sudo systemctl disable --now finaethrex-trial.timer && ! systemctl is-active finaethrex-trial.service
-sudo -u finaethrex-trial bash <<'EOF'
-set -euo pipefail; umask 077
-B=            # the copy to restore: /var/lib/finaethrex-trial/backups/<name>.db
-D=finaethrex-trial-10000.db; cd /var/lib/finaethrex-trial/trial
-[ -f "$B" ] && [ -f "$B.state.tgz" ] || { echo "no such pair: nothing changed"; exit 1; }
-A=../set-aside-$(date -u +%Y%m%dT%H%M%SZ); mkdir "$A"
-mv $D* "$A"/                        # the database with its own -wal/-shm and state files
-cp "$B" $D && tar -xzf "$B.state.tgz"
-EOF
+sudo systemctl disable --now finaethrex-trial.timer finaethrex-trial-backup.timer
+systemctl show -p ActiveState finaethrex-trial.service      # must say inactive or failed
+T=/var/lib/finaethrex-trial; sudo ls $T/backups             # choose a copy
+sudo -u finaethrex-trial /opt/finaethrex-trial/app/deploy/trial-server/restore.sh $T/trial $T/backups/<name>.db
 ```
 
-Check it with `status` (section 5, step 3), then turn the timer back on.
+It refuses while a run is in progress, and sets aside what was there. **The restored trial
+is left stopped**: free updates only. Paid runs made after the copy are not in it, so the
+budget would not count them. Compare `status` (section 5, step 3) on the restored and the
+set-aside database. Lower the approved runs and total in `config/trial.toml` by what the
+copy lacks, then remove `finaethrex-trial-10000.db.trial-stopped` and turn both timers on.
 
 ## 9. Left for later hardening
 

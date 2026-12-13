@@ -4,7 +4,8 @@
 # and only for a paid run; it is never in this file, the environment or a log.
 [Unit]
 Description=Finaethrex paper trial: a paid run while the budget allows, else a free update
-After=network-online.target
+# After the backup, when both were missed and start together.
+After=network-online.target finaethrex-trial-backup.service
 Wants=network-online.target
 
 [Service]
