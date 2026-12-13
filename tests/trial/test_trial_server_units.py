@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -65,3 +70,23 @@ def test_only_with_group_read_may_the_group_read_the_summary(tmp_path):
     for group_read, mode in ((False, 0o600), (True, 0o640)):
         write_summary(tmp_path / "s.json", raw, group_read=group_read)
         assert (tmp_path / "s.json").stat().st_mode & 0o777 == mode
+
+
+def test_each_backup_has_its_own_state_files_and_never_the_lock(trial, tmp_path):
+    home, dest = tmp_path / "home", tmp_path / "backups"
+    home.mkdir(), dest.mkdir()
+    db = home / "finaethrex-trial-10000.db"
+    for f in trial.parent.glob(trial.name + "*"):
+        shutil.copy(f, home / (db.name + f.name[len(trial.name) :]))
+    Path(f"{db}.trial-stopped").write_text("{}")
+    Path(f"{db}.trial-lock").touch()
+    (dest / "finaethrex-trial-10000-old.db.state.tgz").touch()  # its copy was rotated away
+    env = {**os.environ, "PYTHON": sys.executable, "PYTHONPATH": str(ROOT / "src")}
+    subprocess.run([UNITS / "backup.sh", home, dest], check=True, env=env, capture_output=True)
+    (copy,) = dest.glob("*.db")
+    (state,) = dest.glob("*.state.tgz")
+    assert state.name == copy.name + ".state.tgz"
+    with tarfile.open(state) as tar:
+        names = {Path(n).name for n in tar.getnames()}
+    assert names == {f"{db.name}.trial.json", f"{db.name}.trial-stopped"}
+    assert state.stat().st_mode & 0o777 == 0o600

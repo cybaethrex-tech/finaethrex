@@ -15,6 +15,7 @@ from finaethrex.trial.account import SimulatedAccount
 from finaethrex.trial.book import Status, simulate_book
 from finaethrex.trial.daily import FREE, PAID, daily, plain_report
 from finaethrex.trial.db import TrialRefused, close_trial
+from finaethrex.trial.keyfile import KeyFileError
 from finaethrex.trial.record import write_stop
 from tests.pipeline.helpers import AS_OF, CONFIGS, SAMPLE, Ticker, stub_client
 from tests.trial.test_trial_t2 import CFG, LEDGER, NOW, counts, trial_run
@@ -367,3 +368,29 @@ def test_status_follows_the_free_updates_not_only_the_paid_runs(trial, monkeypat
     assert latest_upto(trial, stale) == earlier  # the later of the two, per market
     trial.with_name(trial.name + ".trial-last-update").write_text("{")
     assert latest_upto(trial, stale) == stale  # a damaged record is ignored, not fatal
+
+
+def test_a_paid_run_refused_before_its_import_still_updates_on_today_s_prices(trial):
+    """A missing key file stops a paid run before the import: the update makes it."""
+    trial_run(trial, factory=SimulatedAccount)
+    imports = []
+
+    def no_key():
+        raise KeyFileError("cannot open the key file")
+
+    done = step(trial, CFG, client=no_key, imported=lambda: imports.append(1))
+    assert done.kind == FREE and "cannot open the key file" in done.problem
+    assert imports == [1]
+    assert any(line.startswith("Account value: ") for line in done.report)
+
+
+def test_a_paid_run_that_failed_in_its_import_is_not_imported_twice(trial):
+    trial_run(trial, factory=SimulatedAccount)
+    imports = []
+
+    def broken():
+        imports.append(1)
+        raise OSError("no network")
+
+    done = step(trial, CFG, client=lambda: object(), imported=broken)
+    assert "no network" in done.problem and imports == [1]

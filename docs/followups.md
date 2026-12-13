@@ -532,4 +532,4 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 
 ## Trial 2b (daily step, #99) — review round 4 nit
 
-- `daily`: a paid run refused before its price import (a missing key file, say) is followed by an update that does not import either, so with open positions the update fails too ("no bar on <day>"). Both failures are said and the exit is not OK, but the account is not followed that day. Import in the update unless the run got as far as importing.
+- Done in PR #102: `daily`: a paid run refused before its price import (a missing key file, say) is followed by an update that does not import either, so with open positions the update fails too ("no bar on <day>"). Both failures are said and the exit is not OK, but the account is not followed that day. Import in the update unless the run got as far as importing.

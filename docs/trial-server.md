@@ -89,14 +89,15 @@ server timer on.
 2. Fold the write-ahead log into each database, then list every file's hash:
 
    ```bash
+   umask 077; W=~/finaethrex-trial-move; mkdir -m 700 $W   # private: it holds a copy of the real database
    cd ~/finaethrex-trial
    for d in finaethrex-trial-10000.db finaethrex-trial.db; do
      python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone(), c.execute('PRAGMA integrity_check').fetchone()); c.close()" $d
    done        # each must print (0, 0, 0) ('ok',)
    ls *-wal *-shm 2>/dev/null    # must print nothing
-   find . -type f ! -name '*.trial-lock' ! -name '.market_data.import-lock' -print0 | sort -z | xargs -0 sha256sum > /tmp/trial.sha256
-   tar -czf /tmp/trial-move.tgz --exclude='*.trial-lock' --exclude='.market_data.import-lock' .
-   scp -i <key>.pem /tmp/trial-move.tgz /tmp/trial.sha256 ubuntu@<server-ip>:
+   find . -type f ! -name '*.trial-lock' ! -name '.market_data.import-lock' -print0 | sort -z | xargs -0 sha256sum > $W/trial.sha256
+   tar -czf $W/trial-move.tgz --exclude='*.trial-lock' --exclude='.market_data.import-lock' .
+   scp -p -i <key>.pem $W/trial-move.tgz $W/trial.sha256 ubuntu@<server-ip>:
    ```
 
 3. On the server, unpack and compare. Every line must end `OK`:
@@ -119,8 +120,13 @@ server timer on.
    systemctl list-timers 'finaethrex-trial*'
    ```
 
-5. On your machine, rename the old folder, so nothing can run on it by mistake:
-   `mv ~/finaethrex-trial ~/finaethrex-trial.moved-to-server`
+5. On your machine, delete the archive, and rename the old folder so nothing can run on
+   it by mistake:
+
+   ```bash
+   rm -r ~/finaethrex-trial-move
+   mv ~/finaethrex-trial ~/finaethrex-trial.moved-to-server
+   ```
 
 If step 3 fails, delete what was copied and turn the local timer back on. Nothing on your
 machine has changed.
@@ -129,7 +135,7 @@ machine has changed.
 
 The key is read only for a paid run. A free update never opens the file, so **leave the
 key off the server until a paid run there is approved** in `config/trial.toml`. A paid run
-without it is refused, at no cost.
+without it is refused, at no cost, and that day gets a free update that says so.
 
 When it is needed, create a separate key for the server, in its own workspace with a low
 spending limit, in the Claude Console. Then type it in yourself:
@@ -167,6 +173,24 @@ mkdir -p -m 700 ~/finaethrex-trial-backups && ( umask 077; ssh -i <key>.pem ubun
 ```
 
 The archive never includes the key.
+
+Each copy `<name>.db` has a `<name>.db.state.tgz` beside it: the trial's marker, its last
+report's date, and any stop file, as they were then. To restore, use the two together:
+
+```bash
+sudo systemctl disable --now finaethrex-trial.timer && ! systemctl is-active finaethrex-trial.service
+sudo -u finaethrex-trial bash <<'EOF'
+set -euo pipefail; umask 077
+B=            # the copy to restore: /var/lib/finaethrex-trial/backups/<name>.db
+D=finaethrex-trial-10000.db; cd /var/lib/finaethrex-trial/trial
+[ -f "$B" ] && [ -f "$B.state.tgz" ] || { echo "no such pair: nothing changed"; exit 1; }
+A=../set-aside-$(date -u +%Y%m%dT%H%M%SZ); mkdir "$A"
+mv $D* "$A"/                        # the database with its own -wal/-shm and state files
+cp "$B" $D && tar -xzf "$B.state.tgz"
+EOF
+```
+
+Check it with `status` (section 5, step 3), then turn the timer back on.
 
 ## 9. Left for later hardening
 

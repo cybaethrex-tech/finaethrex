@@ -1,0 +1,17 @@
+#!/bin/sh
+# One checked copy of the trial database, and beside it, under the same name, the small
+# files that belong to it (docs/trial-server.md, section 8). Usage: backup.sh TRIAL_DIR BACKUPS
+# The lock file is left out. State archives whose database copy has been rotated away go too.
+set -eu
+trial=$1 dest=$2 db=finaethrex-trial-10000.db
+app=$(cd "$(dirname "$0")/../.." && pwd)
+umask 077
+"${PYTHON:-$app/.venv/bin/python}" -m finaethrex.store.backup --db "$trial/$db" --dest "$dest"
+copy=$(ls "$dest"/finaethrex-trial-10000-*.db | sort | tail -1)
+( cd "$trial" && find . -maxdepth 1 -type f -name "$db.trial*" ! -name '*.trial-lock' -print0 |
+  tar --null -czf "$copy.state.tgz.tmp" -T - )
+mv "$copy.state.tgz.tmp" "$copy.state.tgz"
+for s in "$dest"/*.db.state.tgz; do
+  [ -e "${s%.state.tgz}" ] || rm -- "$s"
+done
+echo "state ok: $copy.state.tgz"
