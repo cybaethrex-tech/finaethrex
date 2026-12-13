@@ -118,6 +118,7 @@ def test_the_demo_may_show_it_but_not_together_with_the_local_page(tmp_path, fil
 # the demo account, on a page of its own (owner, 13 Dec 2026) ----------------------------------
 
 DEMO = "/demo-account"
+BAR = "Simulated paper trial: cash £750.00, started with £1,000.00, +1.25%, prices to 2 Dec 2026"
 # The £100,000 account's equity or cash, as a page or a stored sentence writes it, and
 # what is worked out from it: its 3% daily loss budget and 30% foreign limit.
 FIGURES = re.compile(
@@ -200,6 +201,11 @@ def test_the_demo_account_s_money_is_on_its_own_page_and_nowhere_else(demo_store
     assert wrong == {}
 
 
+def bar_text(html: str) -> str:
+    bar = re.search(r'<a class="fact trial-fact".*?</a>', html, flags=re.S)
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", bar.group(0))).strip()
+
+
 def test_every_page_s_top_bar_shows_the_trial(demo_store, file):
     with demo_client(demo_store, file) as c:
         for path, text in every_page(c, demo_store).items():
@@ -208,9 +214,7 @@ def test_every_page_s_top_bar_shows_the_trial(demo_store, file):
             bar = re.search(r'<a class="fact trial-fact".*?</a>', text, flags=re.S)
             assert bar, path
             words = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", bar.group(0))).strip()
-            assert words == "Simulated paper trial: cash £750.00, started with £1,000.00, +1.25%", (
-                path
-            )
+            assert words == BAR, path
 
 
 def test_no_page_before_the_login_shows_the_trial(demo_store, file):
@@ -339,3 +343,45 @@ def test_research_results_are_said_not_to_be_the_trial_s(demo_store, file):
 def test_the_summary_page_is_for_the_read_only_demo(demo_store, file):
     with pytest.raises(DashboardConfigError, match="read-only"):
         make_client(demo_store, FixedClock(NOW), trial_summary_file=file)
+
+
+def change(file, **kw):
+    s = json.loads(file.read_bytes())
+    s.update(kw)
+    file.write_text(json.dumps(s))
+
+
+def test_the_top_bar_says_when_the_trial_is_old_or_stopped(demo_store, file):
+    from datetime import UTC, datetime, time
+
+    late = datetime.combine(WED, time(12), UTC) + timedelta(days=9)
+    change(file, stopped_early=True)
+    client = make_client(demo_store, FixedClock(late), read_only=True, trial_summary_file=file)
+    assert login(client).status_code == 303
+    with client as c:
+        assert bar_text(c.get("/activity").text) == f"{BAR} old figures stopped early"
+
+
+def test_pages_of_the_store_s_own_records_say_they_are_not_the_trial_s(demo_store, file):
+    with demo_client(demo_store, file) as c:
+        for path in ("/attention", "/activity", "/proposals", "/proposals/1"):
+            assert "not the paper trial" in main_part(c.get(path).text), path
+
+
+def test_a_symbol_s_trial_position_keeps_its_caveats(demo_store, file):
+    symbol = demo_store.conn.execute("SELECT symbol FROM candidates LIMIT 1").fetchone()[0]
+    s = json.loads(file.read_bytes())
+    s["open"][0].update(symbol=symbol, unchecked=True)
+    change(file, open=s["open"])
+    with demo_client(demo_store, file) as c:
+        text = main_part(c.get(f"/symbols/{symbol}").text)
+    assert "limits not yet checked" in text and "(placeholder spreads)" in text
+
+
+def test_the_trial_s_portfolio_has_no_run_facts_of_the_store_s(demo_store, file):
+    with demo_client(demo_store, file) as c:
+        text = c.get("/portfolio").text
+        home = c.get("/").text
+    for fact in ("STUB ANALYST", "Research data as of", "sample data"):
+        assert fact in home and fact not in text, fact
+    assert "any the demo account holds" in home  # the movers' text says what is in the list

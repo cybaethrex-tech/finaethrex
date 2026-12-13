@@ -116,10 +116,11 @@
 </th>
 {%- endmacro %}
 
-{#- On a demo that shows the paper trial, above proposals: they are not the trial's, and
-    their quantities were sized for another account. -#}
-{% macro not_the_trial() -%}
-{% if trial_first %}<p class="account-strip span-12">From an earlier research run, <strong>not the paper trial</strong>. Quantities were sized for the <a href="/demo-account">demo account</a>, not for the trial.</p>{% endif %}
+{#- On a demo that shows the paper trial, above the store's own records: they are not the
+    trial's, and a proposal's quantity was sized for another account. -#}
+{% macro not_the_trial(sized=True) -%}
+{% if trial_first and not sized %}<p class="account-strip span-12">From the research runs and the <a href="/demo-account">demo account</a>, <strong>not the paper trial</strong>.</p>
+{% elif trial_first %}<p class="account-strip span-12">From an earlier research run, <strong>not the paper trial</strong>. Quantities were sized for the <a href="/demo-account">demo account</a>, not for the trial.</p>{% endif %}
 {%- endmacro %}
 
 {#- Every holding left out of the equity used for risk, on every page that shows it. -#}

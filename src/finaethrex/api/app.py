@@ -941,7 +941,7 @@ def create_app(
 
         @app.get("/portfolio")
         async def trial_portfolio(request: Request):
-            return render(request, "portfolio_trial.html", title="Portfolio")
+            return render(request, "portfolio_trial.html", title="Portfolio", trial_only=True)
 
     @app.get("/demo-account" if trial_first else "/portfolio")
     async def portfolio(request: Request, sort: str = "symbol", dir: str = "asc"):

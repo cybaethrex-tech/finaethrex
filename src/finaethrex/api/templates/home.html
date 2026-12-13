@@ -62,7 +62,7 @@
     {% for a in h.actions %}
     <li class="action action-{{ a.kind }}">
       <a href="{{ a.href }}"><strong>{{ a.title }}</strong></a>
-      <span class="muted">{{ a.detail }}</span>
+      <span class="muted">{{ a.detail | stored_text }}</span>
     </li>
     {% endfor %}
   </ul>
@@ -91,7 +91,7 @@
   {% set mv = movers %}
   {% call card("Top movers", span=12, id="movers", aside=("of " ~ mv.measured ~ " measured") if not mv.problem else none) %}
   <div class="movers-head">
-    <p class="muted small">{% if mv.period_text %}{{ mv.period_text }}. {% endif %}Among the latest successful run's universe{% if not trial_first %} and the symbols held{% endif %}; ranked by percentage change, so markets in different currencies can be compared. Each price is in its own currency.</p>
+    <p class="muted small">{% if mv.period_text %}{{ mv.period_text }}. {% endif %}Among the latest successful run's universe{{ ' and any the demo account holds' if trial_first else ' and the symbols held' }}; ranked by percentage change, so markets in different currencies can be compared. Each price is in its own currency.</p>
     <nav class="view-toggle" aria-label="Movers period">
       {% for p, label in (("day", "Day"), ("week", "Week")) %}<a href="/?{{ [("sort", h.sort), ("dir", h.direction), ("movers", p)] | urlencode }}#movers"{% if mv.period == p %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
     </nav>

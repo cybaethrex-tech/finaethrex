@@ -1,8 +1,9 @@
 {% extends "base.html" %}
-{% from "_ui.html" import badge, empty %}
+{% from "_ui.html" import badge, empty, not_the_trial %}
 {% from "_flags.html" import listed_short %}
 {% block subtitle %}<p class="subtitle">Runs, decisions, orders and fills, newest first. Each links to its full record.</p>{% endblock %}
 {% block content %}
+{{ not_the_trial(sized=False) }}
 <nav class="tabs" aria-label="Activity by type">
   {% for key, label in [("", "All"), ("run", "Runs"), ("decision", "Decisions"), ("order", "Orders"), ("fill", "Fills")] %}
   <a href="/activity{% if key %}?type={{ key }}{% endif %}"{% if kind == key %} aria-current="page"{% endif %}>{{ label }}</a>
