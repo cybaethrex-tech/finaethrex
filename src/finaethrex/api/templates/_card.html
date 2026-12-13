@@ -146,7 +146,7 @@
   </section>
 
   <footer class="decision">
-    {% if v.other_exits %}
+    {% if v.other_exits and not trial_first %}
     <p class="callout warning">{{ icon("attention") }}<span><strong>Another exit of {{ p.order.symbol }} is also waiting:</strong> {% for other in v.other_exits %}<a href="/proposals/{{ other }}">proposal #{{ other }}</a>{% if not loop.last %}, {% endif %}{% endfor %}. Only one can be sent. Once one is approved, the other would be selling shares that are no longer held, and the risk gate blocks it.</span></p>
     {% endif %}
     {% if v.approval is not none %}

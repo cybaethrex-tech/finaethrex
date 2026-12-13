@@ -7,7 +7,8 @@
 {%- if q.report is not none -%}<span>{{ q.summary }}.</span> <a href="/data-quality">Details</a>
 {%- else -%}{{ missing(q.problem) }} <a href="/data-quality">Details</a>{%- endif -%}
 {%- endmacro %}
-{% from "_trial_card.html" import trial_card %}
+{% from "_trial_card.html" import trial_card, where_invested %}
+{% from "_trial_tables.html" import open_positions %}
 {% block subtitle %}<p class="subtitle">{% if trial_first %}How the simulated paper trial is doing, and what the latest research run did.{% else %}What needs you, how much risk is in use, and what the latest run did.{% endif %}</p>{% endblock %}
 {% macro mover_rows(rows, label) -%}
 <table class="data movers-table">
@@ -29,7 +30,7 @@
 {% block content %}
 {% set h = home %}
 {% set keep_movers = "&movers=" ~ movers.period %}
-{% if trial_first %}<div class="grid trial-first">{{ trial_card(trial_page, trial_notice) }}</div>{% endif %}
+{% if trial_first %}<div class="grid trial-first">{{ trial_card(trial_page, trial_notice) }}{% if not trial_page.problem %}{{ where_invested(trial_page) }}{% if trial_page.summary.open %}{{ open_positions(trial_page.summary) }}{% endif %}{% endif %}</div>{% endif %}
 {{ world_markets(markets) }}
 {% if h.first_run and trial_first %}
 {{ empty("No research run has been recorded yet.") }}
@@ -56,13 +57,16 @@
   {% endif %}
   {% endif %}
 
-  {% call card("Action needed", span=12 if trial_first else 6, id="actions", aside="from the research runs, not the trial" if trial_first else none) %}
+  {#- The trial asks the owner for nothing, so a demo that shows it lists no actions: the
+    demo account's own are not the trial's, and nothing can be done about them there. -#}
+  {% if not trial_first %}
+  {% call card("Action needed", span=6, id="actions") %}
   {% if h.actions %}
   <ul class="actions">
     {% for a in h.actions %}
     <li class="action action-{{ a.kind }}">
       <a href="{{ a.href }}"><strong>{{ a.title }}</strong></a>
-      <span class="muted">{{ a.detail | stored_text }}</span>
+      <span class="muted">{{ a.detail }}</span>
     </li>
     {% endfor %}
   </ul>
@@ -73,6 +77,7 @@
   <div class="muted small note-line">{{ h.expired }} undecided proposal{{ "" if h.expired == 1 else "s" }} from older runs {{ "has" if h.expired == 1 else "have" }} expired{{ help("expired") }}: {{ "it" if h.expired == 1 else "they" }} can be rejected, not approved, and {{ "is" if h.expired == 1 else "are" }} not counted as waiting.</div>
   {% endif %}
   {% endcall %}
+  {% endif %}
 
   {% if not trial_first %}
   {% call card("Risk in use", span=6, id="risk", aside="against the risk limits") %}
@@ -161,7 +166,7 @@
   {% endif %}
 
   {% if h.panel %}{% set p = h.panel %}
-  {% call card("Latest run", span=12, id="latest-run", aside="Run #" ~ p.run.id) %}
+  {% call card("Latest research run" if trial_first else "Latest run", span=12, id="latest-run", aside="Run #" ~ p.run.id ~ (": the demo's, not the trial's" if trial_first else "")) %}
   <dl class="run-facts">
     <div><dt>Status</dt><dd>{{ run_badge(p.run) }}{% if p.stub %} {{ badge("stub", "stub analyst") }}{% endif %}</dd></div>
     <div><dt>{{ term("as_of") }}</dt><dd class="num">{{ p.as_of | day }}</dd></div>

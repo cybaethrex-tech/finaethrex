@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 from datetime import timedelta
+from decimal import Decimal
 from html import unescape
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,10 +19,20 @@ from finaethrex.api.data_source import DashboardDataSource
 from finaethrex.api.main import build
 from finaethrex.api.security import DashboardConfigError
 from finaethrex.api.trial_summary import HIDDEN, demo_account_line, without_account_figures
+from finaethrex.risk import Order, Position
 from finaethrex.trial.summary import make_summary
 from finaethrex.trial.view import NOTICE
 from tests.api.helpers import login, make_client
+from tests.api.test_exit_on_its_way import LATER, manual_exit
+from tests.api.test_skipped_sells import (
+    next_run,
+    scenario,  # noqa: F401
+    skip_a_mismatched_sell,
+    snapshot,
+)
 from tests.pipeline.helpers import SAMPLE
+from tests.proposer.helpers import NOW as EXIT_NOW
+from tests.proposer.helpers import account
 from tests.trial.test_trial_summary import a_view
 from tests.trial.test_trial_t2 import NOW
 from tests.trial.test_trial_t3 import WED
@@ -367,7 +378,7 @@ def test_the_top_bar_says_when_the_trial_is_old_or_stopped(demo_store, file):
 
 def test_pages_of_the_store_s_own_records_say_they_are_not_the_trial_s(demo_store, file):
     with demo_client(demo_store, file) as c:
-        for path in ("/attention", "/activity", "/proposals", "/proposals/1"):
+        for path in ("/attention", "/activity", "/demo-account/proposals", "/proposals/1"):
             assert "not the paper trial" in main_part(c.get(path).text), path
 
 
@@ -408,5 +419,140 @@ def test_a_failed_run_s_error_does_not_bring_the_account_s_money_back(demo_store
     demo_store.fail_run(run.id, step="proposer", error="cost 1 exceeds cash 98765", at=NOW)
     with demo_client(demo_store, file) as c:
         pages = every_page(c, demo_store)
-    assert "failed at step" in pages["/"]
+    assert "failed" in pages["/activity"]
     assert [p for p, text in pages.items() if "98765" in text] == []
+
+
+# the trial asks for no decision (owner, 13 Dec 2026) -------------------------------------------
+
+ASKS = re.compile(
+    r"waiting for (?:your|a) decision|awaiting (?:your )?decision|your approval|Your decision"
+    r"|needs? your|Action needed|[Rr]e-?check|reject it|be rejected|is also waiting|\bby hand",
+    re.I | re.S,
+)
+
+
+def test_no_page_says_a_decision_is_waiting(demo_store, file):
+    from finaethrex.api.workspace import awaiting
+
+    assert awaiting(demo_store)[0]  # the demo's old run left some undecided
+    with demo_client(demo_store, file) as c:
+        pages = every_page(c, demo_store)
+    wrong = {p: m.group(0) for p, text in pages.items() if (m := ASKS.search(text))}
+    assert wrong == {}
+
+
+def test_recommendations_shows_the_trial_s_and_the_old_ones_are_the_demo_account_s(
+    demo_store, file
+):
+    from finaethrex.api.workspace import awaiting
+
+    pid = awaiting(demo_store)[0][0].proposal.id
+    with demo_client(demo_store, file) as c:
+        text = main_part(c.get("/proposals").text)
+        assert "nothing here waits for you" in c.get("/proposals").text
+        assert "WIN" in text and "/proposals/" not in text
+        res = c.get("/proposals?tab=awaiting&run=1")
+        assert res.status_code == 303
+        assert res.headers["location"] == "/demo-account/proposals?tab=awaiting&run=1"
+        old = c.get(res.headers["location"]).text
+        assert f"/proposals/{pid}" in old and "Not decided" in old
+        assert 'href="/demo-account/proposals"' in c.get(DEMO).text
+        assert "/demo-account/proposals?tab=" in c.get(f"/proposals/{pid}").text
+        file.unlink()
+        assert "No summary has been written" in c.get("/proposals").text
+
+
+def words(html: str) -> str:
+    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", "", html)))
+
+
+@pytest.mark.parametrize("path", ["/", "/portfolio", "/proposals"])
+def test_where_the_money_is_is_said_in_words(demo_store, file, path):
+    s = json.loads(file.read_bytes())
+    waiting = [{"symbol": "V.US", "market": "US", "placed": "2026-12-01"}]
+    with demo_client(demo_store, file) as c:
+        shown = words(c.get(path).text)
+        for row in s["open"]:
+            assert row["symbol"] in shown
+        assert "Invested in" in shown and "The rest is cash: £750.00." in shown
+        change(file, open=[], closed=[], waiting=waiting)
+        shown = words(c.get(path).text)
+        assert "Nothing has been bought yet: it is all in cash, £750.00." in shown
+        assert "Ordered, not yet filled: V.US." in shown
+
+
+def test_without_a_trial_recommendations_still_asks(demo_store):
+    client = make_client(demo_store, FixedClock(NOW))
+    assert login(client).status_code == 303
+    with client as c:
+        assert "Awaiting decision" in c.get("/proposals").text
+        assert "waiting for your decision" in c.get("/").text
+        assert c.get("/demo-account/proposals").status_code == 404
+
+
+def test_home_s_latest_run_is_said_to_be_the_demo_s(demo_store, file):
+    with demo_client(demo_store, file) as c:
+        assert "the demo's, not the trial's" in unescape(main_part(c.get("/").text))
+
+
+def a_blocked_sell(scenario) -> None:  # noqa: F811
+    pence = Position("OLDCO", 300, Decimal("150"), "GBX")
+    snapshot(scenario, pence, markets={"OLDCO": "LSE"})
+    scenario.review("OLDCO", currency="GBX", market="LSE")
+    scenario.account = account(positions=(pence,))
+    scenario.propose()
+    scenario.store.finish_run(scenario.run.id, "succeeded", EXIT_NOW)
+
+
+@pytest.mark.parametrize(
+    "exit_", ["none", "undecided", "two", "blocked", "failed run", "running run"]
+)
+def test_a_sell_of_the_demo_account_s_asks_for_nothing(scenario, file, exit_):  # noqa: F811
+    """A held share the analyst said to sell: with no exit, one nobody decided, or one
+    the gate blocked."""
+    if exit_ == "blocked":
+        a_blocked_sell(scenario)
+    else:
+        skip_a_mismatched_sell(scenario)
+        if exit_ in ("undecided", "two"):
+            manual_exit(scenario.store, "OLDCO")
+        if exit_ == "two":
+            order = Order("OLDCO", "sell", "exit", 25, "equity", "GBP")
+            scenario.store.add_exit_proposal(order, LATER, source="manual", reason="Out.")
+        if exit_ == "failed":
+            next_run(scenario, status="failed", propose=False)
+        if exit_ == "running":
+            scenario.store.start_run(LATER)
+    for demo in (False, True):
+        kw = dict(read_only=True, trial_summary_file=file) if demo else {}
+        with make_client(scenario.store, FixedClock(LATER), **kw) as c:
+            login(c)
+            paths = ["/", "/attention"]
+            if demo:
+                ids = [r[0] for r in scenario.store.conn.execute("SELECT id FROM proposals")]
+                paths += [f"/proposals/{i}" for i in ids] + ["/demo-account/proposals?tab=expired"]
+            for path in paths:
+                text = c.get(path).text
+                found = ASKS.search(text)
+                assert bool(found) is not demo, (path, found)
+                assert "OLDCO" in text or (demo and path != "/attention"), path
+
+
+def test_a_trade_not_yet_checked_was_still_bought(demo_store, file):
+    s = json.loads(file.read_bytes())
+    change(file, open=[], closed=[{**s["closed"][0], "unchecked": True}])
+    with demo_client(demo_store, file) as c:
+        shown = words(c.get("/portfolio").text)
+    assert "Nothing is held now: it is all in cash" in shown
+    assert "Nothing has been bought" not in shown
+
+
+def test_an_order_waiting_is_not_said_to_fill_for_certain(demo_store, file):
+    import tomllib
+
+    days = tomllib.loads((CONFIG / "ledger.toml").read_text())["entry_window_sessions"]
+    change(file, waiting=[{"symbol": "V.US", "market": "US", "placed": "2026-12-01"}])
+    with demo_client(demo_store, file) as c:
+        shown = words(c.get("/").text)
+    assert f"only if the price falls below its limit within {days} trading days" in shown

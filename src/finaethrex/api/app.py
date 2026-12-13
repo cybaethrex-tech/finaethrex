@@ -732,7 +732,17 @@ def create_app(
     async def data_quality_page(request: Request):
         return render(request, "data_quality.html", title="Data quality", quality=data_quality())
 
-    @app.get("/proposals")
+    if trial_first:  # the trial's own: it places its orders itself, and asks for nothing
+
+        @app.get("/proposals")
+        async def trial_recommendations(request: Request):
+            if request.query_params:  # a link to a list of the demo account's proposals
+                return redirect("/demo-account/proposals", **request.query_params)
+            return render(
+                request, "recommendations_trial.html", title="Recommendations", trial_only=True
+            )
+
+    @app.get("/demo-account/proposals" if trial_first else "/proposals")
     async def proposals(request: Request, tab: str = "awaiting", run: int | None = None):
         with lock:
             chosen = None
@@ -746,10 +756,10 @@ def create_app(
         return render(
             request,
             "recommendations.html",
-            title="Recommendations",
+            title="Demo account's old proposals" if trial_first else "Recommendations",
             flags=flags,
             rec=rec,
-            tabs=pages.TABS,
+            tabs=pages.DEMO_TABS if trial_first else pages.TABS,
             account_line=account_line,
         )
 
