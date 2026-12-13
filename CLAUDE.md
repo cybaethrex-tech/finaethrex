@@ -9,7 +9,12 @@ Source lives in `src/finaethrex/` (modules: `data`, `screener`, `analyst`, `risk
 - The LLM never sets position size, stops or limits. Only the risk module does.
 - Every order must pass the risk gate and be approved by the user before it is sent.
 - Every decision is logged with its inputs, reasoning and outcome.
-- API keys come from environment variables, never from code, logs or commits.
+- API keys come from environment variables, never from code, logs or commits. One exception:
+  the paper trial reads its key from a file only its own user can read (mode 600), typed in
+  by the owner. Since 13 Dec 2026 that may be on the demo server, under the trial's own
+  system user (docs/trial-server.md). This replaces "no key on the server". The owner's
+  reason: it is paper money only, the trial should not depend on the owner's machine, and
+  security hardening follows. The website's user never has access to the key.
 - Every module has tests that run offline on saved fixtures.
 
 ## Commands

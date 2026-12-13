@@ -335,8 +335,9 @@ def make_summary(
     return raw
 
 
-def write_summary(path: Path, raw: bytes) -> None:
-    """Whole or not at all, and only the owner can read it."""
+def write_summary(path: Path, raw: bytes, *, group_read: bool = False) -> None:
+    """Whole or not at all. Only the owner can read it, or with ``group_read`` also the
+    file's group: on the server, the website's user."""
     parse(raw)
     path = Path(path)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
@@ -344,6 +345,8 @@ def write_summary(path: Path, raw: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(raw)
+            if group_read:  # set, not asked of open(): the umask takes it away there
+                os.fchmod(f.fileno(), 0o640)
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)

@@ -1,0 +1,22 @@
+# A checked, dated copy of the trial database each day (docs/trial-server.md), with the
+# small files beside it that a restore needs. The newest 14 copies are kept.
+[Unit]
+Description=Finaethrex paper trial: daily backup of the trial database
+
+[Service]
+Type=oneshot
+User=finaethrex-trial
+Group=finaethrex-trial
+WorkingDirectory=/var/lib/finaethrex-trial
+ExecStart=/opt/finaethrex-trial/app/.venv/bin/python -m finaethrex.store.backup --db /var/lib/finaethrex-trial/trial/finaethrex-trial-10000.db --dest /var/lib/finaethrex-trial/backups
+ExecStart=/bin/sh -c 'cp -p trial/*.db.trial* backups/'
+UMask=0077
+MemoryMax=200M
+Nice=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=
+InaccessiblePaths=-/opt/finaethrex -/etc/finaethrex -/var/lib/finaethrex-trial/key
+ReadWritePaths=/var/lib/finaethrex-trial

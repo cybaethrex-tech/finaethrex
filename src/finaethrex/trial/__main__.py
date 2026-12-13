@@ -141,6 +141,11 @@ def parser() -> argparse.ArgumentParser:
         default=[],
         help="an earlier, closed trial's database (may be given more than once)",
     )
+    m.add_argument(
+        "--group-read",
+        action="store_true",
+        help="let the file's group read it (on the server, the website's user)",
+    )
     m.add_argument("--config-dir", type=Path, default=Path("config"))
     r = sub.add_parser(
         "run", allow_abbrev=False, help="one trial run: prices, research, simulated fills"
@@ -306,7 +311,7 @@ def main(
                 raw = _summary(args, configs, trial_config, clock())
             except (StoreError, ValueError, KeyError, ArithmeticError) as exc:
                 raise TrialRefused(f"no summary was written: {exc}") from exc
-            write_summary(args.out, raw)
+            write_summary(args.out, raw, group_read=args.group_read)
             print(f"summary written to {args.out}: no share prices, no position values", file=out)
             return OK
         if args.command == "daily":

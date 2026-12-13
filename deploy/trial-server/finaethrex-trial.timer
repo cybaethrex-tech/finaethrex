@@ -1,0 +1,13 @@
+# 06:30 London time, Tuesday to Saturday, whatever the server's own time zone: Monday to
+# Friday's sessions in London and New York are complete. A missed run (the server was off)
+# runs once when it next starts.
+[Unit]
+Description=Finaethrex paper trial: daily at 06:30 London time, Tuesday to Saturday
+
+[Timer]
+OnCalendar=Tue..Sat *-*-* 06:30:00 Europe/London
+Persistent=true
+Unit=finaethrex-trial.service
+
+[Install]
+WantedBy=timers.target

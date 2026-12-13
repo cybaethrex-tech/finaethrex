@@ -1,0 +1,11 @@
+# 05:30 London time every day, an hour before the daily step.
+[Unit]
+Description=Finaethrex paper trial: daily backup at 05:30 London time
+
+[Timer]
+OnCalendar=*-*-* 05:30:00 Europe/London
+Persistent=true
+Unit=finaethrex-trial-backup.service
+
+[Install]
+WantedBy=timers.target
