@@ -329,7 +329,7 @@ def main(
             except (StoreError, ValueError, KeyError, ArithmeticError) as exc:
                 raise TrialRefused(f"no summary was written: {exc}") from exc
             write_summary(args.out, raw, group_read=args.group_read)
-            print(f"summary written to {args.out}: no share prices, no position values", file=out)
+            print(f"summary written to {args.out}: no share prices, no values now", file=out)
             return OK
         if args.command == "daily":
             args.analyst = "live"

@@ -2,8 +2,8 @@
 {% from "_ui.html" import alert, card, empty, pnl %}
 {% from "_trial_tables.html" import closed_trades, open_positions, waiting_orders %}
 {#- The demo server's paper trial page (docs/trial.md, section 3): percentages, counts,
-    dates and symbols. Never a share price, a position's value or the account's value: the
-    only money is the trial's own cash and what the analyst cost. Symbols are plain text: the
+    dates, symbols, the shares bought and what was paid for them. Never a share price, a
+    position's value now or the account's value. Symbols are plain text: the
     server's own data may not hold the trial's shares. -#}
 {% block subtitle %}<p class="subtitle">{{ notice }} {{ no_verdict }}</p>{% endblock %}
 {% block content %}
@@ -67,7 +67,7 @@
   </table></div>
   {% endcall %}
   {% endif %}
-  <p class="muted small span-12">This page shows no share price and no position's value: only percentages, counts, dates, the trial's own cash and the analyst's cost. Each result is a percentage of what the simulated purchase cost, in pounds, so a US trade includes the change in the exchange rate. Estimated costs: UK stamp duty on London buys, currency conversion on each leg of a US trade, and half the spread on each leg{% if t.placeholder_spreads %}: placeholder spreads the owner confirmed, not cited figures{% endif %}. No comparison with an index is shown yet.</p>
+  <p class="muted small span-12">This page shows no share price and no position's value now: only percentages, counts, dates, what was paid for each holding, the trial's own cash and the analyst's cost. Each result is a percentage of what the simulated purchase cost, in pounds, so a US trade includes the change in the exchange rate. Estimated costs: UK stamp duty on London buys, currency conversion on each leg of a US trade, and half the spread on each leg{% if t.placeholder_spreads %}: placeholder spreads the owner confirmed, not cited figures{% endif %}. No comparison with an index is shown yet.</p>
 </div>
 {% endif %}
 {% endblock %}

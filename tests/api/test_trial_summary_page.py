@@ -33,7 +33,7 @@ from tests.api.test_skipped_sells import (
 from tests.pipeline.helpers import SAMPLE
 from tests.proposer.helpers import NOW as EXIT_NOW
 from tests.proposer.helpers import account
-from tests.trial.test_trial_summary import a_view
+from tests.trial.test_trial_summary import a_view, version_1
 from tests.trial.test_trial_t2 import NOW
 from tests.trial.test_trial_t3 import WED
 
@@ -59,7 +59,7 @@ def main_part(html: str) -> str:
     return re.search(r"<main.*?</main>", html, flags=re.S).group(0)
 
 
-def test_the_page_shows_no_money_but_the_trial_s_own_cash_and_cost(store, file):
+def test_the_page_shows_no_money_but_the_trial_s_own(store, file):
     with client_for(store, file) as c:
         res = c.get("/trial")
     assert res.status_code == 200 and 'href="/trial"' in res.text
@@ -71,6 +71,8 @@ def test_the_page_shows_no_money_but_the_trial_s_own_cash_and_cost(store, file):
     assert set(re.findall(r"[£$€][0-9,.]+[0-9]", text)) == {
         "£1,000.00",  # starting cash
         "£750.00",  # settled cash
+        "£99.59",  # paid for HLD, and for WIN
+        "£100.00",  # the most WAIT could cost
         "$2.26",
         "$12.00",
     }
@@ -129,6 +131,13 @@ def test_the_demo_may_show_it_but_not_together_with_the_local_page(tmp_path, fil
 # the demo account, on a page of its own (owner, 13 Dec 2026) ----------------------------------
 
 DEMO = "/demo-account"
+ORDER = {
+    "symbol": "V.US",
+    "market": "US",
+    "placed": "2026-12-01",
+    "shares": 2,
+    "at_most": "USD 863.10",
+}
 BAR = (
     "Simulated paper trial: cash £750.00, started with £1,000.00, "
     "+1.25% (placeholder spreads), prices to 2 Dec 2026"
@@ -470,16 +479,15 @@ def words(html: str) -> str:
 @pytest.mark.parametrize("path", ["/", "/portfolio", "/proposals"])
 def test_where_the_money_is_is_said_in_words(demo_store, file, path):
     s = json.loads(file.read_bytes())
-    waiting = [{"symbol": "V.US", "market": "US", "placed": "2026-12-01"}]
     with demo_client(demo_store, file) as c:
         shown = words(c.get(path).text)
         for row in s["open"]:
             assert row["symbol"] in shown
-        assert "Invested in" in shown and "The rest is cash: £750.00." in shown
-        change(file, open=[], closed=[], waiting=waiting)
+        assert "£99.59 is invested in HLD (1 share, £99.59). The rest is cash: £750.00." in shown
+        change(file, open=[], closed=[], waiting=[ORDER])
         shown = words(c.get(path).text)
         assert "Nothing has been bought yet: it is all in cash, £750.00." in shown
-        assert "Ordered, not yet filled: V.US." in shown
+        assert "Ordered, not yet filled: V.US (2 shares, at most $863.10)." in shown
 
 
 def test_without_a_trial_recommendations_still_asks(demo_store):
@@ -552,7 +560,39 @@ def test_an_order_waiting_is_not_said_to_fill_for_certain(demo_store, file):
     import tomllib
 
     days = tomllib.loads((CONFIG / "ledger.toml").read_text())["entry_window_sessions"]
-    change(file, waiting=[{"symbol": "V.US", "market": "US", "placed": "2026-12-01"}])
+    change(file, waiting=[ORDER])
     with demo_client(demo_store, file) as c:
         shown = words(c.get("/").text)
     assert f"only if the price falls below its limit within {days} trading days" in shown
+
+
+def test_each_holding_order_and_sale_shows_its_shares_and_amount(demo_store, file):
+    s = json.loads(file.read_bytes())
+    two = [{**s["open"][0], "shares": 7, "invested": "GBP 1204.50"}, s["open"][0]]
+    change(file, open=two, waiting=[ORDER])
+    with demo_client(demo_store, file) as c:
+        for path in ("/trial", "/portfolio", "/proposals"):
+            shown = words(c.get(path).text)
+            assert "7£1,204.50" in shown and "Amount invested" in shown, path
+            assert "V.US (US): buy 2 shares, at most $863.10 before costs" in shown, path
+        assert "£1,304.09 is invested in HLD (7 shares, £1,204.50)" in words(c.get("/").text)
+
+
+def test_a_symbol_s_page_shows_its_shares_and_amount(demo_store, file):
+    symbol = demo_store.conn.execute("SELECT symbol FROM candidates LIMIT 1").fetchone()[0]
+    s = json.loads(file.read_bytes())
+    with demo_client(demo_store, file) as c:
+        change(file, open=[{**s["open"][0], "symbol": symbol}])
+        assert "(1 share, £99.59 invested)" in words(c.get(f"/symbols/{symbol}").text)
+        change(file, open=[], waiting=[{**ORDER, "symbol": symbol}])
+        shown = words(c.get(f"/symbols/{symbol}").text)
+        assert "order for 2 shares, at most $863.10, placed 1 Dec 2026 is waiting" in shown
+
+
+def test_every_page_works_with_a_summary_from_before_the_amounts(demo_store, file):
+    file.write_text(json.dumps(version_1(json.loads(file.read_bytes()))))
+    with demo_client(demo_store, file) as c:
+        for path, text in every_page(c, demo_store).items():
+            assert "None" not in main_part(text) if path == "/portfolio" else True
+        shown = words(c.get("/").text)
+    assert "Invested in HLD. The rest is cash: £750.00." in shown

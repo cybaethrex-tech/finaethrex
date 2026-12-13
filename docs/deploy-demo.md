@@ -502,7 +502,8 @@ restart finaethrex`.
 **The paper trial on the demo: `--trial-summary`.** Add
 `--trial-summary /var/lib/finaethrex-trial-summary/trial-summary.json` to the `ExecStart` line to show
 the Paper trial link and `/trial`, behind the login: percentages, counts, dates and share
-symbols, the trial's own cash and the analyst's cost. With it, every page's top bar, Home,
+symbols, the shares bought and what was paid for them, the trial's own cash and the
+analyst's cost. With it, every page's top bar, Home,
 Portfolio and Performance show the trial (owner, 13 Dec 2026). The store's own account is
 on one page, `/demo-account`, and its money on no other: a test walks every page. Recommendations
 shows what the trial bought or ordered, and no page asks for a decision; the store's old

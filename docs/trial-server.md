@@ -18,7 +18,9 @@ Placeholders are those of docs/deploy-demo.md. Nothing here touches a broker or 
 
 The one thing they share is `/var/lib/finaethrex-trial-summary/trial-summary.json`. The
 trial writes it and the website's group may read it. It holds no share price, no
-position's value and no account value (`trial/summary.py`).
+position's value now and no account value; it does hold each order's shares and what was
+paid for them (`trial/summary.py`). **When its version changes, deploy the website first**:
+an older website refuses a newer file and shows no trial figures.
 
 ## 2. Memory first
 

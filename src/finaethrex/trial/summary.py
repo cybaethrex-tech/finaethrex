@@ -1,7 +1,9 @@
 """The summary of the paper trial for the demo server (docs/trial.md, sections 1 and 3):
-percentages, counts, dates and share symbols. No share price, no position's value and no
-account value. The only money in it is the trial's own (owner, 13 Dec 2026): its starting
-cash, its settled cash and what the analyst cost.
+percentages, counts, dates and share symbols. No share price, no position's value now and
+no account value. The only money in it is the trial's own (owner, 13 Dec 2026): its
+starting cash, its settled cash, what the analyst cost and, from version 2, the number of
+shares of each order, what was paid for those bought and the most a waiting one could
+cost. The owner approved those amounts knowing the price paid can be worked out from them.
 
 One check (:func:`parse`) is used on the file just made and again on every read by the
 server's page. It knows every key and the exact
@@ -34,7 +36,7 @@ from finaethrex.trial.book import CASH_BUFFER, FOREIGN_EXPOSURE, POSITION_COUNT
 from finaethrex.trial.view import Row, TrialView
 
 KIND = "finaethrex-trial-summary"
-VERSION = 1
+VERSION = 2
 MAX_BYTES = 1 << 20
 HUNDRED = Decimal(100)
 CENT = Decimal("0.01")
@@ -86,6 +88,20 @@ def _money(currency: str) -> Check:
         return Decimal(found[2])
 
     return check
+
+
+def _order_amount(value: Any, where: str) -> tuple[str, Decimal]:
+    """An order's amount in its share's own currency."""
+    found = _MONEY.fullmatch(value) if type(value) is str else None
+    if found is None:
+        raise _refuse(where, 'an amount like "USD 1.00"')
+    return found[1], Decimal(found[2])
+
+
+def _shares(value: Any, where: str) -> int:
+    if type(value) is not int or not 1 <= value <= 999_999:
+        raise _refuse(where, "a number of shares")
+    return value
 
 
 def _count(value: Any, where: str) -> int:
@@ -148,57 +164,75 @@ def _object(fields: Mapping[str, Check]) -> Check:
 
 _share = {"symbol": _symbol, "market": _one_of(*MARKETS)}
 _result = {"after_costs": _percent, "before_costs": _percent, "unchecked": _flag}
-_SUMMARY = _object(
-    {
-        "kind": _one_of(KIND),
-        "version": _one_of(VERSION),
-        "simulated": _one_of(True),
-        "made_on": _day,
-        "started": _or_none(_day),
-        "prices_to": _or_none(_object({m: _day for m in MARKETS})),
-        "period_end_earliest": _or_none(_day),
-        "runs": _count,
-        "paid_runs": _count,
-        "paid_runs_approved": _count,
-        "stopped_early": _flag,
-        "placeholder_spreads": _flag,
-        "account_change": _percent,
-        "starting_cash": _money("GBP"),
-        "cash": _money("GBP"),
-        "analyst_cost": _money("USD"),
-        "analyst_cost_approved": _money("USD"),
-        "proposals": _object(
+_bought = {"shares": _shares, "invested": _money("GBP")}  # with the buy's estimated costs
+_ordered = {"shares": _shares, "at_most": _order_amount}  # at its limit, before costs
+_FIELDS: dict[str, Check] = {
+    "kind": _one_of(KIND),
+    "version": _one_of(VERSION),
+    "simulated": _one_of(True),
+    "made_on": _day,
+    "started": _or_none(_day),
+    "prices_to": _or_none(_object({m: _day for m in MARKETS})),
+    "period_end_earliest": _or_none(_day),
+    "runs": _count,
+    "paid_runs": _count,
+    "paid_runs_approved": _count,
+    "stopped_early": _flag,
+    "placeholder_spreads": _flag,
+    "account_change": _percent,
+    "starting_cash": _money("GBP"),
+    "cash": _money("GBP"),
+    "analyst_cost": _money("USD"),
+    "analyst_cost_approved": _money("USD"),
+    "proposals": _object(
+        {
+            "entries_placed": _count,
+            "exits_placed": _count,
+            "blocked": _count,
+            "too_small": _count,
+            "too_small_rate": _or_none(_percent),
+        }
+    ),
+    "open": _list(_object({**_share, "bought": _day, **_bought, **_result})),
+    "closed": _list(
+        _object(
+            {**_share, "bought": _day, "sold": _day, "how": _one_of(*sorted(HOW))}
+            | _bought
+            | _result
+        )
+    ),
+    "waiting": _list(_object({**_share, "placed": _day, **_ordered})),
+    "cancelled_at_fill": _list(
+        _object({**_share, "would_have_filled": _day, "limits": _list(_one_of(*LIMITS))})
+    ),
+    "never_filled": _count,
+    "earlier_trials": _list(
+        _object(
             {
+                "starting_cash": _money("GBP"),
+                "started": _or_none(_day),
+                "closed": _day,
+                "runs": _count,
                 "entries_placed": _count,
-                "exits_placed": _count,
-                "blocked": _count,
-                "too_small": _count,
-                "too_small_rate": _or_none(_percent),
+                "account_change": _percent,
             }
-        ),
-        "open": _list(_object({**_share, "bought": _day, **_result})),
-        "closed": _list(
-            _object(
-                {**_share, "bought": _day, "sold": _day, "how": _one_of(*sorted(HOW))} | _result
-            )
-        ),
-        "waiting": _list(_object({**_share, "placed": _day})),
-        "cancelled_at_fill": _list(
-            _object({**_share, "would_have_filled": _day, "limits": _list(_one_of(*LIMITS))})
-        ),
-        "never_filled": _count,
-        "earlier_trials": _list(
-            _object(
-                {
-                    "starting_cash": _money("GBP"),
-                    "started": _or_none(_day),
-                    "closed": _day,
-                    "runs": _count,
-                    "entries_placed": _count,
-                    "account_change": _percent,
-                }
-            )
-        ),
+        )
+    ),
+}
+_SUMMARY = _object(_FIELDS)
+# Version 1 had no share counts or amounts. Still read, so the website can be updated before
+# the trial writes its first version 2.
+_AMOUNTS = {"open": _bought, "closed": _bought, "waiting": _ordered}
+_WITHOUT_AMOUNTS = {
+    "open": {**_share, "bought": _day, **_result},
+    "closed": {**_share, "bought": _day, "sold": _day, "how": _one_of(*sorted(HOW)), **_result},
+    "waiting": {**_share, "placed": _day},
+}
+_SUMMARY_1 = _object(
+    {
+        **_FIELDS,
+        "version": _one_of(1),
+        **{k: _list(_object(rows)) for k, rows in _WITHOUT_AMOUNTS.items()},
     }
 )
 
@@ -221,7 +255,13 @@ def parse(raw: bytes) -> dict[str, Any]:
         raise
     except (ValueError, RecursionError):
         raise SummaryRefused("the summary is not readable JSON") from None
-    return _SUMMARY(data, "summary")
+    if type(data) is not dict or type(data.get("version")) is not int or data["version"] != 1:
+        return _SUMMARY(data, "summary")
+    checked = _SUMMARY_1(data, "summary")
+    for kind, amounts in _AMOUNTS.items():
+        for row in checked[kind]:
+            row.update(dict.fromkeys(amounts))  # None: not known
+    return checked
 
 
 def read_summary(path: Path) -> dict[str, Any]:
@@ -249,6 +289,10 @@ def _change(view: TrialView) -> str:
 
 def _who(row: Row) -> dict[str, str]:
     return {"symbol": row.symbol, "market": row.market}
+
+
+def _buy(row: Row) -> dict[str, Any]:
+    return {"shares": row.qty, "invested": _amount("GBP", row.paid)}
 
 
 def _results(row: Row) -> dict[str, Any]:
@@ -301,18 +345,29 @@ def make_summary(
             "too_small": p.too_small,
             "too_small_rate": None if p.too_small_rate is None else _pct(p.too_small_rate),
         },
-        "open": [{**_who(r), "bought": iso(r.entry_date), **_results(r)} for r in view.open],
+        "open": [
+            {**_who(r), "bought": iso(r.entry_date), **_buy(r), **_results(r)} for r in view.open
+        ],
         "closed": [
             {
                 **_who(r),
                 "bought": iso(r.entry_date),
                 "sold": iso(r.exit_date),
                 "how": r.how,
+                **_buy(r),
                 **_results(r),
             }
             for r in view.closed
         ],
-        "waiting": [{**_who(r), "placed": iso(r.placed)} for r in view.waiting],
+        "waiting": [
+            {
+                **_who(r),
+                "placed": iso(r.placed),
+                "shares": r.qty,
+                "at_most": _amount(r.currency, r.limit * r.qty),
+            }
+            for r in view.waiting
+        ],
         "cancelled_at_fill": [
             {**_who(r), "would_have_filled": iso(r.entry_date), "limits": _limits(r.how)}
             for r in view.cancelled_at_fill

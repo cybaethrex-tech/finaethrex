@@ -112,7 +112,8 @@ def test_a_foreign_trade_s_percent_is_of_the_pounds_paid():
 
 
 def test_no_price_value_or_free_text_is_in_the_summary():
-    """The only money is the trial's own cash and the analyst's cost."""
+    """The only money is the trial's own cash, the analyst's cost, what each buy cost and
+    the most a waiting order could (owner, 13 Dec 2026)."""
     stop = {"reasons": ["the account fell to £8,400.12"], "stopped_at": "2026-12-02"}
     raw = make_summary(a_view(stop=stop), made_on=WED).decode()
     assert json.loads(raw)["stopped_early"] is True
@@ -121,8 +122,11 @@ def test_no_price_value_or_free_text_is_in_the_summary():
         "GBP 750.00",
         "USD 2.26",
         f"USD {CFG.approved_total_cost:.2f}",
+        "GBP 99.59",  # HLD: 1 share, with its estimated costs
+        "GBP 99.59",  # WIN
+        "GBP 100.00",  # WAIT: 1 share at its limit
     ]
-    for leak in ("8,400", "£", "1012", "LLY", "109.89", "99.5", "110"):
+    for leak in ("8,400", "£", "1012", "LLY", "109.89", "110"):
         assert leak not in raw, leak
 
 
@@ -159,7 +163,17 @@ def _set(path, value):
         (("runs",), -1),
         (("simulated",), False),
         (("simulated",), 1),
-        (("version",), 2),
+        (("version",), 3),
+        (("version",), True),
+        (("version",), 1),  # with amounts it did not have
+        (("open", 0, "shares"), 0),
+        (("open", 0, "shares"), "1"),
+        (("open", 0, "shares"), 1.5),
+        (("open", 0, "invested"), "USD 99.59"),  # pounds only
+        (("open", 0, "invested"), None),
+        (("open", 0, "price"), "GBP 99.00"),
+        (("waiting", 0, "at_most"), "EUR 100.00"),
+        (("waiting", 0, "at_most"), 100),
         (("started",), "2026-13-01"),
         (("started",), "20261201"),
         (("closed", 0, "how"), "sold at 110 GBP"),
@@ -238,3 +252,31 @@ def test_the_command_refuses_prices_it_cannot_read(trial, tmp_path, capsys):
 
 def test_made_on_is_a_date_in_the_summary():
     assert parse(make_summary(a_view(), made_on=date(2026, 12, 13)))["made_on"].day == 13
+
+
+def test_the_shares_and_the_pounds_paid_are_the_book_s():
+    row = a_view().open[0]
+    dear = replace(row, qty=7, paid=D("697.158"))
+    order = replace(a_view().waiting[0], currency="USD", market="US", qty=2, limit=D("431.55"))
+    s = parse(make_summary(a_view(open=(dear,), waiting=(order,)), made_on=WED))
+    assert (s["open"][0]["shares"], s["open"][0]["invested"]) == (7, D("697.16"))
+    assert (s["waiting"][0]["shares"], s["waiting"][0]["at_most"]) == (2, ("USD", D("863.10")))
+    (win,) = s["closed"]
+    assert (win["shares"], win["invested"]) == (1, D("99.59"))
+
+
+def version_1(s: dict) -> dict:
+    """As the trial wrote it before the amounts: the website may still find one."""
+    for row in (*s["open"], *s["closed"]):
+        del row["shares"], row["invested"]
+    for row in s["waiting"]:
+        del row["shares"], row["at_most"]
+    return {**s, "version": 1}
+
+
+def test_a_summary_from_before_the_amounts_is_still_read():
+    s = parse(json.dumps(version_1(good())).encode())
+    assert s["open"][0]["shares"] is None and s["open"][0]["invested"] is None
+    assert s["waiting"][0]["at_most"] is None and s["cash"] == D("750.00")
+    with pytest.raises(SummaryRefused):  # and a version 2 without them is refused
+        parse(json.dumps({**version_1(good()), "version": 2}).encode())
