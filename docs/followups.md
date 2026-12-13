@@ -527,3 +527,7 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
   - Narrow the provider catch in `_Data` to `DataError`/`KeyError`.
   - `record.py` and docs/trial.md still list "every placed order has a PASS" as a check, but the placed set is defined by PASS.
   - The comment "it had already ended" also covers an entry still waiting.
+
+## Trial 2b (daily step, #99) — review round 4 nit
+
+- `daily`: a paid run refused before its price import (a missing key file, say) is followed by an update that does not import either, so with open positions the update fails too ("no bar on <day>"). Both failures are said and the exit is not OK, but the account is not followed that day. Import in the update unless the run got as far as importing.
