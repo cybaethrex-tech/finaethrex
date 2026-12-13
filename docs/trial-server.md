@@ -127,12 +127,13 @@ machine has changed.
 
 ## 6. The API key
 
-The key is read only for a paid run. Once the approved paid runs are used up, the daily
-step is free and never opens the file, so **leave the key off the server until you approve
-more paid runs** in `config/trial.toml`.
+The key is read only for a paid run. The first on the server is Tuesday 22 December 2026,
+so the key is needed once the move is checked and before that morning. A paid run without
+it is refused, at no cost, and that day's run is lost.
 
-When it is needed, create a separate key for the server, in its own workspace with a low
-spending limit, in the Claude Console. Then type it in yourself:
+Create a separate key for the server, in its own workspace, in the Claude Console. Set that
+workspace's spending limit to $15 (4 runs of at most $3.00 are approved). Then type it in
+yourself:
 
 ```bash
 ssh -t -i <key>.pem ubuntu@<server-ip>

@@ -10,8 +10,16 @@ starting_cash = 10000
 # cap) and $12.00 for the first 4 paid runs. After those, the runner refuses any further
 # paid run until the owner approves more here, in a reviewed change.
 max_cost_per_run = "3.00"
+#
+# Approved research budget, owner, 13 Dec 2026: after those, one paid run a week for a
+# month (the dates below), 4 runs at $3.00 each, $12.00 more. So 3 + 4 runs, and
+# $9.758768 + $12.00. The trial's rules and pass criteria do not change.
 # Trial 2 carries over what the first trial left (owner, 11 Dec 2026): 4 runs and $12.00,
 # less run 1 (one run, $2.241232).
-approved_paid_runs = 3
-approved_total_cost = "9.758768"
+approved_paid_runs = 7
+approved_total_cost = "21.758768"
 cost_currency = "USD"
+
+# The only London dates on which a run may be paid, once each. On any other day the daily
+# step is a free update. A date missed or failed is not made up: ask the owner.
+paid_run_dates = [2026-12-22, 2026-12-29, 2027-01-05, 2027-01-12]

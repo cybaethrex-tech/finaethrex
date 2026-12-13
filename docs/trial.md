@@ -182,6 +182,17 @@ choices have made money against the index and against the screener's picks alone
   updates the prices, works out the simulated account again (fills, stops, targets,
   exits, the account value) and checks the early stop, so open positions are followed to
   their exits. No further paid run happens until the owner approves more.
+- **Approved research budget, owner, 13 Dec 2026: one paid run a week for a month.** After
+  the third £10,000 run: Tuesdays 22 and 29 Dec 2026 and 5 and 12 Jan 2027. At most
+  $3.00 each and **$12.00 in total**, with free updates on the other mornings. The runner
+  makes a paid run only on those dates (`paid_run_dates` in `config/trial.toml`), once on
+  each. A date missed or failed is not made up on another day, and any run beyond these 4
+  needs the owner.
+  - This is a budget, **not a change to the trial's rules or pass criteria**. The
+    measurement period and the 30-closed-trades rule are unchanged. The owner decides on
+    further runs in mid-January.
+  - The 29 Dec run works from the prices of 24 Dec, London's last session before it (25 and
+    28 Dec are holidays there).
 - **The report after each step**, in plain words: what was bought or sold since the
   last report, what is waiting, what is held, and the account value with its change
   since the start. It is printed to the timer's log and kept in

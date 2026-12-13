@@ -3,7 +3,8 @@ otherwise a free update, and a report in plain words after either.
 
 * **A paid run** is the trial's run (``runner.run_trial``): prices, research, proposals,
   the gate, simulated fills.
-* **A free update** makes no analyst call and costs nothing. It updates the prices, works
+* **A free update** makes no analyst call and costs nothing. It is every day's step that
+  is not an approved paid-run date (``paid_run_dates``). It updates the prices, works
   the simulated account out again (fills, stops, targets, exits, the account value) and
   checks the early stop. The API key is never read. It runs when the approved paid runs
   are used up, or the next would pass the approved total, or the trial stopped early, so
@@ -26,6 +27,7 @@ from datetime import date, datetime
 from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from finaethrex.data import FileDataProvider
 from finaethrex.ledger.models import CONTEXT
@@ -44,7 +46,7 @@ from finaethrex.trial.book import (
     session_on_or_before,
     simulate_book,
 )
-from finaethrex.trial.budget import BudgetSpent, check_budget, trial_spend
+from finaethrex.trial.budget import BudgetSpent, check_budget, check_paid_day, trial_spend
 from finaethrex.trial.config import TrialConfig
 from finaethrex.trial.db import (
     TrialRefused,
@@ -75,18 +77,21 @@ class Daily:
     problem: str | None = None  # something the owner must look at (exit not OK)
 
 
-def paid_run_allowed(db: Path, trial_config: TrialConfig) -> tuple[bool, str]:
+def paid_run_allowed(
+    db: Path, trial_config: TrialConfig, today: date, zone: ZoneInfo
+) -> tuple[bool, str]:
     """Whether today's step may be a paid run, and why not when it may not."""
     if stop_path(db).exists():
         return False, "the trial stopped early: no paid run until the owner says so"
     store, marker = open_trial_db_read_only(db)
     try:
-        check_budget(store, marker, trial_config)
+        spend = check_budget(store, marker, trial_config)
+        check_paid_day(store, spend, trial_config, today, zone)
     except BudgetSpent as exc:  # any other refusal is raised as it is
         return False, f"{exc} (free updates continue)"
     finally:
         store.conn.close()
-    return True, "the budget allows another paid run"
+    return True, "an approved date, and the budget allows a paid run"
 
 
 def _money(amount: Decimal) -> str:
@@ -321,7 +326,9 @@ def daily(
     store, _ = open_trial_db(db)  # refuses a database that is not a trial
     store.conn.close()
     check_not_closed(db)
-    allowed, why = paid_run_allowed(db, trial_config)
+    allowed, why = paid_run_allowed(
+        db, trial_config, clock().astimezone(configs.proposer.zone).date(), configs.proposer.zone
+    )
     free = dict(
         data_dir=data_dir,
         configs=configs,
