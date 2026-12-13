@@ -127,9 +127,9 @@ machine has changed.
 
 ## 6. The API key
 
-The key is read only for a paid run. Once the approved paid runs are used up, the daily
-step is free and never opens the file, so **leave the key off the server until you approve
-more paid runs** in `config/trial.toml`.
+The key is read only for a paid run. A free update never opens the file, so **leave the
+key off the server until a paid run there is approved** in `config/trial.toml`. A paid run
+without it is refused, at no cost.
 
 When it is needed, create a separate key for the server, in its own workspace with a low
 spending limit, in the Claude Console. Then type it in yourself:
