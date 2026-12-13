@@ -313,3 +313,29 @@ def test_the_trial_page_shows_none_of_the_store_s_run_facts(demo_store, file):
         trial, home = c.get("/trial").text, c.get("/").text
     for text in ("STUB ANALYST", "Research data as of", 'href="/research?run=', "sample data"):
         assert text in home and text not in trial, text
+
+
+def test_a_failed_top_bar_never_stops_a_page(demo_store, file, monkeypatch):
+    def broken(store):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr("finaethrex.api.app.workspace.shell", broken)
+    with demo_client(demo_store, file) as c:
+        # Not Home: its own content needs the store.
+        for path in ("/portfolio", "/performance", "/symbols/NONE", "/attention"):
+            res = c.get(path)
+            assert res.status_code in (200, 404) and "cash <strong" in res.text, path
+
+
+def test_research_results_are_said_not_to_be_the_trial_s(demo_store, file):
+    symbol = demo_store.conn.execute("SELECT symbol FROM proposals LIMIT 1").fetchone()[0]
+    with demo_client(demo_store, file) as c:
+        for path, card in (("/performance", "buys"), (f"/symbols/{symbol}", "proposals")):
+            text = c.get(path).text
+            section = text[text.index(f'id="{card}"') :].split("</header>")[0]
+            assert "research runs, not the trial" in section, path
+
+
+def test_the_summary_page_is_for_the_read_only_demo(demo_store, file):
+    with pytest.raises(DashboardConfigError, match="read-only"):
+        make_client(demo_store, FixedClock(NOW), trial_summary_file=file)

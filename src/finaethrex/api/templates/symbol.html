@@ -72,7 +72,7 @@
   {% else %}{{ empty("The analyst has not been asked about it.") }}{% endif %}
   {% endcall %}
 
-  {% call card("Proposals", span=12, id="proposals") %}
+  {% call card("Proposals", span=12, id="proposals", aside="from the research runs, not the trial" if trial_first else none) %}
   {% if sv.proposals %}
   <div class="table-scroll"><table class="data">
     <caption class="sr-only">Every proposal for {{ sv.symbol }} and its outcome</caption>

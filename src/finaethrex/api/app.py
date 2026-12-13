@@ -285,11 +285,13 @@ def create_app(
     no route, no nav link.
 
     ``trial_summary_file``: the demo server's Trial page instead, from the summary
-    the trial writes. Home and Performance then start with a card from it, and on a demo
-    every figure of the store's own account is labelled as the demo account's.
-    Not together with ``trial``."""
+    the trial writes, for a ``read_only`` demo. The top bar, Home, Portfolio and
+    Performance then show the trial, and the store's own account is on /demo-account
+    only. Not together with ``trial``."""
     if trial is not None and trial_summary_file is not None:
         raise DashboardConfigError("give the Trial page its database or its summary, not both")
+    if trial_summary_file is not None and not read_only:
+        raise DashboardConfigError("the trial summary is for the read-only demo: use --read-only")
     if public_url is not None and token is None and login_account is None:
         raise DashboardConfigError(
             f"--public-url needs an account or {TOKEN_ENV} set: the portal must not be "
@@ -384,15 +386,17 @@ def create_app(
         context.setdefault("flags", None)
         shell = None
         # The top bar shows the store's runs: only to a visitor who may read the dashboard.
-        if session is not None or not deps.sessions.enabled:
+        may_read = session is not None or not deps.sessions.enabled
+        if may_read:
             try:
                 with lock:
                     shell = workspace.shell(deps.store)
             except Exception as exc:  # the top bar must never stop a page, least an error page
                 logger.error("dashboard shell failed: %s", type(exc).__name__)
-        # The trial in the top bar of every page, for the same visitors only.
+        # The trial in the top bar of every page, for the same visitors only. It needs the
+        # summary file and not the store, so it is there when the store cannot be read.
         context.setdefault("trial_page", None)
-        if trial_first and shell is not None:
+        if trial_first and may_read:
             context["trial_page"] = context["trial_page"] or trial_summary_now()
         html = env.get_template(name).render(
             shell=shell,

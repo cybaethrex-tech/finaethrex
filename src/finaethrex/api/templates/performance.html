@@ -4,7 +4,7 @@
 {% from "_icons.html" import tile_icon %}
 {% from "_trial_card.html" import trial_card %}
 {% from "_trial_tables.html" import closed_trades %}
-{% block subtitle %}<p class="subtitle">How the {{ 'paper trial' if trial_first else 'account' }} has done, and what happened to the price after every buy the analyst agreed on. Past results do not predict future results.</p>{% endblock %}
+{% block subtitle %}<p class="subtitle">How the {{ 'paper trial' if trial_first else 'account' }} has done, and what happened to the price after every buy the analyst agreed on{{ ' in the research runs' if trial_first else '' }}. Past results do not predict future results.</p>{% endblock %}
 {% block content %}
 {% set pf = perf %}
 <div class="grid">
@@ -19,7 +19,7 @@
     {% endfor %}
   </dl>
   {% endif %}
-  {% call card("After each agreed buy", span=12, id="buys", aside="price change from the run's as-of date to " ~ (pf.latest_as_of | day)) %}
+  {% call card("After each agreed buy", span=12, id="buys", aside=("from the research runs, not the trial; " if trial_first else "") ~ "price change from the run's as-of date to " ~ (pf.latest_as_of | day)) %}
   {% if pf.buys %}
   <div class="table-scroll"><table class="data">
     <caption class="sr-only">Every buy verdict on which both analyst calls agreed, with the price change since</caption>
