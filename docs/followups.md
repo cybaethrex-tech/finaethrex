@@ -545,3 +545,7 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 
 - A `set-aside-*` folder the trial's user cannot list (made by root, say) is skipped without a word, so its stop reasons and closed file are missed. The restore's own stop still blocks paid runs. List each folder and refuse on `PermissionError`.
 - A restore of a closed backup whose very last folder sync fails says "Run it again", and the retry says "the trial is closed". It is complete, closed and stopped by then. A kill at that point also leaves a `.restoring-*` folder behind.
+
+## From the last review of PR #105 (the trial's Recommendations, demo only)
+
+- `_BY_HAND` in `api/trial_summary.py` misses "it can still be exited by hand" (`data/packs.py`) and "It can still be exited." (`queries.py`, `foreign_reason`), so Needs attention could offer a manual exit the read-only demo refuses. Only for a share the demo account holds; it holds none.

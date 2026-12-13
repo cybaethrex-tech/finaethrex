@@ -80,6 +80,7 @@ class Row:
     how: str | None = None  # how it closed, or why it did not fill
     result: Result | None = None
     undecided: bool = False
+    paid: Decimal | None = None  # pounds, the buy with its estimated costs; None: not bought
 
 
 @dataclass(frozen=True)
@@ -186,6 +187,7 @@ def _rows(book: Book, data: _Data, setup: Setup) -> dict[Status, tuple[Row, ...]
                 exit_price=r.mark_price,
                 result=_result(t, r.mark_price, r.mark_date, data, setup),
                 undecided=t.undecided,
+                paid=t.paid,
             )
         elif t.status is Status.CLOSED:
             how = "exit order" if t.exited_by_order else r.ended.value.replace("_", " ")
@@ -198,6 +200,7 @@ def _rows(book: Book, data: _Data, setup: Setup) -> dict[Status, tuple[Row, ...]
                 how=how,
                 result=_result(t, t.exit_price, t.exit_date, data, setup),
                 undecided=t.undecided,
+                paid=t.paid,
             )
         elif t.status is Status.LIMIT_CANCELLED:
             row = _row(t, entry_date=r.entry_date, how=t.cancelled)

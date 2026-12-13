@@ -33,20 +33,24 @@ from tests.api.test_skipped_sells import (
 from tests.pipeline.helpers import SAMPLE
 from tests.proposer.helpers import NOW as EXIT_NOW
 from tests.proposer.helpers import account
-from tests.trial.test_trial_summary import a_view
+from tests.trial.test_trial_summary import a_view, version_1
 from tests.trial.test_trial_t2 import NOW
 from tests.trial.test_trial_t3 import WED
 
 CONFIG = Path(__file__).resolve().parents[2] / "config"
 
 
-@pytest.fixture
-def file(tmp_path):
-    path = tmp_path / "trial-summary.json"
+def a_summary(folder: Path) -> Path:
+    path = folder / "trial-summary.json"
     path.write_bytes(
         make_summary(a_view(), made_on=WED, earlier=((a_view(open=(), closed=()), WED),))
     )
     return path
+
+
+@pytest.fixture
+def file(tmp_path):
+    return a_summary(tmp_path)
 
 
 def client_for(store, path, now=NOW):
@@ -59,7 +63,7 @@ def main_part(html: str) -> str:
     return re.search(r"<main.*?</main>", html, flags=re.S).group(0)
 
 
-def test_the_page_shows_no_money_but_the_trial_s_own_cash_and_cost(store, file):
+def test_the_page_shows_no_money_but_the_trial_s_own(store, file):
     with client_for(store, file) as c:
         res = c.get("/trial")
     assert res.status_code == 200 and 'href="/trial"' in res.text
@@ -71,6 +75,8 @@ def test_the_page_shows_no_money_but_the_trial_s_own_cash_and_cost(store, file):
     assert set(re.findall(r"[£$€][0-9,.]+[0-9]", text)) == {
         "£1,000.00",  # starting cash
         "£750.00",  # settled cash
+        "£99.59",  # paid for HLD, and for WIN
+        "£100.00",  # the most WAIT could cost
         "$2.26",
         "$12.00",
     }
@@ -129,6 +135,13 @@ def test_the_demo_may_show_it_but_not_together_with_the_local_page(tmp_path, fil
 # the demo account, on a page of its own (owner, 13 Dec 2026) ----------------------------------
 
 DEMO = "/demo-account"
+ORDER = {
+    "symbol": "V.US",
+    "market": "US",
+    "placed": "2026-12-01",
+    "shares": 2,
+    "at_most": "USD 863.10",
+}
 BAR = (
     "Simulated paper trial: cash £750.00, started with £1,000.00, "
     "+1.25% (placeholder spreads), prices to 2 Dec 2026"
@@ -140,13 +153,18 @@ FIGURES = re.compile(
 )
 
 
-@pytest.fixture
-def demo_store():
+def a_demo_store():
     """A run of the pipeline on the sample: a £100,000 account, proposals, no trade."""
     from tests.pipeline.helpers import new_store, run
 
     store = new_store()
     run(store)
+    return store
+
+
+@pytest.fixture
+def demo_store():
+    store = a_demo_store()
     yield store
     store.conn.close()
 
@@ -201,9 +219,18 @@ def every_page(client, store) -> dict[str, str]:
     return seen
 
 
-def test_the_demo_account_s_money_is_on_its_own_page_and_nowhere_else(demo_store, file):
-    with demo_client(demo_store, file) as c:
-        pages = every_page(c, demo_store)
+@pytest.fixture(scope="module")
+def walked(tmp_path_factory) -> dict[str, str]:
+    """Every page of the demo as it stands, walked once for the tests that only read them."""
+    store = a_demo_store()
+    with demo_client(store, a_summary(tmp_path_factory.mktemp("walked"))) as c:
+        pages = every_page(c, store)
+    store.conn.close()
+    return pages
+
+
+def test_the_demo_account_s_money_is_on_its_own_page_and_nowhere_else(walked):
+    pages = walked
     assert {"/", "/trial", "/proposals", "/research", "/portfolio", "/performance"} < set(pages)
     assert {"/activity", "/attention", "/data-quality", DEMO} < set(pages)
     assert any(p.startswith("/symbols/") for p in pages)
@@ -220,15 +247,12 @@ def bar_text(html: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", bar.group(0))).strip()
 
 
-def test_every_page_s_top_bar_shows_the_trial(demo_store, file):
-    with demo_client(demo_store, file) as c:
-        for path, text in every_page(c, demo_store).items():
-            if path == "/login" or "<header" not in text:  # or a redirect, or the icon
-                continue
-            bar = re.search(r'<a class="fact trial-fact".*?</a>', text, flags=re.S)
-            assert bar, path
-            words = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", bar.group(0))).strip()
-            assert words == BAR, path
+def test_every_page_s_top_bar_shows_the_trial(walked):
+    for path, text in walked.items():
+        if path == "/login" or "<header" not in text:  # or a redirect, or the icon
+            continue
+        assert 'class="fact trial-fact"' in text, path
+        assert bar_text(text) == BAR, path
 
 
 def test_no_page_before_the_login_shows_the_trial(demo_store, file):
@@ -432,13 +456,11 @@ ASKS = re.compile(
 )
 
 
-def test_no_page_says_a_decision_is_waiting(demo_store, file):
+def test_no_page_says_a_decision_is_waiting(demo_store, walked):
     from finaethrex.api.workspace import awaiting
 
     assert awaiting(demo_store)[0]  # the demo's old run left some undecided
-    with demo_client(demo_store, file) as c:
-        pages = every_page(c, demo_store)
-    wrong = {p: m.group(0) for p, text in pages.items() if (m := ASKS.search(text))}
+    wrong = {p: m.group(0) for p, text in walked.items() if (m := ASKS.search(text))}
     assert wrong == {}
 
 
@@ -470,16 +492,18 @@ def words(html: str) -> str:
 @pytest.mark.parametrize("path", ["/", "/portfolio", "/proposals"])
 def test_where_the_money_is_is_said_in_words(demo_store, file, path):
     s = json.loads(file.read_bytes())
-    waiting = [{"symbol": "V.US", "market": "US", "placed": "2026-12-01"}]
     with demo_client(demo_store, file) as c:
         shown = words(c.get(path).text)
         for row in s["open"]:
             assert row["symbol"] in shown
-        assert "Invested in" in shown and "The rest is cash: £750.00." in shown
-        change(file, open=[], closed=[], waiting=waiting)
+        assert (
+            "£99.59 is invested in HLD (1 share, £99.59), now +0.31% after costs "
+            "(placeholder spreads). The rest is cash: £750.00." in shown
+        )
+        change(file, open=[], closed=[], waiting=[ORDER])
         shown = words(c.get(path).text)
         assert "Nothing has been bought yet: it is all in cash, £750.00." in shown
-        assert "Ordered, not yet filled: V.US." in shown
+        assert "Ordered, not yet filled: V.US (2 shares, at most $863.10 before costs)." in shown
 
 
 def test_without_a_trial_recommendations_still_asks(demo_store):
@@ -552,7 +576,49 @@ def test_an_order_waiting_is_not_said_to_fill_for_certain(demo_store, file):
     import tomllib
 
     days = tomllib.loads((CONFIG / "ledger.toml").read_text())["entry_window_sessions"]
-    change(file, waiting=[{"symbol": "V.US", "market": "US", "placed": "2026-12-01"}])
+    change(file, waiting=[ORDER])
     with demo_client(demo_store, file) as c:
         shown = words(c.get("/").text)
     assert f"only if the price falls below its limit within {days} trading days" in shown
+
+
+def test_each_holding_order_and_sale_shows_its_shares_and_amount(demo_store, file):
+    s = json.loads(file.read_bytes())
+    two = [{**s["open"][0], "shares": 7, "invested": "GBP 1204.50"}, s["open"][0]]
+    change(file, open=two, waiting=[ORDER])
+    with demo_client(demo_store, file) as c:
+        for path in ("/trial", "/portfolio", "/proposals"):
+            shown = words(c.get(path).text)
+            assert "7£1,204.50" in shown and "Amount invested" in shown, path
+            assert "V.US (US): buy 2 shares, at most $863.10 before costs" in shown, path
+        assert (
+            "£1,304.09 is invested in HLD (7 shares, £1,204.50), now +0.31% after costs"
+            in words(c.get("/").text)
+        )
+
+
+def test_a_symbol_s_page_shows_its_shares_and_amount(demo_store, file):
+    symbol = demo_store.conn.execute("SELECT symbol FROM candidates LIMIT 1").fetchone()[0]
+    s = json.loads(file.read_bytes())
+    with demo_client(demo_store, file) as c:
+        change(file, open=[{**s["open"][0], "symbol": symbol}])
+        assert "(1 share, £99.59 invested)" in words(c.get(f"/symbols/{symbol}").text)
+        change(file, open=[], waiting=[{**ORDER, "symbol": symbol}])
+        shown = words(c.get(f"/symbols/{symbol}").text)
+        assert (
+            "order for 2 shares, at most $863.10 before costs, placed 1 Dec 2026 is waiting"
+            in shown
+        )
+
+
+def test_every_page_works_with_a_summary_from_before_the_amounts(demo_store, file):
+    file.write_text(json.dumps(version_1(json.loads(file.read_bytes()))))
+    with demo_client(demo_store, file) as c:
+        for path in ("/trial", "/portfolio", "/proposals", "/performance", "/symbols/WIN"):
+            res = c.get(path)
+            assert res.status_code in (200, 404) and "None" not in main_part(res.text), path
+        shown = words(c.get("/").text)
+    said = (
+        "Invested in HLD, now +0.31% after costs (placeholder spreads). The rest is cash: £750.00."
+    )
+    assert said in shown
