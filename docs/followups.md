@@ -540,3 +540,8 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 - A failed run's error whose figures are hidden ends with two full stops in the red banner (`base.html`).
 - `_LIMITS` in `api/trial_summary.py` hides any sentence with "exceeds" and a later digit, so a failed run's config error such as "exceeds top_n 5" is replaced by "Its figures are the demo account's". Match only the gate's own sentences.
 - A proposal's trace page scrolls sideways on a phone (390 px); it did before #103 too.
+
+## From the last review of PR #104 (the trial's restore command)
+
+- A `set-aside-*` folder the trial's user cannot list (made by root, say) is skipped without a word, so its stop reasons and closed file are missed. The restore's own stop still blocks paid runs. List each folder and refuse on `PermissionError`.
+- A restore of a closed backup whose very last folder sync fails says "Run it again", and the retry says "the trial is closed". It is complete, closed and stopped by then. A kill at that point also leaves a `.restoring-*` folder behind.
