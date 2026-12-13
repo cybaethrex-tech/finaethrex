@@ -27,14 +27,14 @@
       {% for href, label, glyph, match in [
           ("/", "Home", "overview", path == "/"),
           ("/trial", "Paper trial", "target", path == "/trial") if trial_nav else (none, none, none, none),
-          ("/proposals", "Recommendations", "proposals", path.startswith("/proposals")),
+          ("/proposals", "Recommendations", "proposals", path.startswith("/proposals") and not (trial_first and path != "/proposals")),
           ("/research", "Research", "search", path == "/research" or path.startswith("/symbols/")),
           ("/crypto", "Crypto", "coin", path == "/crypto" or path.startswith("/crypto/")) if crypto_nav else (none, none, none, none),
           ("/portfolio", "Portfolio", "pie", path == "/portfolio"),
           ("/performance", "Performance", "trend", path == "/performance"),
           ("/activity", "Activity", "history", path == "/activity"),
           ("/attention", "Needs attention", "attention", path == "/attention"),
-          ("/demo-account", "Demo account (not the trial)", "coin", path == "/demo-account") if trial_first else (none, none, none, none),
+          ("/demo-account", "Demo account (not the trial)", "coin", path.startswith("/demo-account") or path.startswith("/proposals/")) if trial_first else (none, none, none, none),
       ] if href %}
       <li><a href="{{ href }}"{{ ' aria-current=page' if match else '' }}>{{ icon(glyph) }}<span>{{ label }}</span></a></li>
       {% endfor %}

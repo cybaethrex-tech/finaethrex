@@ -504,7 +504,9 @@ restart finaethrex`.
 the Paper trial link and `/trial`, behind the login: percentages, counts, dates and share
 symbols, the trial's own cash and the analyst's cost. With it, every page's top bar, Home,
 Portfolio and Performance show the trial (owner, 13 Dec 2026). The store's own account is
-on one page, `/demo-account`, and its money on no other: a test walks every page. Deploy a release that knows the option first: an older one does not start
+on one page, `/demo-account`, and its money on no other: a test walks every page. Recommendations
+shows what the trial bought or ordered, and no page asks for a decision; the store's old
+proposals are on `/demo-account/proposals`. Deploy a release that knows the option first: an older one does not start
 with it, so **take it out of the unit before rolling back** to one. The page
 reads the file each time, so a new summary needs no restart. Never copy a trial
 database or its prices here, and never use `--trial-db`: it shows amounts, and the

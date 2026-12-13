@@ -367,7 +367,7 @@ def test_the_top_bar_says_when_the_trial_is_old_or_stopped(demo_store, file):
 
 def test_pages_of_the_store_s_own_records_say_they_are_not_the_trial_s(demo_store, file):
     with demo_client(demo_store, file) as c:
-        for path in ("/attention", "/activity", "/proposals", "/proposals/1"):
+        for path in ("/attention", "/activity", "/demo-account/proposals", "/proposals/1"):
             assert "not the paper trial" in main_part(c.get(path).text), path
 
 
@@ -410,3 +410,76 @@ def test_a_failed_run_s_error_does_not_bring_the_account_s_money_back(demo_store
         pages = every_page(c, demo_store)
     assert "failed at step" in pages["/"]
     assert [p for p, text in pages.items() if "98765" in text] == []
+
+
+# the trial asks for no decision (owner, 13 Dec 2026) -------------------------------------------
+
+ASKS = re.compile(
+    r"waiting for (?:your|a) decision|awaiting (?:your )?decision|your approval|Your decision"
+    r"|needs? your|Action needed.{0,400}proposals? ",
+    re.I | re.S,
+)
+
+
+def test_no_page_says_a_decision_is_waiting(demo_store, file):
+    from finaethrex.api.workspace import awaiting
+
+    assert awaiting(demo_store)[0]  # the demo's old run left some undecided
+    with demo_client(demo_store, file) as c:
+        pages = every_page(c, demo_store)
+    wrong = {p: m.group(0) for p, text in pages.items() if (m := ASKS.search(text))}
+    assert wrong == {}
+
+
+def test_recommendations_shows_the_trial_s_and_the_old_ones_are_the_demo_account_s(
+    demo_store, file
+):
+    from finaethrex.api.workspace import awaiting
+
+    pid = awaiting(demo_store)[0][0].proposal.id
+    with demo_client(demo_store, file) as c:
+        text = main_part(c.get("/proposals").text)
+        assert "nothing here waits for you" in c.get("/proposals").text
+        assert "WIN" in text and "/proposals/" not in text
+        res = c.get("/proposals?tab=awaiting&run=1")
+        assert res.status_code == 303
+        assert res.headers["location"] == "/demo-account/proposals?tab=awaiting&run=1"
+        old = c.get(res.headers["location"]).text
+        assert f"/proposals/{pid}" in old and "Not decided" in old
+        assert 'href="/demo-account/proposals"' in c.get(DEMO).text
+        assert "/demo-account/proposals?tab=" in c.get(f"/proposals/{pid}").text
+        file.unlink()
+        assert "No summary has been written" in c.get("/proposals").text
+
+
+def words(html: str) -> str:
+    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", "", html)))
+
+
+@pytest.mark.parametrize("path", ["/", "/portfolio", "/proposals"])
+def test_where_the_money_is_is_said_in_words(demo_store, file, path):
+    s = json.loads(file.read_bytes())
+    waiting = [{"symbol": "V.US", "market": "US", "placed": "2026-12-01"}]
+    with demo_client(demo_store, file) as c:
+        shown = words(c.get(path).text)
+        for row in s["open"]:
+            assert row["symbol"] in shown
+        assert "Invested in" in shown and "The rest is cash: £750.00." in shown
+        change(file, open=[], closed=[], waiting=waiting)
+        shown = words(c.get(path).text)
+        assert "Nothing has been bought yet: it is all in cash, £750.00." in shown
+        assert "Ordered, not yet filled: V.US." in shown
+
+
+def test_without_a_trial_recommendations_still_asks(demo_store):
+    client = make_client(demo_store, FixedClock(NOW))
+    assert login(client).status_code == 303
+    with client as c:
+        assert "Awaiting decision" in c.get("/proposals").text
+        assert "waiting for your decision" in c.get("/").text
+        assert c.get("/demo-account/proposals").status_code == 404
+
+
+def test_home_s_latest_run_is_said_to_be_the_demo_s(demo_store, file):
+    with demo_client(demo_store, file) as c:
+        assert "the demo's, not the trial's" in unescape(main_part(c.get("/").text))

@@ -1,6 +1,17 @@
 {% from "_ui.html" import alert, card %}
 {#- The paper trial at the top of Home and Performance on the demo server, from the same
     checked summary as the Trial page. -#}
+{% macro symbols(rows) -%}{% for r in rows %}<strong>{{ r.symbol }}</strong>{{ ", " if not loop.last }}{% endfor %}{%- endmacro %}
+{#- In words: what the trial's money is in, and what it has ordered. -#}
+{% macro where_invested(page) -%}
+{% set t = page.summary %}
+{% call card("Where the simulated money is", span=12, id="invested", aside=("prices to " ~ (t.prices_to["LSE"] | day)) if t.prices_to else none) %}
+<p>{% if t.open %}Invested in {{ symbols(t.open) }}. The rest is cash: <strong class="num">{{ t.cash | money("GBP") }}</strong>.
+{%- elif page.closed_count %}Nothing is held now: it is all in cash, <strong class="num">{{ t.cash | money("GBP") }}</strong>.
+{%- else %}<strong>Nothing has been bought yet</strong>: it is all in cash, <strong class="num">{{ t.cash | money("GBP") }}</strong>.{% endif %}</p>
+{% if t.waiting %}<p>Ordered, not yet filled: {{ symbols(t.waiting) }}. A simulated order fills from its market's next day of prices, and shows here after the trial's next update.</p>{% endif %}
+{% endcall %}
+{%- endmacro %}
 {% macro trial_card(page, notice) -%}
 {% call card("Simulated paper trial", span=12, id="trial-card") %}
 {% if page.problem %}{{ alert("warn", "The trial's figures cannot be shown.", page.problem) }}

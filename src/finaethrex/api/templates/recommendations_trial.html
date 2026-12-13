@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "_trial_card.html" import where_invested %}
+{% from "_trial_tables.html" import closed_trades, open_positions, waiting_orders %}
+{% from "_ui.html" import alert, card %}
+{% block subtitle %}<p class="subtitle">What the simulated paper trial has chosen to buy and sell. It places its own simulated orders: <strong>nothing here waits for you</strong>.</p>{% endblock %}
+{#- The demo server's Recommendations: the paper trial's, from its summary. The demo
+    account's old proposals are on /demo-account/proposals. -#}
+{% block content %}
+<div class="grid">
+  {% if trial_page.problem %}
+  <div class="span-12">{{ alert("warn", "The trial's figures cannot be shown.", trial_page.problem) }}</div>
+  {% else %}
+  {{ where_invested(trial_page) }}
+  {{ waiting_orders(trial_page.summary, span=12) }}
+  {{ open_positions(trial_page.summary) }}
+  {{ closed_trades(trial_page.summary) }}
+  <p class="table-note span-12">{{ trial_notice }} <a href="/trial">See the whole trial</a></p>
+  {% endif %}
+</div>
+{% endblock %}

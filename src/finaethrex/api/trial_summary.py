@@ -61,9 +61,11 @@ HIDDEN = "Its figures are the demo account's, so they are not shown here."
 
 
 def without_account_figures(text: str | None) -> str | None:
-    """A stored sentence without the demo account's figures. Display only."""
+    """A sentence about the demo's own runs without its account's figures, or a call for a
+    decision: the trial asks for none. Display only."""
     if not text:
         return text
+    text = text.replace("waiting for your decision", "not decided")
     text = _CASH.sub("", _SIZING.sub("", text))
     return HIDDEN if _LIMITS.search(text) else text
 

@@ -98,6 +98,8 @@ TABS = (
     ("blocked", "Blocked"),
     ("expired", "Expired"),
 )
+# On a demo that shows the paper trial nothing waits for a decision (owner, 13 Dec 2026).
+DEMO_TABS = (("awaiting", "Not decided"), *TABS[1:])
 
 
 def tab_of(view: queries.ProposalView) -> str:
