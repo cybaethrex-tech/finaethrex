@@ -33,6 +33,7 @@ paper/live mode), so they did not block the merge. Fix these before other follow
 
 ## Other follow-ups
 
+- [ ] Nit, from Trial 2 (PR #98): `trial status` on a closed trial prints its budget line against the current trial's config ("paid runs 1 of 3 approved; spent 2.241232 of 9.758768 USD" for the £1,000 trial). Display only, since nothing runs on a closed trial: print the closed trial's own spend without the current approval.
 Rated below important. One line each.
 
 - Sign-in world markets strip: London and New York show OPEN until the normal close on early-close days (Christmas Eve, the day after Thanksgiving, etc.): the holiday lists hold full-day closures only. Add early closes (date, closing time) to the calendar config and use them in the strip.
@@ -526,3 +527,7 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
   - Narrow the provider catch in `_Data` to `DataError`/`KeyError`.
   - `record.py` and docs/trial.md still list "every placed order has a PASS" as a check, but the placed set is defined by PASS.
   - The comment "it had already ended" also covers an entry still waiting.
+
+## Trial 2b (daily step, #99) — review round 4 nit
+
+- `daily`: a paid run refused before its price import (a missing key file, say) is followed by an update that does not import either, so with open positions the update fails too ("no bar on <day>"). Both failures are said and the exit is not OK, but the account is not followed that day. Import in the update unless the run got as far as importing.

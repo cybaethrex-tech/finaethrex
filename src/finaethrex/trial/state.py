@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal, localcontext
+from pathlib import Path
 from typing import Any
 
 from finaethrex.ledger.models import CONTEXT
@@ -27,6 +28,7 @@ from finaethrex.trial.book import (
     simulate_book,
 )
 from finaethrex.trial.db import Marker
+from finaethrex.trial.updated import latest_upto
 
 PENNY = Decimal("0.01")
 
@@ -100,7 +102,9 @@ def book_lines(book: Book, provider: Any, setup: Setup, day: date) -> list[str]:
     return lines
 
 
-def state_lines(store: Store, marker: Marker, provider: Any, setup: Setup) -> list[str]:
+def state_lines(
+    store: Store, marker: Marker, provider: Any, setup: Setup, db: Path | None = None
+) -> list[str]:
     runs = own_runs(store, marker.last_copied_run_id)
     if not runs:
         return [
@@ -111,7 +115,8 @@ def state_lines(store: Store, marker: Marker, provider: Any, setup: Setup) -> li
     record = store.get_pipeline_run(runs[-1])
     if record is None:
         raise SimulationError(f"trial run {runs[-1]} has no pipeline record")
-    upto = run_dates(record.as_of, record.market_dates)
+    # the later of the last paid run and the last free update, market by market
+    upto = latest_upto(db, run_dates(record.as_of, record.market_dates))
     placed = placed_orders(store, marker.last_copied_run_id)
     book = simulate_book(placed, provider, setup, upto)
     lines = book_lines(book, provider, setup, upto[BASE_MARKET])

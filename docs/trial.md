@@ -175,6 +175,17 @@ choices have made money against the index and against the screener's picks alone
     day, too few prices), `check_can_start` (an open run, a backdated date, an `as_of`
     already run, as on the morning after a UK bank holiday) and a refused total. These
     happen before any run is written.
+- **After the paid runs: free daily updates** (owner, 11 Dec 2026). The timer runs
+  `python -m finaethrex.trial daily`: a paid run while the budget allows one, and
+  otherwise a **free update**. That covers approved runs used up, a total another run
+  could pass, or an early stop. A free update makes no analyst call and reads no key. It
+  updates the prices, works out the simulated account again (fills, stops, targets,
+  exits, the account value) and checks the early stop, so open positions are followed to
+  their exits. No further paid run happens until the owner approves more.
+- **The report after each step**, in plain words: what was bought or sold since the
+  last report, what is waiting, what is held, and the account value with its change
+  since the start. It is printed to the timer's log and kept in
+  `~/finaethrex-trial/reports/`.
 - **When the timer runs.** It runs at **06:30 London time, Tuesday to Saturday**, for
   the sessions of Monday to Friday. By then:
   - London's session has closed (16:30 London time);

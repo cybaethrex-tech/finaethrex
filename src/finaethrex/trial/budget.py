@@ -86,16 +86,21 @@ def trial_spend(store: Store, marker: Marker, config: TrialConfig) -> Spend:
     return Spend(tuple(runs))
 
 
+class BudgetSpent(TrialRefused):
+    """The approved paid runs or total are used up: only this means free updates. Any
+    other refusal (a damaged cost record, say) is raised as it is."""
+
+
 def check_budget(store: Store, marker: Marker, config: TrialConfig) -> Spend:
-    """The spend so far; raises TrialRefused if another paid run is not approved."""
+    """The spend so far; raises BudgetSpent if another paid run is not approved."""
     spend = trial_spend(store, marker, config)
     if spend.paid_runs >= config.approved_paid_runs:
-        raise TrialRefused(
+        raise BudgetSpent(
             f"{spend.paid_runs} paid runs made, {config.approved_paid_runs} approved: "
             "ask the owner before any further paid run"
         )
     if spend.total + config.max_cost_per_run > config.approved_total_cost:
-        raise TrialRefused(
+        raise BudgetSpent(
             f"{spend.total} {config.cost_currency} spent; another run could take it past "
             f"the approved {config.approved_total_cost}: ask the owner"
         )

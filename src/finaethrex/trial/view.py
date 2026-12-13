@@ -38,6 +38,7 @@ from finaethrex.trial.budget import Spend, trial_spend
 from finaethrex.trial.config import TrialConfig
 from finaethrex.trial.db import Marker
 from finaethrex.trial.record import read_stop
+from finaethrex.trial.updated import latest_upto
 
 HUNDRED = Decimal(100)
 PERIOD_DAYS = 84  # docs/trial.md, section 2: at least 12 weeks
@@ -276,7 +277,8 @@ def trial_view(
     last = store.get_pipeline_run(runs[-1])
     if first is None or last is None:
         raise SimulationError("a trial run has no pipeline record")
-    upto = run_dates(last.as_of, last.market_dates)
+    # the later of the last paid run and the last free update, market by market
+    upto = latest_upto(db, run_dates(last.as_of, last.market_dates))
     book = simulate_book(placed, provider, setup, upto)
     london = upto[BASE_MARKET]
     data = _Data(provider, (t.entry.symbol for t in book.trades), max(upto.values()))
