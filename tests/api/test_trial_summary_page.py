@@ -321,8 +321,8 @@ def test_a_failed_top_bar_never_stops_a_page(demo_store, file, monkeypatch):
 
     monkeypatch.setattr("finaethrex.api.app.workspace.shell", broken)
     with demo_client(demo_store, file) as c:
-        # Not Home: its own content needs the store.
-        for path in ("/portfolio", "/performance", "/symbols/NONE", "/attention"):
+        # Pages whose own content does not need that same read (Home and Performance do).
+        for path in ("/portfolio", "/attention", "/data-quality"):
             res = c.get(path)
             assert res.status_code in (200, 404) and "cash <strong" in res.text, path
 
