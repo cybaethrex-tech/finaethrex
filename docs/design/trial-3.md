@@ -7,7 +7,8 @@ Simulated money only. It needs the owner's decisions at the end first.
 
 Holding 8 to 10 shares by the platform's scoring and exit rules **failed** on past prices
 (`docs/reports/more-positions-daily-test.md`): about +0.5% a year, against 7% to 11% for the
-index, with deeper falls than holding 3 or 4. That test could not include the AI. So Trial 3
+index. It fell further than holding 3 or 4, at least partly because more of the account was
+invested. It held 8 or more on only about 7 days in 10. That test could not include the AI. So Trial 3
 would ask one question: does the AI's choice rescue a design that fails without it?
 
 ## What has to change to hold 8 to 10
