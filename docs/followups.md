@@ -550,3 +550,24 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 ## From the last review of PR #105 (the trial's Recommendations, demo only)
 
 - `_BY_HAND` in `api/trial_summary.py` misses "it can still be exited by hand" (`data/packs.py`) and "It can still be exited." (`queries.py`, `foreign_reason`), so Needs attention could offer a manual exit the read-only demo refuses. Only for a share the demo account holds; it holds none.
+
+## From the reviews of PR #107 (weekly paid runs)
+
+- The restore steps must also say to set `paid_run_dates`, not only the run count and total.
+- The 29 Dec run needs the 24 Dec GBPUSD rate to be present: check it before that run.
+- Some text still describes the older budget rule (`docs/trial-install.md`, `docs/trial.md`, `trial/daily.py`, the service file). Say "once per date" plainly, and fill the test gaps the review listed.
+
+## From the reviews of PR #108 (unsettled last bar; open on 18 Dec 2026)
+
+- The last bar is not checked once the next session has opened.
+- The "no usable bar yet" rule does not read the trading calendar.
+- A suspended share could be refused every day.
+- The docs mention only shares whose prices disagree, not the other reasons for a refusal.
+
+## From the review of PR #110 (16 Dec record, marks, index mix)
+
+- No test covers the whole path that puts the marks on the pages: removing them from the local page, the summary command, or the waiting and cancelled rows still passes. Add one through `trial_section` and `page`, one through `cli.main(["summary", ...])`, and one for those rows.
+- `load_corrections` catches only `TOMLDecodeError`. A file that is not valid UTF-8 stops the summary; catch `UnicodeDecodeError` too.
+- The index mix cuts IVV at London's end date. If the account's New York date is behind, cut it at that date (`trial/index_mix.py`).
+- The local page's index prices are refreshed only by hand (`python -m finaethrex.data.importer.benchmarks`).
+- The open entry above on the 16 Dec prices predates `docs/trial.md` section 6, which records how that correction was treated. What stays open there is the check of the stored gate state against the book.
