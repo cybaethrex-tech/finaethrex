@@ -12,7 +12,7 @@ would ask one question: does the AI's choice rescue a design that fails without 
 
 ## What has to change to hold 8 to 10
 
-From the current trial's three paid runs (11, 15 and 16 Dec 2026), counting each share the AI
+From the current trial's three paid runs (3 to 5, December 2026), counting each share the AI
 called a buy:
 
 | Run | Buys at 0.60 or more | Buys at 0.55 or more | Of those, London |
