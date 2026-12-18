@@ -24,6 +24,13 @@ starting cash. The budget carries over what trial 1 left: **3 paid runs and $9.7
 owner approves more. Whole shares stay; fractional shares are a guarded sizing change
 (High priority in `docs/followups.md`) before any real-money stage on a small account.
 
+**Trial 3 (£10,000, 8 to 10 positions): not started, decided by the owner on 18 Dec 2026.**
+Both designs it would have built on, holding 8 to 10 shares and deciding daily, failed on
+past prices (`docs/reports/more-positions-daily-test.md`), so there is nothing new to prove
+on paper yet. Nothing was built or installed and no budget was set. The plan is kept for
+reference only (`docs/design/trial-3.md`). Trial 2 continues unchanged: paid runs on 22 and
+29 December 2026 and 5 and 12 January 2027, with free daily updates in between.
+
 **Confirmed by the owner on 9 Dec 2026, before any trial result existed.** The pass
 criteria, the measurement period, the benchmark mix, the placeholder spreads and the
 early-stop rules in section 2 **cannot be changed during this trial**. A change is

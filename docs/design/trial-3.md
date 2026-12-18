@@ -1,5 +1,9 @@
 # Trial 3: more positions, beside the current trial (a plan, not started)
 
+> **Decided by the owner, 18 Dec 2026: Trial 3 does not start.** Both designs failed on past
+> prices, so there is nothing new to prove on paper yet. This plan is kept for reference
+> only: nothing is installed and no budget is set.
+
 Prepared 18 Dec 2026 at the owner's request. **Nothing here is built, started or paid for.**
 Simulated money only. It needs the owner's decisions at the end first.
 
