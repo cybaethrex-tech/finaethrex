@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% from "_trial_card.html" import trial_card, where_invested %}
+{% from "_trial_tables.html" import closed_trades, open_positions, waiting_orders %}
+{% block subtitle %}<p class="subtitle">What the simulated paper trial holds, what is waiting to fill, and what it has sold.</p>{% endblock %}
+{#- The demo server's Portfolio: the paper trial's, from its summary. The store's own
+    account is on /demo-account. -#}
+{% block content %}
+<div class="grid">
+  {{ trial_card(trial_page, trial_notice) }}
+  {% if not trial_page.problem %}
+  {{ where_invested(trial_page) }}
+  {{ open_positions(trial_page.summary) }}
+  {{ waiting_orders(trial_page.summary, span=12) }}
+  {{ closed_trades(trial_page.summary) }}
+  {% endif %}
+</div>
+{% endblock %}

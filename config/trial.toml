@@ -7,15 +7,14 @@
 starting_cash = 10000
 
 # Budget approved by the owner on 9 Dec 2026: at most $3.00 per run (the analyst's cost
-# cap) and $12.00 for the first 4 paid runs. After those, the runner refuses any further
-# paid run until the owner approves more here, in a reviewed change.
+# cap) and $12.00 for the first 4 paid runs. After the approved runs, the runner refuses
+# any further paid run until the owner approves more here, in a reviewed change.
 max_cost_per_run = "3.00"
-#
-# Approved research budget, owner, 13 Dec 2026: after those, one paid run a week for a
-# month (the dates below), 4 runs at $3.00 each, $12.00 more. So 3 + 4 runs, and
-# $9.758768 + $12.00. The trial's rules and pass criteria do not change.
 # Trial 2 carries over what the first trial left (owner, 11 Dec 2026): 4 runs and $12.00,
-# less run 1 (one run, $2.241232).
+# less run 1 (one run, $2.241232), so 3 runs and $9.758768.
+# Then (owner, 13 Dec 2026) an approved research budget of one paid run a week for a month,
+# on the dates below: 4 runs at $3.00 each, $12.00 more. So 3 + 4 runs, and
+# $9.758768 + $12.00. The trial's rules and pass criteria do not change.
 approved_paid_runs = 7
 approved_total_cost = "21.758768"
 cost_currency = "USD"

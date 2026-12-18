@@ -18,7 +18,9 @@ Placeholders are those of docs/deploy-demo.md. Nothing here touches a broker or 
 
 The one thing they share is `/var/lib/finaethrex-trial-summary/trial-summary.json`. The
 trial writes it and the website's group may read it. It holds no share price, no
-position's value and no account value (`trial/summary.py`).
+position's value now and no account value; it does hold each order's shares and what was
+paid for them (`trial/summary.py`). **When its version changes, deploy the website first**:
+an older website refuses a newer file and shows no trial figures.
 
 ## 2. Memory first
 
@@ -89,14 +91,15 @@ server timer on.
 2. Fold the write-ahead log into each database, then list every file's hash:
 
    ```bash
+   umask 077; W=~/finaethrex-trial-move; mkdir -m 700 $W   # private: it holds a copy of the real database
    cd ~/finaethrex-trial
    for d in finaethrex-trial-10000.db finaethrex-trial.db; do
      python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone(), c.execute('PRAGMA integrity_check').fetchone()); c.close()" $d
    done        # each must print (0, 0, 0) ('ok',)
    ls *-wal *-shm 2>/dev/null    # must print nothing
-   find . -type f ! -name '*.trial-lock' ! -name '.market_data.import-lock' -print0 | sort -z | xargs -0 sha256sum > /tmp/trial.sha256
-   tar -czf /tmp/trial-move.tgz --exclude='*.trial-lock' --exclude='.market_data.import-lock' .
-   scp -i <key>.pem /tmp/trial-move.tgz /tmp/trial.sha256 ubuntu@<server-ip>:
+   find . -type f ! -name '*.trial-lock' ! -name '.market_data.import-lock' -print0 | sort -z | xargs -0 sha256sum > $W/trial.sha256
+   tar -czf $W/trial-move.tgz --exclude='*.trial-lock' --exclude='.market_data.import-lock' .
+   scp -p -i <key>.pem $W/trial-move.tgz $W/trial.sha256 ubuntu@<server-ip>:
    ```
 
 3. On the server, unpack and compare. Every line must end `OK`:
@@ -112,6 +115,11 @@ server timer on.
 
    The status must match your machine's, taken before the move.
 
+   The website's unit must read the summary from
+   `/var/lib/finaethrex-trial-summary/trial-summary.json` (`--trial-summary`,
+   docs/deploy-demo.md section 6). If it names another file, change it and restart the
+   website, or its Trial page stays on the old figures.
+
 4. Only then turn the server's timers on:
 
    ```bash
@@ -119,20 +127,26 @@ server timer on.
    systemctl list-timers 'finaethrex-trial*'
    ```
 
-5. On your machine, rename the old folder, so nothing can run on it by mistake:
-   `mv ~/finaethrex-trial ~/finaethrex-trial.moved-to-server`
+5. On your machine, delete the archive, and rename the old folder so nothing can run on
+   it by mistake:
+
+   ```bash
+   rm -r ~/finaethrex-trial-move
+   mv ~/finaethrex-trial ~/finaethrex-trial.moved-to-server
+   ```
 
 If step 3 fails, delete what was copied and turn the local timer back on. Nothing on your
 machine has changed.
 
 ## 6. The API key
 
-The key is read only for a paid run. The first on the server is Tuesday 22 December 2026,
-so the key is needed once the move is checked and before that morning. A paid run without
-it is refused, at no cost, and that day's run is lost.
+The key is read only for a paid run, and a run is paid only on the dates approved in
+`config/trial.toml` (`paid_run_dates`). A free update never opens the file. A paid run
+without the key is refused, at no cost: that day gets a free update that says so, and its
+paid run is lost, since a missed date is not made up.
 
 Create a separate key for the server, in its own workspace, in the Claude Console. Set that
-workspace's spending limit to $15 (4 runs of at most $3.00 are approved). Then type it in
+workspace's spending limit low ($15 for the runs approved on 13 Dec 2026). Then type it in
 yourself:
 
 ```bash
@@ -168,6 +182,52 @@ mkdir -p -m 700 ~/finaethrex-trial-backups && ( umask 077; ssh -i <key>.pem ubun
 ```
 
 The archive never includes the key.
+
+Each copy `<name>.db` has a `<name>.db.state.tgz` beside it: the trial's marker, its last
+report's date, and any stop file, as they were then.
+
+### Restoring a copy
+
+The same steps whether the live database is damaged, deleted, or was never there (a
+rebuilt server):
+
+```bash
+sudo systemctl disable --now finaethrex-trial.timer finaethrex-trial-backup.timer
+systemctl show -p ActiveState finaethrex-trial.service      # must say inactive or failed
+T=/var/lib/finaethrex-trial; sudo ls $T/backups             # choose a copy
+trial() { sudo -u finaethrex-trial sh -c 'cd /opt/finaethrex-trial/app && exec .venv/bin/python -m finaethrex.trial "$@"' sh "$@"; }
+trial restore --db $T/trial/finaethrex-trial-10000.db --copy $T/backups/<name>.db
+```
+
+It checks the copy first, and refuses while a run is in progress or on a closed
+trial that is still there (a lost one comes back closed). What
+was there is kept in `trial/set-aside-<time>-…`. If it is cut short, run it again.
+
+**The restored trial is left stopped: free updates only.** Paid runs made after the copy
+are not in it, so the budget would not count them. Before any paid run:
+
+1. List the paid runs in the restored database, and in the one set aside if it opens:
+   `trial status --db <database>`. If it does not open, use the reports in `trial/reports`
+   and the Claude Console's usage page.
+2. Lower `approved_paid_runs` and `approved_total_cost` in `config/trial.toml` by what the
+   copy lacks, as a reviewed change, and install it (section 4).
+3. Read the reasons in the stop file:
+   `sudo cat $T/trial/finaethrex-trial-10000.db.trial-stopped`. **Remove it only if its one
+   reason is "restored from a backup".** Any other reason is the trial's own early stop, or
+   a stop file that could not be read: leave the file and decide on that first.
+
+   ```bash
+   sudo -u finaethrex-trial rm $T/trial/finaethrex-trial-10000.db.trial-stopped
+   ```
+
+Turn both timers back on when you want the free updates again (section 5, step 4); that
+may be before step 1.
+
+**On a rebuilt server**, do sections 2 to 4 first. Then unpack the last weekly archive into
+`/var/lib/finaethrex-trial`, owned by `finaethrex-trial`. The backups do not hold the prices
+(`trial/market_data`) or the first, closed trial (`trial/finaethrex-trial.db` and its side
+files). Copy both from the folder kept in section 5, step 5. Then restore, and type the key
+in again (section 6).
 
 ## 9. Left for later hardening
 

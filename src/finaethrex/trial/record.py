@@ -286,9 +286,37 @@ def early_stop_reasons(
     return reasons
 
 
+# The stop file's reason after a restore (trial/restore.py). It holds the trial until the
+# owner has checked its paid runs, and is no finding about the trial itself.
+RESTORED = "restored from a backup: the owner must check the paid runs made since it"
+
+
+def stopped_by_itself(db: Path) -> bool:
+    """Whether the stop file records the trial's own stop, or cannot be read. False with
+    no stop file, and with one whose only reason is a restore."""
+    if not stop_path(db).exists():
+        return False
+    try:
+        return read_stop(db)["reasons"] != [RESTORED]
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+
+
 def write_stop(db: Path, reasons: Sequence[str], now: datetime) -> Path:
-    """The stop file, once; an existing one is left as it is. Only the owner removes it."""
+    """The stop file, once; an existing one is left as it is, but one only a restore left
+    gets these reasons too. Only the owner removes it."""
     path = stop_path(db)
+    if path.exists() and not stopped_by_itself(db):
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.unlink(missing_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            data = {"stopped_at": encode_ts(now, "now"), "reasons": [*reasons, RESTORED]}
+            json.dump(data, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)  # whole, or the restore's still there: never none
+        return path
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:

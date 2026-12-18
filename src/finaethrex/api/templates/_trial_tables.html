@@ -1,0 +1,45 @@
+{% from "_ui.html" import card, empty, pnl %}
+{#- The trial's positions, closed trades and waiting orders, from its checked summary:
+    percentages, counts, dates, symbols, shares bought and what was paid for them, never a
+    price or a value now. A summary from before version 2 has no shares or amounts. -#}
+{% macro shares(n) %}{{ n | number }} share{{ "" if n == 1 else "s" }}{% endmacro %}
+{% macro bought(r) %}<td class="num">{{ "—" if r.shares is none else r.shares | number }}</td><td class="num">{% if r.invested is none %}—{% else %}{{ r.invested | money("GBP") }}{% endif %}</td>{% endmacro %}
+{% macro unchecked(r) %}{% if r.unchecked %}<span class="cell-sub">limits not yet checked: prices incomplete</span>{% endif %}{% endmacro %}
+{% macro open_positions(t) %}
+{% set spreads = " (placeholder spreads)" if t.placeholder_spreads else "" %}
+  {% call card("Simulated open positions", span=12, id="open", aside="valued as if sold at the last close") %}
+  {% if t.open %}
+  <div class="table-scroll"><table class="data">
+    <caption class="sr-only">Simulated open positions, each as if sold at its last close</caption>
+    <thead><tr><th scope="col">Symbol</th><th scope="col" class="num">Shares</th><th scope="col" class="num">Amount invested<span class="cell-sub">buying costs included</span></th><th scope="col" class="num">Result after estimated costs{{ spreads }}</th><th scope="col" class="num">Before costs</th><th scope="col">Market</th><th scope="col" class="num">Bought</th></tr></thead>
+    <tbody>{% for r in t.open %}
+    <tr><th scope="row">{{ r.symbol }}{{ unchecked(r) }}</th>{{ bought(r) }}<td class="num">{{ pnl(r.after_costs, kind="pct") }}</td><td class="num">{{ pnl(r.before_costs, kind="pct") }}</td>
+    <td>{{ r.market }}</td><td class="num">{{ r.bought | day }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ empty("No simulated position is open.") }}{% endif %}
+  {% endcall %}
+{% endmacro %}
+{% macro closed_trades(t) %}
+{% set spreads = " (placeholder spreads)" if t.placeholder_spreads else "" %}
+  {% call card("Simulated closed trades", span=12, id="closed") %}
+  {% if t.closed %}
+  <div class="table-scroll"><table class="data">
+    <caption class="sr-only">Simulated closed trades with their results</caption>
+    <thead><tr><th scope="col">Symbol</th><th scope="col" class="num">Shares</th><th scope="col" class="num">Amount invested<span class="cell-sub">buying costs included</span></th><th scope="col" class="num">Result after estimated costs{{ spreads }}</th><th scope="col" class="num">Before costs</th><th scope="col">Market</th><th scope="col" class="num">Bought</th><th scope="col" class="num">Sold</th><th scope="col">How</th></tr></thead>
+    <tbody>{% for r in t.closed %}
+    <tr><th scope="row">{{ r.symbol }}{{ unchecked(r) }}</th>{{ bought(r) }}<td class="num">{{ pnl(r.after_costs, kind="pct") }}</td><td class="num">{{ pnl(r.before_costs, kind="pct") }}</td>
+    <td>{{ r.market }}</td><td class="num">{{ r.bought | day }}</td><td class="num">{{ r.sold | day }}</td><td>{{ r.how }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ empty("No simulated trade has closed yet.") }}{% endif %}
+  {% endcall %}
+{% endmacro %}
+{% macro waiting_orders(t, span=6) %}
+{% set spreads = " (placeholder spreads)" if t.placeholder_spreads else "" %}
+  {% call card("Simulated orders waiting to fill", span=span, id="waiting") %}
+  {% if t.waiting %}
+  <ul class="plain-list">{% for r in t.waiting %}<li>{{ r.symbol }} ({{ r.market }}){% if r.shares is not none %}: buy {{ shares(r.shares) }}, at most {{ r.at_most[1] | money(r.at_most[0]) }} before costs{% endif %}<span class="cell-sub">placed {{ r.placed | day }}</span></li>{% endfor %}</ul>
+  {% else %}{{ empty("No simulated order is waiting to fill.") }}{% endif %}
+  {% endcall %}
+{% endmacro %}

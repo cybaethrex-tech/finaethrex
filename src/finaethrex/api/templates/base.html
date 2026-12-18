@@ -27,13 +27,14 @@
       {% for href, label, glyph, match in [
           ("/", "Home", "overview", path == "/"),
           ("/trial", "Paper trial", "target", path == "/trial") if trial_nav else (none, none, none, none),
-          ("/proposals", "Recommendations", "proposals", path.startswith("/proposals")),
+          ("/proposals", "Recommendations", "proposals", path.startswith("/proposals") and not (trial_first and path != "/proposals")),
           ("/research", "Research", "search", path == "/research" or path.startswith("/symbols/")),
           ("/crypto", "Crypto", "coin", path == "/crypto" or path.startswith("/crypto/")) if crypto_nav else (none, none, none, none),
           ("/portfolio", "Portfolio", "pie", path == "/portfolio"),
           ("/performance", "Performance", "trend", path == "/performance"),
           ("/activity", "Activity", "history", path == "/activity"),
           ("/attention", "Needs attention", "attention", path == "/attention"),
+          ("/demo-account", "Demo account (not the trial)", "coin", path.startswith("/demo-account") or path.startswith("/proposals/")) if trial_first else (none, none, none, none),
       ] if href %}
       <li><a href="{{ href }}"{{ ' aria-current=page' if match else '' }}>{{ icon(glyph) }}<span>{{ label }}</span></a></li>
       {% endfor %}
@@ -58,9 +59,14 @@
       </div>
       <div class="topbar-facts">
         {% if demo %}<span class="fact demo-badge">Read-only demo</span>{% endif %}
+        {% if trial_first and trial_page %}
+        <a class="fact trial-fact" id="trial-fact" href="/trial"><span>Simulated paper trial:</span>
+          {% if trial_page.problem %}<span>figures not available</span>{% else %}<span>cash <strong class="num">{{ trial_page.summary.cash | money("GBP") }}</strong>,</span> <span>started with <strong class="num">{{ trial_page.summary.starting_cash | money("GBP") }}</strong>,</span> <span><strong class="num">{{ trial_page.summary.account_change | signed_pct }}</strong>{% if trial_page.summary.placeholder_spreads %} (placeholder spreads){% endif %}{% if trial_page.summary.prices_to %}, prices to {{ trial_page.summary.prices_to["LSE"] | day }}{% endif %}</span>{% if trial_page.old %} <span class="badge badge-warn">old figures</span>{% endif %}{% if trial_page.summary.stopped_early %} <span class="badge badge-warn">stopped early</span>{% endif %}{% endif %}
+        </a>
+        {% endif %}
         {% if not store_runs %}
         {% elif shell and shell.latest %}
-        <span class="fact">{{ help("as_of") }}<span>{{ "Demo data" if account_label() else "Data" }} as of <strong class="num">{{ shell.as_of | day }}</strong></span></span>
+        <span class="fact">{{ help("as_of") }}<span>{{ "Research data" if trial_first else "Data" }} as of <strong class="num">{{ shell.as_of | day }}</strong></span></span>
         <span class="fact"><span>Run <a href="/research?run={{ shell.latest.id }}">#{{ shell.latest.id }}</a></span> {{ run_badge(shell.latest) }}</span>
         {% for r in shell.newer %}
         <span class="fact"><span>Run <a href="/activity?type=run">#{{ r.id }}</a></span> {{ run_badge(r) }}</span>
@@ -79,7 +85,7 @@
     </div>
     {% endif %}
     {% if flags and flags.failure %}
-    <p class="notice run-failed" id="run-failed">Run #{{ flags.run.id }} failed at step <strong>{{ flags.failure.step }}</strong>: {{ flags.failure.error }}. Nothing from it can be approved.</p>
+    <p class="notice run-failed" id="run-failed">Run #{{ flags.run.id }} failed at step <strong>{{ flags.failure.step }}</strong>: {{ flags.failure.error | stored_text }}. Nothing from it can be approved.</p>
     {% endif %}
     {% if no_token %}
     <p class="notice">Read-only: {{ token_env }} is not set, so no decision can be recorded.</p>

@@ -99,8 +99,8 @@
     <td class="status-cell">
       {{ badge({"proposed": "ok", "blocked": "block", "skipped": "neutral", "not selected": "neutral", "excluded": "neutral"}[r.status], r.status, {"proposed": "✓", "blocked": "✕"}.get(r.status)) }}
       {% if r.research_only %}<span class="reason">{{ r.research_only }}</span>{% endif %}
-      <span class="reason">{{ r.reason }}{% if r.proposal_id %} <a href="/proposals/{{ r.proposal_id }}">Proposal #{{ r.proposal_id }}</a>{% endif %}</span>
-      {% if r.detail %}<span class="cell-sub">{{ r.detail }}</span>{% endif %}
+      <span class="reason">{{ r.reason | stored_text }}{% if r.proposal_id %} <a href="/proposals/{{ r.proposal_id }}">Proposal #{{ r.proposal_id }}</a>{% endif %}</span>
+      {% if r.detail %}<span class="cell-sub">{{ r.detail | stored_text }}</span>{% endif %}
     </td>
   </tr>
   {% endfor %}

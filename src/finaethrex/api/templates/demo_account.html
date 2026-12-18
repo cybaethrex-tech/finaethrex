@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_ui.html" import card, empty, meter, missing, stat_tile %}
+{% from "_icons.html" import tile_icon %}
+{#- The demo server's only page with the store's own account (owner, 13 Dec 2026). -#}
+{% block subtitle %}<p class="subtitle">The account the demonstration runs were sized for. {{ line }}</p>{% endblock %}
+{% block content %}
+{% set h = home %}
+{% set cur = h.note.currency if h.note else "GBP" %}
+<p><a href="/demo-account/proposals">The demo runs' old proposals</a></p>
+<div class="grid">
+  {% if h.tiles %}
+  <dl class="tiles span-12" aria-label="Demo account">
+    {% for t in h.tiles %}{{ stat_tile(t, cur, t.as_of | stamp if t.as_of else none) }}{% endfor %}
+  </dl>
+  {% endif %}
+  {% call card("Risk in use", span=12, id="risk", aside="against the risk limits") %}
+  {% if h.meters %}<div class="meters">{% for m in h.meters %}{{ meter(m) }}{% endfor %}</div>
+  {% else %}{{ empty("No account state to measure.", "The meters need an account snapshot.") }}{% endif %}
+  {% endcall %}
+  {% include "_portfolio_body.html" %}
+  <dl class="tiles span-12 tiles-4" aria-label="Closed trades">
+    {% for s in perf.stats %}
+    <div class="tile tile-violet"><dt>{{ tile_icon(s.label) }}{{ s.label }}</dt><dd>{% if s.value is none %}{{ missing(s.reason) }}{% else %}<span class="tile-value num">{{ s.value }}</span>{% endif %}</dd></div>
+    {% endfor %}
+  </dl>
+</div>
+{% endblock %}

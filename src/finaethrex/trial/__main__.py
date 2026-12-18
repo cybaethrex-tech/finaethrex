@@ -51,6 +51,7 @@ from finaethrex.trial.db import (
 )
 from finaethrex.trial.keyfile import KeyFileError, read_key
 from finaethrex.trial.record import read_stop
+from finaethrex.trial.restore import restore_trial
 from finaethrex.trial.runner import AccountFactory, run_trial
 from finaethrex.trial.state import state_lines
 from finaethrex.trial.summary import make_summary, write_summary
@@ -109,6 +110,13 @@ def parser() -> argparse.ArgumentParser:
     k.add_argument(
         "--starting-cash", type=_cash, required=True, help="the trial's own starting cash"
     )
+    b = sub.add_parser(
+        "restore",
+        allow_abbrev=False,
+        help="put a backup back; what was there is set aside, and the trial is left stopped",
+    )
+    b.add_argument("--db", type=Path, required=True)
+    b.add_argument("--copy", type=Path, required=True, help="the backup, its .state.tgz beside it")
     s = sub.add_parser("status", allow_abbrev=False, help="the trial's runs and what they cost")
     s.add_argument("--db", type=Path, required=True)
     s.add_argument("--config-dir", type=Path, default=Path("config"))
@@ -255,6 +263,15 @@ def main(
             )
             print(f"trial {args.db} closed ({path.name}): {args.reason}", file=out)
             return OK
+        if args.command == "restore":
+            restored = restore_trial(args.db, args.copy, now=clock())
+            print(f"restored {args.copy} to {args.db}", file=out)
+            if restored.set_aside is not None:
+                print(f"what was there is in {restored.set_aside}", file=out)
+            print("STOPPED: no paid run until the owner removes the stop file", file=out)
+            for reason in restored.reasons:
+                print(f"  {reason}", file=out)
+            return OK
         trial_config = load_trial_config(args.config_dir / "trial.toml")
         if args.command == "status":
             store, marker = open_trial_db(args.db)
@@ -312,7 +329,7 @@ def main(
             except (StoreError, ValueError, KeyError, ArithmeticError) as exc:
                 raise TrialRefused(f"no summary was written: {exc}") from exc
             write_summary(args.out, raw, group_read=args.group_read)
-            print(f"summary written to {args.out}: no share prices, no position values", file=out)
+            print(f"summary written to {args.out}: no share prices, no values now", file=out)
             return OK
         if args.command == "daily":
             args.analyst = "live"

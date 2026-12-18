@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tarfile
 from pathlib import Path
 
 import pytest
 
 from finaethrex.trial.__main__ import parser
+from finaethrex.trial.db import trial_lock
 from finaethrex.trial.summary import make_summary, write_summary
 from tests.trial.test_trial_summary import a_view
 from tests.trial.test_trial_t3 import WED
@@ -65,3 +71,61 @@ def test_only_with_group_read_may_the_group_read_the_summary(tmp_path):
     for group_read, mode in ((False, 0o600), (True, 0o640)):
         write_summary(tmp_path / "s.json", raw, group_read=group_read)
         assert (tmp_path / "s.json").stat().st_mode & 0o777 == mode
+
+
+DB = "finaethrex-trial-10000.db"
+
+
+@pytest.fixture
+def served(trial, tmp_path):
+    """The trial as it stands on the server, its backups folder, and its scripts."""
+    home, dest = tmp_path / "srv" / "trial", tmp_path / "srv" / "backups"
+    home.mkdir(parents=True), dest.mkdir()
+    for f in trial.parent.glob(trial.name + "*"):
+        shutil.copy(f, home / (DB + f.name[len(trial.name) :]))
+    env = {
+        **os.environ,
+        "PYTHON": sys.executable,
+        "PYTHONPATH": str(ROOT / "src"),
+        "LOCK_WAIT": "0",
+    }
+
+    def script(name, *args):
+        return subprocess.run([UNITS / name, home, *args], env=env, capture_output=True, text=True)
+
+    return home, dest, script
+
+
+def test_each_backup_has_its_own_state_files_and_never_the_lock(served):
+    home, dest, script = served
+    (home / f"{DB}.trial-stopped").write_text("{}")
+    (home / f"{DB}.trial-last-report.1.tmp").touch()
+    (dest / "finaethrex-trial-10000-old.db.state.tgz").touch()  # its copy was rotated away
+    assert script("backup.sh", dest).returncode == 0
+    (copy,) = dest.glob("*.db")
+    (state,) = dest.glob("*.state.tgz")
+    assert state.name == copy.name + ".state.tgz"
+    with tarfile.open(state) as tar:
+        names = {Path(n).name for n in tar.getnames()}
+    assert names == {f"{DB}.trial.json", f"{DB}.trial-stopped"}
+    assert state.stat().st_mode & 0o777 == 0o600
+
+
+def test_no_backup_is_made_while_a_run_is_in_progress(served):
+    home, dest, script = served
+    with trial_lock(home / DB):
+        assert script("backup.sh", dest).returncode == 1
+    assert list(dest.iterdir()) == []
+
+
+def test_the_state_goes_with_the_copy_just_made_when_the_clock_was_ahead(served):
+    home, dest, script = served
+    assert script("backup.sh", dest).returncode == 0
+    (first,) = dest.glob("*.db")
+    ahead = dest / re.sub(r"-\d{4}-\d\d-\d\dT\d{6}Z", "-2099-01-01T000000Z", first.name)
+    first.rename(ahead), Path(f"{first}.state.tgz").rename(f"{ahead}.state.tgz")
+    before = Path(f"{ahead}.state.tgz").read_bytes()
+    assert script("backup.sh", dest).returncode == 0
+    (new,) = set(dest.glob("*.db")) - {ahead}
+    assert Path(f"{new}.state.tgz").exists()
+    assert Path(f"{ahead}.state.tgz").read_bytes() == before

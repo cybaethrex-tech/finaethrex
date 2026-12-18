@@ -216,7 +216,9 @@ choices have made money against the index and against the screener's picks alone
   become one.
 - **Server.** After each step, a summary of percentages, counts, dates and symbols is
   made for the demo server, where managers see it behind the login. Its only money is the
-  trial's own starting and settled cash and the analyst's cost (owner, 13 Dec 2026).
+  trial's own: its starting and settled cash, the analyst's cost and, for each order, the
+  shares with what was paid for them or the most they could cost
+  at their limit, before costs (owner, 13 Dec 2026).
   `python -m finaethrex.trial summary` makes it, and refuses to write anything else, such
   as a share price (`trial/summary.py` fixes its exact form). The server checks it again
   for each page. Free text, such as why a trial stopped, is never in it.
@@ -305,8 +307,11 @@ After-costs figures carry "placeholder spreads".
   same dates.
 
 **On the server**, the same headings with **percentages, counts, dates and symbols**:
-no share price, no position's value and no account value. The only money is the trial's own
-starting cash, its settled cash and the analyst's cost (owner, 13 Dec 2026). The local page has the full figures. Not on either page
+no share price, no position's value now and no account value. The only money is the trial's
+own starting cash, its settled cash, the analyst's cost and, since the owner approved it on
+13 Dec 2026, each order's shares with the pounds paid for them (buying costs included), or
+for a waiting order the most it could cost at its limit, before costs. The price paid can be worked out
+from those; the owner accepted that. The local page has the full figures. Not on either page
 yet: the benchmarks. The index trackers' figures cannot go on the server in any case,
 because their source's terms do not clearly allow a public website.
 

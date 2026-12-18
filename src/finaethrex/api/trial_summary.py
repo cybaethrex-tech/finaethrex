@@ -5,6 +5,7 @@ and one holding anything it should not, such as a share price, is never shown.""
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -48,13 +49,40 @@ def summary_page(path: Path, today: date) -> SummaryPage:
     return SummaryPage(summary, old=(today - newest).days > OLD_AFTER_DAYS)
 
 
-def demo_account_label(store: Store) -> str:
-    """ "No trades placed" is checked, not assumed: an order or a fill takes it away."""
+NEVER_TRADED = "No trades were ever placed from this account."
+TRADED = "Orders or fills are recorded for this account."
+
+# Account figures inside stored sentences (a skipped candidate's sizing, a run's snapshot
+# step, a gate verdict's detail), which the store keeps as they were written.
+_SIZING = re.compile(r",? ?equity -?[\d.]+, cash left -?[\d.]+")
+_CASH = re.compile(r",? ?cash -?[£$€]-?[\d,.]+")
+_LIMITS = re.compile(r"\b(cash|equity|exceeds?|buffer|foreign exposure)\b.*\d", re.I)
+_BY_HAND = re.compile(r" ?\bExit (?:it )?by hand\b[^.]*\.")  # nothing can be exited on the demo
+HIDDEN = "Its figures are the demo account's, so they are not shown here."
+
+
+def without_account_figures(text: str | None) -> str | None:
+    """A sentence about the demo's own runs without its account's figures, or a call for a
+    decision: the trial asks for none. Display only."""
+    if not text:
+        return text
+    text = _BY_HAND.sub("", text.replace("waiting for your decision", "not decided"))
+    text = _CASH.sub("", _SIZING.sub("", text))
+    return HIDDEN if _LIMITS.search(text) else text
+
+
+def demo_account_line(store: Store) -> str:
+    """Checked, not assumed: an order or a fill takes the first sentence away."""
     traded = store.conn.execute(
         "SELECT EXISTS (SELECT 1 FROM orders) OR EXISTS (SELECT 1 FROM fills)"
     ).fetchone()[0]
-    return (
-        "Demo account (not the trial)"
-        if traded
-        else ("Demo account (not the trial; no trades placed)")
-    )
+    return TRADED if traded else NEVER_TRADED
+
+
+def held_in_trial(page: SummaryPage, symbol: str) -> tuple[str, dict[str, Any]] | None:
+    """What the trial has in ``symbol``: ("open" or "waiting", its row), or None."""
+    for kind in ("open", "waiting"):
+        for row in (page.summary or {}).get(kind, ()):
+            if row["symbol"] == symbol:
+                return kind, row
+    return None

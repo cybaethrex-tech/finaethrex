@@ -16,7 +16,7 @@ jobs:
   test:
     name: Tests and lint (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15  # the suite takes 6 to 10, by the runner's speed
     strategy:
       fail-fast: false
       matrix:
