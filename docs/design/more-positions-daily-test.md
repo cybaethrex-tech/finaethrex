@@ -72,12 +72,15 @@ All its other limits stay.
   opening at or below the stop cancels it.
 - **Exit:** stop 2 ATR (14 sessions) below the limit, on a touch; target twice that distance
   above, when traded through; a gap past either fills at the open. If one day reaches both,
-  the stop is taken. On the entry day only the stop can act. Otherwise out at the close of
-  the 63rd session (E: the fifth).
+  the stop is taken. On the entry day the target counts only if the order filled at the
+  open. Otherwise out at the close of the 63rd session after the entry session (E: the
+  fifth).
 - **Limits, as the risk gate has them:** at most 1% of the account lost at the stop; 20%
   cash left after an entry, counting orders still waiting; at most 30% in New York,
   counting orders still waiting; 10 places; 5 new trades a week (not E); no new order after
-  a day that lost 3%. Parts of shares are allowed, so size does not decide the result.
+  a day that lost 3%. An order is made smaller to fit these limits, as the sizing does, and
+  dropped if under 1% of the account. Places are offered by rank within the market, the two
+  markets in turn, London first. Parts of shares are allowed, so size does not decide the result.
 - **Costs on every trade:** London 0.60% to buy (0.5% stamp duty, half the 0.20% spread) and
   0.10% to sell; New York 0.275% each way (0.25% currency conversion, half the 0.05%
   spread). The spreads are the platform's placeholders.
@@ -109,3 +112,9 @@ Yearly return after costs, worst fall, trades a year (a buy and its sale count a
 trading costs a year as a percentage of the account, shares held on average, and the share
 of days with at least 8 held. Also the yearly lead over the index mix with a 95% range, as
 information.
+
+## Changed after the first commit, still before any run
+
+Made while writing the script, when no result existed: the entry-day target rule now matches
+the platform's own ledger, which the first version misdescribed; and how orders are shrunk to
+fit the limits, and the order in which places are offered, are now stated.
