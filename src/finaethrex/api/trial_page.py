@@ -18,6 +18,7 @@ from finaethrex.store import StoreError
 from finaethrex.trial.account import trial_setup
 from finaethrex.trial.book import Setup, SimulationError
 from finaethrex.trial.config import TrialConfig, load_trial_config
+from finaethrex.trial.corrections import FILE, Correction, load_corrections
 from finaethrex.trial.db import TrialRefused, open_trial_db_read_only, read_closed
 from finaethrex.trial.view import TrialView, trial_view
 
@@ -31,6 +32,7 @@ class TrialSection:
     setup: Setup
     config: TrialConfig
     closed: tuple[Path, ...] = ()  # earlier trials' databases, each marked closed
+    corrections: tuple[Correction, ...] = ()  # marks shown beside orders, nothing else
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,7 @@ def trial_section(
         setup=setup,
         config=config,
         closed=tuple(Path(c) for c in closed),
+        corrections=load_corrections(config_dir / FILE),
     )
 
 
@@ -112,7 +115,14 @@ def page(section: TrialSection, *, closed_ok: bool = False) -> tuple[TrialView |
         # whole or not at all, never half.
         store.conn.execute("BEGIN")
         view = trial_view(
-            store, marker, FileDataProvider(section.data), section.setup, section.config, section.db
+            store,
+            marker,
+            FileDataProvider(section.data),
+            section.setup,
+            section.config,
+            section.db,
+            corrections=section.corrections,
+            index_data=None if closed_ok else section.data,
         )
     except (
         TrialRefused,

@@ -1,0 +1,13 @@
+# Orders of the paper trial placed on prices the source later corrected (docs/trial.md,
+# "Data errors"). Display only: the Trial page marks them. No order, fill, result or
+# figure is changed, removed or left out because of this file.
+#
+# trial: the created_at of the trial database's marker file. symbol must match the
+# proposal's own, or the order is not marked.
+
+# 16 Dec 2026: the New York prices for 15 Dec held after-hours trades when run 5 read them.
+[[correction]]
+trial = "2026-12-11T18:50:31.960991+00:00"
+run = 5
+prices_of = 2026-12-15
+proposals = { 12 = "COST.US", 13 = "V.US", 14 = "ADP.US", 15 = "ABNB.US" }

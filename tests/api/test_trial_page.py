@@ -367,3 +367,40 @@ def test_the_closed_list_shows_even_when_the_current_trial_cannot(store, trial, 
         text = main_part(c.get("/trial").text)
     assert "The Trial page cannot be shown." in text
     assert "Simulated trials, closed" in text and "whole shares too large" in text
+
+
+def test_the_result_is_beside_the_index_mix_and_marks_are_shown(store, trial, monkeypatch):  # noqa: F811
+    from finaethrex.trial.corrections import CORRECTED
+    from finaethrex.trial.index_mix import IndexMix
+
+    trial_run(trial, factory=SimulatedAccount)
+    section = trial_section(CONFIG, trial, SAMPLE)
+    view, problem = page(section)
+    assert problem is None and view.index is not None  # the local page always asks for it
+    rows = {k: tuple(replace(r, note=CORRECTED) for r in v) for k, v in two_trades().items()}
+    full = replace(
+        view,
+        open=rows[Status.OPEN],
+        closed=rows[Status.CLOSED],
+        index=IndexMix(MON, WED, D("-1.50")),
+    )
+    shown = []
+    monkeypatch.setattr(trial_page_module, "page", lambda s: (shown[-1], None))
+    with client_for(store, section) as c:
+        shown.append(full)
+        text = main_part(c.get("/trial").text)
+        assert "Simulated result beside the index mix" in text
+        assert "\N{MINUS SIGN}1.50%" in text and "This is not a verdict" in text
+        assert text.count(CORRECTED) == 2
+        shown.append(replace(full, index=IndexMix(MON, WED, None, "no VUKG price on 2 Dec")))
+        assert "not available: no VUKG price on 2 Dec" in main_part(c.get("/trial").text)
+
+
+def test_missing_index_prices_do_not_stop_the_page(store, trial, tmp_path):  # noqa: F811
+    trial_run(trial, factory=SimulatedAccount)
+    data = tmp_path / "data"
+    shutil.copytree(SAMPLE, data, ignore=shutil.ignore_patterns("benchmarks"))
+    with client_for(store, trial_section(CONFIG, trial, data)) as c:
+        text = main_part(c.get("/trial").text)
+    assert "not available: the index prices are missing" in text
+    assert "Simulated account value" in text

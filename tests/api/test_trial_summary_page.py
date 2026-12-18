@@ -33,7 +33,7 @@ from tests.api.test_skipped_sells import (
 from tests.pipeline.helpers import SAMPLE
 from tests.proposer.helpers import NOW as EXIT_NOW
 from tests.proposer.helpers import account
-from tests.trial.test_trial_summary import a_view, version_1
+from tests.trial.test_trial_summary import a_view, version_1, version_2
 from tests.trial.test_trial_t2 import NOW
 from tests.trial.test_trial_t3 import WED
 
@@ -141,6 +141,7 @@ ORDER = {
     "placed": "2026-12-01",
     "shares": 2,
     "at_most": "USD 863.10",
+    "note": None,
 }
 BAR = (
     "Simulated paper trial: cash £750.00, started with £1,000.00, "
@@ -622,3 +623,30 @@ def test_every_page_works_with_a_summary_from_before_the_amounts(demo_store, fil
         "Invested in HLD, now +0.31% after costs (placeholder spreads). The rest is cash: £750.00."
     )
     assert said in shown
+
+
+# the mark (docs/trial.md, section 6), and no index figure ---------------------------------
+
+
+def _page(store, path) -> str:
+    with client_for(store, path) as c:
+        res = c.get("/trial")
+    assert res.status_code == 200
+    return unescape(main_part(res.text))
+
+
+def test_marked_orders_say_their_prices_were_later_corrected(store, file):
+    said = "placed on prices later corrected"
+    assert said not in _page(store, file)
+    s = json.loads(file.read_bytes())
+    for n, kind in enumerate(("open", "closed", "waiting", "cancelled_at_fill"), start=1):
+        s[kind][0]["note"] = said
+        file.write_text(json.dumps(s))
+        assert _page(store, file).count(said) == n
+
+
+def test_the_website_has_no_index_comparison_and_reads_the_version_live_now(store, file):
+    for version in (lambda s: s, version_2):
+        file.write_text(json.dumps(version(json.loads(file.read_bytes()))))
+        text = _page(store, file)
+        assert "HLD" in text and "index mix" not in text and "an index" not in text

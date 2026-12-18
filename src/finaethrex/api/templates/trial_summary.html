@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_ui.html" import alert, card, empty, pnl %}
-{% from "_trial_tables.html" import closed_trades, open_positions, waiting_orders %}
+{% from "_trial_tables.html" import closed_trades, mark, open_positions, waiting_orders %}
 {#- The demo server's paper trial page (docs/trial.md, section 3): percentages, counts,
     dates, symbols, the shares bought and what was paid for them. Never a share price, a
     position's value now or the account's value. Symbols are plain text: the
@@ -52,7 +52,7 @@
 
   {% call card("Simulated fills cancelled for a limit", span=6, id="cancelled") %}
   {% if t.cancelled_at_fill %}
-  <ul class="plain-list">{% for r in t.cancelled_at_fill %}<li>{{ r.symbol }} ({{ r.market }}), would have filled {{ r.would_have_filled | day }}<span class="cell-sub">would have broken: {{ r.limits | join(", ") }}</span></li>{% endfor %}</ul>
+  <ul class="plain-list">{% for r in t.cancelled_at_fill %}<li>{{ r.symbol }} ({{ r.market }}), would have filled {{ r.would_have_filled | day }}<span class="cell-sub">would have broken: {{ r.limits | join(", ") }}</span>{{ mark(r) }}</li>{% endfor %}</ul>
   {% else %}{{ empty("No simulated fill has been cancelled for a limit.") }}{% endif %}
   {% endcall %}
 
@@ -67,7 +67,7 @@
   </table></div>
   {% endcall %}
   {% endif %}
-  <p class="muted small span-12">This page shows no share price and no position's value now: only percentages, counts, dates, what was paid for each holding, the trial's own cash and the analyst's cost. Each result is a percentage of what the simulated purchase cost, in pounds, so a US trade includes the change in the exchange rate. Estimated costs: UK stamp duty on London buys, currency conversion on each leg of a US trade, and half the spread on each leg{% if t.placeholder_spreads %}: placeholder spreads the owner confirmed, not cited figures{% endif %}. No comparison with an index is shown yet.</p>
+  <p class="muted small span-12">This page shows no share price and no position's value now: only percentages, counts, dates, what was paid for each holding, the trial's own cash and the analyst's cost. Each result is a percentage of what the simulated purchase cost, in pounds, so a US trade includes the change in the exchange rate. Estimated costs: UK stamp duty on London buys, currency conversion on each leg of a US trade, and half the spread on each leg{% if t.placeholder_spreads %}: placeholder spreads the owner confirmed, not cited figures{% endif %}.</p>
 </div>
 {% endif %}
 {% endblock %}

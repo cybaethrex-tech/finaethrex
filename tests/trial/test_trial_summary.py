@@ -163,7 +163,10 @@ def _set(path, value):
         (("runs",), -1),
         (("simulated",), False),
         (("simulated",), 1),
-        (("version",), 3),
+        (("version",), 4),
+        (("version",), 2),  # with marks it did not have
+        (("index_mix",), "-0.21%"),  # never on the website
+        (("open", 0, "note"), "bought at 110"),
         (("version",), True),
         (("version",), 1),  # with amounts it did not have
         (("open", 0, "shares"), 0),
@@ -265,8 +268,17 @@ def test_the_shares_and_the_pounds_paid_are_the_book_s():
     assert (win["shares"], win["invested"]) == (1, D("99.59"))
 
 
+def version_2(s: dict) -> dict:
+    """As the trial wrote it before the marks."""
+    for kind in ("open", "closed", "waiting", "cancelled_at_fill"):
+        for row in s[kind]:
+            del row["note"]
+    return {**s, "version": 2}
+
+
 def version_1(s: dict) -> dict:
     """As the trial wrote it before the amounts: the website may still find one."""
+    s = version_2(s)
     for row in (*s["open"], *s["closed"]):
         del row["shares"], row["invested"]
     for row in s["waiting"]:

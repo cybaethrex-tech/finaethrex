@@ -4,7 +4,8 @@ no account value. The only money in it is the trial's own (owner, 13 Dec 2026): 
 starting cash, its settled cash, what the analyst cost and, from version 2, the number of
 shares of each order, what was paid for those bought and the most a waiting one could
 cost at its limit, before costs. The owner approved those amounts knowing the price paid
-can be worked out from them.
+can be worked out from them. Version 3 adds a mark on an order placed on prices later
+corrected. The index mix is never in it: only the local page shows that figure.
 
 One check (:func:`parse`) is used on the file just made and again on every read by the
 server's page. It knows every key and the exact
@@ -27,19 +28,19 @@ import os
 import re
 from collections.abc import Callable, Mapping
 from datetime import date
-from decimal import Decimal, localcontext
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from finaethrex.ledger.models import CONTEXT, Ended
+from finaethrex.ledger.models import Ended
 from finaethrex.markets import BASE_MARKET, MARKETS
 from finaethrex.trial.book import CASH_BUFFER, FOREIGN_EXPOSURE, POSITION_COUNT
+from finaethrex.trial.corrections import CORRECTED
 from finaethrex.trial.view import Row, TrialView
 
 KIND = "finaethrex-trial-summary"
-VERSION = 2
+VERSION = 3
 MAX_BYTES = 1 << 20
-HUNDRED = Decimal(100)
 CENT = Decimal("0.01")
 LOWEST, HIGHEST = Decimal(-100), Decimal(1000)
 EXIT_ORDER = "exit order"
@@ -167,6 +168,7 @@ _share = {"symbol": _symbol, "market": _one_of(*MARKETS)}
 _result = {"after_costs": _percent, "before_costs": _percent, "unchecked": _flag}
 _bought = {"shares": _shares, "invested": _money("GBP")}  # with the buy's estimated costs
 _ordered = {"shares": _shares, "at_most": _order_amount}  # at its limit, before costs
+_note = {"note": _or_none(_one_of(CORRECTED))}
 _FIELDS: dict[str, Check] = {
     "kind": _one_of(KIND),
     "version": _one_of(VERSION),
@@ -194,17 +196,18 @@ _FIELDS: dict[str, Check] = {
             "too_small_rate": _or_none(_percent),
         }
     ),
-    "open": _list(_object({**_share, "bought": _day, **_bought, **_result})),
+    "open": _list(_object({**_share, "bought": _day, **_bought, **_result, **_note})),
     "closed": _list(
         _object(
             {**_share, "bought": _day, "sold": _day, "how": _one_of(*sorted(HOW))}
             | _bought
             | _result
+            | _note
         )
     ),
-    "waiting": _list(_object({**_share, "placed": _day, **_ordered})),
+    "waiting": _list(_object({**_share, "placed": _day, **_ordered, **_note})),
     "cancelled_at_fill": _list(
-        _object({**_share, "would_have_filled": _day, "limits": _list(_one_of(*LIMITS))})
+        _object({**_share, "would_have_filled": _day, "limits": _list(_one_of(*LIMITS)), **_note})
     ),
     "never_filled": _count,
     "earlier_trials": _list(
@@ -221,21 +224,33 @@ _FIELDS: dict[str, Check] = {
     ),
 }
 _SUMMARY = _object(_FIELDS)
-# Version 1 had no share counts or amounts. Still read, so the website can be updated before
-# the trial writes its first version 2.
-_AMOUNTS = {"open": _bought, "closed": _bought, "waiting": _ordered}
-_WITHOUT_AMOUNTS = {
-    "open": {**_share, "bought": _day, **_result},
-    "closed": {**_share, "bought": _day, "sold": _day, "how": _one_of(*sorted(HOW)), **_result},
-    "waiting": {**_share, "placed": _day},
+# Earlier versions are still read, so the website can be updated before the trial writes its
+# first version 3. Version 2 had no marks; version 1 also no share counts or amounts.
+_CANCELLED = {**_share, "would_have_filled": _day, "limits": _list(_one_of(*LIMITS))}
+_CLOSED = {**_share, "bought": _day, "sold": _day, "how": _one_of(*sorted(HOW)), **_result}
+_ROWS = {
+    1: {
+        "open": {**_share, "bought": _day, **_result},
+        "closed": _CLOSED,
+        "waiting": {**_share, "placed": _day},
+        "cancelled_at_fill": _CANCELLED,
+    },
+    2: {
+        "open": {**_share, "bought": _day, **_bought, **_result},
+        "closed": _CLOSED | _bought,
+        "waiting": {**_share, "placed": _day, **_ordered},
+        "cancelled_at_fill": _CANCELLED,
+    },
 }
-_SUMMARY_1 = _object(
-    {
-        **_FIELDS,
-        "version": _one_of(1),
-        **{k: _list(_object(rows)) for k, rows in _WITHOUT_AMOUNTS.items()},
-    }
-)
+_EARLIER = {
+    version: _object(
+        _FIELDS
+        | {"version": _one_of(version)}
+        | {k: _list(_object(row)) for k, row in rows.items()}
+    )
+    for version, rows in _ROWS.items()
+}
+_AMOUNTS = {"open": _bought, "closed": _bought, "waiting": _ordered}
 
 
 def _no_repeats(pairs: list[tuple[str, Any]]) -> dict:
@@ -256,12 +271,15 @@ def parse(raw: bytes) -> dict[str, Any]:
         raise
     except (ValueError, RecursionError):
         raise SummaryRefused("the summary is not readable JSON") from None
-    if type(data) is not dict or type(data.get("version")) is not int or data["version"] != 1:
+    version = data.get("version") if type(data) is dict else None
+    if type(version) is not int or version not in _EARLIER:
         return _SUMMARY(data, "summary")
-    checked = _SUMMARY_1(data, "summary")
-    for kind, amounts in _AMOUNTS.items():
+    checked = _EARLIER[version](data, "summary")
+    for kind in _ROWS[version]:
         for row in checked[kind]:
-            row.update(dict.fromkeys(amounts))  # None: not known
+            row["note"] = None
+            if version == 1:
+                row.update(dict.fromkeys(_AMOUNTS.get(kind, ())))  # None: not known
     return checked
 
 
@@ -284,8 +302,7 @@ def _amount(currency: str, value: Decimal) -> str:
 
 
 def _change(view: TrialView) -> str:
-    with localcontext(CONTEXT):
-        return _pct((view.value - view.starting_cash) * HUNDRED / view.starting_cash)
+    return _pct(view.change_pct)
 
 
 def _who(row: Row) -> dict[str, str]:
@@ -301,6 +318,7 @@ def _results(row: Row) -> dict[str, Any]:
         "after_costs": _pct(row.result.pct_after),
         "before_costs": _pct(row.result.pct_before),
         "unchecked": row.undecided,
+        "note": row.note,
     }
 
 
@@ -366,11 +384,17 @@ def make_summary(
                 "placed": iso(r.placed),
                 "shares": r.qty,
                 "at_most": _amount(r.currency, r.limit * r.qty),
+                "note": r.note,
             }
             for r in view.waiting
         ],
         "cancelled_at_fill": [
-            {**_who(r), "would_have_filled": iso(r.entry_date), "limits": _limits(r.how)}
+            {
+                **_who(r),
+                "would_have_filled": iso(r.entry_date),
+                "limits": _limits(r.how),
+                "note": r.note,
+            }
             for r in view.cancelled_at_fill
         ],
         "never_filled": sum(view.never_filled.values()),
