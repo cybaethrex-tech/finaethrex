@@ -4,7 +4,8 @@
     price or a value now. A summary from before version 2 has no shares or amounts. -#}
 {% macro shares(n) %}{{ n | number }} share{{ "" if n == 1 else "s" }}{% endmacro %}
 {% macro bought(r) %}<td class="num">{{ "—" if r.shares is none else r.shares | number }}</td><td class="num">{% if r.invested is none %}—{% else %}{{ r.invested | money("GBP") }}{% endif %}</td>{% endmacro %}
-{% macro unchecked(r) %}{% if r.unchecked %}<span class="cell-sub">limits not yet checked: prices incomplete</span>{% endif %}{% endmacro %}
+{% macro mark(r) %}{% if r.note %}<span class="cell-sub">{{ r.note }}</span>{% endif %}{% endmacro %}
+{% macro unchecked(r) %}{% if r.unchecked %}<span class="cell-sub">limits not yet checked: prices incomplete</span>{% endif %}{{ mark(r) }}{% endmacro %}
 {% macro open_positions(t) %}
 {% set spreads = " (placeholder spreads)" if t.placeholder_spreads else "" %}
   {% call card("Simulated open positions", span=12, id="open", aside="valued as if sold at the last close") %}
@@ -39,7 +40,7 @@
 {% set spreads = " (placeholder spreads)" if t.placeholder_spreads else "" %}
   {% call card("Simulated orders waiting to fill", span=span, id="waiting") %}
   {% if t.waiting %}
-  <ul class="plain-list">{% for r in t.waiting %}<li>{{ r.symbol }} ({{ r.market }}){% if r.shares is not none %}: buy {{ shares(r.shares) }}, at most {{ r.at_most[1] | money(r.at_most[0]) }} before costs{% endif %}<span class="cell-sub">placed {{ r.placed | day }}</span></li>{% endfor %}</ul>
+  <ul class="plain-list">{% for r in t.waiting %}<li>{{ r.symbol }} ({{ r.market }}){% if r.shares is not none %}: buy {{ shares(r.shares) }}, at most {{ r.at_most[1] | money(r.at_most[0]) }} before costs{% endif %}<span class="cell-sub">placed {{ r.placed | day }}</span>{{ mark(r) }}</li>{% endfor %}</ul>
   {% else %}{{ empty("No simulated order is waiting to fill.") }}{% endif %}
   {% endcall %}
 {% endmacro %}

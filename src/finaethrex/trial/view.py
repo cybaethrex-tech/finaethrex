@@ -11,7 +11,8 @@ exit's price.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal, localcontext
 from pathlib import Path
@@ -22,6 +23,7 @@ from finaethrex.markets import BASE_MARKET
 from finaethrex.store import Store
 from finaethrex.trial.book import (
     Book,
+    Placed,
     Setup,
     SimulationError,
     Status,
@@ -36,7 +38,9 @@ from finaethrex.trial.book import (
 )
 from finaethrex.trial.budget import Spend, trial_spend
 from finaethrex.trial.config import TrialConfig
+from finaethrex.trial.corrections import Correction, mark_for
 from finaethrex.trial.db import Marker
+from finaethrex.trial.index_mix import IndexMix, index_mix
 from finaethrex.trial.record import read_stop
 from finaethrex.trial.updated import latest_upto
 
@@ -80,6 +84,7 @@ class Row:
     how: str | None = None  # how it closed, or why it did not fill
     result: Result | None = None
     undecided: bool = False
+    note: str | None = None  # a mark about the order's own inputs (trial/corrections.py)
     paid: Decimal | None = None  # pounds, the buy with its estimated costs; None: not bought
 
 
@@ -122,10 +127,16 @@ class TrialView:
     stop: dict | None
     placeholder_spreads: bool
     spreads: dict[str, Decimal]  # full width, by market, as config/ledger.toml sets them
+    index: IndexMix | None = None  # the index mix over the same days; None: not asked for
 
     @property
     def period_end_earliest(self) -> date | None:
         return None if self.started is None else self.started + timedelta(days=PERIOD_DAYS)
+
+    @property
+    def change_pct(self) -> Decimal:
+        with localcontext(CONTEXT):
+            return (self.value - self.starting_cash) * HUNDRED / self.starting_cash
 
     @property
     def closed_count(self) -> int:
@@ -174,7 +185,9 @@ def _row(t: Trade, **kw: Any) -> Row:
     )
 
 
-def _rows(book: Book, data: _Data, setup: Setup) -> dict[Status, tuple[Row, ...]]:
+def _rows(
+    book: Book, data: _Data, setup: Setup, note: Callable[[Placed], str | None] = lambda p: None
+) -> dict[Status, tuple[Row, ...]]:
     out: dict[Status, list[Row]] = {s: [] for s in Status}
     for t in book.trades:
         r = t.result
@@ -206,7 +219,7 @@ def _rows(book: Book, data: _Data, setup: Setup) -> dict[Status, tuple[Row, ...]
             row = _row(t, entry_date=r.entry_date, how=t.cancelled)
         else:
             row = _row(t, how=t.status.value.replace("_", " "))
-        out[t.status].append(row)
+        out[t.status].append(replace(row, note=note(t.entry)))
     return {s: tuple(rows) for s, rows in out.items()}
 
 
@@ -251,9 +264,14 @@ def trial_view(
     setup: Setup,
     trial_config: TrialConfig,
     db: Path,
+    *,
+    corrections: tuple[Correction, ...] = (),
+    index_data: Path | None = None,
 ) -> TrialView:
-    """Everything the page shows. Raises :class:`SimulationError` when the book cannot be
-    worked out (the page then says so, as the runner would stop)."""
+    """Everything the page shows. ``corrections`` only mark rows. ``index_data`` is the data
+    directory to read the index mix from; None leaves it out. Raises
+    :class:`SimulationError` when the book cannot be worked out (the page then says so, as
+    the runner would stop)."""
     runs = own_runs(store, marker.last_copied_run_id)
     spend = trial_spend(store, marker, trial_config)
     placed = placed_orders(store, marker.last_copied_run_id)
@@ -289,12 +307,21 @@ def trial_view(
     book = simulate_book(placed, provider, setup, upto)
     london = upto[BASE_MARKET]
     data = _Data(provider, (t.entry.symbol for t in book.trades), max(upto.values()))
-    rows = _rows(book, data, setup)
+
+    def note(p: Placed) -> str | None:
+        return mark_for(corrections, marker.created_at, p.run_id, p.proposal_id, p.symbol)
+
+    rows = _rows(book, data, setup, note)
     return TrialView(
         started=first.as_of,
         upto=upto,
         cash=book.cash,
         value=account_value(book, provider, setup, london),
+        index=(
+            None
+            if index_data is None
+            else index_mix(provider, index_data, setup.calendars, first.as_of, upto)
+        ),
         waiting=rows[Status.WAITING],
         open=rows[Status.OPEN],
         closed=rows[Status.CLOSED],

@@ -303,17 +303,30 @@ After-costs figures carry "placeholder spreads".
 - **Closed trades:** each with its result, after and before estimated costs.
 - **Proposals:** how many were **treated as placed without human approval**, and how
   many were skipped as too small for £1,000 (count and rate).
-- **Benchmarks:** the index tracker's and the screener-only baseline's results over the
-  same dates.
+- **The index mix:** the account's change beside the change of section 2's benchmark mix
+  over the same days: from the close of the start date to the close of the last London day
+  the account is worked out for (`trial/index_mix.py`). It says it is not a verdict before
+  the period ends. If a price or rate is missing it says "not available" and why, and the
+  rest of the page still shows. **Local page only.** The account's positions are before the
+  cost of selling here, unlike in criterion 1.
+- **A mark on an order placed on prices later corrected** (section 6), from
+  `config/trial_corrections.toml`. It changes no figure.
+
+The local page reads the trackers from the trial's own data folder. Fetch them, after the
+prices, with `python -m finaethrex.data.importer.benchmarks --data <the trial's data folder>`.
+The screener-only baseline is not on either page yet.
 
 **On the server**, the same headings with **percentages, counts, dates and symbols**:
 no share price, no position's value now and no account value. The only money is the trial's
 own starting cash, its settled cash, the analyst's cost and, since the owner approved it on
 13 Dec 2026, each order's shares with the pounds paid for them (buying costs included), or
 for a waiting order the most it could cost at its limit, before costs. The price paid can be worked out
-from those; the owner accepted that. The local page has the full figures. Not on either page
-yet: the benchmarks. The index trackers' figures cannot go on the server in any case,
-because their source's terms do not clearly allow a public website.
+from those; the owner accepted that. The local page has the full figures.
+
+**The index mix is on the local page only** (owner, 18 Dec 2026). The server's page and the
+summary carry no index figure until there is a source whose terms allow a public website,
+and the server does not download the trackers. The summary is version 3 since the marks:
+deploy the website before the trial's code (docs/trial-server.md).
 
 ## 4. Safety rules (each has a test)
 
@@ -340,3 +353,25 @@ because their source's terms do not clearly allow a public website.
 | T5 | The percentages-only summary, its check and copy, and the server's Trial page | merge rule |
 | T3b | A fill that would break a limit is cancelled | **independent check** |
 | Trial 2 | Trial 1 closed, trial 2's config and database, the Trial page lists closed trials | merge rule |
+
+## 6. Data errors
+
+A data error is recorded here and its orders are marked "placed on prices later corrected"
+on the Trial page. The orders, their fills and their results stay as they are and count.
+
+### 16 Dec 2026: unsettled New York prices for 15 Dec
+
+- **What was wrong.** When run 5 read the New York prices for 15 Dec, the source had not
+  settled them: they still held after-hours trades. 21 of that run's 25 US candidates had a
+  different close for 15 Dec later, by at most 0.53%.
+- **The mis-stated report.** That day's report said V, ADP and ABNB were sold at their stops
+  on 15 Dec, a loss of **£106.71**. With the settled prices no stop was reached on 15 Dec:
+  all three were sold at the open of 16 Dec, below their stops, a loss of **£125.08**.
+- **What it led to.** The account the gate saw held no US shares, so run 5 passed four US
+  orders: COST, V, ADP and ABNB (proposals 12 to 15). At the fill, the check against the
+  settled book cancelled COST, V and ADP for foreign exposure. The second Airbnb purchase,
+  3 shares, went through on 16 Dec.
+- **What was done.** The trade is kept and nothing was altered. The account is worked out
+  again from the stored prices each time, so its figures since then use the settled ones.
+  The four orders are marked.
+- **The fix** is PR #108: a session's prices are not used before they are settled.

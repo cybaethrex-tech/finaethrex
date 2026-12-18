@@ -39,6 +39,12 @@ from finaethrex.trial.account import SimulatedAccount, trial_setup
 from finaethrex.trial.book import Setup, SimulationError
 from finaethrex.trial.budget import trial_spend
 from finaethrex.trial.config import TrialConfig, TrialConfigError, load_trial_config
+from finaethrex.trial.corrections import (
+    FILE,
+    Correction,
+    CorrectionsError,
+    load_corrections,
+)
 from finaethrex.trial.daily import daily
 from finaethrex.trial.db import (
     TrialRefused,
@@ -209,12 +215,26 @@ def _client_factory(args: argparse.Namespace, configs: Configs):
     return make
 
 
-def _view(db: Path, data: Path, setup: Setup, trial_config: TrialConfig) -> TrialView:
+def _view(
+    db: Path,
+    data: Path,
+    setup: Setup,
+    trial_config: TrialConfig,
+    corrections: tuple[Correction, ...] = (),
+) -> TrialView:
     """The trial as the local page shows it, read in one read-only transaction."""
     store, marker = open_trial_db_read_only(db)
     try:
         store.conn.execute("BEGIN")
-        return trial_view(store, marker, FileDataProvider(data), setup, trial_config, db)
+        return trial_view(
+            store,
+            marker,
+            FileDataProvider(data),
+            setup,
+            trial_config,
+            db,
+            corrections=corrections,
+        )
     finally:
         store.conn.close()
 
@@ -232,7 +252,12 @@ def _summary(
             raise TrialRefused(f"{db} is not marked closed")
         own = replace(setup, starting_cash=record["starting_cash"])
         earlier.append((_view(db, args.data, own, trial_config), record["closed_at"].date()))
-    view = _view(args.db, args.data, setup, trial_config)
+    try:
+        corrections = load_corrections(args.config_dir / FILE)
+    except (CorrectionsError, OSError) as exc:  # marks only: the figures do not need them
+        print(f"no order is marked as corrected: {exc}", file=sys.stderr)
+        corrections = ()
+    view = _view(args.db, args.data, setup, trial_config, corrections)
     made_on = now.astimezone(configs.proposer.zone).date()
     return make_summary(view, made_on=made_on, earlier=tuple(earlier))
 
