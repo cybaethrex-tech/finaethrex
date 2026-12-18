@@ -201,7 +201,9 @@ choices have made money against the index and against the screener's picks alone
   15 Dec held after-hours trades. So the importer compares each share's last bar with the
   source's own regular-hours close, high and low. Shares that disagree are asked for again
   every 10 minutes, up to 3 times, and are then left out. With over 10% of the shares left
-  out, nothing is written, and the run is refused before the paid step.
+  out, nothing is written, and the run is refused before the paid step. One share is
+  enough to stop the day when the trial has ever ordered it: the account cannot be worked
+  out without its prices, so there is no paid run and no update until the next import.
 
   The run's `as_of` is London's last trading day before today. The US date is the last
   New York session on or before it, so a New York session on a UK bank holiday is never

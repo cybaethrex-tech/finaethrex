@@ -118,6 +118,7 @@ def fetch_raw(ticker: str, start: date, end: date) -> dict[str, Any]:
             f"{exc.name} is not installed (yfinance and its price repair need it): "
             'pip install -e ".[yfinance]"'
         ) from None
+    _forget_answers(yf)
     try:
         t = yf.Ticker(ticker)
         balance = _statement(t.balance_sheet, (EQUITY, *DEBT_ROWS, SHARES))
@@ -163,6 +164,15 @@ def fetch_raw(ticker: str, start: date, end: date) -> dict[str, Any]:
     except Exception as exc:  # yfinance and its frames fail in many ways; one symbol only
         error = Throttled if type(exc).__name__ == "YFRateLimitError" else SourceError
         raise error(f"{ticker}: yfinance failed: {type(exc).__name__}: {exc}") from None
+
+
+def _forget_answers(yf: Any) -> None:
+    """yfinance keeps its last answers for a history that has ended, so asking again for
+    prices that were not final would get the same ones back. Each share starts fresh."""
+    data = getattr(getattr(yf, "data", None), "YfData", None)
+    clear = getattr(getattr(data, "cache_get", None), "cache_clear", None)
+    if callable(clear):
+        clear()
 
 
 def fetch_raw_rates(pair: str, start: date, end: date) -> dict[str, Any]:
@@ -296,10 +306,11 @@ def convert(entry: UniverseEntry, raw: Mapping[str, Any], fetched_on: date, cale
     )
 
 
-def check_settled(raw: Mapping[str, Any], download: Download) -> None:
+def check_settled(raw: Mapping[str, Any], download: Download, fetched_on: date) -> None:
     """Raise Unsettled unless the last bar agrees with the regular-hours quote for its
-    day. A quote for a later day says nothing about the bar, which is then at least one
-    session old: it passes."""
+    day. A quote from the fetch day itself (that session has opened) says nothing about
+    the bar, which is then at least one session old: it passes. A quote for a day between
+    the two means that day's bar is missing or was unusable."""
     ticker = raw.get("ticker")
     last = download.bars[-1]
     quote = raw.get("quote")
@@ -310,8 +321,10 @@ def check_settled(raw: Mapping[str, Any], download: Download) -> None:
         raise Unsettled(
             f"{ticker}: the prices for {last['date']} cannot be checked: no usable quote time"
         ) from None
-    if day > date.fromisoformat(last["date"]):
+    if day >= fetched_on:
         return
+    if day > date.fromisoformat(last["date"]):
+        raise Unsettled(f"{ticker}: no usable bar yet for {day}, the day of the last quote")
     if day < date.fromisoformat(last["date"]):
         raise Unsettled(f"{ticker}: a bar for {last['date']}, but the last quote is from {day}")
     scale = Decimal(100) if (raw.get("info") or {}).get("currency") in PENCE else Decimal(1)
@@ -581,7 +594,7 @@ class YahooSource:
             raise SourceError(f"{entry.symbol}: no {PROVIDER} ticker in the universe file")
         raw = fetch_raw(ticker, start, end)
         download = convert(entry, raw, self.today, self.calendars)
-        check_settled(raw, download)
+        check_settled(raw, download, self.today)
         return download
 
     def fetch_rates(self, pair: str, start: date, end: date) -> RateDownload:

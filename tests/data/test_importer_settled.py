@@ -21,7 +21,7 @@ from finaethrex.data.importer.sources import (
     Unsettled,
 )
 from finaethrex.data.importer.yahoo import YahooSource, check_settled
-from tests.data.test_importer import CALENDARS, FETCHED, Fake, raw
+from tests.data.test_importer import CALENDARS, FETCHED, Fake, _fake_yfinance, raw
 
 DAY = date(2026, 12, 15)
 ADP = {"close": 300.71, "high": 309.76, "low": 300.64}  # regular trading
@@ -34,10 +34,10 @@ def quote(prices=ADP, *, day=DAY, zone="America/New_York", **changes):
     return {"time": closed.timestamp(), "zone": zone, **prices, **changes}
 
 
-def check(bar, q, currency="USD"):
+def check(bar, q, currency="USD", fetched_on=date(2026, 12, 16)):
     row = {"date": DAY.isoformat(), "open": bar["high"], "adj_close": bar["close"], "volume": "1"}
     d = Download("ADP.US", "ADP", "US", "USD", bars=[row | bar])
-    check_settled({"ticker": "ADP", "info": {"currency": currency}, "quote": q}, d)
+    check_settled({"ticker": "ADP", "info": {"currency": currency}, "quote": q}, d, fetched_on)
 
 
 def test_a_bar_that_agrees_with_regular_trading_is_final():
@@ -64,8 +64,13 @@ def test_a_quote_in_pence_is_compared_in_pounds():
         check(pounds | {"low": "20"}, quote(pence), currency="GBp")
 
 
-def test_a_quote_for_a_later_day_leaves_an_older_bar_alone():
+def test_once_the_next_session_has_opened_its_quote_says_nothing_about_the_bar():
     check(EARLY, quote(day=date(2026, 12, 16)))
+
+
+def test_a_finished_session_without_a_usable_bar_is_not_final():
+    with pytest.raises(Unsettled, match="no usable bar yet for 2026-12-16"):
+        check(FINAL, quote(day=date(2026, 12, 16)), fetched_on=date(2026, 12, 17))
 
 
 def test_a_bar_newer_than_the_last_quote_is_not_final():
@@ -106,6 +111,48 @@ def test_the_yahoo_source_checks_what_it_fetched(monkeypatch):
         source.fetch(entry, date(2024, 1, 1), FETCHED)
 
 
+def fake_yahoo(monkeypatch, info):
+    """The fake yfinance with ``info``, and a count of the times its cache was cleared."""
+    import sys
+    import types
+
+    _fake_yfinance(monkeypatch)
+    yf = sys.modules["yfinance"]
+    base, cleared = yf.Ticker, []
+    cache_get = types.SimpleNamespace(cache_clear=lambda: cleared.append(1))
+    data = types.SimpleNamespace(YfData=types.SimpleNamespace(cache_get=cache_get))
+    ticker = type("T", (base,), {"info": info})
+    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=ticker, data=data))
+    return cleared
+
+
+def test_the_quote_is_read_from_yahoo_s_own_field_names(monkeypatch):
+    info = {
+        "currency": "USD",
+        "regularMarketTime": 1797368401,
+        "exchangeTimezoneName": "America/New_York",
+        "regularMarketPrice": 300.71,
+        "regularMarketDayHigh": 309.76,
+        "regularMarketDayLow": 300.64,
+        "postMarketPrice": 300.0057,
+    }
+    fake_yahoo(monkeypatch, info)
+    got = yahoo.fetch_raw("ADP", date(2026, 1, 1), date(2026, 12, 16))["quote"]
+    assert got == {"time": 1797368401, "zone": "America/New_York", **ADP}
+
+
+def test_asking_again_never_gets_yfinance_s_kept_answer(monkeypatch):
+    cleared = fake_yahoo(monkeypatch, {"currency": "USD"})
+    for n in (1, 2):
+        yahoo.fetch_raw("ADP", date(2026, 1, 1), date(2026, 12, 16))
+        assert len(cleared) == n
+
+
+def test_the_installed_yfinance_still_has_the_cache_that_is_cleared():
+    yf = pytest.importorskip("yfinance")  # not in the dev install, so not in CI
+    assert callable(yf.data.YfData.cache_get.cache_clear)
+
+
 # the command -----------------------------------------------------------------------------
 
 
@@ -144,7 +191,7 @@ def test_only_the_symbols_not_final_are_asked_for_again(monkeypatch, tmp_path):
     code, out, err, waits = run(monkeypatch, tmp_path, fake)
     assert code == 0 and "2 downloaded, 0 failed" in out
     assert fake.asked == ["VOD", "CPG", "VOD", "VOD"] and len(waits) == 2
-    assert "1 symbols' last prices are not final yet: asking again in 10m 00s" in err
+    assert "1 not final yet or not checkable: asking again in 10m 00s" in err
     assert list(load_directory(tmp_path / "md")) == ["CPG", "VOD"]
 
 

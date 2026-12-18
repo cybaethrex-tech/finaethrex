@@ -21,8 +21,8 @@ it replaces anything.
 
 The last day's prices must be final. A symbol whose last bar is not (the provider's own
 regular-hours quote disagrees with it) is asked for again after a wait, a few times, and
-then skipped like any other bad data. So when most of a market is not final yet, nothing
-is written, and a run that needs the prices is refused before it costs anything.
+then skipped like any other bad data. Skipping more than ``--max-failed-pct`` percent
+writes nothing, and a run that needs the prices is refused before it costs anything.
 
 ``--universe`` may be given more than once: every universe goes into one directory, each
 symbol with the market its universe file names. At the end the command prints how long
@@ -259,7 +259,7 @@ def main(
         if not waiting:
             break
         print(
-            f"{len(waiting)} symbols' last prices are not final yet: asking again in "
+            f"{len(waiting)} not final yet or not checkable: asking again in "
             f"{duration(UNSETTLED_WAIT_SECONDS)}",
             file=err,
         )
