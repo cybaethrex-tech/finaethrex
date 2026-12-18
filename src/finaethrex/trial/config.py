@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tomllib
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -13,6 +14,7 @@ KEYS = {
     "approved_paid_runs",
     "approved_total_cost",
     "cost_currency",
+    "paid_run_dates",
 }
 
 
@@ -27,6 +29,7 @@ class TrialConfig:
     approved_paid_runs: int
     approved_total_cost: Decimal
     cost_currency: str
+    paid_run_dates: tuple[date, ...]  # London dates, in order: a paid run on no other day
 
 
 def _money(data: dict, key: str) -> Decimal:
@@ -56,10 +59,16 @@ def load_trial_config(path: Path) -> TrialConfig:
     currency = data["cost_currency"]
     if not isinstance(currency, str) or len(currency) != 3 or not currency.isupper():
         raise TrialConfigError(f"cost_currency must be a 3-letter code, got {currency!r}")
+    dates = data["paid_run_dates"]
+    if not isinstance(dates, list) or any(type(d) is not date for d in dates):
+        raise TrialConfigError("paid_run_dates must be a list of dates, such as [2026-12-22]")
+    if dates != sorted(set(dates)):
+        raise TrialConfigError("paid_run_dates must be in order, each date once")
     return TrialConfig(
         starting_cash=_money(data, "starting_cash"),
         max_cost_per_run=_money(data, "max_cost_per_run"),
         approved_paid_runs=runs,
         approved_total_cost=_money(data, "approved_total_cost"),
         cost_currency=currency,
+        paid_run_dates=tuple(dates),
     )

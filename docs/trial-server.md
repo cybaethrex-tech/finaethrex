@@ -140,12 +140,14 @@ machine has changed.
 
 ## 6. The API key
 
-The key is read only for a paid run. A free update never opens the file, so **leave the
-key off the server until a paid run there is approved** in `config/trial.toml`. A paid run
-without it is refused, at no cost, and that day gets a free update that says so.
+The key is read only for a paid run, and a run is paid only on the dates approved in
+`config/trial.toml` (`paid_run_dates`). A free update never opens the file. A paid run
+without the key is refused, at no cost: that day gets a free update that says so, and its
+paid run is lost, since a missed date is not made up.
 
-When it is needed, create a separate key for the server, in its own workspace with a low
-spending limit, in the Claude Console. Then type it in yourself:
+Create a separate key for the server, in its own workspace, in the Claude Console. Set that
+workspace's spending limit low ($15 for the runs approved on 13 Dec 2026). Then type it in
+yourself:
 
 ```bash
 ssh -t -i <key>.pem ubuntu@<server-ip>

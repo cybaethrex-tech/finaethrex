@@ -23,7 +23,7 @@ from finaethrex.trial.daily import paid_run_allowed
 from finaethrex.trial.db import TrialRefused, open_trial_db, stop_path, trial_lock
 from finaethrex.trial.record import read_stop, write_stop
 from finaethrex.trial.restore import RESTORED, restore_trial
-from tests.trial.test_trial_t2 import CFG, NOW
+from tests.trial.test_trial_t2 import CFG, CONFIGS, NOW
 
 DB = "finaethrex-trial-10000.db"
 BACKUP = Path(__file__).resolve().parents[2] / "deploy" / "trial-server" / "backup.sh"
@@ -75,7 +75,7 @@ def check_restored(db: Path, copy: Path, *reasons: str) -> None:
     assert db.read_bytes() == copy.read_bytes()
     assert (db.parent / f"{DB}.trial-last-report").read_text() == "2026-12-04"
     assert read_stop(db)["reasons"] == [*reasons, RESTORED]
-    allowed, why = paid_run_allowed(db, CFG)
+    allowed, why = paid_run_allowed(db, CFG, NOW.date(), CONFIGS.proposer.zone)
     assert not allowed and "stopped early" in why
     assert not list(db.parent.glob(".restoring-*"))
     store, _ = open_trial_db(db)

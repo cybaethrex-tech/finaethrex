@@ -5,6 +5,7 @@ Offline: the trial copy of a stub run on the committed sample, and synthetic bar
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -67,6 +68,13 @@ def test_a_total_that_another_run_could_pass_also_means_a_free_update(trial):
     trial_run(trial, factory=SimulatedAccount)
     tight = replace(CFG, approved_total_cost=Decimal("2.99"))  # spent + the $3 cap > $2.99
     assert step(trial, tight).kind == FREE
+
+
+def test_a_day_that_is_not_an_approved_date_gets_a_free_update(trial):
+    trial_run(trial, factory=SimulatedAccount)
+    done = step(trial, replace(CFG, paid_run_dates=(NOW.date() + timedelta(days=2),)))
+    assert done.kind == FREE and "not an approved paid-run date" in done.why
+    assert done.problem is None
 
 
 def test_a_trial_stopped_early_gets_free_updates_only(trial):

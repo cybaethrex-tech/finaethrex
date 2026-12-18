@@ -9,7 +9,7 @@ import os
 import sqlite3
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -21,7 +21,7 @@ from finaethrex.store import Store, connect, migrate
 from finaethrex.trial import runner as runner_module
 from finaethrex.trial.__main__ import REFUSED
 from finaethrex.trial.__main__ import main as trial_main
-from finaethrex.trial.budget import check_budget, trial_spend
+from finaethrex.trial.budget import BudgetSpent, check_budget, trial_spend
 from finaethrex.trial.config import TrialConfig, TrialConfigError, load_trial_config
 from finaethrex.trial.db import (
     TRIAL_APPLICATION_ID,
@@ -47,6 +47,7 @@ CFG = TrialConfig(
     approved_paid_runs=4,
     approved_total_cost=Decimal("12.00"),
     cost_currency="USD",
+    paid_run_dates=(NOW.date(),),
 )
 REAL_ONLY = ("orders", "approvals", "fills", "order_events", "account_snapshots")
 
@@ -105,13 +106,21 @@ class FixedAccount:
 
 
 def trial_run(
-    db, *, analyst="stub", factory=FixedAccount, client=None, imported=None, clock=None, **kw
+    db,
+    *,
+    analyst="stub",
+    factory=FixedAccount,
+    client=None,
+    imported=None,
+    clock=None,
+    cfg=CFG,
+    **kw,
 ):
     return run_trial(
         db,
         data_dir=SAMPLE,
         configs=CONFIGS,
-        trial_config=CFG,
+        trial_config=cfg,
         analyst=analyst,
         client=client or (lambda: stub_client()),
         account_factory=factory,
@@ -374,18 +383,65 @@ def test_a_live_run_gets_the_cost_cap(trial, monkeypatch):
     assert seen["max_cost"] == Decimal("3.00") and seen["analyst"] == "live"
 
 
+WEEKLY = (date(2026, 12, 22), date(2026, 12, 29), date(2027, 1, 5), date(2027, 1, 12))
+
+
 def test_the_committed_trial_config_is_the_approved_budget():
     """Trial 2 (owner, 11 Dec 2026): £10,000, and the first trial's budget less run 1's
-    $2.241232: 3 paid runs and $9.758768."""
+    $2.241232: 3 paid runs and $9.758768. Then (owner, 13 Dec 2026) 4 weekly runs on
+    Tuesdays and $12 more."""
     cfg = load_trial_config(ROOT / "config" / "trial.toml")
     assert cfg == TrialConfig(
         starting_cash=Decimal(10000),
         max_cost_per_run=Decimal("3.00"),
-        approved_paid_runs=3,
-        approved_total_cost=Decimal("9.758768"),
+        approved_paid_runs=3 + 4,
+        approved_total_cost=Decimal("21.758768"),
         cost_currency="USD",
+        paid_run_dates=WEEKLY,
     )
-    assert Decimal(12) - Decimal("2.241232") == cfg.approved_total_cost
+    assert Decimal(12) - Decimal("2.241232") + Decimal(12) == cfg.approved_total_cost
+    assert all(d.weekday() == 1 for d in cfg.paid_run_dates)
+
+
+@pytest.mark.parametrize(
+    ("dates", "message"),
+    [
+        ((date(2026, 12, 1),), "29 Nov 2026 is not an approved paid-run date; the next is 1 Dec"),
+        ((date(2026, 11, 24),), "no approved paid-run date is left: ask the owner"),
+        ((), "no approved paid-run date is left"),
+    ],
+)
+def test_a_live_run_on_another_day_is_refused_before_the_key_is_read(trial, dates, message):
+    read = []
+    with pytest.raises(BudgetSpent, match=message):
+        trial_run(
+            trial,
+            analyst="live",
+            client=lambda: read.append("key"),
+            cfg=replace_cfg(paid_run_dates=dates),
+        )
+    assert read == []
+
+
+def test_an_approved_date_has_one_paid_run_only(trial):
+    store, _ = open_trial_db(trial)
+    run_id = add_run(store, cost="0.50")
+    store.conn.close()
+    read = []
+    with pytest.raises(BudgetSpent, match="was already today's paid run"):
+        trial_run(trial, analyst="live", client=lambda: read.append("key"))
+    assert read == [], run_id
+
+
+@pytest.mark.parametrize(
+    "dates", ['["2026-12-22"]', "[2026-12-29, 2026-12-22]", "[2026-12-22, 2026-12-22]", "4"]
+)
+def test_paid_run_dates_must_be_dates_in_order(tmp_path, dates):
+    text = (ROOT / "config" / "trial.toml").read_text()
+    path = tmp_path / "trial.toml"
+    path.write_text(text[: text.index("paid_run_dates")] + f"paid_run_dates = {dates}\n")
+    with pytest.raises(TrialConfigError, match="paid_run_dates"):
+        load_trial_config(path)
 
 
 @pytest.mark.parametrize(

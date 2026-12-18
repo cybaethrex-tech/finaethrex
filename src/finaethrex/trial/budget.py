@@ -11,13 +11,17 @@ A trial run is a run after the marker's ``last_copied_run_id``. Each counts at:
 
 A run that made any call, or is counted at more than $0, is a paid run. Another paid run is
 allowed only while the paid runs so far are fewer than the approved number, and the
-cost so far plus the per-run cap stays within the approved total.
+cost so far plus the per-run cap stays within the approved total. It is also allowed only
+on a date the owner approved (``paid_run_dates``), and once on it. A date that is missed,
+or whose run failed, is not made up on another day: the owner is asked.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from finaethrex.store import Store
 from finaethrex.trial.config import TrialConfig
@@ -105,3 +109,26 @@ def check_budget(store: Store, marker: Marker, config: TrialConfig) -> Spend:
             f"the approved {config.approved_total_cost}: ask the owner"
         )
     return spend
+
+
+def _day(day: date) -> str:
+    return f"{day.day} {day:%b %Y}"
+
+
+def check_paid_day(store: Store, spend: Spend, config: TrialConfig, today: date, zone: ZoneInfo):
+    """Raises BudgetSpent unless ``today`` (in ``zone``) is an approved date with no paid
+    run on it yet."""
+    if today not in config.paid_run_dates:
+        later = [d for d in config.paid_run_dates if d > today]
+        if not later:
+            raise BudgetSpent("no approved paid-run date is left: ask the owner for more")
+        raise BudgetSpent(
+            f"{_day(today)} is not an approved paid-run date; the next is {_day(later[0])}"
+        )
+    for run in spend.runs:
+        if run.paid:
+            (started,) = store.conn.execute(
+                "SELECT started_at FROM runs WHERE id = ?", (run.run_id,)
+            ).fetchone()
+            if datetime.fromisoformat(started).astimezone(zone).date() == today:
+                raise BudgetSpent(f"run {run.run_id} was already today's paid run")

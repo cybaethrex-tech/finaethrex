@@ -36,7 +36,7 @@ from finaethrex.risk import AccountState
 from finaethrex.store import Store, migrate
 from finaethrex.trial.account import SimulatedAccount, trial_setup
 from finaethrex.trial.book import Setup, placed_orders
-from finaethrex.trial.budget import Spend, check_budget, trial_spend
+from finaethrex.trial.budget import Spend, check_budget, check_paid_day, trial_spend
 from finaethrex.trial.config import TrialConfig
 from finaethrex.trial.db import (
     Marker,
@@ -176,6 +176,9 @@ def _run(
             if analyst == "live"
             else trial_spend(store, marker, trial_config)
         )
+        if analyst == "live":
+            zone = configs.proposer.zone
+            check_paid_day(store, spend, trial_config, clock().astimezone(zone).date(), zone)
         if account_factory is None:
             raise TrialRefused(
                 "no simulated account was given, and the real account snapshots are never used"
