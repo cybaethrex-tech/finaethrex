@@ -20,11 +20,15 @@ What the conversion does, and why:
 * Bars dated on or after the fetch day are dropped (today's bar may be incomplete),
   as are bars on a weekend or a listed holiday, bars with a missing or non-positive
   price or adjusted close, and bars whose high and low do not contain the open and close.
-* The last bar must agree with Yahoo's own regular-hours quote for that day (its close,
-  high and low). For some hours after a close Yahoo's daily bar can still hold trades made
-  after hours: on 16 Dec 2026 at 06:30 London most New York bars for 15 Dec did, and a low
-  that regular trading never reached set off three simulated stops. A bar that disagrees,
-  or cannot be compared, is refused as :class:`Unsettled`; it is never corrected here.
+* The last bar must agree with Yahoo's own regular-hours quote for that day: its close,
+  but for rounding, and its high and low within :data:`RANGE_TOLERANCE_PCT`. For some
+  hours after a close Yahoo's daily bar can still hold trades made after hours: on 16 Dec
+  2026 at 06:30 London most New York bars for 15 Dec did, and a low that regular trading
+  never reached set off three simulated stops. A bar that disagrees, or cannot be
+  compared, is refused as :class:`Unsettled`; it is never corrected here.
+  The quote's own high and low are not exact. On 19 Dec 2026 they differed from the bar
+  for 54 of 167 New York shares, all with the right close, and minute prices sided with
+  the bar nearly as often as with the quote. In the 16 Dec case the closes were wrong too.
 * A period's figures become known :data:`PUBLICATION_MONTHS` calendar months plus
   :data:`PUBLICATION_DAYS` days after the period ends for a London share (the UK
   deadline for annual results is four months), and :data:`US_PUBLICATION_DAYS` days
@@ -78,8 +82,11 @@ SOURCE_NAME = "Yahoo Finance"
 PENCE = {"GBp", "GBX", "GBx"}
 PRICE_PLACES = Decimal("0.0001")
 RATE_PLACES = Decimal("0.000001")
-# How far the last bar may be from the quote: both are rounded on the way, no more.
-QUOTE_TOLERANCE_PCT = Decimal("0.01")
+# How far the last bar may be from the quote. The close: both are rounded on the way, no
+# more. The high and low: the quote's own are often a little off (see above), so only a
+# difference that can't be that is refused.
+CLOSE_TOLERANCE_PCT = Decimal("0.01")
+RANGE_TOLERANCE_PCT = Decimal("1")
 QUOTE = {
     "close": "regularMarketPrice",
     "high": "regularMarketDayHigh",
@@ -308,9 +315,10 @@ def convert(entry: UniverseEntry, raw: Mapping[str, Any], fetched_on: date, cale
 
 def check_settled(raw: Mapping[str, Any], download: Download, fetched_on: date) -> None:
     """Raise Unsettled unless the last bar agrees with the regular-hours quote for its
-    day. A quote from the fetch day itself (that session has opened) says nothing about
-    the bar, which is then at least one session old: it passes. A quote for a day between
-    the two means that day's bar is missing or was unusable."""
+    day: the close, and roughly the high and low. A quote from the fetch day itself (that
+    session has opened) says nothing about the bar, which is then at least one session
+    old: it passes. A quote for a day between the two means that day's bar is missing or
+    was unusable."""
     ticker = raw.get("ticker")
     last = download.bars[-1]
     quote = raw.get("quote")
@@ -336,7 +344,8 @@ def check_settled(raw: Mapping[str, Any], download: Download, fetched_on: date) 
             )
         # Rounded as the bar is, so a share priced in pennies is not refused for rounding.
         quoted = Decimal(_plain(quoted / scale, PRICE_PLACES))
-        if abs(Decimal(last[name]) - quoted) * 100 > QUOTE_TOLERANCE_PCT * quoted:
+        tolerance = CLOSE_TOLERANCE_PCT if name == "close" else RANGE_TOLERANCE_PCT
+        if abs(Decimal(last[name]) - quoted) * 100 > tolerance * quoted:
             raise Unsettled(
                 f"{ticker}: the {name} for {last['date']} is not final: {last[name]} in the "
                 f"daily prices, {quoted} in regular trading"

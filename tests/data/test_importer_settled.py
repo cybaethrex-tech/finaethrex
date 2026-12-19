@@ -45,11 +45,50 @@ def test_a_bar_that_agrees_with_regular_trading_is_final():
 
 
 @pytest.mark.parametrize("name", ["close", "high", "low"])
-def test_a_bar_holding_after_hours_trades_is_not_final(name):
+def test_a_bar_far_from_regular_trading_is_not_final(name):
     with pytest.raises(Unsettled, match=f"the {name} for 2026-12-15 is not final"):
-        check(FINAL | {name: "300.0057"}, quote())
+        check(FINAL | {name: "297.00"}, quote())
+
+
+def test_a_bar_holding_after_hours_trades_is_not_final():
     with pytest.raises(Unsettled, match="300.0057 in the daily prices, 300.71 in regular"):
         check(EARLY, quote())
+
+
+@pytest.mark.parametrize(
+    ("symbol", "early", "final"),
+    [("V", "416.07", 417.06), ("ADP", "300.0057", 300.71), ("ABNB", "179.2013", 180.12),
+     ("COST", "1011.08", 1011.81)],
+)  # fmt: skip
+def test_the_close_alone_refuses_every_share_of_the_16_december_incident(symbol, early, final):
+    same = {"high": final * 1.02, "low": final * 0.98}
+    bar = {"close": early, **{k: str(v) for k, v in same.items()}}
+    with pytest.raises(Unsettled, match="the close for"):
+        check(bar, quote({"close": final, **same}))
+
+
+@pytest.mark.parametrize(
+    ("bar", "quoted"),
+    [({"close": "104.93", "high": "105.62", "low": "103.2"},
+      {"close": 104.93, "high": 105.61, "low": 103.58}),
+     ({"close": "337.76", "high": "338.8", "low": "326.33"},
+      {"close": 337.76, "high": 338.6, "low": 326.33})],
+    ids=["ABT: the bar's low was right", "AAPL"],
+)  # fmt: skip
+def test_a_quote_whose_high_or_low_is_slightly_off_is_no_reason_to_refuse(bar, quoted):
+    """Yahoo's figures for 18 Dec 2026, on the morning of 19 Dec."""
+    check(bar, quote(quoted))
+
+
+@pytest.mark.parametrize("name", ["high", "low"])
+def test_a_high_or_low_is_refused_from_just_over_one_percent(name):
+    q = quote({"close": 100.0, "high": 100.0, "low": 100.0})
+    bar = {"close": "100", "high": "100", "low": "100"}
+    for value in ("101", "99"):
+        check(bar | {name: value}, q)
+    for value in ("101.01", "98.99"):
+        with pytest.raises(Unsettled, match=f"the {name}"):
+            check(bar | {name: value}, q)
 
 
 def test_rounding_is_not_a_difference():
@@ -61,7 +100,7 @@ def test_a_quote_in_pence_is_compared_in_pounds():
     pounds = {"close": "20.36", "high": "20.44", "low": "20.1"}
     check(pounds, quote(pence), currency="GBp")
     with pytest.raises(Unsettled, match="the low"):
-        check(pounds | {"low": "20"}, quote(pence), currency="GBp")
+        check(pounds | {"low": "19.8"}, quote(pence), currency="GBp")
 
 
 def test_once_the_next_session_has_opened_its_quote_says_nothing_about_the_bar():
@@ -106,7 +145,7 @@ def test_the_yahoo_source_checks_what_it_fetched(monkeypatch):
     source = YahooSource(CALENDARS, today=FETCHED)
     r["quote"] = quote(prices, day=day, zone="Europe/London")
     assert source.fetch(entry, date(2024, 1, 1), FETCHED).bars[-1] == last
-    r["quote"]["low"] *= 1.01
+    r["quote"]["close"] *= 1.001
     with pytest.raises(Unsettled):
         source.fetch(entry, date(2024, 1, 1), FETCHED)
 

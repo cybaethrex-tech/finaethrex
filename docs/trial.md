@@ -199,7 +199,10 @@ choices have made money against the index and against the screener's picks alone
 
   Prices that are there can still change: on 16 Dec 2026 at 06:30 the New York bars for
   15 Dec held after-hours trades. So the importer compares each share's last bar with the
-  source's own regular-hours close, high and low. Shares that disagree are asked for again
+  source's own regular-hours figures: the close must match, and the high and low must be
+  within 1%, as the source's own high and low are often slightly off. An after-hours low
+  under 1% away, on a day whose close is right, is therefore still accepted, and could set
+  off a stop. Shares that disagree are asked for again
   every 10 minutes, up to 3 times, and are then left out. With over 10% of the shares left
   out, nothing is written, and the run is refused before the paid step. One share is
   enough to stop the day when the trial has ever ordered it: the account cannot be worked
