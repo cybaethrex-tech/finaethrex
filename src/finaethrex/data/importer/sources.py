@@ -27,6 +27,10 @@ class Throttled(SourceError):
     """The source refused the request for sending too many: counted in the report."""
 
 
+class Unsettled(SourceError):
+    """The last day's prices are not final yet: worth asking again in a few minutes."""
+
+
 @dataclass(frozen=True)
 class UniverseEntry:
     symbol: str  # the platform's own symbol, e.g. "VOD", "BT.A" or "BA.US"

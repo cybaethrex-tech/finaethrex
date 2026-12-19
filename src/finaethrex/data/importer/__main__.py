@@ -19,6 +19,11 @@ A rate that ends more than one weekday before the newest price in its currency i
 warning in the quality report. The output is checked with the pipeline's own loader before
 it replaces anything.
 
+The last day's prices must be final. A symbol whose last bar is not (the provider's own
+regular-hours quote disagrees with it) is asked for again after a wait, a few times, and
+then skipped like any other bad data. Skipping more than ``--max-failed-pct`` percent
+writes nothing, and a run that needs the prices is refused before it costs anything.
+
 ``--universe`` may be given more than once: every universe goes into one directory, each
 symbol with the market its universe file names. At the end the command prints how long
 the download took and how many symbols the provider throttled.
@@ -49,6 +54,7 @@ from finaethrex.data.importer.sources import (
     SourceError,
     Throttled,
     UniverseEntry,
+    Unsettled,
     make_source,
 )
 from finaethrex.data.importer.writer import ImportLocked, check_download, write_directory
@@ -60,6 +66,9 @@ from finaethrex.screener import load_config as load_screener_config
 
 ROOT = Path(__file__).resolve().parents[4]
 REFUSED = 2
+# Prices that are not final yet: how long to wait before asking again, and how often.
+UNSETTLED_WAIT_SECONDS = 600
+UNSETTLED_RETRIES = 3
 
 
 def _check_market(symbol: str, market: str, where: str) -> None:
@@ -209,33 +218,53 @@ def main(
     start = end - timedelta(days=366 * args.years)
     started = clock()
     downloads, failed, throttled = [], {}, []
-    for i, entry in enumerate(entries):
-        if i:
-            sleep(args.delay)
-        try:
-            d = source.fetch(entry, start, end)
-            check_moves(d, args.max_daily_move_pct)
-            check_download(d)  # the pipeline's own checks, on this symbol alone
-        except SourceError as exc:
-            failed[entry.symbol] = str(exc)
-            if isinstance(exc, Throttled):
-                throttled.append(entry.symbol)
-        except Exception as exc:  # anything at all for one symbol skips only that symbol
-            failed[entry.symbol] = f"{type(exc).__name__}: {exc}"
-        else:
-            downloads.append(d)
-            note = f", {d.dropped_bars} bad bars dropped" if d.dropped_bars else ""
-            if d.repaired_bars:
-                note += f", {d.repaired_bars} bars {REPAIRED}"
-            print(
-                f"{entry.symbol}: {len(d.bars)} bars, {len(d.fundamentals)} fundamentals, "
-                f"{len(d.evidence)} news{note}",
-                file=out,
-            )
-            for item in d.skipped:
-                print(f"{entry.symbol}: left out {item}", file=err)
-            continue
-        print(f"{entry.symbol}: skipped: {failed[entry.symbol]}", file=err)
+
+    def fetch_all(wanted: list[UniverseEntry]) -> list[UniverseEntry]:
+        """Fetches each; returns those whose last day is not final yet."""
+        unsettled = []
+        for i, entry in enumerate(wanted):
+            if i:
+                sleep(args.delay)
+            failed.pop(entry.symbol, None)
+            try:
+                d = source.fetch(entry, start, end)
+                check_moves(d, args.max_daily_move_pct)
+                check_download(d)  # the pipeline's own checks, on this symbol alone
+            except SourceError as exc:
+                failed[entry.symbol] = str(exc)
+                if isinstance(exc, Throttled):
+                    throttled.append(entry.symbol)
+                if isinstance(exc, Unsettled):
+                    unsettled.append(entry)
+            except Exception as exc:  # anything at all for one symbol skips only that symbol
+                failed[entry.symbol] = f"{type(exc).__name__}: {exc}"
+            else:
+                downloads.append(d)
+                note = f", {d.dropped_bars} bad bars dropped" if d.dropped_bars else ""
+                if d.repaired_bars:
+                    note += f", {d.repaired_bars} bars {REPAIRED}"
+                print(
+                    f"{entry.symbol}: {len(d.bars)} bars, {len(d.fundamentals)} fundamentals, "
+                    f"{len(d.evidence)} news{note}",
+                    file=out,
+                )
+                for item in d.skipped:
+                    print(f"{entry.symbol}: left out {item}", file=err)
+                continue
+            print(f"{entry.symbol}: skipped: {failed[entry.symbol]}", file=err)
+        return unsettled
+
+    waiting = fetch_all(entries)
+    for _ in range(UNSETTLED_RETRIES):
+        if not waiting:
+            break
+        print(
+            f"{len(waiting)} not final yet or not checkable: asking again in "
+            f"{duration(UNSETTLED_WAIT_SECONDS)}",
+            file=err,
+        )
+        sleep(UNSETTLED_WAIT_SECONDS)
+        waiting = fetch_all(waiting)
 
     # A rate for every other currency a written symbol is priced in. A rate is treated
     # like a symbol: when it cannot be fetched or is bad data, every symbol it would

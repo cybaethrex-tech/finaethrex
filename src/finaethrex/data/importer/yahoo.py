@@ -20,6 +20,15 @@ What the conversion does, and why:
 * Bars dated on or after the fetch day are dropped (today's bar may be incomplete),
   as are bars on a weekend or a listed holiday, bars with a missing or non-positive
   price or adjusted close, and bars whose high and low do not contain the open and close.
+* The last bar must agree with Yahoo's own regular-hours quote for that day: its close,
+  but for rounding, and its high and low within :data:`RANGE_TOLERANCE_PCT`. For some
+  hours after a close Yahoo's daily bar can still hold trades made after hours: on 16 Dec
+  2026 at 06:30 London most New York bars for 15 Dec did, and a low that regular trading
+  never reached set off three simulated stops. A bar that disagrees, or cannot be
+  compared, is refused as :class:`Unsettled`; it is never corrected here.
+  The quote's own high and low are not exact. On 19 Dec 2026 they differed from the bar
+  for 54 of 167 New York shares, all with the right close, and minute prices sided with
+  the bar nearly as often as with the quote. In the 16 Dec case the closes were wrong too.
 * A period's figures become known :data:`PUBLICATION_MONTHS` calendar months plus
   :data:`PUBLICATION_DAYS` days after the period ends for a London share (the UK
   deadline for annual results is four months), and :data:`US_PUBLICATION_DAYS` days
@@ -55,6 +64,7 @@ from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from finaethrex.analyst.models import EvidenceItem, EvidenceKind
 from finaethrex.analyst.validate import MAX_EVIDENCE_ITEMS, evidence_item_fault
@@ -64,6 +74,7 @@ from finaethrex.data.importer.sources import (
     SourceError,
     Throttled,
     UniverseEntry,
+    Unsettled,
 )
 
 PROVIDER = "yfinance"
@@ -71,6 +82,16 @@ SOURCE_NAME = "Yahoo Finance"
 PENCE = {"GBp", "GBX", "GBx"}
 PRICE_PLACES = Decimal("0.0001")
 RATE_PLACES = Decimal("0.000001")
+# How far the last bar may be from the quote. The close: both are rounded on the way, no
+# more. The high and low: the quote's own are often a little off (see above), so only a
+# difference that can't be that is refused.
+CLOSE_TOLERANCE_PCT = Decimal("0.01")
+RANGE_TOLERANCE_PCT = Decimal("1")
+QUOTE = {
+    "close": "regularMarketPrice",
+    "high": "regularMarketDayHigh",
+    "low": "regularMarketDayLow",
+}
 RATIO_PLACES = Decimal("0.0001")
 PUBLICATION_MONTHS = 4
 PUBLICATION_DAYS = 7
@@ -104,6 +125,7 @@ def fetch_raw(ticker: str, start: date, end: date) -> dict[str, Any]:
             f"{exc.name} is not installed (yfinance and its price repair need it): "
             'pip install -e ".[yfinance]"'
         ) from None
+    _forget_answers(yf)
     try:
         t = yf.Ticker(ticker)
         balance = _statement(t.balance_sheet, (EQUITY, *DEBT_ROWS, SHARES))
@@ -125,6 +147,11 @@ def fetch_raw(ticker: str, start: date, end: date) -> dict[str, Any]:
         return {
             "ticker": ticker,
             "info": {k: info.get(k) for k in ("longName", "shortName", "currency", "sector")},
+            "quote": {
+                "time": _num(info.get("regularMarketTime")),
+                "zone": info.get("exchangeTimezoneName"),
+                **{k: _num(info.get(name)) for k, name in QUOTE.items()},
+            },
             "history": [
                 {
                     "date": idx.date().isoformat(),
@@ -144,6 +171,15 @@ def fetch_raw(ticker: str, start: date, end: date) -> dict[str, Any]:
     except Exception as exc:  # yfinance and its frames fail in many ways; one symbol only
         error = Throttled if type(exc).__name__ == "YFRateLimitError" else SourceError
         raise error(f"{ticker}: yfinance failed: {type(exc).__name__}: {exc}") from None
+
+
+def _forget_answers(yf: Any) -> None:
+    """yfinance keeps its last answers for a history that has ended, so asking again for
+    prices that were not final would get the same ones back. Each share starts fresh."""
+    data = getattr(getattr(yf, "data", None), "YfData", None)
+    clear = getattr(getattr(data, "cache_get", None), "cache_clear", None)
+    if callable(clear):
+        clear()
 
 
 def fetch_raw_rates(pair: str, start: date, end: date) -> dict[str, Any]:
@@ -275,6 +311,45 @@ def convert(entry: UniverseEntry, raw: Mapping[str, Any], fetched_on: date, cale
         splits_applied=splits_applied,
         market_caps_left_out=caps_left_out,
     )
+
+
+def check_settled(raw: Mapping[str, Any], download: Download, fetched_on: date) -> None:
+    """Raise Unsettled unless the last bar agrees with the regular-hours quote for its
+    day: the close, and roughly the high and low. A quote from the fetch day itself (that
+    session has opened) says nothing about the bar, which is then at least one session
+    old: it passes. A quote for a day between the two means that day's bar is missing or
+    was unusable."""
+    ticker = raw.get("ticker")
+    last = download.bars[-1]
+    quote = raw.get("quote")
+    quote = quote if isinstance(quote, Mapping) else {}
+    try:
+        day = datetime.fromtimestamp(quote["time"], ZoneInfo(quote["zone"])).date()
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        raise Unsettled(
+            f"{ticker}: the prices for {last['date']} cannot be checked: no usable quote time"
+        ) from None
+    if day >= fetched_on:
+        return
+    if day > date.fromisoformat(last["date"]):
+        raise Unsettled(f"{ticker}: no usable bar yet for {day}, the day of the last quote")
+    if day < date.fromisoformat(last["date"]):
+        raise Unsettled(f"{ticker}: a bar for {last['date']}, but the last quote is from {day}")
+    scale = Decimal(100) if (raw.get("info") or {}).get("currency") in PENCE else Decimal(1)
+    for name in QUOTE:
+        quoted = _dec(quote.get(name))
+        if quoted is None or quoted <= 0:
+            raise Unsettled(
+                f"{ticker}: the prices for {last['date']} cannot be checked: no quoted {name}"
+            )
+        # Rounded as the bar is, so a share priced in pennies is not refused for rounding.
+        quoted = Decimal(_plain(quoted / scale, PRICE_PLACES))
+        tolerance = CLOSE_TOLERANCE_PCT if name == "close" else RANGE_TOLERANCE_PCT
+        if abs(Decimal(last[name]) - quoted) * 100 > tolerance * quoted:
+            raise Unsettled(
+                f"{ticker}: the {name} for {last['date']} is not final: {last[name]} in the "
+                f"daily prices, {quoted} in regular trading"
+            )
 
 
 def _dec(value: Any) -> Decimal | None:
@@ -526,7 +601,10 @@ class YahooSource:
         ticker = entry.tickers.get(PROVIDER)
         if not ticker:
             raise SourceError(f"{entry.symbol}: no {PROVIDER} ticker in the universe file")
-        return convert(entry, fetch_raw(ticker, start, end), self.today, self.calendars)
+        raw = fetch_raw(ticker, start, end)
+        download = convert(entry, raw, self.today, self.calendars)
+        check_settled(raw, download, self.today)
+        return download
 
     def fetch_rates(self, pair: str, start: date, end: date) -> RateDownload:
         return convert_rates(pair, fetch_raw_rates(pair, start, end), self.today)
