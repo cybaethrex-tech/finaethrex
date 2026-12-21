@@ -219,9 +219,9 @@ choices have made money against the index and against the screener's picks alone
   15 Dec held after-hours trades. So the importer compares each share's last bar with the
   source's own regular-hours figures: the close must match, and the high and low must be
   within 1%, as the source's own high and low are often slightly off. An after-hours low
-  under 1% away, on a day whose close is right, is therefore still accepted, and could set
+  up to 1% away, on a day whose close is right, is therefore still accepted, and could set
   off a stop (see "Known limits" in section 6). A quote dated more than one calendar day
-  after the day of the import cannot be right and is refused like a disagreement; one day
+  after the import's date (in UTC) cannot be right and is refused like a disagreement; one day
   ahead is allowed, for markets east of London. Shares that disagree are asked for again
   every 10 minutes, up to 3 times, and are then left out. With over 10% of the shares left
   out, nothing is written, and the run is refused before the paid step. One share is
@@ -401,7 +401,7 @@ on the Trial page. The orders, their fills and their results stay as they are an
 - **A small after-hours wick can still set off a stop** (owner, 21 Dec 2026). The last
   bar's close must match regular trading, but its high and low need only be within 1% of
   the source's regular-hours figures, since those are often slightly off. So a high or low
-  that holds after-hours trades, less than 1% from the quote, on a day whose close is
+  that holds after-hours trades, up to 1% from the quote, on a day whose close is
   right, is accepted. A stop or target within that 1% could be reached on a price that
   regular trading never touched. This is known and accepted; it is not a data error unless
   it happens, and then it is recorded here like the one above.
