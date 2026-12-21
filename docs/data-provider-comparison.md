@@ -125,7 +125,7 @@ belongs to Kaiko. "CC Data" is now CoinDesk Data.
 | **CoinDesk Data** (formerly CCData/CryptoCompare; "CC Data" on Coinbase's list, unconfirmed) | Sales-quoted | Contact sales (no public price) | Unconfirmed | Unconfirmed | Terms **silent**; "internal use only" | **No**, without written agreement |
 | **CoinGecko API** (independent) | Analyst (Basic if 2 years of history is enough) | $129 a month ($103.20 billed yearly); Basic $35 ($29 billed yearly) | Any `vs_currency`; GBP is **converted** from USD at Open Exchange Rates, not a GBP pair | Analyst: daily from 2013; Basic: 2 years | Terms **silent** | **Yes** on paid plans, with "Powered by Coingecko" |
 | **CoinMarketCap API** (independent) | Startup | $79 a month ($948 a year) | 93 fiat currencies; GBP unconfirmed | From 2010 | Terms silent; bans "robot or similar automated" access | Only in a product for end users' "personal, non-commercial purposes" |
-| **Kraken** (exchange's own data) | n/a | n/a | Has GBP pairs (not checked) | Not checked | Bans bots without written consent | **No** |
+| **Kraken** (exchange's own data) | n/a | n/a | Has GBP pairs (not checked) | Free download: each pair from its first trade to 30 Sep 2026 (support article, read 21 Dec 2026) | Bans bots without written consent | **No** |
 
 ### Kaiko
 
@@ -252,6 +252,135 @@ what the terms leave open.
 >    do they cost?
 > 3. May we store the daily price history in our own database for the length of the
 >    contract, and compute our own scores from it?
+>
+> Kind regards,
+> [name], [role], [company name]
+
+### Daily BTC and ETH history for a past-price test (21 Dec 2026)
+
+The owner wants to test one crypto strategy on past prices before any crypto paper trading
+(owner, 21 Dec 2026). The test needs daily BTC and ETH prices, in pounds or dollars, back
+to at least 2017, under terms that clearly allow it. No free source was found:
+
+- **Gemini**: its Market Data Agreement (12 Oct 2025) allows "personal and/or internal use"
+  and "analysis of prices and markets", and to "download, store, and copy" for that, but the
+  free daily candles return only the last 364 days (checked 21 Dec 2026). Its Market Data
+  Fee Schedule page would not load. The downloaded year was deleted, unused.
+- **Kraken**: its support article (read 21 Dec 2026) says "the full history is available
+  covering all available candlestick history for every currency pair — each pair from its
+  first trade on Kraken through 30 September 2026", but its terms (section 9, above) need
+  written consent.
+- **Bitstamp**: its API page sends companies to a signed data licence
+  (partners@bitstamp.net); the price is not published.
+- **Binance**: its dataset terms (26 Aug 2026) allow backtesting only "for purely personal
+  non-production research". Not usable.
+
+**Crypto stays parked until a supplier answers in writing (owner, 21 Dec 2026).** No crypto
+building in the meantime.
+
+**Any data bought or licensed this way is for internal analysis only:** no result, chart or
+figure derived from it goes on the portal or to anyone outside the company, and a passing
+strategy could not become a client product on it without the supplier's written permission
+or another licensed source.
+
+#### Who was asked what
+
+Questions: **(a)** may it be stored; **(b)** may it be used to test an automated trading
+strategy; **(c)** may it be used as input to an AI model; **(d)** may results derived from it
+be shown to clients. Record each answer here, with its date, as it arrives.
+
+| Supplier | Asked | Drafted | Sent | Price | (a) Store | (b) Test strategy | (c) AI input | (d) Show clients | Other |
+|---|---|---|---|---|---|---|---|---|---|
+| CoinGecko | Contact form, API sales | 9 Dec 2026 | [date] | | | | | | 24-hour refresh rule (6.1.1) |
+| Kaiko | Contact form, sales | 9 Dec 2026 | [date] | | | | | | Coinbase restrictions passed on? |
+| Bitstamp | partners@bitstamp.net | 21 Dec 2026 | [date] | | | | | | |
+| Gemini | Market data contact form | 21 Dec 2026 | [date] | | | | | | Are the public candles free? |
+| Kraken | Contact form or support | 21 Dec 2026 | [date] | | | | | | Which licence covers the download? |
+
+The CoinGecko and Kaiko emails above were written for the Crypto section and ask about
+display on the website, not about (b) or (d) as worded here. If they were not sent yet,
+add those two questions before sending.
+
+#### Emails to send (the owner sends them)
+
+**To Bitstamp** (partners@bitstamp.net):
+
+> Subject: Data licence: daily BTC and ETH history for internal research
+>
+> Hello,
+>
+> We are [company name], a company registered in England and Wales. Your API page directs
+> companies that want to use Bitstamp exchange data for their own purposes to you for a
+> Data License Agreement. We would like a price and your written terms for full daily
+> price history (open, high, low, close and volume) for BTC and ETH, quoted in GBP or USD,
+> back to at least 2017, for internal research by our company.
+>
+> Please answer plainly:
+>
+> (a) May we store the data in our own systems, and for how long?
+> (b) May we use it to test an automated trading strategy on past prices?
+> (c) May we use it as input to an AI model (for example sending prices, or values
+>     derived from them, to a third-party large language model through its API)? It
+>     would not be used to train any model.
+> (d) May results derived from it, such as a strategy's returns or charts, be shown to
+>     our clients?
+>
+> Kind regards,
+> [name], [role], [company name]
+
+**To Gemini** (the market data contact form: https://gemini24.zendesk.com/hc/en-us/requests/new):
+
+> Subject: Market data: full daily BTC and ETH history for internal research
+>
+> Hello,
+>
+> We are [company name], a company registered in England and Wales. Your public candles
+> endpoint returns the last year of daily prices. We would like a price and your written
+> terms for full daily price history (open, high, low, close and volume) for BTC and ETH,
+> quoted in GBP or USD, back to at least 2017, for internal research by our company.
+>
+> Please answer plainly:
+>
+> (a) May we store the data in our own systems, and for how long?
+> (b) May we use it to test an automated trading strategy on past prices?
+> (c) May we use it as input to an AI model (for example sending prices, or values
+>     derived from them, to a third-party large language model through its API)? It
+>     would not be used to train any model.
+> (d) May results derived from it, such as a strategy's returns or charts, be shown to
+>     our clients?
+>
+> Also: your Market Data Agreement says that by using Gemini Market Data we accept your
+> Market Data Fee Schedule, but that page (https://www.gemini.com/fees/market-data-fee-schedule)
+> shows no fees, and the link in the User Agreement returns "page not found". Are the
+> public daily candles from the REST API free for internal use? And which user agreement
+> applies to a UK company using only public market data, without an account?
+>
+> Kind regards,
+> [name], [role], [company name]
+
+**To Kraken** (the support contact form, https://support.kraken.com, or your account manager):
+
+> Subject: Licence for downloadable historical OHLCVT data: internal research
+>
+> Hello,
+>
+> We are [company name], a company registered in England and Wales. Your support article
+> "Downloadable historical OHLCVT data" offers full daily history for each pair, but does
+> not say which licence covers it, and section 9 of your Terms of Service restricts
+> commercial use of Our Content. Please tell us which licence covers the downloadable
+> historical data when used by a company for internal research, send us its written terms,
+> and tell us whether there is a price for that. We would use daily data for BTC and ETH, in GBP or USD, back to at least
+> 2017.
+>
+> Please answer plainly:
+>
+> (a) May we store the data in our own systems, and for how long?
+> (b) May we use it to test an automated trading strategy on past prices?
+> (c) May we use it as input to an AI model (for example sending prices, or values
+>     derived from them, to a third-party large language model through its API)? It
+>     would not be used to train any model.
+> (d) May results derived from it, such as a strategy's returns or charts, be shown to
+>     our clients?
 >
 > Kind regards,
 > [name], [role], [company name]
