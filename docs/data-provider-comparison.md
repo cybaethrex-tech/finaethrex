@@ -125,7 +125,7 @@ belongs to Kaiko. "CC Data" is now CoinDesk Data.
 | **CoinDesk Data** (formerly CCData/CryptoCompare; "CC Data" on Coinbase's list, unconfirmed) | Sales-quoted | Contact sales (no public price) | Unconfirmed | Unconfirmed | Terms **silent**; "internal use only" | **No**, without written agreement |
 | **CoinGecko API** (independent) | Analyst (Basic if 2 years of history is enough) | $129 a month ($103.20 billed yearly); Basic $35 ($29 billed yearly) | Any `vs_currency`; GBP is **converted** from USD at Open Exchange Rates, not a GBP pair | Analyst: daily from 2013; Basic: 2 years | Terms **silent** | **Yes** on paid plans, with "Powered by Coingecko" |
 | **CoinMarketCap API** (independent) | Startup | $79 a month ($948 a year) | 93 fiat currencies; GBP unconfirmed | From 2010 | Terms silent; bans "robot or similar automated" access | Only in a product for end users' "personal, non-commercial purposes" |
-| **Kraken** (exchange's own data) | n/a | n/a | Has GBP pairs (not checked) | Not checked | Bans bots without written consent | **No** |
+| **Kraken** (exchange's own data) | n/a | n/a | Has GBP pairs (not checked) | Free download: each pair from its first trade to 30 Sep 2026 (support article, read 21 Dec 2026) | Bans bots without written consent | **No** |
 
 ### Kaiko
 
@@ -266,7 +266,9 @@ to at least 2017, under terms that clearly allow it. No free source was found:
   and "analysis of prices and markets", and to "download, store, and copy" for that, but the
   free daily candles return only the last 364 days (checked 21 Dec 2026). Its Market Data
   Fee Schedule page would not load. The downloaded year was deleted, unused.
-- **Kraken**: the free download has full history, but its terms (section 9, above) need
+- **Kraken**: its support article (read 21 Dec 2026) says "the full history is available
+  covering all available candlestick history for every currency pair — each pair from its
+  first trade on Kraken through 30 September 2026", but its terms (section 9, above) need
   written consent.
 - **Bitstamp**: its API page sends companies to a signed data licence
   (partners@bitstamp.net); the price is not published.
@@ -276,10 +278,10 @@ to at least 2017, under terms that clearly allow it. No free source was found:
 **Crypto stays parked until a supplier answers in writing (owner, 21 Dec 2026).** No crypto
 building in the meantime.
 
-**Any data bought or licensed this way is for internal analysis only** until its supplier
-says otherwise in writing: no result, chart or figure derived from it goes on the portal or
-to anyone outside the company, and a passing strategy could not become a client product on
-it without the supplier's written permission or another licensed source.
+**Any data bought or licensed this way is for internal analysis only:** no result, chart or
+figure derived from it goes on the portal or to anyone outside the company, and a passing
+strategy could not become a client product on it without the supplier's written permission
+or another licensed source.
 
 #### Who was asked what
 
@@ -366,8 +368,8 @@ add those two questions before sending.
 > "Downloadable historical OHLCVT data" offers full daily history for each pair, but does
 > not say which licence covers it, and section 9 of your Terms of Service restricts
 > commercial use of Our Content. Please tell us which licence covers the downloadable
-> historical data when used by a company for internal research, and whether there is a
-> price for that. We would use daily data for BTC and ETH, in GBP or USD, back to at least
+> historical data when used by a company for internal research, send us its written terms,
+> and tell us whether there is a price for that. We would use daily data for BTC and ETH, in GBP or USD, back to at least
 > 2017.
 >
 > Please answer plainly:
