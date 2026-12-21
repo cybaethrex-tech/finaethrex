@@ -215,6 +215,17 @@ choices have made money against the index and against the screener's picks alone
   for its `as_of` first (`check_as_of_prices`), and refuses before the paid step when
   too few are there.
 
+  Prices that are there can still change: on 16 Dec 2026 at 06:30 the New York bars for
+  15 Dec held after-hours trades. So the importer compares each share's last bar with the
+  source's own regular-hours figures: the close must match, and the high and low must be
+  within 1%, as the source's own high and low are often slightly off. An after-hours low
+  under 1% away, on a day whose close is right, is therefore still accepted, and could set
+  off a stop. Shares that disagree are asked for again
+  every 10 minutes, up to 3 times, and are then left out. With over 10% of the shares left
+  out, nothing is written, and the run is refused before the paid step. One share is
+  enough to stop the day when the trial has ever ordered it: the account cannot be worked
+  out without its prices, so there is no paid run and no update until the next import.
+
   The run's `as_of` is London's last trading day before today. The US date is the last
   New York session on or before it, so a New York session on a UK bank holiday is never
   a data date.
