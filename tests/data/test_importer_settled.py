@@ -107,6 +107,18 @@ def test_once_the_next_session_has_opened_its_quote_says_nothing_about_the_bar()
     check(EARLY, quote(day=date(2026, 12, 16)))
 
 
+def test_a_quote_one_day_ahead_of_the_fetch_day_passes():
+    """A market east of London can already be on the next calendar day."""
+    check(EARLY, quote(day=date(2026, 12, 17), zone="Asia/Tokyo"))
+
+
+@pytest.mark.parametrize("ahead", [2, 3, 30])
+def test_a_quote_more_than_a_day_ahead_of_the_fetch_day_is_refused(ahead):
+    day = date.fromordinal(date(2026, 12, 16).toordinal() + ahead)
+    with pytest.raises(Unsettled, match=f"the last quote is from {day}, more than a day after"):
+        check(FINAL, quote(day=day))
+
+
 def test_a_finished_session_without_a_usable_bar_is_not_final():
     with pytest.raises(Unsettled, match="no usable bar yet for 2026-12-16"):
         check(FINAL, quote(day=date(2026, 12, 16)), fetched_on=date(2026, 12, 17))
