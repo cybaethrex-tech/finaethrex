@@ -575,3 +575,5 @@ Display fixes are in a follow-up PR (scheduled-fetch wording, mode-aware safety 
 ## From the review of PR #114 (crypto history emails)
 
 - The Gemini email goes to the form at https://gemini24.zendesk.com/hc/en-us/requests/new, which Gemini's REST market-data docs link "for information about Gemini market data". Check it is still Gemini's own form before sending.
+- The Kraken table row says "Free download", but the article quoted does not say it is free (the Kraken email asks for a price). Drop "Free" or cite where it says so.
+- In the Gemini email, the line with the fee-schedule URL is about 120 characters; the lines around it wrap at about 90.
