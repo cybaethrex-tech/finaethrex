@@ -317,8 +317,9 @@ def check_settled(raw: Mapping[str, Any], download: Download, fetched_on: date) 
     """Raise Unsettled unless the last bar agrees with the regular-hours quote for its
     day: the close, and roughly the high and low. A quote from the fetch day itself (that
     session has opened) says nothing about the bar, which is then at least one session
-    old: it passes. A quote for a day between the two means that day's bar is missing or
-    was unusable."""
+    old: it passes, as does one a day ahead, which a market east of London can give. A
+    quote further ahead than that cannot be right: it is refused. A quote for a day between
+    the two means that day's bar is missing or was unusable."""
     ticker = raw.get("ticker")
     last = download.bars[-1]
     quote = raw.get("quote")
@@ -329,6 +330,11 @@ def check_settled(raw: Mapping[str, Any], download: Download, fetched_on: date) 
         raise Unsettled(
             f"{ticker}: the prices for {last['date']} cannot be checked: no usable quote time"
         ) from None
+    if day > fetched_on + timedelta(days=1):
+        raise Unsettled(
+            f"{ticker}: the prices for {last['date']} cannot be checked: the last quote is "
+            f"from {day}, more than a day after {fetched_on}"
+        )
     if day >= fetched_on:
         return
     if day > date.fromisoformat(last["date"]):
